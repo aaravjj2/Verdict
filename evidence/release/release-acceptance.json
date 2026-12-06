@@ -3,16 +3,18 @@
   "origin": "loopback, disposable SQLite",
   "steps": {
     "introduction": {
+      "copy_waited_for_film": true,
+      "replay_and_skip": true,
       "film_seconds": 9.0,
       "sources": [
         "media/film/mobile.mp4",
         "media/film/desktop.mp4"
       ],
-      "dossier_bytes": 25188
+      "dossier_bytes": 25680
     },
     "admin_onboarding": {
       "role": "org_admin",
-      "tenant_id": "org-c6a9a877e4d9de41",
+      "tenant_id": "org-9cdf3ddba8d4f18f",
       "display_name": "Synthetic Administrator"
     },
     "staff_invited": {
@@ -22,17 +24,23 @@
           true
         ],
         [
-          "approver",
+          "closer",
           false
         ],
         [
-          "closer",
+          "approver",
           false
         ]
       ]
     },
+    "terms_only_then_manual_estimate": {
+      "created_version": 1,
+      "estimate_version": 2,
+      "artifacts": 0,
+      "release_allowed": false
+    },
     "loan_created": {
-      "loan_id": "loan-edb190d0449a6cd5",
+      "loan_id": "loan-9f2fabf1475bc963",
       "version": 1,
       "external_ref": "SYN-2026-0001"
     },
@@ -48,7 +56,7 @@
       "release_allowed": false
     },
     "evidence_requested": {
-      "task_id": "task-74dacfb99d9dcf24",
+      "task_id": "task-d56c4235ff557de8",
       "kind": "INSURANCE_BINDER",
       "state": "INVITED",
       "permitted_fields": [
@@ -63,7 +71,7 @@
     },
     "counterparty_receipt": {
       "task_state": "VALIDATED",
-      "submission": "sub-4582699971d4df97",
+      "submission": "sub-c4813d9ae4e537cc",
       "receipt_source": "SERVER_RECORD",
       "fields": [
         "annual_premium_minor",
@@ -73,11 +81,11 @@
       ]
     },
     "receipt_shared_with_lender": {
-      "submission": "sub-4582699971d4df97",
+      "submission": "sub-c4813d9ae4e537cc",
       "visible_on_case": true
     },
     "correction_proposed": {
-      "proposal_id": "prop-4e43b7929e0866da",
+      "proposal_id": "prop-d37a7f3656add36c",
       "status": "PENDING_REVIEW",
       "expected_version": 3,
       "prepared_via": "ui",
@@ -94,8 +102,8 @@
     },
     "audit_verified": {
       "valid": true,
-      "events": 12,
-      "head_hash": "2afd4a65c20da464"
+      "events": 11,
+      "head_hash": "81cabd23ec118fa1"
     },
     "revocation": {
       "membership_deactivated": true,
@@ -114,7 +122,7 @@
     },
     "restart_recovery": {
       "version": 4,
-      "state_digest": "sha256:7a4ad5ef7",
+      "state_digest": "sha256:b1c8d1c6f",
       "chain_head_unchanged": true,
       "events": 13
     }
@@ -122,15 +130,26 @@
   "console": [
     "console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
     "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
     "console.error: Failed to load resource: the server responded with a status of 403 (Forbidden)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)",
     "console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
-    "console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    "console.error: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "console.error: Failed to load resource: the server responded with a status of 404 (Not Found)"
   ],
   "screenshots": [
     "01-landing-introduction.png",
+    "01b-landing-revealed.png",
     "02-production-dossier.png",
     "03-admin-workspace.png",
     "04-people-register.png",
+    "05a-terms-only.png",
     "05-guided-loan-entry.png",
     "06-document-intake.png",
     "07-financial-examination.png",

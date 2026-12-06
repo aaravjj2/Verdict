@@ -1,0 +1,75 @@
+{
+  "browser": "158.0.8127.37",
+  "organization": "org-01b535590eecab2c",
+  "journey": {
+    "base": "loopback, disposable SQLite, workspace mode",
+    "steps": {
+      "admin_enrollment": {
+        "members": 3
+      },
+      "loan_created": {
+        "loan_id": "loan-ba366df27710c3d6",
+        "ref": "SYN-2026-0001"
+      },
+      "disclosure_processed": {
+        "applied_version": 2,
+        "evaluated_version": 2
+      },
+      "investigation": {
+        "cure": "$615.00",
+        "explained": true
+      },
+      "counterparty_request": {
+        "kind": "INSURANCE_BINDER"
+      },
+      "receipts": {
+        "submitted": true,
+        "fresh_browser": true,
+        "source": "SERVER_RECORD"
+      },
+      "approval_and_readiness": {
+        "version": 4,
+        "readiness": "READY_FOR_EXTERNAL_REVIEW",
+        "release_allowed": false,
+        "browser_readiness": "Ready For External Review"
+      },
+      "rejected_after_accepted": {
+        "blocked": false
+      },
+      "rejected_without_record": {
+        "blocked": true,
+        "loan_id": "loan-b8c6bf9ebb35ca43"
+      },
+      "recovery": {
+        "recovered": true,
+        "blocked_before": true
+      }
+    },
+    "layout": {
+      "desktop": [
+        "desktop-dashboard.png",
+        "desktop-case-summary.png",
+        "desktop-checks.png"
+      ],
+      "laptop": [
+        "laptop-dashboard.png",
+        "laptop-case-summary.png",
+        "laptop-checks.png"
+      ],
+      "tablet": [
+        "tablet-dashboard.png",
+        "tablet-case-summary.png",
+        "tablet-checks.png"
+      ],
+      "phone": [
+        "phone-dashboard.png",
+        "phone-case-summary.png",
+        "phone-checks.png"
+      ]
+    }
+  },
+  "persistence": {
+    "status": "Ready For External Review",
+    "survived_restart": true
+  }
+}

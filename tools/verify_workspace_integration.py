@@ -56,7 +56,7 @@ def run(browser, server: Server, org: str, codes: dict, out: Path, tmp: Path) ->
     closer.page.get_by_label("Finance charge (USD)").fill("562686.28")
     closer.page.get_by_label("Amount financed (USD)").fill("395349.32")
     closer.shot("desktop-03-new-loan-form")
-    closer.page.get_by_role("button", name="Create loan").click()
+    closer.page.get_by_role("button", name="Create with Loan Estimate").click()
     closer.page.wait_for_url(re.compile(r"#/loans/loan[\w-]+"), timeout=30000)
     loan_id = closer.page.url.split("#/loans/")[1].split("/")[0]
     closer.page.locator(".case-status").first.wait_for(timeout=30000)

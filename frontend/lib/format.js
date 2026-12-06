@@ -20,11 +20,11 @@ export function dollarsInput(minor) {
   return minor == null || minor === "" ? "" : fromMinor(minor);
 }
 
-export function percent(value, digits = 3) {
+// Percentages are printed exactly as the server recorded them: rounding here would contradict the
+// four-decimal APR, delta and tolerance the server computed and stored.
+export function percent(value) {
   if (value == null || value === "") return "—";
-  const number = Number(value);
-  if (!Number.isFinite(number)) return String(value);
-  return `${number.toFixed(digits)}%`;
+  return `${value}%`;
 }
 
 export function shortDate(iso) {

@@ -45,7 +45,7 @@ SELECTORS = {
              "code": "input.invite-code", "done": "Done", "members": "main table.data tbody tr"},
     "loan": {"new_link": "New loan", "ref": "Loan reference", "closing": "Closing date", "principal": "Principal (USD)",
              "rate": "Note rate (%)", "payment": "Monthly payment (USD)", "term": "Term (months)", "issued": "Issued on",
-             "apr": "APR (%)", "finance": "Finance charge (USD)", "financed": "Amount financed (USD)", "create": "Create loan"},
+             "apr": "APR (%)", "finance": "Finance charge (USD)", "financed": "Amount financed (USD)", "create": "Create with Loan Estimate"},
     "evidence": {"file": "Choose a file from your computer (PDF or JSON)", "upload": "Upload", "kind": "#ev-kind",
                  "result": ".intake-result, .viewer"},
     "checks": {"run": r"^Run the checks", "panel": ".findings, .figures"},

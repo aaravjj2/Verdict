@@ -16,11 +16,14 @@ Written to be read before anyone relies on this tree. Each line distinguishes *v
 
 ## Verification baseline
 
-* **What the 360 figures mean.** `uv run pytest` collects 360 tests and this release ran them green
-  (exit 0) on Windows 11 with Python 3.13. The acceptance driver, the two legacy workspace drivers,
-  the OpenAPI comparison and the migration check also passed; their reports are in
-  `evidence/release/`. A sixth check installed the release archive from scratch with `uv sync --locked`
-  and started it from a new data directory. Those six gates are the whole of what was verified.
+* **What the test figures mean.** `uv run pytest` collects 390 tests: 389 pass and 1 is skipped
+  (it would create a directory symlink, which needs a Windows privilege this account does not hold;
+  the skip carries that reason). The run is green (exit 0) on Windows 11 with Python 3.13. The
+  acceptance driver, the workspace journey and edge-case drivers, the OpenAPI comparison and the
+  migration check also passed; their reports are in `evidence/release/`, `evidence/integration/` and
+  `evidence/edge-cases/`. A further check installed the release archive from scratch with
+  `uv sync --locked` and started it from a new data directory. Those gates are the whole of what was
+  verified.
 
 ## Configuration
 

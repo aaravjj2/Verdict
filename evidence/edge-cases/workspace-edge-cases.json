@@ -1,0 +1,64 @@
+{
+  "browser": "158.0.8127.37",
+  "organization": "org-6978d0bd34b70e79",
+  "base": "loopback, disposable SQLite, workspace mode",
+  "cases": {
+    "A_evidence_only_then_refused": {
+      "after_evidence_only": {
+        "intake_visible": "Review needed. external title notice recorded as untrusted evidence only; no state applied",
+        "artifact_state": "EVIDENCE_ONLY",
+        "pending_fields": 6,
+        "record": "APPLIED",
+        "version": 2
+      },
+      "after_refused": {
+        "artifact_state": "REJECTED",
+        "state": "REJECTED",
+        "record": "APPLIED",
+        "reasons": [
+          "artifact refers to a different loan"
+        ],
+        "version": 2,
+        "evidence_still_pending": true,
+        "blocked": false
+      }
+    },
+    "B_pending_invalidated": {
+      "proposal_id": "prop-badbc476f4182281",
+      "was_version": 2,
+      "upload_settled_as": "APPLIED",
+      "now_version": 3,
+      "next_action": "REQUEST_EVIDENCE",
+      "next_action_for_role": "REQUEST_EVIDENCE",
+      "stage": "EXCEPTION_REVIEW",
+      "proposal_states": [
+        "STALE"
+      ]
+    },
+    "C_stale_approval": {
+      "stale_card_visible": 1,
+      "ui_approve_controls": 0,
+      "status": 409,
+      "code": "PROPOSAL_NOT_PENDING",
+      "blocked": true
+    },
+    "D_credential": {
+      "code_replay_refused": true,
+      "signed_out_browser_refused": true,
+      "restricted_loan_access": true,
+      "reauth_receipt": {
+        "fresh_browser": true,
+        "source": "SERVER_RECORD"
+      },
+      "revocation_surface": "A lender can end one counterparty's access through POST /v1/tasks/{task_id}/access/revoke (permission task.revoke_access, closing role only, human only). The reference workspace still renders no button for it, so this browser pass covers the credential lifecycle only: code-replay refusal and signed-out refusal. The route itself is covered by tests/integration/test_task_access_revocation.py."
+    },
+    "F_live_updates": {
+      "delivered": true,
+      "version_before": "HeldVersion 4Calibrated LedgerLive \u00b7 updated just nowRefresh",
+      "version_after": "HeldVersion 5Calibrated LedgerLive \u00b7 updated just nowRefresh",
+      "disconnected_shown": true,
+      "recovered_after_restart": true,
+      "delivered_after_restart": "HeldVersion 6Calibrated LedgerCould not refresh this case.Refresh"
+    }
+  }
+}

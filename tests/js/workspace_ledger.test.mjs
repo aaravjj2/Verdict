@@ -7,12 +7,20 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { money, signedMoney, who } from "../../frontend/workspace/js/dom.js";
+import { percent } from "../../frontend/lib/format.js";
 import {
   evaluateDecisionEligibility,
   deriveComplianceSummary,
   buildFeeComparisonRows,
   derivePartyDependencies,
 } from "../../frontend/workspace/js/views/ledger-model.js";
+
+test("percent prints the server's recorded value without client rounding", () => {
+  assert.equal(percent("7.1163"), "7.1163%");
+  assert.equal(percent("7.1288"), "7.1288%");
+  assert.equal(percent("0.0125"), "0.0125%");
+  assert.equal(percent(null), "—");
+});
 
 const ROOT = new URL("../../", import.meta.url);
 const readText = (rel) => readFile(new URL(rel, ROOT), "utf8");

@@ -272,7 +272,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
       <div><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong></div>
       <div class="${shortfall ? "is-bad" : "is-ok"}"><span>Outstanding shortfall</span><strong class="num">${esc(plainMoney(shortfall))}</strong></div>
       <div><span>Finance-charge understatement</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor ?? 0))}</strong></div>
-      <div><span>APR disclosed / computed</span><strong class="num">${esc(percent(apr.original_pct, 4))} / ${esc(percent(apr.computed_pct, 4))}</strong></div>
+      <div><span>APR disclosed / computed</span><strong class="num">${esc(percent(apr.original_pct))} / ${esc(percent(apr.computed_pct))}</strong></div>
     </div>
     <p class="dec__brief-note">The proposal is reviewed against evaluation ${esc(evaluation?.evaluation_id || "—")} and version v${esc(loan.version)}. Only the server's figures are shown.</p>
 

@@ -48,8 +48,9 @@ outstanding binder request, a correction waiting for approval and an empty intak
 then lists those people. One click enters as any of them, and a **Guide** in the workspace says
 who acts next on each case. No document or invitation code is needed. Every figure is the
 deterministic engine's real output, and release stays blocked (`release_allowed` is always false).
-The demo manifest is refused outside a local, non-`DEMO_MODE` environment, and `--reset` only
-deletes a directory that the demo itself created.
+The demo runs the invite-only workspace against its own database: startup refuses the demo manifest
+when `APP_ENV` is not `local` or `DEMO_MODE` is true, and `--reset` only deletes a directory that the
+demo itself created.
 
 ## Run it
 
@@ -102,10 +103,11 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | Gate | Result |
 | --- | --- |
 | Acceptance driver (`tools/verify_release.py`) | 16/16 steps, including restart recovery — `evidence/release/release-acceptance.json` |
-| Test suite (`uv run pytest`) | 360 passed |
+| Test suite (`uv run pytest`) | 389 passed, 1 skipped (creating a directory symlink needs a Windows privilege this account does not hold) |
 | OpenAPI (`tools/export_openapi.py --check`) | exports match the application in both modes |
 | Migrations (`tools/migration_check.py`) | 0015 and 0016 apply once to a 0014 database, re-open is a no-op, rows preserved |
-| Legacy workspace drivers | `tools/verify_workspace_integration.py`, `tools/verify_edge_cases.py` |
+| Workspace journey driver (`tools/verify_workspace_integration.py`) | passed: disclosure applied, findings and cure, scoped counterparty, proposed and independently approved correction, audit verified, refused-upload recovery, four viewports, restart persistence — `evidence/integration/` |
+| Edge-case driver (`tools/verify_edge_cases.py`) | passed: evidence-only artifact then refusal, stale proposal invalidated and refused, receipt in a fresh browser, revoked code replay, live delivery, disconnect and recovery — `evidence/edge-cases/` |
 | Clean install (`uv sync --locked` in an extracted copy of the release archive) | unit tests green; the launcher answered `/healthz`, `/readyz`, `/healthz/worker`, `/`, `/signin.html` and `/dossier/` with `200` |
 
 What was not verified, and what the platform hand-off still needs, is in

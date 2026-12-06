@@ -12,8 +12,8 @@ part of it depends on the machine it was assembled on.
 | Test suite | `uv run pytest` | see `KNOWN-LIMITATIONS.md` (recorded with the run) |
 | API surface | `uv run python tools/export_openapi.py --check` | exports match the application, both modes |
 | Schema upgrade | `uv run python tools/migration_check.py --database <0014 copy> --report …` | 0015 + 0016 applied once, re-open no-op, rows preserved — `evidence/release/migrations.json` |
-| Workspace journey (legacy driver) | `uv run --with playwright python tools/verify_workspace_integration.py` | passed — `evidence/release/workspace-integration/` |
-| Edge cases (legacy driver) | `uv run --with playwright python tools/verify_edge_cases.py` | see `evidence/release/edge-cases/` |
+| Workspace journey driver | `uv run --with playwright python tools/verify_workspace_integration.py` | passed — `evidence/integration/` |
+| Edge-case driver | `uv run --with playwright python tools/verify_edge_cases.py` | passed — `evidence/edge-cases/` |
 
 Environment used: Windows 11, Python 3.13 (uv-managed), Chrome, loopback HTTP, disposable SQLite
 databases. Linux and macOS were not exercised.
@@ -34,7 +34,7 @@ cookie sessions, against a fresh database:
    recorded server-side and shared with the lender.
 6. A correction is proposed from the UI, the proposer's own approval is refused (`403`, segregation of
    duties), and an independent approver records the decision (version 4, `APPROVED`).
-7. The audit chain verifies (12 events at that point).
+7. The audit chain verifies (11 events at that point).
 8. Revocation deactivates the task-scoped counterparty, ends its session, preserves its submission, and
    the revoked credential is refused (`401`) with the browser returned to sign-in.
 9. The API is stopped and started again on the same origin and database: the case resumes at the same
@@ -88,8 +88,10 @@ These were not verifiable from this tree and are the actual risks in the hand-of
 
 ## What to change before any real use
 
-* `DEMO_MODE` must stay `false`; `STATIC_DEMO_TOKENS` must stay `false`; `APP_ENV=production` is not
-  usable as shipped (see `PORTABILITY.md` §5).
+* The shipped invite-only workspace needs `DEMO_MODE=false`; `APP_ENV=production` as shipped requires
+  `DEMO_MODE=true` (the public synthetic sandbox), so the invite-only workspace cannot start in
+  production until that conflict is resolved (see `KNOWN-LIMITATIONS.md` and `PORTABILITY.md` §5).
+  `STATIC_DEMO_TOKENS` must stay `false`.
 * Replace the fixture rule pack only with a legally reviewed one, and re-run the acceptance driver.
 * Add an identity provider: today the only credential is a single-use invitation code, and there is no
   MFA, no password reset and no email delivery — the administrator hands codes over out of band.
