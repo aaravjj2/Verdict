@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.security import APIKeyCookie
@@ -106,11 +107,19 @@ class MemberPage(Strict):
     next_after: str | None
 
 
+def browser_origin(request: Request) -> str:
+    """The origin the browser addresses: PUBLIC_ORIGIN when configured, because a TLS proxy in front
+    rewrites scheme and host before the request reaches this process; otherwise the request's own."""
+    settings = getattr(getattr(request.app.state, "cp", None), "settings", None)
+    return getattr(settings, "public_origin", None) or f"{request.url.scheme}://{request.url.netloc}"
+
+
 def guard_browser_write(request: Request):
-    base = f"{request.url.scheme}://{request.url.netloc}"
-    local = request.url.hostname in ("127.0.0.1", "::1", "localhost")
+    base = browser_origin(request)
+    parts = urlsplit(base)
+    local = parts.hostname in ("127.0.0.1", "::1", "localhost")
     if (request.headers.get("origin") != base or request.headers.get("x-verdict-request") != "1"
-            or (request.url.scheme != "https" and not local)):
+            or (parts.scheme != "https" and not local)):
         raise Forbidden("same-origin browser request required", code="BROWSER_ORIGIN_REQUIRED")
 
 
@@ -118,7 +127,7 @@ def _cookie_response(request, response, result):
     token, identity = result
     remaining = max(0, int((datetime.fromisoformat(identity["expires_at"]) - clock.now()).total_seconds()))
     response.set_cookie(accounts.COOKIE, token, max_age=remaining, httponly=True, samesite="strict",
-                        secure=request.url.scheme == "https", path="/")
+                        secure=urlsplit(browser_origin(request)).scheme == "https", path="/")
     response.headers["Cache-Control"] = "no-store"
     return identity
 
@@ -143,7 +152,8 @@ def router(db: Database, context):
         with db.tx() as conn:
             accounts.revoke_browser(conn, request.cookies.get(accounts.COOKIE))
         response = Response(status_code=204, headers={"Cache-Control": "no-store"})
-        response.delete_cookie(accounts.COOKIE, path="/", secure=request.url.scheme == "https", httponly=True, samesite="strict")
+        response.delete_cookie(accounts.COOKIE, path="/", secure=urlsplit(browser_origin(request)).scheme == "https",
+                               httponly=True, samesite="strict")
         return response
 
     @routes.post("/invitations/accept", response_model=SessionView, response_model_exclude_unset=True)

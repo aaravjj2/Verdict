@@ -470,6 +470,40 @@
         "title": "AutomationAdvanceRequest",
         "type": "object"
       },
+      "AwaitedRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "assignee_principal_id": {
+            "title": "Assignee Principal Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "role",
+          "assignee_principal_id",
+          "expires_at"
+        ],
+        "title": "AwaitedRequest",
+        "type": "object"
+      },
       "BoardingChecklist": {
         "additionalProperties": false,
         "properties": {
@@ -689,6 +723,14 @@
               "type": "string"
             },
             "title": "Available Operations",
+            "type": "array"
+          },
+          "awaiting": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AwaitedRequest"
+            },
+            "title": "Awaiting",
             "type": "array"
           },
           "blockers": {

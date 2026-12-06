@@ -1,0 +1,279 @@
+"""A seeded synthetic workspace for `tools/serve.py --demo`.
+
+The demonstration is an ordinary invite-only workspace, not demo mode: an operator-provisioned
+organization whose people, cases, evidence request and correction were all created through the
+product's own HTTP API, in the same order a closing office would create them. Nothing here writes
+loan records directly, so every version, evaluation, receipt and audit entry is the real one.
+
+Only synthetic data is used: the fixture loan terms, its Loan Estimate and the sample Closing
+Disclosure that the documents screen also offers. Personas sign in with fixed, published
+synthetic passphrases; `mortgage.config.validate` refuses the manifest outside APP_ENV=local.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .db import ROOT, Database
+
+MANIFEST_VERSION = 1
+ORGANIZATION = "Harbor & Pine Closing (synthetic)"
+
+PERSONAS: list[dict[str, str]] = [
+    {"key": "closer", "role": "closer", "subject": "casey.closer@example.com", "display_name": "Casey Closer",
+     "passphrase": "synthetic-closer-passphrase", "lands_on": "#/overview",
+     "purpose": "Prepares the file: terms, estimate, disclosure, evidence requests and corrections."},
+    {"key": "approver", "role": "approver", "subject": "robin.approver@example.com", "display_name": "Robin Approver",
+     "passphrase": "synthetic-approver-passphrase", "lands_on": "#/approvals",
+     "purpose": "Decides corrections prepared by someone else. Cannot approve their own."},
+    {"key": "admin", "role": "org_admin", "subject": "admin", "display_name": "Avery Administrator",
+     "passphrase": "synthetic-admin-passphrase", "lands_on": "#/overview",
+     "purpose": "Manages people and access. Holds no closing decision."},
+]
+COUNTERPARTY = {"key": "counterparty", "role": "insurance_peer", "display_name": "Harborline Mutual",
+                "passphrase": "synthetic-insurer-passphrase",
+                "purpose": "An outside insurer. Sees only the one binder request it was invited to answer."}
+
+CASES: list[dict[str, str]] = [
+    {"external_ref": "SYN-DEMO-0001", "stage": "examine", "persona": "closer",
+     "title": "Held: the disclosure does not match the estimate",
+     "story": "The Closing Disclosure is applied and examined. Read the findings, then request evidence or prepare a correction."},
+    {"external_ref": "SYN-DEMO-0002", "stage": "evidence", "persona": "counterparty",
+     "title": "Waiting on the insurer's binder",
+     "story": "Harborline Mutual was asked for the hazard-insurance binder. Sign in as the insurer to answer the scoped form."},
+    {"external_ref": "SYN-DEMO-0003", "stage": "approval", "persona": "approver",
+     "title": "Correction waiting for an independent approver",
+     "story": "The binder is on file and the closer prepared the cure-credit correction. Sign in as the approver to decide it."},
+    {"external_ref": "SYN-DEMO-0004", "stage": "intake", "persona": "closer",
+     "title": "Disclosure not yet received",
+     "story": "Terms and Loan Estimate are recorded. Use the sample disclosure on the documents screen to see intake run."},
+]
+BINDER = {"binder_status": "BOUND", "coverage_amount_minor": 45000000, "annual_premium_minor": 145000,
+          "effective_date": "2026-12-01"}  # $450,000 bound before closing: covers the $400,000 principal
+
+
+# ----------------------------------------------------------------------------- manifest
+
+
+def read_manifest(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def public_view(path: Path) -> dict[str, Any]:
+    """What GET /v1/demo/workspace returns. Seeding invitation codes never leave the manifest file."""
+    manifest = read_manifest(path)
+    if not manifest:
+        return {"synthetic": True, "status": "preparing", "personas": [], "cases": []}
+    keys = ("key", "role", "subject", "display_name", "passphrase", "lands_on", "purpose")
+    return {
+        "synthetic": True,
+        "status": manifest.get("status", "preparing"),
+        "error": manifest.get("error"),
+        "organization": manifest.get("organization"),
+        "tenant_id": manifest.get("tenant_id"),
+        "personas": [{k: p.get(k) for k in keys} for p in manifest.get("personas", [])],
+        "cases": manifest.get("cases", []),
+    }
+
+
+def provision(db: Database, path: Path) -> dict[str, Any]:
+    """Create the organization and its administrator invitation once; later starts reuse them."""
+    from .organizations import initialize
+    from .services import accounts
+
+    existing = read_manifest(path)
+    if existing and existing.get("tenant_id"):
+        return existing
+    org = initialize(db, ORGANIZATION)
+    admin = next(p for p in PERSONAS if p["key"] == "admin")
+    invitation = accounts.bootstrap_admin(db, org["tenant_id"], admin["subject"], admin["display_name"])
+    manifest = {"version": MANIFEST_VERSION, "status": "preparing", "organization": ORGANIZATION,
+                "tenant_id": org["tenant_id"], "admin_invitation": invitation["invitation_code"],
+                "personas": [], "cases": []}
+    write_manifest(path, manifest)
+    return manifest
+
+
+# ----------------------------------------------------------------------------- HTTP client
+
+
+class SeedError(RuntimeError):
+    pass
+
+
+class Browser:
+    """One signed-in person, talking to the API exactly as the workspace frontend does: same-origin
+    writes with the X-Verdict-Request marker and the HttpOnly session cookie the server issued."""
+
+    def __init__(self, base: str, origin: str, cookie_name: str):
+        self.base, self.origin, self.cookie_name = base.rstrip("/"), origin, cookie_name
+        self.cookie: str | None = None
+
+    def call(self, method: str, path: str, body: Any = None, *, ok: tuple[int, ...] = (200, 201, 202)) -> Any:
+        headers = {"Accept": "application/json", "Origin": self.origin, "X-Verdict-Request": "1"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        if method != "GET":
+            headers["Idempotency-Key"] = f"demo-seed-{uuid4().hex}"
+        if self.cookie:
+            headers["Cookie"] = f"{self.cookie_name}={self.cookie}"
+        request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                status, raw, cookies = response.status, response.read(), response.headers.get_all("Set-Cookie") or []
+        except urllib.error.HTTPError as error:
+            status, raw, cookies = error.code, error.read(), []
+        for line in cookies:
+            name, _, rest = line.partition("=")
+            if name.strip() == self.cookie_name:
+                self.cookie = rest.split(";", 1)[0] or None
+        payload = json.loads(raw) if raw else None
+        if status not in ok:
+            code = payload.get("code") if isinstance(payload, dict) else None
+            raise SeedError(f"{method} {path} returned {status} {code or ''}".strip())
+        return payload
+
+
+def wait_until_healthy(base: str, timeout: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/readyz", timeout=5) as response:
+                if response.status == 200:
+                    return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.25)
+    raise SeedError("the API did not become ready")
+
+
+# ----------------------------------------------------------------------------- seeding
+
+
+def _fixtures() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    baseline = json.loads((ROOT / "fixtures" / "synthetic" / "scenario_a" / "loan.json").read_text(encoding="utf-8"))
+    terms = {k: baseline["loan"][k] for k in ("closing_date", "principal_minor", "note_rate_pct", "payment_minor", "term_months")}
+    sample = json.loads((ROOT / "frontend" / "samples" / "closing_disclosure.json").read_text(encoding="utf-8"))
+    return terms, baseline["disclosures"]["le"], sample
+
+
+def _apply_disclosure(closer: Browser, loan: dict[str, Any], sample: dict[str, Any]) -> dict[str, Any]:
+    """Upload the documents screen's own sample disclosure, wait for the worker, then examine."""
+    disclosure = {**sample, "loan_external_ref": loan["external_ref"]}
+    text = json.dumps(disclosure, indent=2)
+    receipt = closer.call("POST", f"/v1/loans/{loan['loan_id']}/artifacts", {
+        "kind": "closing_disclosure", "mime": "application/json", "filename": "sample-closing-disclosure.json",
+        "content_base64": base64.b64encode(text.encode()).decode()})
+    deadline = time.monotonic() + 90
+    while True:
+        evidence = closer.call("GET", f"/v1/artifacts/{receipt['artifact_id']}/evidence")
+        state = (evidence.get("processing") or {}).get("state")
+        if state == "APPLIED":
+            break
+        if state in ("REJECTED", "FAILED") or time.monotonic() > deadline:
+            raise SeedError(f"the sample disclosure for {loan['external_ref']} ended in {state}; is the worker running?")
+        time.sleep(0.4)
+    current = closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+    closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": current["version"]})
+    return closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+
+
+def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdict_workspace", log=print) -> dict[str, Any]:
+    """Run the closing office's first afternoon through the API and record what it produced."""
+    manifest = read_manifest(path)
+    if not manifest or not manifest.get("tenant_id"):
+        raise SeedError("provision() must run first")
+    if manifest.get("status") == "ready":
+        return manifest
+    if manifest.get("personas"):
+        raise SeedError("an earlier seeding run stopped part-way; start again with --demo --reset")
+    tenant = manifest["tenant_id"]
+    wait_until_healthy(base)
+    terms, estimate, sample = _fixtures()
+    people = {p["key"]: dict(p) for p in PERSONAS}
+
+    def browser() -> Browser:
+        return Browser(base, origin, cookie_name)
+
+    admin = browser()
+    admin.call("POST", "/v1/invitations/accept", {"invitation_code": manifest["admin_invitation"],
+                                                   "passphrase": people["admin"]["passphrase"]})
+    signed_in: dict[str, Browser] = {"admin": admin}
+    for key in ("closer", "approver"):
+        person = people[key]
+        code = admin.call("POST", "/v1/organization/invitations", {
+            "subject": person["subject"], "display_name": person["display_name"], "role": person["role"]})["invitation_code"]
+        signed_in[key] = browser()
+        signed_in[key].call("POST", "/v1/invitations/accept", {"invitation_code": code, "passphrase": person["passphrase"]})
+    log("demo: people enrolled (administrator, closer, approver)")
+
+    closer, approver = signed_in["closer"], signed_in["approver"]
+    cases: list[dict[str, Any]] = []
+    loans: dict[str, dict[str, Any]] = {}
+    for case in CASES:
+        loans[case["stage"]] = closer.call("POST", "/v1/loans", {
+            "external_ref": case["external_ref"], "terms": terms, "loan_estimate": estimate})
+    for stage in ("examine", "evidence", "approval"):
+        loans[stage] = _apply_disclosure(closer, loans[stage], sample)
+    log("demo: disclosures applied and examined")
+
+    # The insurer is invited to one task; the persona's subject is the server-issued task login.
+    invited = closer.call("POST", f"/v1/loans/{loans['evidence']['loan_id']}/counterparty-invitations",
+                          {"display_name": COUNTERPARTY["display_name"], "kind": "INSURANCE_BINDER"})
+    insurer = browser()
+    insurer.call("POST", "/v1/invitations/accept", {"invitation_code": invited["invitation_code"],
+                                                     "passphrase": COUNTERPARTY["passphrase"]})
+    people["counterparty"] = {**COUNTERPARTY, "subject": invited["login_subject"],
+                              "lands_on": f"#/task/{invited['task_id']}"}
+
+    # On the approval case a second insurer answers, and the closer prepares the correction.
+    answered = closer.call("POST", f"/v1/loans/{loans['approval']['loan_id']}/counterparty-invitations",
+                           {"display_name": "Harborline Mutual (binder desk)", "kind": "INSURANCE_BINDER"})
+    responder = browser()
+    responder.call("POST", "/v1/invitations/accept", {"invitation_code": answered["invitation_code"],
+                                                       "passphrase": "synthetic-binder-desk-passphrase"})
+    responder.call("POST", f"/v1/tasks/{answered['task_id']}/submissions", {"fields": BINDER})
+    responder.call("POST", "/v1/session/logout", ok=(204,))
+    approval_id = loans["approval"]["loan_id"]
+    current = closer.call("GET", f"/v1/loans/{approval_id}")
+    # Examine again on the current version, so the correction answers the record that now holds the binder.
+    closer.call("POST", f"/v1/loans/{approval_id}/evaluations", {"expected_version": current["version"]})
+    preview = closer.call("GET", f"/v1/loans/{approval_id}/correction-preview")
+    if not preview.get("suggested_ops"):
+        raise SeedError("the examination did not suggest a correction for the approval case")
+    proposal = closer.call("POST", f"/v1/loans/{approval_id}/proposals", {
+        "action_type": "CORRECTION", "expected_version": preview["expected_version"],
+        "evaluation_id": preview["evaluation_id"], "ops": preview["suggested_ops"],
+        "reason": "Zero-tolerance cure credit per reconciliation"})
+    log("demo: evidence requested, binder received, correction waiting for approval")
+
+    extra = {"evidence": {"task_id": invited["task_id"]}, "approval": {"proposal_id": proposal["proposal_id"]}}
+    for case in CASES:
+        loan = loans[case["stage"]]
+        cases.append({**case, "loan_id": loan["loan_id"], **extra.get(case["stage"], {})})
+    for session in (admin, closer, approver, insurer):
+        session.call("POST", "/v1/session/logout", ok=(204,))
+    order = ("closer", "approver", "counterparty", "admin")
+    manifest.update(status="ready", personas=[people[k] for k in order], cases=cases)
+    manifest.pop("admin_invitation", None)
+    write_manifest(path, manifest)
+    log(f"demo: ready · organization {tenant}")
+    return manifest

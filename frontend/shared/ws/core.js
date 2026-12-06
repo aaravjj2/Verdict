@@ -196,7 +196,8 @@ export const toneFor = (status) => ({
   INCOMPLETE: "warn", COLLECTING: "warn", EVALUATING: "warn", IN_REVIEW: "warn",
 }[status] || (String(status).startsWith("PENDING") ? "warn" : "mute"));
 
-export const badge = (text, tone = "mute") => `<span class="badge badge--${esc(tone)}">${esc(text)}</span>`;
+// Server enums such as NOT_APPLICABLE read as words; the tone still comes from the raw status.
+export const badge = (text, tone = "mute") => `<span class="badge badge--${esc(tone)}">${esc(String(text ?? "").replace(/_/g, " "))}</span>`;
 
 export const statusBadge = (status) => badge(readinessLabel(status), toneFor(status));
 
@@ -259,6 +260,9 @@ export function movementIndex(evaluation) {
 
 export const isStale = (proposal, loan) => Number(proposal?.expected_version) !== Number(loan?.version);
 
+// A proposed APR is shown exactly as the server records it, so it matches the server's own preview.
+const exactPercent = (value) => (value == null || value === "" ? "—" : `${value}%`);
+
 export function proposalChanges(proposal, loan) {
   const cd = loan?.snapshot?.disclosures?.cd || {};
   const disclosed = cd.disclosed || {};
@@ -270,7 +274,7 @@ export function proposalChanges(proposal, loan) {
     if (op.op === "set_disclosed_terms") {
       return [
         { label: "Disclosed finance charge", before: plainMoney(disclosed.finance_charge_minor), after: plainMoney(op.finance_charge_minor) },
-        { label: "Disclosed APR", before: percent(disclosed.apr_pct), after: percent(op.apr_pct) },
+        { label: "Disclosed APR", before: exactPercent(disclosed.apr_pct), after: exactPercent(op.apr_pct) },
         { label: "Amount financed", before: plainMoney(disclosed.amount_financed_minor), after: plainMoney(op.amount_financed_minor) },
       ];
     }
@@ -310,13 +314,42 @@ export function findingHeadline(finding, loan) {
   }
   if (finding.rule_id === "APR_REGULAR") return finding.status === "PASS" ? "APR is within the permitted tolerance" : "APR is outside the permitted tolerance";
   if (finding.rule_id === "FINANCE_CHARGE") return finding.status === "PASS" ? "Finance-charge understatement is within tolerance" : "Finance charge is understated beyond tolerance";
-  if (finding.rule_id === "HAZARD_INSURANCE") {
-    return finding.status === "PASS"
-      ? "Hazard insurance evidence on file"
-      : "Hazard insurance evidence is missing from this version";
-  }
-  if (finding.rule_id === "DTI_SENSITIVITY") return "Debt-to-income check does not apply to this file";
+  if (finding.rule_id === "HAZARD_INSURANCE") return hazardHeadline(finding);
+  if (finding.rule_id === "DTI_SENSITIVITY" && finding.status === "NOT_APPLICABLE") return "Debt-to-income check does not apply to this file";
   return finding.summary || titleCase(String(finding.rule_id || "finding").replace(/_/g, " "));
+}
+
+/* The insurance line states what the server found, from its own inputs and problems:
+ * "evidence is missing" and "coverage is short" are different closing problems. */
+function hazardHeadline(finding) {
+  const inputs = finding.inputs || {};
+  const problems = finding.intermediates?.problems || [];
+  const hasEvidence = (finding.evidence_refs || []).length > 0;
+  if (finding.status === "PASS") {
+    return inputs.coverage_amount_minor != null && inputs.required_coverage_minor != null
+      ? `Bound coverage of ${plainMoney(inputs.coverage_amount_minor)} meets the ${plainMoney(inputs.required_coverage_minor)} required`
+      : "Bound hazard coverage meets the requirement";
+  }
+  if (finding.status === "NOT_APPLICABLE") return "Hazard insurance is not required for this file";
+  if (finding.status === "UNKNOWN") {
+    if (/not classified/i.test(finding.summary || "")) return "The file does not yet say whether hazard insurance is required";
+    return hasEvidence ? (finding.summary || "The insurance evidence on file could not be read")
+      : "No hazard-insurance binder is on this version yet";
+  }
+  const lines = problems.map((problem) => {
+    const short = /^coverage (\d+) below required (\d+)$/.exec(problem);
+    if (short) return `bound coverage of ${plainMoney(Number(short[1]))} is below the ${plainMoney(Number(short[2]))} required`;
+    const status = /^binder status (\w+)$/.exec(problem);
+    if (status) return `the binder is ${status[1].toLowerCase()}, not bound`;
+    const late = /^effective date (\S+) after closing (\S+)$/.exec(problem);
+    if (late) return `coverage starts ${late[1]}, after the ${late[2]} closing`;
+    const open = /^open exception (.+)$/.exec(problem);
+    if (open) return `the insurer reports an open exception (${open[1]})`;
+    return problem;
+  });
+  if (!lines.length) return finding.summary || "Hazard insurance evidence did not satisfy the requirement";
+  const text = lines.join("; ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /* ── chrome utilities ───────────────────────────────────────────────────── */

@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -62,6 +64,68 @@ def build_app(settings: Settings, db: Database | None = None):
     return app
 
 
+# Everything `--demo` itself writes into its directory. Anything else means the directory is not only a
+# demonstration, so --reset leaves it alone rather than deleting files it did not create.
+DEMO_ENTRIES = frozenset({"demo.json", "demo.tmp", "verdict.db", "verdict.db-journal", "verdict.db-wal",
+                          "verdict.db-shm", "artifacts", "outbox"})
+LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def reset_demo_directory(data: Path) -> None:
+    """Remove a demonstration workspace, refusing any directory that is not provably one.
+
+    A directory qualifies only when its manifest names the synthetic organization and it holds nothing
+    but what the demonstration writes. Symbolic links, the repository itself and filesystem roots are
+    refused outright."""
+    from mortgage.demo_workspace import ORGANIZATION, read_manifest
+
+    if not data.exists():
+        return
+    if data.is_symlink():
+        raise SystemExit(f"--reset refused: {data} is a symbolic link")
+    resolved = data.resolve()
+    if resolved in {ROOT.resolve(), Path.home().resolve(), Path(resolved.anchor)}:
+        raise SystemExit(f"--reset refused: {data} is not a demonstration directory")
+    entries = {entry.name for entry in data.iterdir()}
+    if not entries:
+        data.rmdir()
+        return
+    manifest = read_manifest(data / "demo.json") or {}
+    if manifest.get("organization") != ORGANIZATION or "tenant_id" not in manifest:
+        raise SystemExit(f"--reset refused: {data} is not a demonstration workspace (no synthetic demo.json)")
+    unexpected = sorted(entries - DEMO_ENTRIES)
+    if unexpected:
+        raise SystemExit(f"--reset refused: {data} also holds {', '.join(unexpected[:5])}, which --demo did not create")
+    shutil.rmtree(data)
+
+
+def start_demo_seeding(settings: Settings, port: int, *, worker_running: bool) -> None:
+    """Provision the synthetic organization now; seed its people and cases over HTTP once the API answers."""
+    from mortgage import demo_workspace
+
+    manifest_path = settings.synthetic_demo_manifest
+    db = Database(settings.database_url)
+    db.migrate()
+    manifest = demo_workspace.provision(db, manifest_path)
+    db.engine.dispose()
+    if manifest.get("status") == "ready":
+        print(f"demo: synthetic workspace ready · sign in at {settings.public_origin}/signin.html")
+        return
+    if not worker_running:
+        print("demo: seeding needs the worker; start it yourself (python -m mortgage.worker.main)", file=sys.stderr)
+
+    def seed() -> None:
+        try:
+            demo_workspace.seed_over_http(f"http://127.0.0.1:{port}", settings.public_origin, manifest_path)
+            print(f"demo: sign in at {settings.public_origin}/signin.html and choose a synthetic role")
+        except Exception as error:  # the server stays up; the sign-in page reports the failure
+            current = demo_workspace.read_manifest(manifest_path) or {}
+            demo_workspace.write_manifest(manifest_path, {**current, "status": "failed", "error": str(error)})
+            print(f"demo: seeding failed: {error}", file=sys.stderr)
+
+    threading.Thread(target=seed, name="demo-seed", daemon=True).start()
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="serve", description="Run the Verdict release (API + frontend + worker).")
     ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"),
@@ -71,12 +135,41 @@ def main(argv: list[str] | None = None) -> None:
                     help="directory for the default SQLite database and artifact store")
     ap.add_argument("--no-worker", action="store_true", help="do not start the worker (run it yourself)")
     ap.add_argument("--reload", action="store_true", help="development only: reload on source changes")
+    ap.add_argument("--demo", action="store_true",
+                    help="synthetic demonstration: a separate seeded workspace (var/demo) with one-click synthetic roles")
+    ap.add_argument("--reset", action="store_true", help="with --demo: discard the demonstration workspace and seed it again")
     args = ap.parse_args(argv)
 
     load_dotenv(Path(os.environ.get("ENV_FILE", ROOT / ".env")))
+    if not args.demo and os.environ.get("SYNTHETIC_DEMO_MANIFEST", "").strip():
+        raise SystemExit("SYNTHETIC_DEMO_MANIFEST requires --demo; refusing to seed the ordinary workspace")
     # The shipped product is the invite-only workspace: cookie sessions, no demo tokens, no seed data.
     os.environ.setdefault("DEMO_MODE", "false")
-    if args.data is not None:
+    if args.demo:
+        # The demonstration publishes synthetic passphrases to whoever can reach it: loopback only.
+        if args.host not in LOOPBACK:
+            raise SystemExit(f"--demo binds to loopback only (got --host {args.host}); it publishes synthetic sign-in passphrases")
+        # Never the operator's own database: the demonstration lives in its own directory.
+        data = args.data or ROOT / "var" / "demo"
+        # Explicit --data must not turn an existing ordinary workspace into a demonstration.
+        if data.is_symlink() or data.resolve() in {ROOT.resolve(), Path.home().resolve(), Path(data.resolve().anchor)}:
+            raise SystemExit("--demo refused: not a dedicated demonstration directory")
+        if data.exists():
+            if not data.is_dir():
+                raise SystemExit("--demo refused: data path is not a directory")
+            entries = list(data.iterdir())
+            if entries:
+                from mortgage.demo_workspace import ORGANIZATION, read_manifest
+                manifest = read_manifest(data / "demo.json") or {}
+                if (manifest.get("organization") != ORGANIZATION or "tenant_id" not in manifest
+                        or any(entry.name not in DEMO_ENTRIES or entry.is_symlink() for entry in entries)):
+                    raise SystemExit("--demo refused: existing data directory is not a dedicated demonstration workspace")
+        if args.reset:
+            reset_demo_directory(data)
+        os.environ.update(DEMO_MODE="false", APP_ENV="local", DATABASE_URL=f"sqlite:///{data / 'verdict.db'}",
+                          ARTIFACT_DIR=str(data / "artifacts"), SYNTHETIC_DEMO_MANIFEST=str(data / "demo.json"))
+        os.environ.setdefault("STATIC_DEMO_TOKENS", "false")
+    elif args.data is not None:
         data = args.data
         os.environ.setdefault("DATABASE_URL", f"sqlite:///{data / 'verdict.db'}")
         os.environ.setdefault("ARTIFACT_DIR", str(data / "artifacts"))
@@ -104,6 +197,9 @@ def main(argv: list[str] | None = None) -> None:
     if not args.no_worker:
         worker = subprocess.Popen([sys.executable, "-m", "mortgage.worker.main"], cwd=str(ROOT), env=env)
         print(f"worker: pid {worker.pid} (separate process, same database)")
+
+    if settings.synthetic_demo_manifest is not None:
+        start_demo_seeding(settings, args.port, worker_running=worker is not None)
 
     def stop(signum, frame):  # graceful shutdown: the server drains, then the worker is asked to stop
         raise KeyboardInterrupt

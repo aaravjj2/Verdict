@@ -130,6 +130,13 @@ export const api = {
   inviteMember: (body) => call("POST", "/organization/invitations", { body }),
   patchMember: (principalId, body) => call("PATCH", `/organization/members/${principalId}`, { body }),
   resetMember: (principalId) => call("POST", `/organization/members/${principalId}/reset`, { body: {} }),
+  /* Governed assistance: the deterministic closing coordinator (no model). The run token in the
+   * create response is never kept by the browser; the cookie session resumes the run. */
+  createAgentRun: (body) => call("POST", "/agent-runs", { body, idempotency: key("agent-run") }),
+  agentRuns: (loanId) => call("GET", `/agent-runs?loan_id=${encodeURIComponent(loanId)}`),
+  automation: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}/automation`),
+  resumeAutomation: (runId, body = {}) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/automation/resume`, { body, idempotency: key("automation") }),
+  cancelAgentRun: (runId, reason) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/cancel`, { body: { reason }, idempotency: key("agent-cancel") }),
   queue: ({ readiness = "", mine = false, limit = 8 } = {}) => {
     const query = new URLSearchParams({ limit: String(limit) });
     if (readiness) query.set("readiness", readiness);

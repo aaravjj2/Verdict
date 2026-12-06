@@ -32,6 +32,7 @@ export const ACTION_LABEL = {
   REQUEST_EVIDENCE: "Request evidence",
   PROPOSE_READY_FOR_EXTERNAL_REVIEW: "Propose ready for review",
   DECIDE_PROPOSAL: "Open approvals",
+  SUBMIT_EVIDENCE: "Counterparty submits evidence",
 };
 
 export function actionLabel(raw, fallback = "Review the current record") {
@@ -70,4 +71,38 @@ export function receiptMarkup(input, { empty = "No submission has been received.
       ${detail ? `<details class="tech"><summary>Full submission receipt</summary><pre>${esc(JSON.stringify(submission, null, 2))}</pre></details>` : ""}
     </div>`;
   }).join("");
+}
+
+/* One renderer for a server change list ({ path, before, after }): the correction preview, a
+ * proposal's recorded preview and the guide all print the same rows. Values are the server's own;
+ * an APR keeps its four-decimal server string and nothing is recomputed or differenced here. */
+const CHANGE_LABEL = {
+  cure_credit_minor: "Recorded tolerance cure credit",
+  "disclosures.cd.disclosed.apr_pct": "Disclosed APR",
+  "disclosures.cd.disclosed.finance_charge_minor": "Disclosed finance charge",
+  "disclosures.cd.disclosed.amount_financed_minor": "Amount financed",
+};
+
+export function changeLabel(path = "") {
+  return CHANGE_LABEL[path] || fieldLabel(String(path).split(".").pop() || "value");
+}
+
+export function changeValue(path = "", value) {
+  if (value == null || value === "") return "—";
+  if (/_minor$/.test(path)) return plainMoney(value);
+  if (/_pct$/.test(path)) return `${value}%`;
+  return String(value);
+}
+
+export function changesTable(changes = [], { caption = "", before = "Current", after = "Proposed" } = {}) {
+  if (!changes.length) return "";
+  return `<table class="chg">
+    ${caption ? `<caption>${esc(caption)}</caption>` : ""}
+    <thead><tr><th scope="col">Value</th><th scope="col" class="num">${esc(before)}</th><th scope="col" class="num">${esc(after)}</th></tr></thead>
+    <tbody>${changes.map((change) => `<tr>
+      <th scope="row">${esc(changeLabel(change.path))}</th>
+      <td class="num mono">${esc(changeValue(change.path, change.before))}</td>
+      <td class="num mono chg__after">${esc(changeValue(change.path, change.after))}</td>
+    </tr>`).join("")}</tbody>
+  </table>`;
 }

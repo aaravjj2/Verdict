@@ -57,6 +57,14 @@ class LoanSummary(Strict):
     event_cursor: int | None = None
 
 
+class AwaitedRequest(Strict):
+    task_id: str
+    kind: str
+    role: str
+    assignee_principal_id: str
+    expires_at: str
+
+
 class ClosingWorkflow(Strict):
     stage: str
     next_action: str | None
@@ -72,6 +80,8 @@ class ClosingWorkflow(Strict):
     # State of the upload that governs the loan (newest one not refused); null when every upload was refused.
     disclosure_of_record_state: str | None = None
     disclosure_reasons: list[str] = []
+    # Open, unexpired counterparty requests on the loan: who the case is waiting on, and until when.
+    awaiting: list[AwaitedRequest] = []
 
 
 class LoanDetail(LoanSummary):

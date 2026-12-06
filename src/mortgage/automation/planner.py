@@ -276,6 +276,14 @@ def plan(w: World) -> Step:
         return _wait(CORRECTION if p.action_type == "CORRECTION" else REVIEW, "PROPOSAL.AWAIT_DECISION",
                      f"Proposal {p.proposal_id} ({p.action_type}) awaits a separate approver in Decide. The engine cannot decide proposals.",
                      "WAITING_FOR_HUMAN", proposal_ids=[x.proposal_id for x in pending], loan_version=v)
+    ours = {p.proposal_id for p in w.proposals}
+    elsewhere = [p for p in s.get("pending_proposals") or [] if p["proposal_id"] not in ours]
+    if elsewhere:
+        p = elsewhere[-1]
+        return _wait(CORRECTION if p["action_type"] == "CORRECTION" else REVIEW, "PROPOSAL.AWAIT_DECISION",
+                     f"Proposal {p['proposal_id']} ({p['action_type']}, v{p['expected_version']}) was made outside this run and awaits a separate "
+                     "approver in Decide. The engine will not stack a second proposal on it and cannot decide it.",
+                     "WAITING_FOR_HUMAN", proposal_ids=[x["proposal_id"] for x in elsewhere], loan_version=v)
 
     findings = w.findings.get("findings") or []
     # Counterparty evidence the arbiter or an untrusted notice says is missing.

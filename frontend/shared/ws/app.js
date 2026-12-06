@@ -9,6 +9,7 @@ import { viewSettings } from "./screens/settings.js";
 import { viewActivity } from "./screens/activity.js";
 import { viewTasks, viewTask } from "./screens/tasks.js";
 import { viewNewLoan } from "./screens/newloan.js";
+import { mountDemoGuide } from "./demo-guide.js";
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -80,6 +81,7 @@ async function boot() {
   await route();
   focusView();
   document.documentElement.dataset.wsReady = "1";
+  mountDemoGuide(); // a local synthetic demonstration only; absent everywhere else
 }
 
 boot();

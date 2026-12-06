@@ -50,6 +50,9 @@ class Settings:
     hsts: bool = False
     # Files rendered for a deployment's origins (tools/render_deployment.py), served in front of frontend/.
     frontend_overlay_dir: Path | None = None
+    # `tools/serve.py --demo` writes the synthetic personas and cases it seeded here. Local only:
+    # GET /v1/demo/workspace publishes them so the sign-in page can offer one-click synthetic roles.
+    synthetic_demo_manifest: Path | None = None
     # Public sandbox limits. Session creation is counted in the database, so every API process shares it.
     sessions_per_hour: int = 600
     max_active_sessions: int = 1000
@@ -128,6 +131,7 @@ class Settings:
             csp_mode=env("CSP_MODE", "enforce").strip().lower(),
             hsts=flag("HSTS", "true" if prod else "false"),
             frontend_overlay_dir=Path(overlay) if overlay else None,
+            synthetic_demo_manifest=Path(manifest) if (manifest := env("SYNTHETIC_DEMO_MANIFEST", "").strip()) else None,
             session_creation_per_minute=int(env("SESSION_CREATION_PER_MINUTE", "20")),
             sessions_per_hour=int(env("SESSIONS_PER_HOUR", "600")),
             max_active_sessions=int(env("MAX_ACTIVE_SESSIONS", "1000")),

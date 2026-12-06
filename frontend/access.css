@@ -84,6 +84,34 @@ a { color: inherit; }
 .access__note { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: .68rem; line-height: 1.65; }
 [hidden] { display: none !important; }
 
+/* Synthetic demonstration: the people on the file, one click each. */
+.demo { margin: 26px 0 4px; }
+.demo__flag { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 14px; padding: 7px 0; border-top: 1px solid var(--brass); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: .46rem; letter-spacing: .18em; text-transform: uppercase; color: var(--brass-soft); }
+.demo__flag span + span { color: var(--muted); letter-spacing: .1em; text-align: right; }
+.demo h2 { margin: 0; font-family: var(--serif); font-weight: 400; font-size: clamp(1.55rem, 2.3vw, 2rem); line-height: 1.08; letter-spacing: -.01em; }
+.demo__lede { margin: 10px 0 0; color: var(--muted); font-size: .72rem; line-height: 1.65; max-width: 46ch; }
+.demo__people { list-style: none; margin: 18px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.persona { appearance: none; width: 100%; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: "n who go" "n what what"; gap: 3px 12px; align-items: baseline; padding: 14px 4px 14px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; transition: background-color .18s ease, padding .18s ease; }
+.persona__n { grid-area: n; font-family: var(--mono); font-size: .5rem; letter-spacing: .1em; color: var(--muted); }
+.persona__who { grid-area: who; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.persona__who b { font-weight: 500; font-size: .84rem; }
+.persona__who small { font-family: var(--mono); font-size: .45rem; letter-spacing: .14em; text-transform: uppercase; color: var(--brass-soft); }
+.persona__what { grid-area: what; color: var(--muted); font-size: .66rem; line-height: 1.5; }
+.persona__go { grid-area: go; font-family: var(--mono); font-size: .48rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.persona:hover, .persona:focus-visible { background: linear-gradient(90deg, rgba(199, 165, 106, .09), transparent 80%); padding-left: 8px; }
+.persona:hover .persona__go, .persona:focus-visible .persona__go { color: var(--brass-soft); }
+.persona:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.persona:disabled { cursor: progress; opacity: .55; }
+.persona.is-busy { opacity: 1; }
+.persona.is-busy .persona__go { color: var(--brass-soft); }
+.demo__fine { margin: 12px 0 0; color: #77726a; font-size: .6rem; line-height: 1.6; }
+.demo__wait { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; color: var(--body); font-size: .72rem; }
+.demo__pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--brass); animation: demo-pulse 1.2s ease-in-out infinite; }
+@keyframes demo-pulse { 50% { opacity: .25; } }
+.demo__or { display: flex; align-items: center; gap: 12px; margin: 26px 0 -8px; font-family: var(--mono); font-size: .44rem; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.demo__or::before, .demo__or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.has-demo .access__lede { display: none; }
+
 @media (max-width: 940px) {
   .access { grid-template-columns: 1fr; min-height: 0; }
   .access__aside { min-height: 330px; padding: 24px 22px 22px; gap: 18px; border-right: 0; border-bottom: 1px solid var(--line); }
