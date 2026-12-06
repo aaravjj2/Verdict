@@ -105,7 +105,10 @@ def test_reset_refuses_links_and_the_repository(tmp_path):
     target.mkdir()
     write_manifest(target / "demo.json", MANIFEST)
     link = tmp_path / "link"
-    link.symlink_to(target, target_is_directory=True)
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:  # Windows needs Developer Mode (or elevation) to create links
+        pytest.skip(f"this account cannot create symbolic links: {error}")
     with pytest.raises(SystemExit):
         reset_demo_directory(link)
     assert (target / "demo.json").exists()
@@ -205,8 +208,12 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
     base = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if k not in ("PUBLIC_ORIGIN", "DATABASE_URL", "ARTIFACT_DIR")}
     env["ENV_FILE"] = str(tmp_path / "none.env")
+    # The child's output must be drained: an unread pipe fills up (4 KiB on Windows) and the seeding
+    # thread blocks in print(), so the server never reaches "ready".
+    log_path = tmp_path / "demo-server.log"
+    log = log_path.open("wb")
     server = subprocess.Popen([sys.executable, str(ROOT / "tools" / "serve.py"), "--demo", "--data", str(tmp_path / "demo"),
-                               "--port", str(port)], cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                               "--port", str(port)], cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         workspace: dict = {}
         deadline = time.monotonic() + 40
@@ -218,7 +225,7 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
             except OSError:
                 pass
             time.sleep(0.5)
-        assert workspace.get("status") == "ready", workspace.get("error")
+        assert workspace.get("status") == "ready", (workspace.get("error"), log_path.read_text(errors="replace")[-3000:])
         assert [c["stage"] for c in workspace["cases"]] == ["examine", "evidence", "approval", "intake"]
 
         jar = http.cookiejar.CookieJar()
@@ -246,3 +253,4 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
             server.wait(timeout=15)
         except subprocess.TimeoutExpired:
             server.kill()
+        log.close()
