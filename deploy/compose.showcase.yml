@@ -18,6 +18,8 @@ x-app: &app
     DEMO_MODE: "false"
     SHOWCASE_MODE: "true"
     SERVE_FRONTEND: "true"
+    # The fixed demo bearer tokens are local only, and showcase mode refuses them even when APP_ENV=local.
+    STATIC_DEMO_TOKENS: "false"
     # The seeder talks to the API like a browser would, inside this container's own network namespace.
     SHOWCASE_SEED_BASE: http://127.0.0.1:8000
   volumes:

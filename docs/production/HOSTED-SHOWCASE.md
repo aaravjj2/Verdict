@@ -76,8 +76,10 @@ docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env --p
 docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env ps
 ```
 
-The API container runs the migrations on start. The seeder reaches the API at `http://127.0.0.1:8000` inside the
-API container, so the seeding traffic never leaves the host. Add `--profile tls` only when Caddy should own
+The API container runs the migrations on start. Compose sets `DEMO_MODE=false`, `SHOWCASE_MODE=true` and
+`STATIC_DEMO_TOKENS=false` itself; startup refuses any combination with a fixed demo token or a missing
+`VIEW_URL_SECRET`. The seeder reaches the API at `http://127.0.0.1:8000` inside the API container, so the seeding
+traffic never leaves the host. Add `--profile tls` only when Caddy should own
 ports 80/443; without it the API answers on `127.0.0.1:8000` for your own proxy or for a rehearsal.
 
 ### Verify a deployment
