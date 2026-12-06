@@ -5,10 +5,36 @@
  * decision endpoint; "Reject" is a real REJECT, not a dialog dismissal.
  */
 import {
-  api, comp, esc, me, canDecide, money, plainMoney, shortDate, dateTime, titleCase,
+  api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
   plural, proposalChanges, isStale, loanBundle, busy, statusBadge, findingHeadline,
 } from "../core.js";
+import { changeLabel, changeValue, changesTable } from "../presentation.js";
+
+/* A committed value on the case, read from the server snapshot by the change's own path. */
+const snapshotValue = (loan, path) => String(path || "").split(".").reduce((node, key) => (node == null ? undefined : node[key]), loan?.snapshot);
+
+/* Values at three moments, all server-reported: when the proposal was written, on the case now,
+ * and what the proposal would set. Applied values exist only after approval and are shown then. */
+function valuesTable(proposal, loan) {
+  const recorded = proposal.preview?.changes || [];
+  if (!recorded.length) return "";
+  const drift = recorded.some((change) => String(snapshotValue(loan, change.path)) !== String(change.before));
+  return `<table class="dt dt--decision dt--values">
+    <caption class="sr-only">Values when proposed, on the case now, and proposed</caption>
+    <thead><tr><th>Value</th><th class="num">When proposed · v${esc(proposal.expected_version)}</th><th class="num">On the case now · v${esc(loan.version)}</th><th class="num">Proposed</th></tr></thead>
+    <tbody>${recorded.map((change) => {
+      const now = snapshotValue(loan, change.path);
+      const moved = String(now) !== String(change.before);
+      return `<tr${moved ? ' class="is-drift"' : ""}><th scope="row" data-label="Value">${esc(changeLabel(change.path))}</th>
+        <td data-label="When proposed" class="num">${esc(changeValue(change.path, change.before))}</td>
+        <td data-label="On the case now" class="num">${esc(changeValue(change.path, now))}${moved ? ` <span class="chg-mark chg-mark--changed">changed since</span>` : ""}</td>
+        <td data-label="Proposed" class="num dec__after">${esc(changeValue(change.path, change.after))}</td></tr>`;
+    }).join("")}</tbody>
+  </table>
+  <p class="fine">${drift ? "A current value differs from the value the proposal was written against; the server will refuse the decision as stale." : "Every current value still matches the value the proposal was written against."}
+    Proposed values are the server's own preview of the typed operations. Nothing is applied until the decision succeeds.</p>`;
+}
 
 const state = { selected: null, items: [], refs: new Map(), flash: "" };
 
@@ -48,6 +74,7 @@ function emptyPage() {
   if (comp === "ledger") {
     return `<div class="page appr appr--l">
       <header class="l-folio"><p>Verdict · decisions</p><p>No pending proposals</p></header>
+      ${state.flash ? `<div id="appr-flash">${state.flash}</div>` : ""}
       <div class="l-lead">
         <div class="l-lead__copy"><p class="kicker">Independent approval</p>
           <h1>No proposal is waiting for a decision.</h1>
@@ -63,6 +90,7 @@ function emptyPage() {
   return `<div class="page appr appr--i">
     <header class="i-head"><div><p class="kicker">Independent approval</p><h1>No proposal is waiting.</h1>
       <p class="lede">A proposal appears when a closer submits a correction against the current version. You decide it; you do not draft it.</p></div></header>
+    ${state.flash ? `<div id="appr-flash">${state.flash}</div>` : ""}
     <div class="appr-empty">
       <div class="quiet quiet--box"><p>The queue is clear.</p><p class="fine">Read the portfolio or the audit record while you wait.</p>
         <a class="btn" href="#/loans">Open portfolio</a></div>
@@ -184,8 +212,15 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
         <span>${esc(findingHeadline(finding, loan))}</span>
         <b class="num">${esc(finding.amount_minor ? plainMoney(finding.amount_minor) : "—")}</b></li>`).join("")}</ul>`
         : `<p class="quiet">No fee finding remains open on this version.</p>`}
-      <p class="fine">${esc(plural(tasks.length, "counterparty request"))} on the case${tasks.length ? ` · ${esc(plural(tasks.reduce((n, task) => n + (task.submissions || []).length, 0), "validated submission"))}` : ""}.</p>
+      <p class="fine">${esc(plural(tasks.length, "counterparty request"))} on the case${tasks.length ? ` · ${esc(plural(tasks.reduce((n, task) => n + (task.submissions || []).filter((submission) => submission.state === "VALIDATED").length, 0), "validated submission"))}` : ""}.</p>
       ${evaluation ? `<p class="fine">Evaluation ${esc(evaluation.evaluation_id)} · ${esc(evaluation.status)} · calculation receipt ${esc(evaluation.calc_receipt_id || "—")}</p>` : ""}
+      <dl class="dec__facts dec__facts--prov">
+        <div><dt>Closing Disclosure</dt><dd>rev ${esc(loan.snapshot?.disclosures?.cd?.revision ?? "—")} · <span class="mono">${esc(loan.snapshot?.disclosures?.cd?.source_artifact_id || "no upload recorded")}</span>
+          ${loan.snapshot?.disclosures?.cd?.source_sha256 ? `<span class="mono fine">sha256 ${esc(loan.snapshot.disclosures.cd.source_sha256.slice(0, 16))}…</span>` : ""}</dd></div>
+        <div><dt>Loan Estimate</dt><dd>rev ${esc(loan.snapshot?.disclosures?.le?.revision ?? "—")} · case baseline</dd></div>
+        <div><dt>Proposal evaluation</dt><dd class="mono">${esc(proposal.evaluation_id || "—")}${proposal.evaluation_id && evaluation && proposal.evaluation_id !== evaluation.evaluation_id ? ` <span class="chg-mark chg-mark--changed">not the latest</span>` : ""}</dd></div>
+      </dl>
+      <p><a class="linkish" href="#/loans/${esc(loan.loan_id)}">Open the full case examination →</a></p>
     </section>`;
 
   const eligibility = `
@@ -195,7 +230,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
         <div><dt>Proposal version</dt><dd>v${esc(proposal.expected_version)}</dd></div>
         <div><dt>Case version now</dt><dd${stale ? ' class="num--bad"' : ""}>v${esc(loan.version)}</dd></div>
         <div><dt>Intent expires</dt><dd>${esc(proposal.intent?.expires_at ? dateTime(proposal.intent.expires_at) : "—")}</dd></div>
-        <div><dt>Proposed by</dt><dd class="mono">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</dd></div>
+        <div><dt>Proposed by</dt><dd>${mine ? "You" : "Another identity"} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
       </dl>
       ${stale ? notice("This proposal is stale", `<p>It was written against v${esc(proposal.expected_version)}; the case is at v${esc(loan.version)}. The server will refuse a decision. Ask for a new proposal against the current version.</p>`, "warn")
         : mine ? notice("You proposed this correction", "<p>An identity cannot approve its own proposal. The server refuses it; this page does not offer the operation.</p>", "warn")
@@ -237,19 +272,18 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
       <div><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong></div>
       <div class="${shortfall ? "is-bad" : "is-ok"}"><span>Outstanding shortfall</span><strong class="num">${esc(plainMoney(shortfall))}</strong></div>
       <div><span>Finance-charge understatement</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor ?? 0))}</strong></div>
-      <div><span>APR disclosed / computed</span><strong class="num">${esc(apr.original_pct ?? "—")} / ${esc(apr.computed_pct ?? "—")}</strong></div>
+      <div><span>APR disclosed / computed</span><strong class="num">${esc(percent(apr.original_pct, 4))} / ${esc(percent(apr.computed_pct, 4))}</strong></div>
     </div>
     <p class="dec__brief-note">The proposal is reviewed against evaluation ${esc(evaluation?.evaluation_id || "—")} and version v${esc(loan.version)}. Only the server's figures are shown.</p>
 
     <div class="dec__body">
       <section class="dec__block dec__block--wide">
-        <h3>Current and proposed values</h3>
-        ${changes.length ? `<table class="dt dt--decision"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Proposed</th></tr></thead>
+        <h3>Values: when proposed, now and proposed</h3>
+        ${valuesTable(proposal, loan) || (changes.length ? `<table class="dt dt--decision"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Proposed</th></tr></thead>
           <tbody>${changes.map((change) => `<tr><td data-label="Value">${esc(change.label)}</td>
             <td data-label="Current" class="num">${esc(change.before)}</td>
             <td data-label="Proposed" class="num dec__after">${esc(change.after)}</td></tr>`).join("")}</tbody></table>`
-          : `<p class="quiet">This proposal contains no financial operation. It asks for readiness confirmation only.</p>`}
-        <p class="fine">Proposed values come from the proposal's typed operations. Current values come from the case. Nothing is applied until the decision succeeds.</p>
+          : `<p class="quiet">This proposal contains no financial operation. It asks for readiness confirmation only.</p>`)}
       </section>
       ${evidence}
       ${eligibility}
@@ -289,8 +323,27 @@ function wireDecision(proposal, { loan }) {
           expected_state_digest: proposal.expected_state_digest || null,
           reason_code: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "READY_CONFIRMED" : "VERIFIED_CORRECTION",
         });
-        state.flash = notice("Decision recorded by the server", `<p>${esc(titleCase(result.status || "APPROVED"))} on ${esc(loan.external_ref || "the case")}.${result.resulting_version ? ` The case advanced to v${esc(result.resulting_version)}.` : ""}</p>
-          <p class="fine">The receipt is in the audit chain. This page does not release funds.</p>`, "ok");
+        // Say what the server did next by reading it back. Verdict's worker re-examines each committed version, so
+        // wait (bounded) for that server evaluation rather than predicting its result here.
+        const version = result.loan_version;
+        let current = null;
+        for (let attempt = 0; version && attempt < 10 && !current; attempt += 1) {
+          const evaluations = await api.evaluations(proposal.loan_id).catch(() => null);
+          current = (evaluations?.items || evaluations || []).find((item) => item.loan_version === version) || null;
+          if (!current) await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+        // What still holds the case is the server's own blocking reasons on the new version, never inferred here.
+        const reread = current && current.status !== "REVIEW_READY" ? await api.loan(proposal.loan_id).catch(() => null) : null;
+        const held = reread?.version === version ? (reread.blocking_reasons || []).map((entry) => entry.message).filter(Boolean) : [];
+        const outcome = !version
+          ? "Open the case to see its current version and findings."
+          : current
+            ? `The server applied it as v${esc(version)} and re-examined that version: ${esc(readinessLabel(current.status))}.${held.length ? ` Still held by: ${held.map(esc).join("; ")}.` : ""}`
+            : `The server applied it as v${esc(version)}. Its re-examination has not finished; the case shows the result when it does.`;
+        state.flash = notice("Decision recorded by the server", `<p>${esc(titleCase(result.proposal_status || result.disposition || "APPROVED"))} on ${esc(loan.external_ref || "the case")}. ${outcome}</p>
+          ${changesTable(proposal.preview?.changes || [], { caption: "Approved and applied values", before: "Before approval", after: "Approved" })}
+          <p class="fine">The receipt is in the audit chain. Release stays outside Verdict; this page does not release funds.</p>
+          ${version ? `<p><a href="#/loans/${esc(proposal.loan_id)}/examine">Open ${esc(loan.external_ref || "the case")} at v${esc(version)} →</a></p>` : ""}`, "ok");
         toast("Decision recorded on the server", "ok");
         state.selected = null;
         await viewApprovals();
@@ -321,7 +374,7 @@ function wireDecision(proposal, { loan }) {
           expected_state_digest: proposal.expected_state_digest || null,
           reason_code,
         });
-        state.flash = notice("Proposal rejected by the server", `<p>The decision is recorded as ${esc(titleCase(result.status || "REJECTED"))} with reason ${esc(result.reason_code || reason_code)}. No figure changed.</p>
+        state.flash = notice("Proposal rejected by the server", `<p>The decision is recorded as ${esc(titleCase(result.proposal_status || result.disposition || "REJECTED"))} with reason ${esc(result.reason_code || reason_code)}. No figure changed.</p>
           <p class="fine">The proposer must prepare a new proposal against the current version.</p>`, "warn");
         toast("Rejection recorded on the server", "warn");
         state.selected = null;

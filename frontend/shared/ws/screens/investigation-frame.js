@@ -74,7 +74,7 @@ export function frame(data, tab) {
         <aside class="case-head__stamp">
           <span class="stamp stamp--${esc(toneFor(loan.readiness))}">${esc(statusCopy(loan.readiness))}</span>
           <p class="fine">Release ${loan.release_allowed ? "allowed" : "not allowed"} by this system · funding happens elsewhere</p>
-          <p class="fine">Stage: ${esc(stageCopy(workflow.stage) || "not reported")}</p>
+          <p class="fine">Stage: ${esc(stageCopy(workflow.stage, workflow) || "not reported")}</p>
         </aside>
       </header>
       ${figures}
@@ -91,7 +91,7 @@ export function frame(data, tab) {
 function nextStep(next, loan) {
   if (!next.raw) {
     return `<section class="next-step" aria-label="Current stage">
-      <div><span class="next-step__k">Current stage</span><strong class="next-step__label">${esc(stageCopy(next.stage) || "Case in preparation")}</strong>
+      <div><span class="next-step__k">Current stage</span><strong class="next-step__label">${esc(stageCopy(next.stage, loan.workflow) || "Case in preparation")}</strong>
         <p class="next-step__hint">${esc(next.hint)}</p></div>
       <div class="next-step__act">${next.owner ? `<span class="next-step__owner">Responsible · ${esc(titleCase(next.owner))}</span>` : ""}</div>
     </section>`;

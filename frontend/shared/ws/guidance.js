@@ -16,16 +16,20 @@ const NEXT = {
   REQUEST_EVIDENCE: "Ask a counterparty to confirm only the fields this case permits.",
   PROPOSE_CORRECTION: "Review the server-computed cure and propose the correction against this version.",
   DECIDE_PROPOSAL: "A different account must approve or reject the pending proposal.",
+  SUBMIT_EVIDENCE: "The request is with the counterparty. Their submission is recorded as untrusted evidence on a new version; then re-run reconciliation.",
   PROPOSE_READY_FOR_EXTERNAL_REVIEW: "No blocking finding remains. Ask an independent approver to confirm external review.",
   UPLOAD_ARTIFACT_RECOVERY: "The server will identify the accepted record and restore its place in the case.",
 };
 
 /* `next_action` + `actionable_by_me` are the recommendation. `allowed_actions`
  * on an evaluation is only the permission set, so it never names a next step. */
+/* Who a step waits on, in words an operator uses. Unknown roles fall through unchanged. */
+const ROLE_NAME = { insurance_peer: "Insurer", title_peer: "Title agent", org_admin: "Administrator" };
+
 export function nextActionView(workflow = {}) {
   const raw = workflow.next_action || workflow.next_action_for_role || "";
   const role = String(workflow.responsible_role || "").trim().toLowerCase();
-  const owner = raw && role && !["none", "n/a", "unassigned", "system"].includes(role) ? role : "";
+  const owner = raw && role && !["none", "n/a", "unassigned", "system"].includes(role) ? (ROLE_NAME[role] || role) : "";
   const hint = NEXT[raw] || (workflow.stage === "INDEPENDENT_APPROVAL"
     ? "The file is with an independent approver. The closer cannot decide it."
     : workflow.stage === "EXTERNAL_REVIEW_READY"
@@ -104,7 +108,10 @@ export function journeyMarkup(loan, evaluation, proposals = []) {
   </nav>`;
 }
 
-export function stageCopy(stage) {
+/* `workflow`, when given, refines the published stage with server facts: exception review with an
+ * open counterparty request reads as waiting on that evidence. */
+export function stageCopy(stage, workflow = null) {
+  if (stage === "EXCEPTION_REVIEW" && workflow?.awaiting?.length) return "Exception review · evidence requested";
   return {
     DISCLOSURE_PROCESSING_OR_REVIEW: "Disclosure intake",
     LOAN_ESTIMATE_REQUIRED: "Loan Estimate required",

@@ -41,6 +41,17 @@
       <p class="access__lede" id="panel-lede">Use the organisation identifier, subject and passphrase issued to you.
         The browser receives a session cookie; no identity is stored in the page.</p>
 
+      <section class="demo" id="demo-personas" aria-labelledby="demo-title" hidden>
+        <p class="demo__flag"><span>Synthetic demonstration</span><span id="demo-org"></span></p>
+        <h2 id="demo-title">Enter as one of the people on the file.</h2>
+        <p class="demo__lede" id="demo-lede">Four synthetic cases are already in motion. Each role sees only what the server grants it.</p>
+        <div id="demo-status" role="status" aria-live="polite"></div>
+        <ol class="demo__people" id="demo-people"></ol>
+        <p class="demo__fine">Synthetic people, synthetic loans, published passphrases. Signing in uses the ordinary
+          session endpoint; nothing here releases funds or documents.</p>
+        <p class="demo__or"><span>or use issued credentials</span></p>
+      </section>
+
       <div class="tabs" role="tablist" aria-label="Access method">
         <button type="button" role="tab" id="tab-signin" aria-controls="pane-signin" aria-selected="true" data-tab="signin">Sign in</button>
         <button type="button" role="tab" id="tab-invite" aria-controls="pane-invite" aria-selected="false" tabindex="-1" data-tab="invite">Accept invitation</button>

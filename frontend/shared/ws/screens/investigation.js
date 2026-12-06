@@ -19,17 +19,17 @@ import {
   busy,
 } from "../core.js";
 import { nextActionView } from "../guidance.js";
-import { taskName } from "../presentation.js";
-import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding } from "./investigation-exam.js";
+import { changesTable, taskName } from "../presentation.js";
+import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamView } from "./investigation-exam.js";
 import { frame, TABS } from "./investigation-frame.js";
-import { correction, documents, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
+import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 
 /* A record action that changes the case asks this screen to re-read it, so the
  * record module never keeps a second copy of the case. */
 setCaseReload((tab) => reload(tab));
 
-const state = { loanId: null, tab: "examine", selected: null, data: null };
+const state = { loanId: null, tab: "examine", selected: null, data: null, fee: null };
 let stream = null;
 let live = { state: "connecting", cursor: null };
 let refreshContext = { inFlight: false, queued: false };
@@ -239,7 +239,31 @@ function renderBody() {
     history: history,
   }[state.tab]?.(state.data) || examine(state.data, state.selected, actions);
   wireBody();
+  focusFee();
+  afterRender();
   requestAnimationFrame(markScrollable);
+}
+
+/* Linked selection: a fee chosen in any comparison is marked in every table and evidence entry
+ * that names the same fee key. Selection only; nothing is derived from it. */
+function focusFee() {
+  document.querySelectorAll("#inv-body .is-focus").forEach((node) => node.classList.remove("is-focus"));
+  if (!state.fee) return;
+  document.querySelectorAll(`#inv-body [data-fee-key="${CSS.escape(state.fee)}"]`).forEach((node) => node.classList.add("is-focus"));
+}
+
+/* Tab reads that are not part of the case bundle are fetched after paint, into their own hosts. */
+function afterRender() {
+  if (state.tab === "correction") { fillCorrectionPreview(state.data); fillAssist(state.data); }
+  if (state.tab === "history") fillEvaluations(state.data);
+  if (state.tab === "documents") {
+    const id = sessionStorage.getItem("verdict-focus-artifact");
+    if (id) {
+      sessionStorage.removeItem("verdict-focus-artifact");
+      const row = document.getElementById(`art-${id}`);
+      if (row) { row.classList.add("is-focus"); row.scrollIntoView({ block: "center" }); }
+    }
+  }
 }
 
 function markScrollable() {
@@ -251,9 +275,24 @@ function markScrollable() {
 /* ── interaction ────────────────────────────────────────────────────────── */
 
 function wireBody() {
+  document.querySelectorAll("[data-exam-view]").forEach((button) => {
+    button.addEventListener("click", () => { setExamView(button.dataset.examView); renderBody(); });
+  });
+  document.querySelectorAll("#inv-body tr[data-fee-key]").forEach((row) => {
+    if (!row.dataset.finding) {
+      row.addEventListener("click", () => { state.fee = state.fee === row.dataset.feeKey ? null : row.dataset.feeKey; focusFee(); });
+    }
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); row.click(); }
+    });
+  });
+  document.querySelectorAll("[data-doc-artifact]").forEach((link) => {
+    link.addEventListener("click", () => sessionStorage.setItem("verdict-focus-artifact", link.dataset.docArtifact));
+  });
   document.querySelectorAll("[data-finding]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selected = button.dataset.finding;
+      if (button.dataset.feeKey) state.fee = button.dataset.feeKey;
       renderBody();
       if (window.matchMedia("(max-width: 900px)").matches) {
         requestAnimationFrame(() => document.querySelector(".exam")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
@@ -364,16 +403,14 @@ async function prepareCorrection(button) {
       <dl class="corr-review">
         <div class="corr-review__row"><dt>Existing discrepancy</dt><dd>${blocking.length ? `${esc(plural(blocking.length, "blocking finding"))} on the current evaluation. Required cure <b class="num">${esc(plainMoney(amounts.trid_cure_minor))}</b>; recorded credit <b class="num">${esc(plainMoney(state.data.loan.snapshot?.cure_credit_minor))}</b>; outstanding shortfall <b class="num">${esc(plainMoney(amounts.trid_cure_shortfall_minor ?? 0))}</b>.` : "No blocking finding remains on this evaluation."}</dd></div>
         <div class="corr-review__row"><dt>Proposed correction</dt><dd>${changed.length ? "The server's operations change the following values. Nothing is applied until approval." : "No fee value changes in this proposal."}
-          ${changed.length ? `<table class="dt dt--mini"><thead><tr><th>Value</th><th class="num">Before</th><th class="num">After</th></tr></thead>
-            <tbody>${changed.map((change) => `<tr><td data-label="Value">${esc(change.path.replace(/_/g, " "))}</td>
-              <td data-label="Before" class="num">${esc(change.before)}</td><td data-label="After" class="num">${esc(change.after)}</td></tr>`).join("")}</tbody></table>` : ""}</dd></div>
+          ${changed.length ? changesTable(changed, { after: "After approval" }) : ""}</dd></div>
         <div class="corr-review__row"><dt>Supporting evidence</dt><dd>${evidence}</dd></div>
         <div class="corr-review__row"><dt>Current version</dt><dd>v${esc(state.data.loan.version)} · evaluation <span class="mono">${esc(state.data.evaluation?.evaluation_id || "—")}</span> · calculation <span class="mono">${esc(state.data.evaluation?.calc_receipt_id || "—")}</span></dd></div>
         <div class="corr-review__row"><dt>Independent approval</dt><dd>You are preparing this proposal. A different authorised approver must decide it; the server also refuses a decision from the proposer.</dd></div>
         <div class="corr-review__row"><dt>Resulting state</dt><dd>The proposal enters <b>PENDING_REVIEW</b>. The case does not advance and no figure changes until an independent approval is recorded.</dd></div>
       </dl>
       <label class="field"><span>Reason for the correction</span>
-        <input name="reason" value="Zero-tolerance cure credit per reconciliation" maxlength="500"></label>
+        <input name="reason" value="Tolerance cure credit and corrected disclosed terms per reconciliation of v${esc(preview.expected_version ?? state.data.loan.version)}" maxlength="500"></label>
       <details class="tech"><summary>Server operations</summary><pre>${esc(JSON.stringify(ops, null, 2))}</pre></details>
       <p class="fine">${esc(preview.note || "Preview only; nothing was stored.")}</p>`,
     confirm: "Submit for independent approval",

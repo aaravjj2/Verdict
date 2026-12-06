@@ -12,7 +12,7 @@ from sqlalchemy import Connection, bindparam, text
 from ..canonical import DOMAIN_SNAPSHOT, domain_hash
 from ..db import Database, Settings, all_rows, clock, dumps, execute, insert, loads, one
 from ..errors import Conflict, Invalid, NotFound
-from ..policy.firewall import Principal, role_allows
+from ..policy.firewall import TASK_KIND_ROLE, Principal, role_allows
 from . import audit, events
 
 SYSTEM = Principal("system-worker", "*", "system", "org-system", ("*",), "system worker")
@@ -444,9 +444,14 @@ def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: b
                        AND expected_version = :v AND evaluation_id = :e AND expires_at >= :n LIMIT 1""",
                 t=p.tenant_id, l=loan["loan_id"], v=loan["current_version"], e=view["latest_evaluation_id"], n=clock.iso()
             ) is not None)
+            awaiting = all_rows(conn, """SELECT task_id, kind, assignee_principal_id, expires_at FROM task
+                                         WHERE tenant_id = :t AND loan_id = :l AND state IN ('CREATED', 'INVITED')
+                                         AND expires_at > :n ORDER BY created_at""",
+                                t=p.tenant_id, l=loan["loan_id"], n=clock.iso())
             view["workflow"] = closing_workflow(view, p, ver["snapshot"], pending=pending, disclosure_state=gate["state"],
                                                 disclosure_reasons=gate["reasons"],
-                                                disclosure_of_record_state=gate["of_record_state"])
+                                                disclosure_of_record_state=gate["of_record_state"], awaiting=awaiting,
+                                                recommended=ev["result"].get("recommended_actions", []) if ev else [])
         view["versions"] = [
             {"version": r["version"], "cause": r["cause"], "snapshot_hash": r["snapshot_hash"], "created_by": r["created_by"], "created_at": r["created_at"]}
             for r in all_rows(conn, "SELECT version, cause, snapshot_hash, created_by, created_at FROM loan_version WHERE tenant_id = :t AND loan_id = :l ORDER BY version",
@@ -457,13 +462,21 @@ def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: b
 
 def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool, disclosure_state: str | None = None,
                     disclosure_reasons: list[str] | None = None,
-                    disclosure_of_record_state: str | None = None) -> dict:
+                    disclosure_of_record_state: str | None = None, awaiting: list[dict] | None = None,
+                    recommended: list[str] | None = None) -> dict:
     """The authoritative next step, derived from the same state and policy the write routes enforce.
 
     Every advertised operation is one the API actually offers; there is no frontend-only state machine.
     The responsible role, the missing inputs and the identifiers the next write needs are reported so a
     client never has to re-derive them.
+
+    `awaiting` lists the loan's open, unexpired counterparty requests (the same ones the work queue reports as
+    waiting on a counterparty). While one is outstanding during exception review the recommended step is that
+    counterparty's submission, not another request; the closer keeps every available operation.
     """
+    open_requests = [{"task_id": t["task_id"], "kind": t["kind"], "role": TASK_KIND_ROLE.get(t["kind"], "counterparty"),
+                      "assignee_principal_id": t["assignee_principal_id"], "expires_at": t["expires_at"]}
+                     for t in (awaiting or [])]
     disclosures = snapshot.get("disclosures") or {}
     actions = set(view["allowed_actions"])
     missing = [name for name, present in (("disclosures.le", disclosures.get("le")),
@@ -497,10 +510,17 @@ def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool,
     elif view["readiness"] == "REVIEW_READY":
         stage, suggested, role = "REVIEW_READY", "PROPOSE_READY_FOR_EXTERNAL_REVIEW", "closer"
         allowed = suggested in actions
+    elif open_requests:
+        # Same rule as the work queue: an outstanding request is waiting on its counterparty. Their submission
+        # becomes a new version, so a correction prepared now would go stale. The published stage name is kept.
+        stage, suggested, role, allowed = "EXCEPTION_REVIEW", "SUBMIT_EVIDENCE", open_requests[0]["role"], False
     else:
         stage, role = "EXCEPTION_REVIEW", "closer"
-        suggested = next((action for action in ("REQUEST_EVIDENCE", "PROPOSE_CORRECTION") if action in actions), None)
-        allowed = suggested is not None
+        # The closer's next step comes from the evaluation's recommendation, so every viewer (approver, admin)
+        # sees the same responsible step; whether this viewer may take it is reported separately.
+        source = actions if recommended is None else set(recommended)
+        suggested = next((action for action in ("REQUEST_EVIDENCE", "PROPOSE_CORRECTION") if action in source), None)
+        allowed = suggested is not None and suggested in actions
     return {
         "stage": stage,
         "next_action": suggested if allowed else None,
@@ -509,6 +529,7 @@ def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool,
         "responsible_role": role,
         "missing_information": missing,
         "blockers": blockers,
+        "awaiting": open_requests,
         "available_operations": sorted(actions | ({suggested} if allowed else set())),
         "required_version": view["version"],
         "required_evaluation_id": view["latest_evaluation_id"],

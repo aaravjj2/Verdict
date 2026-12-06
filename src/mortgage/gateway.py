@@ -16,7 +16,7 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import ProposalOp
-from .db import loads
+from .db import all_rows, clock, loads
 from .errors import Invalid, NotFound
 from .policy import rule_pack as packs
 from .policy.firewall import authorize_loan, check_proposal
@@ -118,6 +118,11 @@ def get_loan_summary(c: Ctx, a: LoanArgs) -> dict[str, Any]:
     authorize_loan(c.principal, "loan.read", a.loan_id)
     with c.db.read() as conn:
         view = loan_view(conn, c.principal, get_loan_row(conn, c.tenant_id, a.loan_id), detail=True)
+        # Every proposal awaiting an independent decision on this loan, whoever wrote it, so a run
+        # never stacks a second proposal on one a person already made.
+        pending = all_rows(conn, """SELECT proposal_id, action_type, expected_version FROM proposal
+                                    WHERE tenant_id = :t AND loan_id = :l AND status = 'PENDING_REVIEW' AND expires_at > :n
+                                    ORDER BY created_at""", t=c.tenant_id, l=a.loan_id, n=clock.iso())
     snap = view["snapshot"]
     d = snap.get("disclosures") or {}
     ins = (snap.get("evidence") or {}).get("insurance") or {}
@@ -134,6 +139,7 @@ def get_loan_summary(c: Ctx, a: LoanArgs) -> dict[str, Any]:
         "fee_revision_evidence": {k: {"submission_id": v.get("submission_id"), "fields": v.get("fields"), "integrity": v.get("integrity")}
                                   for k, v in ((snap.get("evidence") or {}).get("fee_revisions") or {}).items()},
         "payment_destination": {"verification": (snap.get("payment_destination") or {}).get("verification")},
+        "pending_proposals": [dict(row) for row in pending],
         "release_allowed": False,
         "money_units": "integer cents (minor units)",
     }

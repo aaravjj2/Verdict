@@ -49,11 +49,11 @@ export function opsFrame({ loan, evaluation, proposals, why, next, journey, coun
         <div class="ops-figure"><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong></div>
         <div class="ops-figure"><span>Credit recorded</span><strong class="num">${esc(plainMoney(loan.snapshot?.cure_credit_minor))}</strong></div>
         <div class="ops-figure${amounts.trid_cure_shortfall_minor == null ? "" : amounts.trid_cure_shortfall_minor > 0 ? " is-bad" : " is-ok"}"><span>Shortfall</span><strong class="num">${esc(plainMoney(amounts.trid_cure_shortfall_minor))}</strong></div>
-        <div class="ops-figure${amounts.finance_charge_understatement_minor ? " is-bad" : ""}"><span>Finance charge</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor))}</strong></div>
-        <div class="ops-figure"><span>APR</span><strong class="num">${esc(percent(apr.original_pct))}<em> / ${esc(percent(apr.computed_pct))}</em></strong></div>
+        <div class="ops-figure${amounts.finance_charge_understatement_minor ? " is-bad" : ""}"><span>Finance charge understated</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor))}</strong></div>
+        <div class="ops-figure"><span>APR disclosed</span><strong class="num">${esc(percent(apr.original_pct))}<em>computed ${esc(percent(apr.computed_pct))}</em></strong></div>
       </div>
       <div class="ops-state">
-        <div class="ops-state__copy"><span>${esc(stageCopy(workflow.stage) || loan.readiness)}</span><b>${esc(nextState)}</b></div>
+        <div class="ops-state__copy"><span>${esc(stageCopy(workflow.stage, workflow) || loan.readiness)}</span><b>${esc(nextState)}</b></div>
         ${actionControl(next, loan, { primary: true })}
         <div class="ops-utility">
           <span class="live-chip" data-live data-live-state="connecting" aria-live="polite" role="status"><i aria-hidden="true"></i><b>Connecting</b><small>Server events</small></span>
@@ -63,7 +63,7 @@ export function opsFrame({ loan, evaluation, proposals, why, next, journey, coun
       </div>
     </header>
     <details class="ops-flow">
-      <summary><span><b>Case state</b><span>${esc(stageCopy(workflow.stage) || "In preparation")} · v${esc(loan.version)}</span></span><span class="ops-flow__meta">Journey, release and identifiers</span></summary>
+      <summary><span><b>Case state</b><span>${esc(stageCopy(workflow.stage, workflow) || "In preparation")} · v${esc(loan.version)}</span></span><span class="ops-flow__meta">Journey, release and identifiers</span></summary>
       <div class="ops-flow__body">
         ${journey}
         <p class="ops-flow__release">${esc(loan.release_allowed ? "Release reported as allowed." : "Release stays blocked outside Verdict. No funds are moved here.")} <span>Version ${esc(loan.version)} · ${esc(evaluation?.evaluation_id || "not evaluated")}${evaluation?.calc_receipt_id ? ` · calculation ${esc(evaluation.calc_receipt_id)}` : ""} · LE revision ${esc(loan.snapshot?.disclosures?.le?.revision ?? "—")} · CD revision ${esc(loan.snapshot?.disclosures?.cd?.revision ?? "—")}</span></p>

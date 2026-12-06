@@ -22,6 +22,35 @@ Two properties are structural:
 * [uv](https://docs.astral.sh/uv/) (the lockfile is `uv.lock`; there is no `requirements.txt`)
 * A Chromium-based browser for the interface (the acceptance driver drives Chrome)
 
+## Hosted coding environments
+
+`uv sync --locked` reproduces the Python dependencies, but not files omitted from a sparse checkout
+or a browser runtime. Some hosted Codex/Agentplace workspaces materialize only part of this repository.
+Before running the full suite, confirm that the paths it covers are present. For example, the JavaScript
+interop tests require `peers/hazard_insurance/`; when that tree is omitted they fail with `ENOENT` before
+testing behavior. Treat missing-file failures as an incomplete checkout, not as a passing test or an
+application defect. The complete acceptance driver also requires its documented browser environment;
+use the host's managed browser in hosted sessions rather than bootstrapping a local browser there.
+See [QUICKSTART.md](QUICKSTART.md#hosted-coding-environments) for verification guidance.
+
+## Try it in one command (synthetic demo)
+
+```bash
+uv sync --locked
+uv run python tools/serve.py --demo               # http://127.0.0.1:8100/signin.html
+uv run python tools/serve.py --demo --reset       # start the demonstration over
+```
+
+`--demo` uses its own data directory (`var/demo`) and, once the server is up, builds a synthetic
+closing office through Verdict's own API: an administrator, a closer, an independent approver, an
+insurer counterparty, and four cases at different points of the closing path: a held disclosure, an
+outstanding binder request, a correction waiting for approval and an empty intake. The sign-in page
+then lists those people. One click enters as any of them, and a **Guide** in the workspace says
+who acts next on each case. No document or invitation code is needed. Every figure is the
+deterministic engine's real output, and release stays blocked (`release_allowed` is always false).
+The demo manifest is refused outside a local, non-`DEMO_MODE` environment, and `--reset` only
+deletes a directory that the demo itself created.
+
 ## Run it
 
 ```bash

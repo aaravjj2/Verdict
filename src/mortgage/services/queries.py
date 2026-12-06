@@ -87,7 +87,7 @@ def portfolio_items(conn: Connection, p: Principal, rows: list[dict], now: str):
                 and proposal["evaluation_id"] == item["latest_evaluation_id"] for proposal in pending
             )
             item["workflow"] = closing_workflow(item, p, snap, pending=active_proposal, disclosure_state=gate["state"],
-                                                disclosure_of_record_state=gate["of_record_state"])
+                                                disclosure_of_record_state=gate["of_record_state"], awaiting=open_tasks)
         yield row, item, ev, loan_tasks, pending
 
 
@@ -471,6 +471,7 @@ def directory(conn: Connection, p: Principal) -> dict[str, Any]:
     rows = all_rows(conn, """SELECT m.principal_id, m.role, m.organization_id, p.display_name, p.kind FROM membership m
                              JOIN principal p ON p.principal_id = m.principal_id
                              WHERE m.tenant_id = :t AND m.active = 1 AND m.role IN ('title_peer', 'insurance_peer') AND p.kind = 'human'
+                               AND m.task_scope_id IS NULL
                              ORDER BY m.role, m.principal_id""", t=p.tenant_id)
     return {"counterparties": rows, "simulated": True}
 

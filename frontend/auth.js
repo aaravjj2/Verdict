@@ -2,12 +2,19 @@
  * The passphrase never leaves the request body and is never stored. */
 import { api } from "./lib/api.js";
 import "./lib/demo-link.js";
+import { mountDemoPersonas } from "./lib/demo-personas.js";
 
 const params = new URLSearchParams(location.search);
 const requested = params.get("next") || "app.html";
 const next = requested.startsWith("#/") ? "app.html" + requested
   : /^[a-z0-9._-]+\.html(#.*)?$/i.test(requested) ? requested : "app.html";
 const notices = document.getElementById("notices");
+
+// A seeded synthetic demonstration offers its people here; an explicit ?next= still wins.
+mountDemoPersonas({
+  destination: (persona) => (params.get("next") ? next
+    : /^#\/[A-Za-z0-9/_-]*$/.test(persona.lands_on || "") ? `app.html${persona.lands_on}` : "app.html"),
+});
 
 const NOTICES = {
   expired: ["notice--warn", "Your session ended", "The server ended the session after inactivity. Sign in again to continue."],

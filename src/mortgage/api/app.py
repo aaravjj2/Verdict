@@ -780,6 +780,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             return {"sample_id": sample_id, "kind": kind, "filename": path.name, "mime": "application/pdf" if path.suffix == ".pdf" else "application/json",
                     "content_base64": base64.b64encode(path.read_bytes()).decode(), "synthetic": True}
 
+    if settings.synthetic_demo_manifest is not None and not settings.demo_mode and settings.app_env == "local":
+        manifest_path = settings.synthetic_demo_manifest
+
+        @app.get("/v1/demo/workspace", tags=["demo"])
+        def synthetic_workspace() -> JSONResponse:
+            """Local synthetic demonstration only (`tools/serve.py --demo`): the seeded organization, its
+            synthetic personas and their sign-in passphrases, and the prepared cases. Sign-in still goes
+            through POST /v1/session/login; this endpoint grants nothing by itself."""
+            from ..demo_workspace import public_view
+
+            return JSONResponse(public_view(manifest_path), headers={"Cache-Control": "no-store"})
+
     def demo_run(body: DemoRunRequest, c: Ctx = Depends(ctx)) -> JSONResponse:
         """Local synthetic mode only. Creates a fresh run of fixture loans; never deletes history."""
         authorize(c.principal, "demo.seed")

@@ -12,6 +12,22 @@ uv sync --locked          # Python 3.13 + the exact locked dependency set (dev g
 `uv sync --locked` refuses to change `uv.lock`. If it fails on a machine without Python 3.13, install
 3.13 first rather than editing the lockfile.
 
+## Hosted coding environments
+
+A hosted Codex/Agentplace workspace may be a sparse checkout. Dependency installation does not restore
+omitted repository paths. Check the paths required by a test before interpreting its result: in this
+workspace, `tests/js/interop.test.mjs` and some manifest checks require `peers/hazard_insurance/`, which
+was absent. Those tests stop with `ENOENT`; do not create placeholder files to make them appear green.
+Run the full test and acceptance suites only from a complete checkout with the documented browser
+runtime. In a hosted session, browser interaction and screenshots must use the host-managed browser.
+After a VM restart, re-check that Python 3.13, `uv`, the repository and its venv are still present; a
+shell/cache path from an earlier session is not a durable project dependency.
+
+For reproducibility, keep the checkout on the intended base revision, run `uv sync --locked`, then run
+`uv run pytest`, `node --test tests/js/*.test.mjs`, `uv run python tools/export_openapi.py --check`
+and `uv run python tools/verify_release.py` where its browser prerequisites are available. Record
+missing-path or browser-runtime blockers separately from product test failures.
+
 ## 2 · Create the first organization
 
 ```bash
@@ -33,6 +49,20 @@ happens through the product's screens. Use the same `DATABASE_URL` for this comm
 both default to `sqlite:///./var/data/verdict.db` only when `--data` is not passed to the launcher, so
 be consistent. The simplest way to be consistent: let both read the same `.env` (see
 [.env.example](.env.example)) or pass the same `DATABASE_URL`.
+
+## Shortcut · the synthetic demo
+
+To look around without provisioning anything, skip steps 2–4:
+
+```bash
+uv run python tools/serve.py --demo          # data in var/demo; seeds itself after start-up
+uv run python tools/serve.py --demo --reset  # discard var/demo and seed again
+```
+
+The sign-in page shows a "Synthetic demonstration" list while the office is prepared, which takes
+a few seconds. Choose a person to enter. The persona passphrases are fixed synthetic values and
+are shown only by a local demo server (`GET /v1/demo/workspace`, which returns 404 otherwise).
+Invitation codes are never exposed. Use the normal steps below for anything that is not a demonstration.
 
 ## 3 · Start the release
 

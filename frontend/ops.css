@@ -58,6 +58,8 @@
 .ops-figure:last-child { border-right: 0; }
 .ops-figure > span {
   display: block;
+  min-height: 2.5em;
+  overflow-wrap: break-word;
   color: #a49a89;
   font-family: var(--mono);
   font-size: 9.5px;
@@ -76,7 +78,8 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.ops-figure > strong em { color: #958b7c; font-style: normal; font-size: .62em; letter-spacing: -.02em; }
+/* The computed APR sits under the disclosed one, so a narrow column never clips it. */
+.ops-figure > strong em { display: block; margin-top: 5px; color: #958b7c; font-style: normal; font-size: .56em; letter-spacing: 0; }
 .ops-figure.is-bad > strong { color: var(--bad); }
 .ops-figure.is-ok > strong { color: var(--ok); }
 
@@ -345,7 +348,8 @@
     text-align: right;
   }
   .inv--ops .ops-figure { padding-right: 8px; padding-left: 10px; }
-  .inv--ops .ops-figure > span { white-space: nowrap; }
+  /* Labels may take two lines rather than run into the next column; values stay aligned. */
+  .inv--ops .ops-figure > span { white-space: normal; min-height: 2.5em; }
 }
 
 @media (max-width: 1220px) {

@@ -7,7 +7,7 @@ import {
   titleCase, toast, toneFor,
 } from "../core.js";
 import { taskFields } from "../../../lib/contracts.js";
-import { actionLabel, receiptMarkup, taskName } from "../presentation.js";
+import { actionLabel, changesTable, receiptMarkup, taskName } from "../presentation.js";
 import { disclosureGate } from "../guidance.js";
 
 /* The screen owns routing; a record action that changes the case asks it to
@@ -59,6 +59,7 @@ export function documents(data) {
   const canUpload = Boolean(docs.le) && can("artifact.upload") && !next?.peer;
   return `<div class="docs${comp === "ledger" ? " docs--l" : ""}">
     ${intakePanel(data)}
+    ${unresolvedEvidence(data)}
     ${mayEnterEstimate ? `<p><a class="btn btn--primary" href="#/loans/${esc(data.loan.loan_id)}/estimate">Enter Loan Estimate</a></p>` : ""}
     <div class="docs__pair">
       ${documentPanel(docs.le, "Loan Estimate", data.loan)}
@@ -67,9 +68,9 @@ export function documents(data) {
     ${canUpload ? `<section class="upload">
       <div class="upload__copy">
         <p class="kicker">Document intake</p>
-        <h2>Upload a Closing Disclosure outside the creation wizard.</h2>
-        <p>Supported: the synthetic JSON disclosure, or a PDF the server can process. The file is sent as base64 to
-          <span class="mono">POST /loans/{id}/artifacts</span>. Nothing is reconciled until the server reports processing finished.</p>
+        <h2>${docs.cd ? "Add a revised Closing Disclosure" : "Add the Closing Disclosure"}</h2>
+        <p>Supported: the synthetic JSON disclosure, or a PDF the server can process. The server's intake worker reads the file;
+          nothing is reconciled until it reports processing finished.</p>
         <p class="fine">The current disclosure revision is ${esc(docs.cd?.revision ?? "none")}. A new upload creates a new version; existing evidence is not overwritten in this interface.</p>
       </div>
       <form class="upload__form" data-upload-form>
@@ -114,6 +115,7 @@ function intakePanel(data) {
   const record = gate.record || null;
   const attempt = gate.attempt || null;
   const held = gate.held;
+  const newest = [...artifacts].sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)))[0]?.artifact_id;
 
   let line;
   if (held && !record) {
@@ -145,14 +147,15 @@ function intakePanel(data) {
     ${artifacts.length ? `<div class="intake__register">
       <table class="dt dt--intake">
         <caption class="sr-only">Disclosure uploads and their server-reported intake state</caption>
-        <thead><tr><th>Received</th><th>File</th><th>Intake state</th><th class="num">Applied to</th><th>Server reason</th></tr></thead>
-        <tbody>${artifacts.map((artifact) => `<tr>
+        <thead><tr><th>Received</th><th>File</th><th>Role on this case</th><th>Intake state</th><th class="num">Applied to</th><th>Server reason</th></tr></thead>
+        <tbody>${artifacts.map((artifact) => { const role = artifactRole(artifact, data, newest); return `<tr class="art art--${esc(role.code)}" data-artifact-row="${esc(artifact.artifact_id)}" id="art-${esc(artifact.artifact_id)}">
           <td data-label="Received">${esc(dateTime(artifact.received_at))}</td>
-          <td data-label="File"><span class="mono">${esc(artifact.artifact_id)}</span><span class="fine">${esc(artifact.kind || "")} · ${esc(artifact.mime || "")} · ${esc(artifact.field_count ?? 0)} fields</span></td>
+          <td data-label="File"><span class="mono">${esc(artifact.artifact_id)}</span><span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))} · ${esc(artifact.field_count ?? 0)} fields · sha256 ${esc(String(artifact.sha256 || "").slice(0, 12))}…</span></td>
+          <td data-label="Role on this case"><span class="art-role art-role--${esc(role.code)}">${esc(role.label)}</span>${role.latest ? `<span class="art-role art-role--latest">Latest attempt</span>` : ""}<span class="fine">${esc(role.note)}</span></td>
           <td data-label="Intake state">${intakeBadge(artifact.state)}</td>
           <td data-label="Applied to" class="num">${artifact.applied_to_version != null ? `v${esc(artifact.applied_to_version)}` : "—"}</td>
-          <td data-label="Server reason" class="fine">${esc(artifact.reason || intakeLabel(artifact.state)[2])}</td>
-        </tr>`).join("")}</tbody>
+          <td data-label="Server reason"><span class="fine">${esc(artifact.reason || intakeLabel(artifact.state)[2])}</span></td>
+        </tr>`; }).join("")}</tbody>
       </table>
     </div>` : ""}
     <p class="fine">The newest upload is not always the document that governs. Only a document the server did not refuse may govern the loan; only an applied one may be superseded.</p>
@@ -160,6 +163,45 @@ function intakePanel(data) {
 }
 
 const readinessSafe = (value) => titleCase(String(value || "").replace(/_/g, " "));
+
+/* What each upload is to the case, from server facts only: the disclosure's recorded source
+ * artifact is the document of record; another applied upload has been superseded; a refused or
+ * failed upload never governed; a queued one is unresolved. */
+function artifactRole(artifact, data, newest) {
+  const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
+  const state = String(artifact.state || "").toUpperCase();
+  const latest = artifact.artifact_id === newest && artifact.artifact_id !== source;
+  if (artifact.artifact_id === source) return { code: "record", label: "Document of record", note: `Governs version v${data.loan.version}`, latest };
+  if (state === "APPLIED") return { code: "superseded", label: "Superseded", note: `Applied to v${artifact.applied_to_version ?? "—"}; a later document now governs`, latest };
+  if (state === "REJECTED" || state === "FAILED") return { code: "refused", label: "Refused", note: "Never governed the loan", latest };
+  if (state === "EVIDENCE_ONLY") return { code: "evidence", label: "Evidence only", note: "Kept on the case; did not change figures", latest };
+  return { code: "unresolved", label: "Unresolved", note: "Waiting on the server's intake worker", latest };
+}
+
+/* Evidence the case still lacks, from the server's own reads: information the workflow reports as
+ * missing, checks it cannot decide, and counterparty requests not yet answered. */
+function unresolvedEvidence(data) {
+  const workflow = data.loan.workflow || {};
+  const MISSING = { "disclosures.cd": "Closing Disclosure", "disclosures.le": "Loan Estimate", evaluation: "A reconciliation of the current version" };
+  const items = [];
+  for (const key of workflow.missing_information || []) items.push([MISSING[key] || titleCase(String(key).replace(/[._]/g, " ")), "Missing", "Reported missing by the server's workflow."]);
+  for (const finding of data.findings || []) {
+    if (finding.status !== "UNKNOWN") continue;
+    const task = (data.tasks || []).find((item) => item.finding_id === finding.finding_id || (item.kind === "INSURANCE_BINDER" && finding.rule_id === "HAZARD_INSURANCE"));
+    items.push([finding.rule_id === "HAZARD_INSURANCE" ? "Hazard-insurance binder" : titleCase(finding.rule_id.replace(/_/g, " ")),
+      task ? (task.submissions || []).length ? "Received · re-run reconciliation" : "Requested" : "Not requested",
+      task ? `${taskName(task)} · ${titleCase(task.state)} · expires ${shortDate(task.expires_at)}` : `${finding.blocking ? "Blocking" : "Open"}: the server cannot decide this check without it.`]);
+  }
+  for (const task of data.tasks || []) {
+    if (task.state !== "OPEN" || (task.submissions || []).length || items.some((item) => item[2].startsWith(taskName(task)))) continue;
+    items.push([taskName(task), "Requested", `Waiting on ${task.assignee_principal_id || "the counterparty"} · expires ${shortDate(task.expires_at)}`]);
+  }
+  return `<section class="unres" aria-label="Evidence still required">
+    <p class="panel__k">Evidence still required</p>
+    ${items.length ? `<ul class="unres__list">${items.map(([what, state, note]) => `<li><b>${esc(what)}</b><span class="unres__state">${esc(state)}</span><span class="fine">${esc(note)}</span></li>`).join("")}</ul>`
+      : `<p class="fine">The server reports no missing information and no undecided check on version v${esc(data.loan.version)}.</p>`}
+  </section>`;
+}
 
 /* ── requests ───────────────────────────────────────────────────────────── */
 
@@ -233,6 +275,8 @@ export function correction(data, actions) {
       </div>
       <p class="fine">APR disclosed / computed: ${esc(percent(apr.original_pct))} / ${esc(percent(apr.computed_pct))} · Δ ${esc(String(apr.delta_pp ?? "—"))} pp · ${esc(plural(evidenceCount, "counterparty submission"))} on the record. Only the server's current evaluation is used for the figures above.</p>
       <div id="corr-status" role="status" aria-live="polite"></div>
+      ${canPrepare && !pending.length && !noCure ? `<section class="impact" data-corr-preview aria-live="polite">
+        <p class="panel__k">Impact preview</p><p class="fine">Reading the server's correction preview…</p></section>` : ""}
 
       ${ready ? `<div class="corr__ready">
         <p class="panel__k">Readiness proposal</p>
@@ -241,8 +285,10 @@ export function correction(data, actions) {
 
       ${proposals.length ? `<div class="props">
         ${proposals.map((proposal) => {
-          const changes = proposalChanges(proposal, loan).filter((change) => String(change.before) !== String(change.after));
+          const recorded = proposal.preview?.changes || [];
+          const changes = recorded.length ? [] : proposalChanges(proposal, loan).filter((change) => String(change.before) !== String(change.after));
           const stale = isStale(proposal, loan);
+          const decided = proposal.status === "APPROVED" ? "Approved" : proposal.status === "REJECTED" ? "Rejected — not applied" : "Proposed";
           return `<article class="prop${stale && String(proposal.status).startsWith("PENDING") ? " prop--stale" : ""}">
             <div class="prop__head">
               <div><h3>${esc(titleCase(proposal.action_type))}</h3>
@@ -251,7 +297,8 @@ export function correction(data, actions) {
                 ${stale && String(proposal.status).startsWith("PENDING") ? badge("Stale", "bad") : ""}</div>
             </div>
             <p class="prop__reason">${esc(proposal.intent?.reason || proposal.reason || "No reason recorded.")}</p>
-            ${changes.length ? `<table class="dt dt--mini"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Proposed</th></tr></thead>
+            ${recorded.length ? changesTable(recorded, { caption: `Server-recorded values · written against v${proposal.expected_version}`, before: "When proposed", after: decided })
+              : changes.length ? `<table class="dt dt--mini"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Proposed</th></tr></thead>
               <tbody>${changes.map((change) => `<tr><td data-label="Value">${esc(change.label)}</td>
                 <td data-label="Current" class="num">${esc(change.before)}</td>
                 <td data-label="Proposed" class="num">${esc(change.after)}</td></tr>`).join("")}</tbody></table>` : `<p class="fine">No value changed in this proposal.</p>`}
@@ -281,17 +328,263 @@ export function correction(data, actions) {
           <div><dt>Cure credit</dt><dd class="num">${esc(plainMoney(loan.snapshot?.cure_credit_minor))}</dd></div>
         </dl>
       </section>
-      <section class="panel panel--quiet">
-        <p class="panel__k">Unavailable</p>
-        <p class="fine">Assistance from a live model is not connected in this workspace. No generated explanation is displayed, and no request is made.</p>
-      </section>
+      ${assistPanel(data)}
     </aside>
   </div>`;
+}
+
+/* ── governed assistance ────────────────────────────────────────────────── */
+
+/* The offline closing coordinator: fixed rules over the case's own server reads, no model. It may
+ * read, explain and prepare one write at a time; every write waits for the person who started the
+ * run, and the server refuses anything outside the run's capabilities. It cannot decide proposals,
+ * change committed figures directly, release funds or produce evidence. */
+const ASSIST_STATUS = {
+  NEEDS_CONFIRMATION: ["Prepared · awaiting your confirmation", "warn"],
+  WAITING_FOR_EVIDENCE: ["Waiting on evidence", "info"],
+  WAITING_FOR_HUMAN: ["Waiting on a person", "info"],
+  HANDED_OFF: ["Handed back to you", "mute"],
+  COMPLETED: ["Finished", "ok"],
+  CANCELLED: ["Cancelled", "mute"],
+  FAILED: ["Stopped", "bad"],
+  BLOCKED: ["Stopped by policy", "bad"],
+  STALE: ["Case changed · run stopped", "mute"],
+};
+const TOOL_COPY = {
+  create_counterparty_task: "Send a scoped evidence request",
+  create_correction_proposal: "Propose the correction for independent approval",
+  create_readiness_proposal: "Propose readiness for external review",
+  calculate_closing_compliance: "Re-run the deterministic reconciliation",
+};
+/* What a person does next when the rules hand the case back, keyed by the rule that stopped. */
+const HANDOFF_NEXT = {
+  "EVIDENCE.NO_ASSIGNEE": "No standing counterparty can receive this request. Use Request evidence on the Requests tab: it issues a single-use invitation scoped to this one request.",
+  "PROPOSAL.AWAIT_DECISION": "A correction is already waiting for an independent approver. Nothing more is proposed until it is decided.",
+};
+const ASSIST_INFERENCE = { mode: "offline automation (deterministic rules, no model)", provider: "none", model: "none" };
+
+function assistPanel(data) {
+  const may = can("agent.run") && can("task.create");
+  return `<section class="panel assist" data-assist aria-live="polite">
+    <p class="panel__k">Assisted closing · deterministic rules</p>
+    <p>Reads this case with Verdict's fixed closing rules and prepares the next step for you to confirm. No model is involved.</p>
+    <ul class="assist__limits"><li>Cannot approve or reject a proposal</li><li>Cannot change a figure without an approved proposal</li><li>Cannot release funds or create evidence</li></ul>
+    <div data-assist-body><p class="fine">Reading the latest run on this case…</p></div>
+    ${may ? `<button class="btn" type="button" data-assist-start>Prepare next steps</button>` : `<p class="fine">Only the closing team may start a run. Its record is shown to every reader of the case.</p>`}
+    <p class="fine">No live model is connected in this workspace, and none is called.</p>
+  </section>`;
+}
+
+function normalizeRun(raw, run = {}) {
+  const state = raw.state && typeof raw.state === "object" ? raw.state : raw;
+  return {
+    run_id: raw.run_id || run.run_id,
+    status: state.status === "COMPLETED" && /^Handed off/.test(state.message || "") ? "HANDED_OFF" : state.status || raw.status || run.state,
+    message: state.message || raw.message || "",
+    pending: state.pending ?? raw.pending ?? null,
+    waiting: state.waiting ?? raw.waiting ?? null,
+    decisions: raw.decisions || raw.items || [],
+    steps: raw.steps_used ?? run.steps_used,
+    max: raw.max_steps ?? run.max_steps,
+    authorizer: run.authorized_by,
+    created: run.created_at,
+  };
+}
+
+function pendingMarkup(pending, data, mine) {
+  const args = pending.arguments || {};
+  let detail = "";
+  if (pending.tool === "create_correction_proposal" && args.ops) {
+    const changes = proposalChanges({ intent: { ops: args.ops } }, data.loan);
+    detail = `<table class="dt dt--mini"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Would propose</th></tr></thead>
+      <tbody>${changes.map((change) => `<tr><td>${esc(change.label)}</td><td class="num">${esc(change.before)}</td><td class="num">${esc(change.after)}</td></tr>`).join("")}</tbody></table>
+      <p class="fine">Confirming creates a proposal only. A different person must approve it before any figure changes.</p>`;
+  } else if (pending.tool === "create_counterparty_task") {
+    detail = `<dl class="corr__figs"><div><dt>Request</dt><dd>${esc(taskName({ kind: args.kind }))}</dd></div>
+      <div><dt>To</dt><dd class="mono">${esc(args.assignee_principal_id || "—")}</dd></div></dl>
+      <p class="fine">${esc(args.instructions || "")}</p>`;
+  }
+  return `<div class="assist__pending">
+    <p class="assist__tool">${esc(TOOL_COPY[pending.tool] || titleCase(String(pending.tool || "").replace(/_/g, " ")))}</p>
+    <p>${esc(pending.rationale || "")}</p>
+    ${detail}
+    ${(pending.warnings || []).length ? `<ul class="assist__warn">${pending.warnings.map((warning) => `<li>${esc(typeof warning === "string" ? warning : warning.message || JSON.stringify(warning))}</li>`).join("")}</ul>` : ""}
+    <p class="fine mono">Rule ${esc(pending.rule || "—")} · written against v${esc(pending.loan_version ?? data.loan.version)} · digest ${esc(String(pending.digest || "").slice(0, 12))}</p>
+    ${mine ? `<div class="assist__buttons"><button class="btn btn--primary" type="button" data-assist-confirm="${esc(pending.digest)}">Confirm this step</button>
+      <button class="btn btn--quiet" type="button" data-assist-decline="${esc(pending.digest)}">Decline</button></div>`
+      : `<p class="fine">Only the person who started this run may confirm it.</p>`}
+  </div>`;
+}
+
+function runMarkup(view, data) {
+  const [label, tone] = ASSIST_STATUS[view.status] || [titleCase(String(view.status || "Unknown")), "mute"];
+  const mine = view.authorizer ? view.authorizer === me()?.principal_id : true;
+  const decisions = view.decisions || [];
+  return `<div class="assist__run">
+    <p class="assist__status">${badge(label, tone)}</p>
+    ${(() => {
+      const stopped = decisions.length ? decisions[decisions.length - 1].rule : view.waiting?.rule;
+      const next = HANDOFF_NEXT[stopped] || HANDOFF_NEXT[view.waiting?.rule];
+      return next && view.status !== "NEEDS_CONFIRMATION" ? `<p class="assist__msg"><b>Next:</b> ${esc(next)}</p>` : "";
+    })()}
+    ${view.message && view.status !== "NEEDS_CONFIRMATION" ? `<p class="fine">Server: ${esc(view.message)}</p>` : ""}
+    ${view.pending && view.status === "NEEDS_CONFIRMATION" ? pendingMarkup(view.pending, data, mine) : ""}
+    ${decisions.length ? `<details class="calc-steps assist__trail"><summary>Rules applied <span>${esc(plural(decisions.length, "step"))}</span></summary>
+      <ol>${decisions.map((step) => `<li><b class="mono">${esc(step.rule)}</b> · ${esc(titleCase(String(step.outcome || "").replace(/_/g, " ")))}<br><span class="fine">${esc(step.rationale || "")}</span></li>`).join("")}</ol></details>` : ""}
+    <p class="fine mono">${esc(view.run_id || "")}${view.steps != null ? ` · ${esc(view.steps)}/${esc(view.max ?? "—")} steps` : ""}${view.created ? ` · started ${esc(dateTime(view.created))}` : ""}</p>
+  </div>`;
+}
+
+export async function fillAssist(data) {
+  const host = document.querySelector("[data-assist]");
+  if (!host) return;
+  const body = host.querySelector("[data-assist-body]");
+  const paintRun = (view) => {
+    if (!document.body.contains(host)) return;
+    body.innerHTML = runMarkup(view, data);
+    wireAssist(host, data, view);
+  };
+  host.querySelector("[data-assist-start]")?.addEventListener("click", (event) => startAssist(event.currentTarget, data, paintRun, body));
+  try {
+    const runs = ((await api.agentRuns(data.loan.loan_id)).items || [])
+      .filter((run) => run.agent_kind === "closing_coordinator" && run.network_name === "offline_automation")
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    if (!runs.length) { body.innerHTML = `<p class="fine">No run has been started on this case.</p>`; return; }
+    const latest = runs[0];
+    paintRun(normalizeRun(await api.automation(latest.run_id), latest));
+  } catch (error) {
+    body.innerHTML = can("agent.read") || can("agent.run") ? errorNotice(error) : `<p class="fine">Run records are not visible to this role.</p>`;
+  }
+}
+
+async function startAssist(button, data, paintRun, body) {
+  await busy(button, async () => {
+    body.innerHTML = `<p class="fine">Reading the case with the closing rules…</p>`;
+    try {
+      const run = await api.createAgentRun({
+        agent_kind: "closing_coordinator", loan_id: data.loan.loan_id, objective: "Advance this closing file to its next governed step",
+        network_name: "offline_automation", inference: ASSIST_INFERENCE,
+        consent: { granted: true, statement: "I authorize the deterministic closing coordinator to read this case and prepare steps. Every write waits for my confirmation.", origins: [] },
+      });
+      // The run token is deliberately dropped: the cookie session is the authorizer's credential here.
+      const meta = { run_id: run.run_id, authorized_by: me()?.principal_id, created_at: run.created_at, max_steps: run.max_steps };
+      paintRun(normalizeRun(await api.resumeAutomation(run.run_id, {}), meta));
+    } catch (error) {
+      body.innerHTML = errorNotice(error);
+    }
+  });
+}
+
+function wireAssist(host, data, view) {
+  const decide = (verb) => async (event) => {
+    const button = event.currentTarget;
+    await busy(button, async () => {
+      try {
+        const result = normalizeRun(await api.resumeAutomation(view.run_id, { [verb]: button.dataset[verb === "confirm" ? "assistConfirm" : "assistDecline"] }), view);
+        const wrote = (result.decisions || []).some((step) => step.kind === "write" && step.outcome === "SUCCEEDED");
+        toast(verb === "confirm" ? (wrote ? "Step confirmed and written by the server" : "Step confirmed") : "Step declined", wrote ? "ok" : "warn");
+        if (wrote) await reloadCase("correction");
+        else {
+          host.querySelector("[data-assist-body]").innerHTML = runMarkup(result, data);
+          wireAssist(host, data, result);
+        }
+      } catch (error) {
+        host.querySelector("[data-assist-body]").insertAdjacentHTML("beforeend", errorNotice(error));
+      }
+    });
+  };
+  host.querySelector("[data-assist-confirm]")?.addEventListener("click", decide("confirm"));
+  host.querySelector("[data-assist-decline]")?.addEventListener("click", decide("decline"));
 }
 
 const shortPrincipal = (value) => String(value || "").replace(/^principal:/, "").slice(0, 18) || "—";
 
 /* ── history ────────────────────────────────────────────────────────────── */
+
+const CAUSE = {
+  "loan.created": "Case opened with the Loan Estimate",
+  "proposal.applied": "Approved correction applied",
+};
+function causeCopy(cause = "") {
+  if (CAUSE[cause]) return CAUSE[cause];
+  const [kind, ref] = String(cause).split(":");
+  if (kind === "evidence.received") return `Document applied · ${ref || ""}`;
+  if (kind === "proposal.applied") return `Approved correction applied · ${ref || ""}`;
+  if (kind === "task.submission") return `Counterparty evidence recorded · ${ref || ""}`;
+  return titleCase(String(cause).replace(/[._:]/g, " "));
+}
+
+/* Immutable versions: what caused each one and the snapshot it sealed. */
+function versionsTable(data) {
+  const versions = [...(data.loan.versions || [])].sort((a, b) => b.version - a.version);
+  if (!versions.length) return "";
+  return `<section class="versions"><p class="panel__k">Versions</p>
+    <table class="dt dt--versions"><caption class="sr-only">Immutable versions of this case</caption>
+      <thead><tr><th>Version</th><th>What changed it</th><th>By</th><th>Recorded</th><th>Snapshot</th></tr></thead>
+      <tbody>${versions.map((version) => `<tr${version.version === data.loan.version ? ' class="is-current"' : ""}>
+        <td data-label="Version" class="mono">v${esc(version.version)}${version.version === data.loan.version ? ` <span class="art-role art-role--record">current</span>` : ""}</td>
+        <td data-label="What changed it">${esc(causeCopy(version.cause))}</td>
+        <td data-label="By" class="mono fine">${esc(shortPrincipal(version.created_by))}</td>
+        <td data-label="Recorded">${esc(dateTime(version.created_at))}</td>
+        <td data-label="Snapshot" class="mono fine">${esc(String(version.snapshot_hash || "").slice(0, 12))}…</td></tr>`).join("")}</tbody>
+    </table></section>`;
+}
+
+/* Every reconciliation, newest first, with the server's headline figures beside the previous run.
+ * The figures are each evaluation's own; nothing is subtracted in the browser. */
+export async function fillEvaluations(data) {
+  const host = document.querySelector("[data-evals]");
+  if (!host) return;
+  try {
+    const list = (await api.evaluations(data.loan.loan_id)).items || [];
+    const full = await Promise.all(list.slice(0, 6).map((item) => api.evaluation(item.evaluation_id).catch(() => null)));
+    const rows = full.filter(Boolean).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    if (!document.body.contains(host)) return;
+    if (!rows.length) { host.innerHTML = `<p class="panel__k">Reconciliations</p><p class="fine">No reconciliation has been recorded on this case.</p>`; return; }
+    const cell = (value, previous, render) => `<td class="num${previous !== undefined && String(previous) !== String(value) ? " is-diff" : ""}">${esc(render(value))}</td>`;
+    host.innerHTML = `<p class="panel__k">Reconciliations</p>
+      <table class="dt dt--evals"><caption class="sr-only">Reconciliations recorded on this case</caption>
+        <thead><tr><th>Evaluation</th><th>Result</th><th class="num">Required cure</th><th class="num">Shortfall</th><th class="num">Finance-charge gap</th><th class="num">Computed APR</th><th class="num">Failing</th></tr></thead>
+        <tbody>${rows.map((evaluation, index) => {
+          const prior = rows[index + 1];
+          const amounts = evaluation.amounts || {};
+          const before = prior?.amounts || {};
+          const failing = (evaluation.findings || []).filter((finding) => finding.status !== "PASS" && finding.status !== "NOT_APPLICABLE").length;
+          const failingBefore = prior ? (prior.findings || []).filter((finding) => finding.status !== "PASS" && finding.status !== "NOT_APPLICABLE").length : undefined;
+          return `<tr${evaluation.evaluation_id === data.evaluation?.evaluation_id ? ' class="is-current"' : ""}>
+            <td data-label="Evaluation"><span class="mono">v${esc(evaluation.loan_version)}</span> <span class="fine">${esc(dateTime(evaluation.created_at))}</span>${evaluation.evaluation_id === data.evaluation?.evaluation_id ? ` <span class="art-role art-role--record">current</span>` : ""}</td>
+            <td data-label="Result">${badge(titleCase(evaluation.status), toneFor(evaluation.status))}</td>
+            ${cell(amounts.trid_cure_minor, prior ? before.trid_cure_minor : undefined, plainMoney)}
+            ${cell(amounts.trid_cure_shortfall_minor, prior ? before.trid_cure_shortfall_minor : undefined, plainMoney)}
+            ${cell(amounts.finance_charge_understatement_minor, prior ? before.finance_charge_understatement_minor : undefined, plainMoney)}
+            ${cell(evaluation.apr?.computed_pct, prior ? prior.apr?.computed_pct : undefined, percent)}
+            ${cell(failing, failingBefore, String)}
+          </tr>`;
+        }).join("")}</tbody>
+      </table>
+      <p class="fine">Each row is that evaluation's own server result. A highlighted figure differs from the run below it; the interface does not compute the difference.</p>`;
+  } catch (error) {
+    host.innerHTML = `<p class="panel__k">Reconciliations</p>${errorNotice(error)}`;
+  }
+}
+
+/* The server's correction preview, read on demand. Preview only: nothing is stored. */
+export async function fillCorrectionPreview(data) {
+  const host = document.querySelector("[data-corr-preview]");
+  if (!host) return;
+  try {
+    const preview = await api.correctionPreview(data.loan.loan_id);
+    if (!document.body.contains(host)) return;
+    const changes = preview.policy_preview?.changes || [];
+    const refused = preview.policy_preview && preview.policy_preview.allowed === false;
+    host.innerHTML = `<p class="panel__k">Impact preview · computed by the server for v${esc(preview.expected_version ?? data.loan.version)}</p>
+      ${changes.length ? changesTable(changes, { caption: "If this correction is proposed and then approved by another person", after: "After approval" }) : `<p class="fine">The server's preview changes no value on this version.</p>`}
+      ${refused ? `<p class="impact__warn">The server's policy would refuse this correction: ${esc((preview.policy_preview.reasons || []).join("; ") || "no reason given")}.</p>` : ""}
+      <p class="fine">${esc(preview.note || "Preview only; nothing was stored.")} After approval the server creates a new version and the case must be reconciled again.</p>`;
+  } catch (error) {
+    host.innerHTML = `<p class="panel__k">Impact preview</p>${errorNotice(error)}`;
+  }
+}
 
 export function history(data) {
   const events = [...data.audit].sort((a, b) => Number(b.seq) - Number(a.seq));
@@ -304,6 +597,9 @@ export function history(data) {
         <button class="btn" type="button" data-action="verify">Verify chain</button>
       </header>
       <div id="verify-output" role="status" aria-live="polite"></div>
+      ${versionsTable(data)}
+      <section class="evals" data-evals aria-live="polite"><p class="panel__k">Reconciliations</p><p class="fine">Reading the evaluations recorded on this case…</p></section>
+      <p class="panel__k hist__k">Audit events</p>
       ${events.length ? `<ol class="timeline">${events.map((event) => `<li>
         <div class="timeline__meta"><span class="mono">#${esc(event.seq)}</span><time>${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time></div>
         <div class="timeline__body"><h3>${esc(titleCase(event.event_type || ""))}</h3>

@@ -152,6 +152,12 @@ def validate(s: Settings, *, secret_from_env: bool = True) -> list[str]:
             warnings.append("DATABASE_URL is SQLite: run exactly one API process with EMBED_WORKER=true, or use PostgreSQL")
         if s.embed_worker and not s.database_url.startswith("sqlite"):
             warnings.append("EMBED_WORKER=true with PostgreSQL: prefer a separate worker process (python -m mortgage.worker.main)")
+    if s.synthetic_demo_manifest is not None:
+        # The manifest publishes synthetic sign-in passphrases; it may never reach a shared deployment.
+        if s.app_env != "local":
+            errors.append("SYNTHETIC_DEMO_MANIFEST is local only (it publishes synthetic sign-in passphrases)")
+        if s.demo_mode:
+            errors.append("SYNTHETIC_DEMO_MANIFEST describes a seeded workspace; it requires DEMO_MODE=false")
     if errors:
         raise ConfigError(errors)
     return warnings
