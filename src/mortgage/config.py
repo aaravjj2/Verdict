@@ -114,15 +114,24 @@ def validate(s: Settings, *, secret_from_env: bool = True) -> list[str]:
     errors: list[str] = []
     warnings: list[str] = []
     prod = s.app_env == "production"
+    if s.showcase_mode and s.demo_mode:
+        errors.append("SHOWCASE_MODE and DEMO_MODE are separate deployments; enable exactly one")
+    if s.showcase_mode and s.static_demo_tokens:
+        errors.append("SHOWCASE_MODE refuses STATIC_DEMO_TOKENS: fixed demo bearer tokens are local only")
+    if s.showcase_mode and not secret_from_env:
+        # Every visit persona's passphrase is derived from this key, so the processes must agree on it.
+        errors.append("SHOWCASE_MODE requires an explicit VIEW_URL_SECRET (persona entry is derived from it)")
     if s.app_env not in ENVIRONMENTS:
         errors.append(f"APP_ENV must be one of {ENVIRONMENTS}, not {s.app_env!r}")
     if s.csp_mode not in CSP_MODES:
         errors.append(f"CSP_MODE must be one of {CSP_MODES}, not {s.csp_mode!r}")
     check_frontend_home(s.frontend_home, errors)
+    # The showcase submits counterparty evidence on the lender's own origin, so it needs no peer sites;
+    # any peer origin that is configured is still validated and kept separate.
     for name, value in (("PUBLIC_ORIGIN", s.public_origin), ("TITLE_ORIGIN", s.title_origin), ("INSURANCE_ORIGIN", s.insurance_origin)):
         if value:
             check_origin(value, name, errors, https_only=prod)
-        elif prod:
+        elif prod and not (s.showcase_mode and name != "PUBLIC_ORIGIN"):
             errors.append(f"{name} is required in production")
     for o in s.cors_origins:
         check_origin(o, "CORS_ORIGINS", errors, https_only=prod)
@@ -146,8 +155,8 @@ def validate(s: Settings, *, secret_from_env: bool = True) -> list[str]:
             errors.append("TRUSTED_HOSTS must include the host of PUBLIC_ORIGIN")
         if s.csp_mode == "off":
             errors.append("CSP_MODE=off is not allowed in production")
-        if not s.demo_mode:
-            errors.append("DEMO_MODE must stay true: this deployment is a synthetic sandbox")
+        if not s.demo_mode and not s.showcase_mode:
+            errors.append("DEMO_MODE must stay true: this deployment is a synthetic sandbox, unless SHOWCASE_MODE serves the guided showcase")
         if s.database_url.startswith("sqlite"):
             warnings.append("DATABASE_URL is SQLite: run exactly one API process with EMBED_WORKER=true, or use PostgreSQL")
         if s.embed_worker and not s.database_url.startswith("sqlite"):

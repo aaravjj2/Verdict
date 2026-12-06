@@ -201,6 +201,18 @@ def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdi
     manifest = read_manifest(path)
     if not manifest or not manifest.get("tenant_id"):
         raise SeedError("provision() must run first")
+    ready = seed_workspace_http(base, origin, manifest, cookie_name=cookie_name, log=log)
+    write_manifest(path, ready)
+    return ready
+
+
+def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
+                        cookie_name: str = "verdict_workspace", log=print) -> dict[str, Any]:
+    """Seed one already-provisioned tenant (a manifest dict, not a file) through the ordinary API.
+
+    The hosted showcase calls this with its visitor's own tenant and its own derived passphrases; the
+    local demonstration calls it with the manifest file. Nothing writes loan records directly.
+    """
     if manifest.get("status") == "ready":
         return manifest
     if manifest.get("personas"):
@@ -208,7 +220,8 @@ def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdi
     tenant = manifest["tenant_id"]
     wait_until_healthy(base)
     terms, estimate, sample = _fixtures()
-    people = {p["key"]: dict(p) for p in PERSONAS}
+    people = {p["key"]: dict(p) for p in (manifest.get("people") or PERSONAS)}
+    counterparty = people.get("counterparty") or COUNTERPARTY
 
     def browser() -> Browser:
         return Browser(base, origin, cookie_name)
@@ -237,11 +250,11 @@ def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdi
 
     # The insurer is invited to one task; the persona's subject is the server-issued task login.
     invited = closer.call("POST", f"/v1/loans/{loans['evidence']['loan_id']}/counterparty-invitations",
-                          {"display_name": COUNTERPARTY["display_name"], "kind": "INSURANCE_BINDER"})
+                          {"display_name": counterparty["display_name"], "kind": "INSURANCE_BINDER"})
     insurer = browser()
     insurer.call("POST", "/v1/invitations/accept", {"invitation_code": invited["invitation_code"],
-                                                     "passphrase": COUNTERPARTY["passphrase"]})
-    people["counterparty"] = {**COUNTERPARTY, "subject": invited["login_subject"],
+                                                     "passphrase": counterparty["passphrase"]})
+    people["counterparty"] = {**counterparty, "subject": invited["login_subject"],
                               "lands_on": f"#/task/{invited['task_id']}"}
 
     # On the approval case a second insurer answers, and the closer prepares the correction.
@@ -249,7 +262,8 @@ def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdi
                            {"display_name": "Harborline Mutual (binder desk)", "kind": "INSURANCE_BINDER"})
     responder = browser()
     responder.call("POST", "/v1/invitations/accept", {"invitation_code": answered["invitation_code"],
-                                                       "passphrase": "synthetic-binder-desk-passphrase"})
+                                                       "passphrase": people.get("responder", {}).get("passphrase")
+                                                       or "synthetic-binder-desk-passphrase"})
     responder.call("POST", f"/v1/tasks/{answered['task_id']}/submissions", {"fields": BINDER})
     responder.call("POST", "/v1/session/logout", ok=(204,))
     approval_id = loans["approval"]["loan_id"]
@@ -272,8 +286,7 @@ def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdi
     for session in (admin, closer, approver, insurer):
         session.call("POST", "/v1/session/logout", ok=(204,))
     order = ("closer", "approver", "counterparty", "admin")
-    manifest.update(status="ready", personas=[people[k] for k in order], cases=cases)
+    manifest.update(status="ready", personas=[people[k] for k in order if k in people], cases=cases)
     manifest.pop("admin_invitation", None)
-    write_manifest(path, manifest)
     log(f"demo: ready · organization {tenant}")
     return manifest

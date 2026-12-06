@@ -53,6 +53,11 @@ class Settings:
     # `tools/serve.py --demo` writes the synthetic personas and cases it seeded here. Local only:
     # GET /v1/demo/workspace publishes them so the sign-in page can offer one-click synthetic roles.
     synthetic_demo_manifest: Path | None = None
+    # Hosted synthetic showcase: each visitor gets their own seeded invite-only organization. It is a
+    # separate deployment from the public sandbox (DEMO_MODE), and persona entry is server-minted.
+    showcase_mode: bool = False
+    # Where the API reaches itself for the demonstration seeder, which speaks the ordinary HTTP API.
+    showcase_seed_base: str | None = None
     # Public sandbox limits. Session creation is counted in the database, so every API process shares it.
     sessions_per_hour: int = 600
     max_active_sessions: int = 1000
@@ -132,6 +137,8 @@ class Settings:
             hsts=flag("HSTS", "true" if prod else "false"),
             frontend_overlay_dir=Path(overlay) if overlay else None,
             synthetic_demo_manifest=Path(manifest) if (manifest := env("SYNTHETIC_DEMO_MANIFEST", "").strip()) else None,
+            showcase_mode=flag("SHOWCASE_MODE", "false"),
+            showcase_seed_base=env("SHOWCASE_SEED_BASE", "").strip() or None,
             session_creation_per_minute=int(env("SESSION_CREATION_PER_MINUTE", "20")),
             sessions_per_hour=int(env("SESSIONS_PER_HOUR", "600")),
             max_active_sessions=int(env("MAX_ACTIVE_SESSIONS", "1000")),

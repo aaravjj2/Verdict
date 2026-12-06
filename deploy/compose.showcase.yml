@@ -1,0 +1,80 @@
+# Hosted synthetic showcase: one origin, per-visitor synthetic organizations.
+#
+#   cp deploy/showcase.env.example deploy/showcase.env   # fill in host, secrets, database password
+#   docker compose -f deploy/compose.showcase.yml up -d --build            # API + worker + PostgreSQL
+#   docker compose -f deploy/compose.showcase.yml --profile tls up -d      # add Caddy (HTTPS)
+#
+# The API publishes only on loopback: the rehearsal and the health probes use it, and Caddy (in this
+# network) reaches api:8000 directly. PostgreSQL is reachable only on the internal network.
+
+name: verdict-showcase
+
+x-app: &app
+  build: { context: .., dockerfile: Dockerfile }
+  image: verdict-showcase:latest
+  env_file: showcase.env
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-verdict}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verdict}
+    DEMO_MODE: "false"
+    SHOWCASE_MODE: "true"
+    SERVE_FRONTEND: "true"
+    # The seeder talks to the API like a browser would, inside this container's own network namespace.
+    SHOWCASE_SEED_BASE: http://127.0.0.1:8000
+  volumes:
+    - appdata:/app/var
+  depends_on:
+    postgres: { condition: service_healthy }
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-verdict}
+      POSTGRES_USER: ${POSTGRES_USER:-verdict}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/showcase.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-verdict} -d ${POSTGRES_DB:-verdict}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "mortgage.worker.main"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "mortgage.worker.main", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      SHOWCASE_HOST: ${SHOWCASE_HOST}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile.showcase:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  appdata:
+  caddy_data:
+  caddy_config:

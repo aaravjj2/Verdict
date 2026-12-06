@@ -74,6 +74,7 @@ from ..services import artifacts, audit, boarding, proposals, queries, servicing
 from ..services.evaluations import get_evaluation, run_evaluation
 from ..services.loans import Ctx, get_loan_row
 from . import accounts as account_routes
+from .accounts import ShowcaseEntry, cookie_identity
 from . import agents as agent_routes
 from . import loans as loan_routes
 
@@ -131,11 +132,17 @@ class EdgeHeaders:
         scope["headers"] = [(k, v) for k, v in original_headers if k.lower() != b"cookie"]
         path = scope.get("path", "")
         if self.settings and not self.settings.demo_mode and scope["type"] == "http" and path.startswith("/v1/"):
-            cookie_name = account_routes.accounts.COOKIE.encode() + b"="
-            candidates = [part.strip() for key, value in original_headers if key.lower() == b"cookie"
-                          for part in value.split(b";") if part.strip().startswith(cookie_name)]
-            if len(candidates) == 1 and re.fullmatch(rb"web_[A-Za-z0-9_-]{43}", candidates[0][len(cookie_name):]):
-                scope["headers"].append((b"cookie", candidates[0]))
+            # Exactly the workspace session cookie, plus (in the hosted showcase) the visit cookie that
+            # names the visitor's own tenant. Any other cookie is dropped before it reaches a route.
+            allowed = [(account_routes.accounts.COOKIE, rb"web_[A-Za-z0-9_-]{43}")]
+            if self.settings.showcase_mode:
+                allowed.append(("verdict_visit", rb"visit_[A-Za-z0-9_-]{43}"))
+            for name, pattern in allowed:
+                cookie_name = name.encode() + b"="
+                candidates = [part.strip() for key, value in original_headers if key.lower() == b"cookie"
+                              for part in value.split(b";") if part.strip().startswith(cookie_name)]
+                if len(candidates) == 1 and re.fullmatch(pattern, candidates[0][len(cookie_name):]):
+                    scope["headers"].append((b"cookie", candidates[0]))
         public = bool(PUBLIC_AGENT_FILE_RE.search(path))
         worker = path.endswith("/runtime/sandbox-worker.js")
         s = self.settings
@@ -792,6 +799,31 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
             return JSONResponse(public_view(manifest_path), headers={"Cache-Control": "no-store"})
 
+    if settings.showcase_mode:
+        from .. import showcase
+
+        @app.get("/v1/demo/workspace", tags=["demo"])
+        def hosted_workspace(request: Request) -> JSONResponse:
+            """This visitor's own guided demonstration. The first request creates their isolated visit,
+            and the HttpOnly visit cookie is the only thing that identifies it afterwards."""
+            visit, token = showcase.current_or_new(db, settings, request.cookies.get(showcase.VISIT_COOKIE),
+                                                   request.client.host if request.client else "unknown")
+            response = JSONResponse(showcase.public_view(visit), headers={"Cache-Control": "no-store"})
+            if token:
+                showcase.set_visit_cookie(response, token, settings)
+            return response
+
+        @app.post("/v1/showcase/enter", tags=["demo"])
+        def showcase_enter(body: ShowcaseEntry, request: Request, response: Response) -> dict[str, Any]:
+            """Become one synthetic person of this browser's own visit. Nothing else is addressable."""
+            account_routes.guard_browser_write(request)
+            visit = showcase.find(db, request.cookies.get(showcase.VISIT_COOKIE))
+            if visit is None:
+                raise NotFound("no demonstration visit for this browser")
+            token, identity = showcase.enter(db, settings, visit, body.persona,
+                                             request.cookies.get(account_routes.accounts.COOKIE))
+            return cookie_identity(request, response, (token, identity))
+
     def demo_run(body: DemoRunRequest, c: Ctx = Depends(ctx)) -> JSONResponse:
         """Local synthetic mode only. Creates a fresh run of fixture loans; never deletes history."""
         authorize(c.principal, "demo.seed")
@@ -805,7 +837,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     # ------------------------------------------------------------------ frontend + embedded worker (local demo)
 
     frontend_dir = ROOT / "frontend"
-    if settings.demo_mode and settings.serve_frontend and frontend_dir.is_dir():
+    if (settings.demo_mode or settings.showcase_mode) and settings.serve_frontend and frontend_dir.is_dir():
         # Same origin as the API: no CORS, and /v1 routes above take precedence over static paths.
         from fastapi.responses import RedirectResponse
         from fastapi.staticfiles import StaticFiles

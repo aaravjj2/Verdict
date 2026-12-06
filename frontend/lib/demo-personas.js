@@ -23,6 +23,26 @@ function caseFor(workspace, persona) {
   return (workspace.cases || []).find((item) => item.persona === persona.key);
 }
 
+/* The local demonstration signs in with each persona's published passphrase. The hosted showcase
+ * never publishes one: the server mints a session for the person of this browser's own visit. */
+export async function enterPersona(workspace, persona) {
+  if (!workspace.hosted) {
+    return api.login({ tenant_id: workspace.tenant_id, subject: persona.subject, passphrase: persona.passphrase });
+  }
+  const response = await fetch(`${apiOrigin}/v1/showcase/enter`, {
+    method: "POST", credentials: "same-origin", cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-Verdict-Request": "1" },
+    body: JSON.stringify({ persona: persona.key }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const error = new Error(payload?.message || "This demonstration refused the sign-in.");
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
 /** Mounts the persona picker. `destination(persona)` returns the page to open after sign-in. */
 export async function mountDemoPersonas({ destination }) {
   const section = document.getElementById("demo-personas");
@@ -43,7 +63,8 @@ export async function mountDemoPersonas({ destination }) {
     list.innerHTML = "";
     status.innerHTML = workspace.status === "failed"
       ? `<div class="notice notice--danger"><h3>The demonstration could not be prepared</h3><p>${esc(workspace.error || "Seeding stopped.")}</p>
-          <p>Restart it with <span class="mono">tools/serve.py --demo --reset</span>.</p></div>`
+          ${workspace.hosted ? "<p>Reload the page to start a fresh demonstration.</p>"
+            : `<p>Restart it with <span class="mono">tools/serve.py --demo --reset</span>.</p>`}</div>`
       : `<p class="demo__wait"><span class="demo__pulse" aria-hidden="true"></span>Preparing the synthetic cases through the API…</p>`;
     if (workspace.status !== "failed") setTimeout(() => mountDemoPersonas({ destination }), 1500);
     return;
@@ -70,7 +91,7 @@ export async function mountDemoPersonas({ destination }) {
       button.classList.add("is-busy");
       button.querySelector(".persona__go").textContent = "Signing in…";
       try {
-        await api.login({ tenant_id: workspace.tenant_id, subject: persona.subject, passphrase: persona.passphrase });
+        await enterPersona(workspace, persona);
         location.href = destination(persona);
       } catch (error) {
         list.querySelectorAll("button").forEach((other) => { other.disabled = false; });

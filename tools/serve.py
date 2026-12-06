@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -137,15 +138,32 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--reload", action="store_true", help="development only: reload on source changes")
     ap.add_argument("--demo", action="store_true",
                     help="synthetic demonstration: a separate seeded workspace (var/demo) with one-click synthetic roles")
+    ap.add_argument("--showcase", action="store_true",
+                    help="hosted showcase rehearsal: one isolated synthetic organization per visitor (var/showcase)")
     ap.add_argument("--reset", action="store_true", help="with --demo: discard the demonstration workspace and seed it again")
     args = ap.parse_args(argv)
 
     load_dotenv(Path(os.environ.get("ENV_FILE", ROOT / ".env")))
+    if args.showcase and args.demo:
+        raise SystemExit("--demo and --showcase are separate deployments; choose one")
     if not args.demo and os.environ.get("SYNTHETIC_DEMO_MANIFEST", "").strip():
         raise SystemExit("SYNTHETIC_DEMO_MANIFEST requires --demo; refusing to seed the ordinary workspace")
     # The shipped product is the invite-only workspace: cookie sessions, no demo tokens, no seed data.
     os.environ.setdefault("DEMO_MODE", "false")
-    if args.demo:
+    if args.showcase:
+        # Same product, one origin: each visit seeds its own organization through this API.
+        if args.host not in LOOPBACK:
+            raise SystemExit(f"--showcase binds to loopback only locally (got --host {args.host}); deploy with deploy/compose.showcase.yml")
+        data = args.data or ROOT / "var" / "showcase"
+        data.mkdir(parents=True, exist_ok=True)
+        os.environ.update(DEMO_MODE="false", SHOWCASE_MODE="true", SERVE_FRONTEND="true", APP_ENV="local",
+                          STATIC_DEMO_TOKENS="false", DATABASE_URL=f"sqlite:///{data / 'verdict.db'}",
+                          ARTIFACT_DIR=str(data / "artifacts"),
+                          PUBLIC_ORIGIN=f"http://{args.host}:{args.port}",
+                          SHOWCASE_SEED_BASE=f"http://127.0.0.1:{args.port}")
+        # Every visitor's persona passphrase is derived from this key, and the worker must agree.
+        os.environ.setdefault("VIEW_URL_SECRET", secrets.token_hex(32))
+    elif args.demo:
         # The demonstration publishes synthetic passphrases to whoever can reach it: loopback only.
         if args.host not in LOOPBACK:
             raise SystemExit(f"--demo binds to loopback only (got --host {args.host}); it publishes synthetic sign-in passphrases")
@@ -184,6 +202,8 @@ def main(argv: list[str] | None = None) -> None:
     env.update(DATABASE_URL=settings.database_url, ARTIFACT_DIR=str(settings.artifact_dir),
                DEMO_MODE="true" if settings.demo_mode else "false", PUBLIC_ORIGIN=origin,
                VIEW_URL_SECRET=settings.view_url_secret.decode() if settings.view_url_secret else "",
+               SHOWCASE_MODE="true" if settings.showcase_mode else "false",
+               SHOWCASE_SEED_BASE=settings.showcase_seed_base or origin,
                APP_ENV=settings.app_env, PYTHONPATH=str(ROOT / "src"))
     os.environ.update({k: env[k] for k in ("DATABASE_URL", "ARTIFACT_DIR", "DEMO_MODE", "PUBLIC_ORIGIN", "APP_ENV")})
 

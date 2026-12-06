@@ -76,3 +76,42 @@ jobs:
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/readyz && break; sleep 1; done
           curl -fsS http://127.0.0.1:8000/healthz
           docker logs verdict | tail -5
+
+  showcase:
+    # The hosted demonstration is one origin with its own PostgreSQL, API, worker and HTTP seeder.
+    # This rehearses deploy/compose.showcase.yml as the operator runs it and proves two visitors are
+    # isolated. It does not stand in for public HTTPS, DNS or owner-side approval.
+    runs-on: ubuntu-latest
+    needs: [python-sqlite]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --locked --extra s3
+      - name: Start the showcase stack (PostgreSQL, API, worker)
+        run: |
+          set -e
+          cat > deploy/showcase.env <<'ENV'
+          APP_ENV=local
+          PUBLIC_ORIGIN=http://127.0.0.1:8000
+          TRUSTED_HOSTS=127.0.0.1,localhost
+          VIEW_URL_SECRET=ci-only-0123456789abcdef0123456789abcdef
+          POSTGRES_DB=verdict
+          POSTGRES_USER=verdict
+          POSTGRES_PASSWORD=ci-only
+          ENV
+          docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env up -d --build
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8000/readyz && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8000/healthz
+      - name: Rehearse two visitors on the running stack
+        run: uv run python tools/rehearse_showcase.py --base http://127.0.0.1:8000
+      - name: Worker liveness
+        run: curl -fsS http://127.0.0.1:8000/healthz/worker
+      - name: Logs
+        if: always()
+        run: docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env logs --tail 120
+      - name: Stop
+        if: always()
+        run: docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env down -v

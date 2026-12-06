@@ -8,6 +8,7 @@
  * step changes. It computes nothing: every figure is the server's. Switching person goes through the
  * ordinary POST /v1/session/login; the guide grants nothing a sign-in would not. */
 import { api, apiOrigin } from "../../lib/api.js";
+import { enterPersona } from "../../lib/demo-personas.js";
 import { badge, esc, findingHeadline, isPeer, me, plainMoney, readinessLabel, sheet, shortDate, toast, toneFor } from "./core.js";
 import { nextActionView, stageCopy } from "./guidance.js";
 import { actionLabel, changesTable, taskName } from "./presentation.js";
@@ -191,7 +192,7 @@ function wireSwitch(root, button) {
     button.disabled = true;
     button.textContent = "Signing in…";
     try {
-      await api.login({ tenant_id: workspace.tenant_id, subject: persona.subject, passphrase: persona.passphrase });
+      await enterPersona(workspace, persona);
       location.href = `app.html${routeFor(item, persona)}`;
       location.reload();
     } catch (error) {

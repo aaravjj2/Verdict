@@ -2,7 +2,7 @@
 
 Status, 1 December 2026 (M5): **nothing is deployed, and deployment is not authorized.** The configuration, startup commands and health checks below are ready and tested locally (loopback HTTP, SQLite, real Chrome). They are **not** verified on public HTTPS, on PostgreSQL, or behind a real proxy. No hosting account is configured on this workstation, and none was purchased or activated.
 
-The deployment stays a synthetic sandbox: `DEMO_MODE=true`, synthetic fixtures only, no real banking data, and no payment, disclosure delivery or funding capability. Startup refuses `DEMO_MODE=false` in production, and the worker refuses to run without `DEMO_MODE=true`.
+The deployment stays a synthetic sandbox: synthetic fixtures only, no real banking data, and no payment, disclosure delivery or funding capability. The released invite-only workspace refuses `DEMO_MODE=false` in production, and the worker refuses to run without `DEMO_MODE=true`; the one production path for a public demonstration is the hosted synthetic showcase (`SHOWCASE_MODE=true`, `DEMO_MODE=false`), documented in `docs/production/HOSTED-SHOWCASE.md`. It uses one origin and a visitor-isolated organization per visit, and reuses the same seeder, admission limits, quotas and sweeper.
 
 ## 1. Simplest architecture
 
@@ -189,6 +189,8 @@ Run each process under a supervisor that sends `SIGTERM` on stop and restarts on
 The worker report has counts only: running workers, the newest heartbeat, dead jobs, due jobs, the age of the oldest due job, and uncertain deliveries. It has no host names, worker ids or job contents. Alert on dead jobs, uncertain deliveries and a growing oldest-due age.
 
 ## 10. Remaining gates before any deployment
+
+0. **Hosted showcase candidate.** The single-origin showcase (`docs/production/HOSTED-SHOWCASE.md`) is the reviewed deployment candidate: two-visitor isolation is tested locally and the Compose stack is rehearsed in CI. Public HTTPS, DNS, PostgreSQL-on-the-host and the backup/restore drill below still apply to it, and an owner decision is required before anything is published.
 
 1. **PostgreSQL.** The migrations, the full test suite, the concurrency and worker-recovery tests, and browser workflows have never run against PostgreSQL. No PostgreSQL is available on this workstation (no server, client or listener; Docker and WSL are excluded). Run `tools/verify_postgres.ps1` against a disposable database (`MORTGAGE_TEST_POSTGRES_URL`) before anything else.
 2. **HTTPS.** Render the origins and run the partner checks and every browser verifier against the real HTTPS origins, including the counterparty CSP in report-only mode, then enforced.

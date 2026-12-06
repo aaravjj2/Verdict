@@ -21,3 +21,4 @@ var/
 =======
 dist/
 >>>>>>> origin/release/verdict-r18
+deploy/showcase.env

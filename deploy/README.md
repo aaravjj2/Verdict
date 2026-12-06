@@ -1,5 +1,9 @@
 # Deploying Verdict on Vultr (single host)
 
+> Looking for the hosted synthetic showcase? Use `deploy/compose.showcase.yml` and
+> `docs/production/HOSTED-SHOWCASE.md`. It is a single origin with a per-visitor synthetic organization; the
+> three-origin stack below is the separate-site integration deployment and is not required for the showcase.
+
 Prepared, not yet run against a live server. Nothing here is provisioned automatically; every paid resource
 needs the owner's approval first.
 

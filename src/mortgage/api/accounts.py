@@ -41,6 +41,12 @@ class Login(Strict):
     passphrase: Passphrase
 
 
+class ShowcaseEntry(Strict):
+    """Which of this visit's own synthetic personas the browser asks to become."""
+
+    persona: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")
+
+
 class SessionView(Strict):
     tenant_id: str
     principal_id: str
@@ -130,6 +136,11 @@ def _cookie_response(request, response, result):
                         secure=urlsplit(browser_origin(request)).scheme == "https", path="/")
     response.headers["Cache-Control"] = "no-store"
     return identity
+
+
+def cookie_identity(request: Request, response: Response, result):
+    """Set the ordinary workspace session cookie for a server-minted session (showcase entry)."""
+    return _cookie_response(request, response, result)
 
 
 def router(db: Database, context):

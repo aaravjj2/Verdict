@@ -1,0 +1,17 @@
+# Reverse proxy for deploy/compose.showcase.yml. Caddy obtains and renews the certificate and
+# redirects HTTP to HTTPS. The API sets its own CSP, HSTS and security headers on every response;
+# the showcase submits counterparty evidence on this same origin, so no peer sites are proxied.
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$SHOWCASE_HOST} {
+	encode zstd gzip
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy api:8000 {
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

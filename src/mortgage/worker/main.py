@@ -307,7 +307,7 @@ class Worker:
         race retirement. Loan versions, evaluations, decisions and the audit chain are immutable and stay.
         """
         counts = {"ended": 0, "kept_live": 0}
-        if self.tenant_mode != "demo":
+        if self.tenant_mode != "demo" and not self.settings.showcase_mode:
             return counts
         now = clock.iso()
         with self.db.read() as conn:

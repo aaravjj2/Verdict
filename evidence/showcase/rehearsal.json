@@ -1,0 +1,41 @@
+{
+  "base": "http://127.0.0.1:8200",
+  "visitors": [
+    {
+      "tenant_id": "org-c10bdc8f89ded781",
+      "cases": [
+        "SYN-DEMO-0001",
+        "SYN-DEMO-0002",
+        "SYN-DEMO-0003",
+        "SYN-DEMO-0004"
+      ]
+    },
+    {
+      "tenant_id": "org-a2e2de1067458b81",
+      "cases": [
+        "SYN-DEMO-0001",
+        "SYN-DEMO-0002",
+        "SYN-DEMO-0003",
+        "SYN-DEMO-0004"
+      ]
+    }
+  ],
+  "first_visit": {
+    "role": "closer",
+    "loans": 4,
+    "held": "HELD",
+    "release_allowed": false
+  },
+  "isolation": {
+    "cross_tenant_status": 404,
+    "ordinary_loan_visible": false
+  },
+  "persona_switch": {
+    "role": "approver",
+    "lands_on": "#/approvals"
+  },
+  "second_visit": {
+    "role": "insurance_peer"
+  },
+  "forged_visit": 404
+}
