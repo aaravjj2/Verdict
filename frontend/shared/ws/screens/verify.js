@@ -20,6 +20,8 @@
  *   9. Upload revised document
  */
 
+import { api, esc, money, paint, toast, errorNotice } from "../core.js";
+
 const STEPS = [
   { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
   { id: "2", label: "Review extracted terms", title: "Step 2 · Review the extracted terms" },
@@ -55,6 +57,8 @@ const stepNode = (id) => {
 };
 
 const progressPct = () => Math.round(((stepIndex(state.step) + 1) / STEPS.length) * 100);
+
+const pointerOf = (f) => f.source_region?.json_pointer || "";
 
 const displayValue = (v) => {
   if (v === null || v === undefined) return '<span class="quiet">&mdash;</span>';
@@ -158,7 +162,7 @@ async function renderStep1() {
         <p class="quiet quiet--small">Supported: digitally generated Loan Estimate PDFs with selectable text. Scans and image-only PDFs are not supported.</p>
       </div>
     </section>
-    ` : ""
+    ` : ""}
   `);
 
   document.getElementById("verify-create-loan")?.addEventListener("click", async () => {
@@ -176,8 +180,6 @@ async function renderStep1() {
           note_rate_pct: "6.500",
           payment_minor: 252853,
           term_months: 360,
-          payment_frequency: "MONTHLY",
-          schedule_type: "REGULAR",
         },
       });
       state.loanId = result.loan_id;
@@ -261,10 +263,10 @@ async function renderStep2() {
   }
 
   const scalarFields = state.doc1Fields.filter((f) =>
-    !f.json_pointer.startsWith("/loan_estimate/fees/")
+    !pointerOf(f).startsWith("/loan_estimate/fees/")
   );
   const feeFields = state.doc1Fields.filter((f) =>
-    f.json_pointer.startsWith("/loan_estimate/fees/")
+    pointerOf(f).startsWith("/loan_estimate/fees/")
   );
 
   paintPage(`
@@ -278,7 +280,7 @@ async function renderStep2() {
           <caption>Loan terms</caption>
           ${scalarFields.map((f) => `
             <tr>
-              <td class="verify__label">${esc(f.json_pointer.replace("/", "").replace("/", " &middot; "))}</td>
+              <td class="verify__label">${esc(pointerOf(f).replace("/", "").replace("/", " &middot; "))}</td>
               <td class="verify__value">${displayValue(f.normalized_value)}</td>
               <td class="verify__status"><span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></td>
             </tr>
@@ -289,15 +291,15 @@ async function renderStep2() {
           <caption>Fees</caption>
           <thead><tr><th>Fee</th><th>Section</th><th>Amount</th><th>Status</th></tr></thead>
           <tbody>
-          ${feeFields.map((f) => {
-            const pointer = f.json_pointer;
+          ${feeFields.filter((f) => pointerOf(f).endsWith("/amount_minor")).map((f) => {
+            const pointer = pointerOf(f);
             const idx = pointer.split("/")[3];
-            const labelField = state.doc1Fields.find((x) => x.json_pointer === `/loan_estimate/fees/${idx}/label`);
-            const amountField = state.doc1Fields.find((x) => x.json_pointer === `/loan_estimate/fees/${idx}/amount_minor`);
+            const labelField = state.doc1Fields.find((x) => pointerOf(x) === `/loan_estimate/fees/${idx}/label`);
+            const amountField = state.doc1Fields.find((x) => pointerOf(x) === `/loan_estimate/fees/${idx}/amount_minor`);
             return `
               <tr>
                 <td>${esc(labelField?.normalized_value || pointer.split("/").pop())}</td>
-                <td class="quiet">${esc(state.doc1Fields.find((x) => x.json_pointer === `/loan_estimate/fees/${idx}/section`)?.normalized_value || "&mdash;")}</td>
+                <td class="quiet">${esc(state.doc1Fields.find((x) => pointerOf(x) === `/loan_estimate/fees/${idx}/section`)?.normalized_value || "&mdash;")}</td>
                 <td>${displayValue(amountField?.normalized_value)}</td>
                 <td><span class="pill pill--${amountField?.extraction_status}">${esc(amountField?.extraction_status || "&mdash;")}</span></td>
               </tr>
@@ -350,8 +352,8 @@ async function renderStep3() {
             return `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
-                  <p class="verify__field-label">${esc(f.json_pointer.replace("/", "").replace("/", " &middot; "))}</p>
-                  <p class="quiet quiet--small">Raw text: ${esc(f.raw_text || "&mdash;")}</p>
+                  <p class="verify__field-label">${esc(pointerOf(f).replace("/", "").replace("/", " &middot; "))}</p>
+                  <p class="quiet quiet--small">Raw text: ${f.display_text_escaped || "&mdash;"}</p>
                   <p class="quiet quiet--small">Current value: <strong>${displayValue(currentValue)}</strong> <span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></p>
                   <label class="field">
                     <span>Corrected value (optional)</span>
@@ -444,6 +446,7 @@ async function renderStep4() {
       <option value="loan_estimate">Loan Estimate</option>
       <option value="closing_disclosure">Closing Disclosure</option>
     `;
+    kindSelect.value = "closing_disclosure";
   }
 
   document.getElementById("verify-upload-doc2-btn")?.addEventListener("click", async () => {
@@ -453,12 +456,13 @@ async function renderStep4() {
     if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
     if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
 
+    // Read the choice before render() replaces the form and resets the select.
+    const kind = document.getElementById("doc2-kind").value;
     state.uploadInProgress = true;
     render();
     try {
       const bytes = await file.arrayBuffer();
       const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
-      const kind = document.getElementById("doc2-kind").value;
       const result = await api.uploadArtifact(state.loanId, {
         kind,
         mime: "application/pdf",
@@ -594,9 +598,11 @@ async function renderStep6() {
         ${changed.length ? `
         <form class="form-grid" id="verify-differences-form" novalidate>
           ${changed.map((c) => {
-            const beforeNum = typeof c.before === "number" ? c.before / 100 : c.before;
-            const afterNum = typeof c.after === "number" ? c.after / 100 : c.after;
-            const diff = typeof beforeNum === "number" && typeof afterNum === "number" ? afterNum - beforeNum : null;
+            const isMoney = c.json_pointer.endsWith("_minor");
+            const beforeNum = isMoney && typeof c.before === "number" ? c.before / 100 : c.before;
+            const afterNum = isMoney && typeof c.after === "number" ? c.after / 100 : c.after;
+            const diff = isMoney && typeof beforeNum === "number" && typeof afterNum === "number" ? afterNum - beforeNum : null;
+            const show = (v) => (isMoney ? money(v) : esc(v == null ? "&mdash;" : String(v)));
             const diffAmountHtml = diff !== null
               ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${diff > 0 ? "+" : ""}${money(diff)}</span>`
               : "";
@@ -605,8 +611,8 @@ async function renderStep6() {
                 <div class="panel__body">
                   <p class="verify__field-label">${esc(c.json_pointer.replace("/", "").replace("/", " &middot; "))}</p>
                   <div class="verify__diff">
-                    <span class="verify__before">Before: ${money(beforeNum)}</span>
-                    <span class="verify__after">After: ${money(afterNum)}</span>
+                    <span class="verify__before">Before: ${show(beforeNum)}</span>
+                    <span class="verify__after">After: ${show(afterNum)}</span>
                     ${diffAmountHtml}
                   </div>
                   <label class="field">
@@ -622,7 +628,7 @@ async function renderStep6() {
             `;
           }).join("")}
         </form>
-        ` : "<p class="quiet">No differences between the two documents.</p>"}
+        ` : '<p class="quiet">No differences between the two documents.</p>'}
       </div>
     </section>
     <div class="form-actions">
@@ -658,10 +664,12 @@ async function renderStep7() {
     const text = input?.value.trim() || "";
     state.questions = text;
     try {
-      await api.createQuestion(state.loanId, {
+      const question = await api.createQuestion(state.loanId, {
+        explanation: "Question recorded by the consumer during the verify workflow.",
         question_text: text,
         status: "question_prepared",
       });
+      state.questionId = question.question_id;
       toast("Questions saved", "ok");
     } catch (error) {
       toast("Failed to save questions", "bad");
@@ -674,6 +682,7 @@ async function renderStep7() {
 /* ── Step 8: Save discrepancies ─────────────────────────────────────────── */
 
 async function renderStep8() {
+  if (!Array.isArray(state.discrepancies)) state.discrepancies = [];
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Save unresolved discrepancies</h2><span>Record any discrepancies that remain unresolved. These will be tracked and can be verified when you upload a revised document.</span></div>
@@ -691,7 +700,7 @@ async function renderStep8() {
             ${state.discrepancies.map((d, i) => `<li>${esc(d)} <button class="btn btn-sm btn-danger" type="button" data-action="remove-disc" data-index="${i}">Remove</button></li>`).join("")}
           </ul>
         </div>
-        ` : "<p class="quiet">No discrepancies saved yet.</p>"}
+        ` : '<p class="quiet">No discrepancies saved yet.</p>'}
       </div>
     </section>
     <div class="form-actions">
@@ -702,11 +711,38 @@ async function renderStep8() {
   document.getElementById("verify-save-discrepancy")?.addEventListener("click", async () => {
     const input = document.getElementById("verify-discrepancy");
     const text = input?.value.trim();
-    if (text) {
+    if (!text) return;
+    try {
+      // Each saved discrepancy becomes a tracked question, linked to the first
+      // changed field of the compared document when one is available.
+      const question = await api.createQuestion(state.loanId, {
+        explanation: "Unresolved discrepancy recorded by the consumer.",
+        question_text: text,
+        status: "requires_review",
+      });
+      const changed = state.comparison?.changed || [];
+      const firstChanged = changed[0];
+      if (firstChanged) {
+        const ev2 = state.doc2Fields || (await api.evidence(state.doc2ArtifactId)).fields;
+        state.doc2Fields = ev2;
+        const field = ev2.find((f) => pointerOf(f) === firstChanged.json_pointer);
+        if (field) {
+          await api.createDiscrepancy(state.loanId, {
+            question_id: question.question_id,
+            field_id: field.field_id,
+            artifact_id: state.doc2ArtifactId,
+            original_value: firstChanged.before ?? null,
+            revised_value: firstChanged.after ?? null,
+            discrepancy_type: "other",
+          });
+        }
+      }
       state.discrepancies.push(text);
       input.value = "";
       toast("Discrepancy saved", "ok");
       render();
+    } catch (error) {
+      toast("Failed to save discrepancy", "bad");
     }
   });
 
@@ -758,12 +794,13 @@ async function renderStep9() {
     if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
     if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
 
+    // Read the choice before render() replaces the form and resets the select.
+    const kind = document.getElementById("revised-kind").value;
     state.uploadInProgress = true;
     render();
     try {
       const bytes = await file.arrayBuffer();
       const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
-      const kind = document.getElementById("revised-kind").value;
       const result = await api.uploadArtifact(state.loanId, {
         kind,
         mime: "application/pdf",

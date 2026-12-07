@@ -184,7 +184,15 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
         with ctx.db.read() as conn:
             loan = get_loan_row(conn, ctx.tenant_id, loan_id)
             baseline = get_version(conn, ctx.tenant_id, loan_id, loan["current_version"])["snapshot"]["disclosures"].get("le")
-            if baseline is None:
+            # An uploaded Loan Estimate PDF is evidence-only (it never mutates loan state),
+            # but it still satisfies the ordering rule: a CD cannot arrive before an LE.
+            le_uploaded = one(
+                conn,
+                "SELECT 1 AS ok FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id "
+                "WHERE a.tenant_id = :t AND a.loan_id = :l AND a.kind = 'loan_estimate' AND p.state IN ('APPLIED', 'EVIDENCE_ONLY')",
+                t=ctx.tenant_id, l=loan_id,
+            )
+            if baseline is None and le_uploaded is None:
                 raise Conflict("enter the Loan Estimate before uploading a Closing Disclosure", code="ESTIMATE_REQUIRED")
     digest, key = store.put(data)
     with ctx.db.tx() as conn:
@@ -348,7 +356,10 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
         elif obj.get("artifact_kind") != art["kind"]:
             reasons.append("declared kind does not match artifact content")
             state = "REJECTED"
-        elif obj.get("loan_external_ref") != ver["snapshot"]["loan"]["external_ref"]:
+        elif (art["mime"] != "application/pdf" or not std_fields) and obj.get("loan_external_ref") != ver["snapshot"]["loan"]["external_ref"]:
+            # Structured documents must belong to this loan. Standard LE/CD PDFs are
+            # evidence-only and carry the lender's own Loan ID (not the case ref), so
+            # they record a mismatch reason instead of being refused — see below.
             reasons.append("artifact refers to a different loan")
             state = "REJECTED"
         elif art["kind"] == "closing_disclosure" and obj.get("closing_disclosure") is not None:
@@ -377,6 +388,8 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
                 state = "APPLIED"
         elif art["kind"] in ("closing_disclosure", "loan_estimate") and std_fields:
             # Standard LE/CD PDF parser output: flat provenance fields, evidence only.
+            if obj.get("loan_external_ref") != ver["snapshot"]["loan"]["external_ref"]:
+                reasons.append("document loan id differs from case reference; recorded as evidence only")
             for sf in std_fields:
                 fields.append(_std_field(ctx.tenant_id, artifact_id, sf,
                                          source_identity=f"lender-closer:{art['received_by']}"))

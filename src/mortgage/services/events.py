@@ -20,6 +20,9 @@ EVENT_TYPES = {
     "agent.run.blocked", "agent.run.stale",
     "boarding.closing_confirmed", "servicing.relationship_activated",
     "artifact.field_confirmed",
+    "offer.received", "offer.selected", "document.received",
+    "question.created", "question.status_changed",
+    "explanation.received", "discrepancy.linked",
 }
 SCHEMA_VERSION = 1
 

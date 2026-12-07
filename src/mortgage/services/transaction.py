@@ -69,6 +69,7 @@ def get_offer(conn: Connection, tenant_id: str, offer_id: str) -> dict[str, Any]
 
 
 def create_offer(
+    conn: Connection,
     ctx: Ctx,
     loan_id: str,
     *,
@@ -95,7 +96,7 @@ def create_offer(
     cash_required = cash_required_at_closing_minor or (
         down_payment_minor + upfront_costs_minor - lender_credits_minor
     )
-    insert(ctx.db, "mortgage_offer", {
+    insert(conn, "mortgage_offer", {
         "offer_id": offer_id,
         "tenant_id": ctx.tenant_id,
         "loan_id": loan_id,
@@ -118,64 +119,65 @@ def create_offer(
         "received_at": now,
         "updated_at": now,
     })
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                        event_type="offer.received",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[], details={"offer_id": offer_id, "lender_name": lender_name})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="offer.received",
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="offer.received",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"offer_id": offer_id})
-    return get_offer(ctx.db, ctx.tenant_id, offer_id)
+    return get_offer(conn, ctx.tenant_id, offer_id)
 
 
 def select_offer(
+    conn: Connection,
     ctx: Ctx,
     loan_id: str,
     offer_id: str,
     reason: str = "",
 ) -> dict[str, Any]:
     """Select one offer as the consumer's choice. Supersedes any prior selection."""
-    offer = get_offer(ctx.db, ctx.tenant_id, offer_id)
+    offer = get_offer(conn, ctx.tenant_id, offer_id)
     if offer is None:
         raise NotFound("offer not found")
     if offer["loan_id"] != loan_id or offer["tenant_id"] != ctx.tenant_id:
         raise Invalid("offer does not belong to this loan")
 
     # Supersede any existing selection
-    existing = one(ctx.db, """
+    existing = one(conn, """
         SELECT * FROM selected_offer WHERE tenant_id = :t AND loan_id = :l
     """, t=ctx.tenant_id, l=loan_id)
     if existing:
-        execute(ctx.db, """
+        execute(conn, """
             UPDATE mortgage_offer SET status = 'superseded', updated_at = :n
             WHERE offer_id = :o AND tenant_id = :t
         """, n=clock.iso(), o=existing["offer_id"], t=ctx.tenant_id)
-        execute(ctx.db, """
+        execute(conn, """
             DELETE FROM selected_offer WHERE tenant_id = :t AND loan_id = :l
         """, t=ctx.tenant_id, l=loan_id)
 
     # Mark selected offer
-    execute(ctx.db, """
+    execute(conn, """
         UPDATE mortgage_offer SET status = 'selected', updated_at = :n
         WHERE offer_id = :o AND tenant_id = :t
     """, n=clock.iso(), o=offer_id, t=ctx.tenant_id)
-    insert(ctx.db, "selected_offer", {
+    insert(conn, "selected_offer", {
         "tenant_id": ctx.tenant_id,
         "loan_id": loan_id,
         "offer_id": offer_id,
         "selected_at": clock.iso(),
         "reason": reason,
     })
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                        event_type="offer.selected",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[], details={"offer_id": offer_id, "reason": reason})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="offer.selected",
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="offer.selected",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"offer_id": offer_id})
-    return get_offer(ctx.db, ctx.tenant_id, offer_id)
+    return get_offer(conn, ctx.tenant_id, offer_id)
 
 
 # --------------------------------------------------------------------------- document history
@@ -191,6 +193,7 @@ def list_document_history(conn: Connection, tenant_id: str, loan_id: str) -> lis
 
 
 def add_document_to_history(
+    conn: Connection,
     ctx: Ctx,
     loan_id: str,
     artifact_id: str,
@@ -203,7 +206,7 @@ def add_document_to_history(
     authorize_loan(ctx.principal, "loan.read", loan_id)
     document_id = _new_document_id()
     now = clock.iso()
-    insert(ctx.db, "document_history", {
+    insert(conn, "document_history", {
         "document_id": document_id,
         "tenant_id": ctx.tenant_id,
         "loan_id": loan_id,
@@ -214,29 +217,29 @@ def add_document_to_history(
         "received_at": now,
         "superseded_at": None,
     })
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                        event_type="document.received",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[],
                        details={"document_id": document_id, "artifact_id": artifact_id,
                                 "document_kind": document_kind})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="document.received",
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="document.received",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"document_id": document_id})
-    return one(ctx.db, "SELECT * FROM document_history WHERE document_id = :d",
+    return one(conn, "SELECT * FROM document_history WHERE document_id = :d",
                d=document_id)
 
 
 def supersede_document(ctx: Ctx, document_id: str) -> None:
     """Mark a document as superseded by a newer version."""
-    doc = one(ctx.db, "SELECT * FROM document_history WHERE document_id = :d",
+    doc = one(conn, "SELECT * FROM document_history WHERE document_id = :d",
               d=document_id)
     if doc is None:
         raise NotFound("document not found")
     if doc["tenant_id"] != ctx.tenant_id:
         raise Invalid("document does not belong to this tenant")
-    execute(ctx.db, """
+    execute(conn, """
         UPDATE document_history SET superseded_at = :n
         WHERE document_id = :d AND tenant_id = :t
     """, n=clock.iso(), d=document_id, t=ctx.tenant_id)
@@ -263,6 +266,7 @@ def get_question(conn: Connection, tenant_id: str, question_id: str) -> dict[str
 
 
 def create_question(
+    conn: Connection,
     ctx: Ctx,
     loan_id: str,
     *,
@@ -282,7 +286,7 @@ def create_question(
     authorize_loan(ctx.principal, "loan.read", loan_id)
     question_id = _new_question_id()
     now = clock.iso()
-    insert(ctx.db, "financial_question", {
+    insert(conn, "financial_question", {
         "question_id": question_id,
         "tenant_id": ctx.tenant_id,
         "loan_id": loan_id,
@@ -298,19 +302,20 @@ def create_question(
         "created_at": now,
         "updated_at": now,
     })
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                        event_type="question.created",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[],
                        details={"question_id": question_id, "status": status})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="question.created",
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="question.created",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"question_id": question_id})
-    return get_question(ctx.db, ctx.tenant_id, question_id)
+    return get_question(conn, ctx.tenant_id, question_id)
 
 
 def update_question_status(
+    conn: Connection,
     ctx: Ctx,
     question_id: str,
     status: str,
@@ -318,26 +323,26 @@ def update_question_status(
     """Update the status of a financial question."""
     if status not in QUESTION_STATUSES:
         raise Invalid(f"invalid status: {status}")
-    q = get_question(ctx.db, ctx.tenant_id, question_id)
+    q = get_question(conn, ctx.tenant_id, question_id)
     if q is None:
         raise NotFound("question not found")
-    execute(ctx.db, """
+    execute(conn, """
         UPDATE financial_question SET status = :s, updated_at = :n
         WHERE question_id = :q AND tenant_id = :t
     """, s=status, n=clock.iso(), q=question_id, t=ctx.tenant_id)
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=q["loan_id"],
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=q["loan_id"],
                        event_type="question.status_changed",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[],
                        details={"question_id": question_id, "old_status": q["status"],
                                 "new_status": status})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=q["loan_id"],
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=q["loan_id"],
                 event_type="question.status_changed",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"question_id": question_id, "old_status": q["status"],
                          "new_status": status})
-    return get_question(ctx.db, ctx.tenant_id, question_id)
+    return get_question(conn, ctx.tenant_id, question_id)
 
 
 # --------------------------------------------------------------------------- lender explanations
@@ -353,6 +358,7 @@ def list_explanations(conn: Connection, tenant_id: str, question_id: str) -> lis
 
 
 def create_explanation(
+    conn: Connection,
     ctx: Ctx,
     loan_id: str,
     question_id: str,
@@ -361,13 +367,13 @@ def create_explanation(
     supporting_evidence_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Record a lender's explanation/response to a financial question."""
-    q = get_question(ctx.db, ctx.tenant_id, question_id)
+    q = get_question(conn, ctx.tenant_id, question_id)
     if q is None:
         raise NotFound("question not found")
     authorize_loan(ctx.principal, "loan.read", loan_id)
     explanation_id = _new_explanation_id()
     now = clock.iso()
-    insert(ctx.db, "lender_explanation", {
+    insert(conn, "lender_explanation", {
         "explanation_id": explanation_id,
         "tenant_id": ctx.tenant_id,
         "loan_id": loan_id,
@@ -378,21 +384,22 @@ def create_explanation(
         "user_assessment": None,
         "assessed_at": None,
     })
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                        event_type="explanation.received",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[],
                        details={"explanation_id": explanation_id, "question_id": question_id})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                 event_type="explanation.received",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"explanation_id": explanation_id})
-    return one(ctx.db, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+    return one(conn, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
                e=explanation_id)
 
 
 def assess_explanation(
+    conn: Connection,
     ctx: Ctx,
     explanation_id: str,
     assessment: str,
@@ -400,17 +407,17 @@ def assess_explanation(
     """Record the user's assessment of a lender explanation."""
     if assessment not in USER_ASSESSMENTS:
         raise Invalid(f"invalid assessment: {assessment}")
-    exp = one(ctx.db, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+    exp = one(conn, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
               e=explanation_id)
     if exp is None:
         raise NotFound("explanation not found")
     if exp["tenant_id"] != ctx.tenant_id:
         raise Invalid("explanation does not belong to this tenant")
-    execute(ctx.db, """
+    execute(conn, """
         UPDATE lender_explanation SET user_assessment = :a, assessed_at = :n
         WHERE explanation_id = :e AND tenant_id = :t
     """, a=assessment, n=clock.iso(), e=explanation_id, t=ctx.tenant_id)
-    return one(ctx.db, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+    return one(conn, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
                e=explanation_id)
 
 
@@ -427,6 +434,7 @@ def list_discrepancies(conn: Connection, tenant_id: str, loan_id: str) -> list[d
 
 
 def create_discrepancy_link(
+    conn: Connection,
     ctx: Ctx,
     loan_id: str,
     question_id: str,
@@ -444,7 +452,7 @@ def create_discrepancy_link(
     authorize_loan(ctx.principal, "loan.read", loan_id)
     discrepancy_id = _new_discrepancy_id()
     now = clock.iso()
-    insert(ctx.db, "discrepancy_link", {
+    insert(conn, "discrepancy_link", {
         "discrepancy_id": discrepancy_id,
         "tenant_id": ctx.tenant_id,
         "loan_id": loan_id,
@@ -458,18 +466,18 @@ def create_discrepancy_link(
         "created_at": now,
         "updated_at": now,
     })
-    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                        event_type="discrepancy.linked",
                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                        input_hashes=[],
                        details={"discrepancy_id": discrepancy_id, "question_id": question_id,
                                 "field_id": field_id, "discrepancy_type": discrepancy_type})
-    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
                 event_type="discrepancy.linked",
                 loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"discrepancy_id": discrepancy_id})
-    return one(ctx.db, "SELECT * FROM discrepancy_link WHERE discrepancy_id = :d",
+    return one(conn, "SELECT * FROM discrepancy_link WHERE discrepancy_id = :d",
                d=discrepancy_id)
 
 

@@ -367,7 +367,7 @@ class EvaluationRequest(Strict):
 
 
 class ArtifactUpload(Strict):
-    kind: Literal["closing_disclosure", "title_notice"]
+    kind: Literal["closing_disclosure", "loan_estimate", "title_notice"]
     mime: str = Field(max_length=100)
     filename: str = Field(default="upload", max_length=200)
     content_base64: str = Field(max_length=1_400_000)

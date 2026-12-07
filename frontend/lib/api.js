@@ -99,6 +99,7 @@ export const api = {
   evaluate: (id, body) => call("POST", `/loans/${id}/evaluations`, { body, idempotency: key("eval") }),
   uploadArtifact: (id, body) => call("POST", `/loans/${id}/artifacts`, { body, idempotency: key("artifact") }),
   artifacts: (id) => call("GET", `/loans/${id}/artifacts`),
+  evidence: (artifactId) => call("GET", `/artifacts/${encodeURIComponent(artifactId)}/evidence`),
   requestTask: (id, body) => call("POST", `/loans/${id}/counterparty-invitations`, { body, idempotency: key("task") }),
   taskKind: (kind) => call("GET", `/task-kinds/${kind}`),
   assignedTasks: () => call("GET", "/assigned-tasks"),

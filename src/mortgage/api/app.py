@@ -509,7 +509,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
             return transaction.create_offer(
-                c, loan_id,
+                conn, c, loan_id,
                 lender_name=body["lender_name"],
                 external_ref=body["external_ref"],
                 note_rate_pct=body["note_rate_pct"],
@@ -532,7 +532,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """Select an offer as the consumer's choice."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
-            return transaction.select_offer(c, loan_id, offer_id,
+            return transaction.select_offer(conn, c, loan_id, offer_id,
                                             reason=body.get("reason", ""))
 
     @app.get("/v1/loans/{loan_id}/offers/selected", tags=["transaction"])
@@ -559,7 +559,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
             return transaction.add_document_to_history(
-                c, loan_id, body["artifact_id"], body["document_kind"],
+                conn, c, loan_id, body["artifact_id"], body["document_kind"],
                 revision=body.get("revision"), issued_on=body.get("issued_on"),
             )
 
@@ -576,7 +576,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
             return transaction.create_question(
-                c, loan_id,
+                conn, c, loan_id,
                 explanation=body["explanation"],
                 question_text=body["question_text"],
                 disputed_amount_minor=body.get("disputed_amount_minor"),
@@ -593,7 +593,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """Update the status of a financial question."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
-            return transaction.update_question_status(c, question_id, body["status"])
+            return transaction.update_question_status(conn, c, question_id, body["status"])
 
     @app.get("/v1/loans/{loan_id}/questions/{question_id}/explanations", tags=["transaction"])
     def list_explanations(loan_id: str, question_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
@@ -608,7 +608,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
             return transaction.create_explanation(
-                c, loan_id, question_id,
+                conn, c, loan_id, question_id,
                 explanation_text=body["explanation_text"],
                 supporting_evidence_ids=body.get("supporting_evidence_ids"),
             )
@@ -618,7 +618,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """Record the user's assessment of a lender explanation."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
-            return transaction.assess_explanation(c, explanation_id, body["assessment"])
+            return transaction.assess_explanation(conn, c, explanation_id, body["assessment"])
 
     @app.get("/v1/loans/{loan_id}/discrepancies", tags=["transaction"])
     def list_discrepancies(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
@@ -633,7 +633,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.tx() as conn:
             return transaction.create_discrepancy_link(
-                c, loan_id, body["question_id"], body["field_id"],
+                conn, c, loan_id, body["question_id"], body["field_id"],
                 body["artifact_id"],
                 original_value=body.get("original_value"),
                 revised_value=body.get("revised_value"),
