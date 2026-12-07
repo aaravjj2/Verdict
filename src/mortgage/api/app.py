@@ -56,7 +56,7 @@ from ..contracts import (
     TaskRequest,
     WorkspaceIdentity,
 )
-from ..db import ROOT, Database, Settings, all_rows, clock, execute, loads, new_id, one
+from ..db import ROOT, Database, Settings, all_rows, clock, dumps, execute, loads, new_id, one
 from ..errors import (
     DomainError,
     Forbidden,
@@ -70,7 +70,7 @@ from ..metrics import metrics
 from ..policy import rule_pack
 from ..policy.firewall import Principal, authorize, authorize_loan
 from ..seed import bootstrap, seed_run
-from ..services import artifacts, audit, boarding, proposals, queries, servicing, sessions, tasks
+from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks
 from ..services.evaluations import get_evaluation, run_evaluation
 from ..services.loans import Ctx, get_loan_row
 from . import accounts as account_routes
@@ -456,8 +456,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             env = audit.append(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
                                actor_ref=c.principal.ref(), correlation_id=c.correlation_id,
                                input_hashes=[art["sha256"]], details={"artifact_id": artifact_id, "field_id": field_id, "updates": list(updates)})
+            loan_version = one(conn, "SELECT current_version FROM loan WHERE tenant_id = :t AND loan_id = :l",
+                               t=c.tenant_id, l=art["loan_id"])["current_version"]
             events.emit(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
-                        loan_version=art.get("loan_version"),
+                        loan_version=loan_version,
                         actor_ref=c.principal.ref(), correlation_id=c.correlation_id, causation_id=env["event_id"],
                         payload={"artifact_id": artifact_id, "field_id": field_id})
         return {"ok": True}

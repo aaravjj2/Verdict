@@ -126,6 +126,10 @@ export const api = {
   },
   audit: (id) => call("GET", `/loans/${id}/audit`),
   verifyAudit: (id) => call("GET", `/loans/${id}/audit/verify`),
+  compareDocuments: (loanId, artifact1, artifact2) =>
+    call("GET", `/loans/${encodeURIComponent(loanId)}/documents/compare?artifact1=${encodeURIComponent(artifact1)}&artifact2=${encodeURIComponent(artifact2)}`),
+  confirmField: (artifactId, fieldId, body) =>
+    call("PATCH", `/artifacts/${encodeURIComponent(artifactId)}/fields/${encodeURIComponent(fieldId)}`, { body }),
   members: () => call("GET", "/organization/members"),
   inviteMember: (body) => call("POST", "/organization/invitations", { body }),
   patchMember: (principalId, body) => call("PATCH", `/organization/members/${principalId}`, { body }),

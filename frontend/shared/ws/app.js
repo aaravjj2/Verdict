@@ -9,6 +9,7 @@ import { viewSettings } from "./screens/settings.js";
 import { viewActivity } from "./screens/activity.js";
 import { viewTasks, viewTask } from "./screens/tasks.js";
 import { viewNewLoan } from "./screens/newloan.js";
+import { viewVerify } from "./screens/verify.js";
 import { mountDemoGuide } from "./demo-guide.js";
 
 function parse() {
@@ -18,6 +19,7 @@ function parse() {
   if (parts[0] === "loans" && parts[1] && parts[2] === "estimate") return { name: "newloan", id: parts[1], parts };
   if (parts[0] === "loans" && parts[1]) return { name: "loan", id: parts[1], tab: parts[2] || "examine", parts };
   if (parts[0] === "task") return { name: "task", id: parts[1] || null, parts };
+  if (parts[0] === "verify") return { name: "verify", step: parts[1] || "1", parts };
   if (["overview", "loans", "tasks", "approvals", "activity", "settings"].includes(parts[0])) {
     return { name: parts[0], parts };
   }
@@ -49,6 +51,7 @@ async function route() {
       case "approvals": await viewApprovals(); break;
       case "activity": await viewActivity(); break;
       case "settings": await viewSettings(); break;
+      case "verify": await viewVerify(current.step); break;
       default: await viewOverview();
     }
   } catch (error) {

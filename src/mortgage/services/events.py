@@ -19,6 +19,7 @@ EVENT_TYPES = {
     "agent.run.authorized", "agent.tool.invoked", "agent.run.completed", "agent.run.failed", "agent.run.cancelled",
     "agent.run.blocked", "agent.run.stale",
     "boarding.closing_confirmed", "servicing.relationship_activated",
+    "artifact.field_confirmed",
 }
 SCHEMA_VERSION = 1
 

@@ -1,0 +1,85 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [ 4 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 612 792 ]
+/Parent 2 0 R
+/Contents 5 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 761
+>>
+stream
+BT /F1 12 Tf 32 700 Td
+(CLOSING DISCLOSURE ) Tj T*
+(PAGE 1 OF 5 ) Tj T*
+(Date Issued 4/15/2013 ) Tj T*
+(Closing Date 4/15/2013 ) Tj T*
+(LOAN ID # 123456789 ) Tj T*
+(Loan Amount $162,000 ) Tj T*
+(Interest Rate 3.875% ) Tj T*
+(Loan Term 30 years ) Tj T*
+(Purpose Purchase ) Tj T*
+(Product Fixed Rate ) Tj T*
+(Sale Price $180,000 ) Tj T*
+(Borrower Michael Jones and Mary Stone ) Tj T*
+(Lender Ficus Bank ) Tj T*
+(Closing Costs $9,712.10 ) Tj T*
+(Cash to Close $14,147.26 ) Tj T*
+(Annual Percentage Rate (APR) 4.174% ) Tj T*
+(Finance Charge. The dollar amount the loan will cost you. $118,830.27 ) Tj T*
+(Amount Financed. $162,000.00 ) Tj T*
+(Total Interest Percentage (TIP) 69.46% ) Tj T*
+(Total of Payments. $285,803.36 ) Tj T*
+($500 in Lender Credits. ) Tj T*
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000113 00000 n 
+0000000162 00000 n 
+0000000370 00000 n 
+trailer
+<<
+/Size 6
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+1182
+%%EOF

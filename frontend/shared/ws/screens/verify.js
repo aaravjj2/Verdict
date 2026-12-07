@@ -1,0 +1,861 @@
+/* Verdict Verify — consumer-facing document verification workflow.
+ *
+ * Guides a user (not a closer, approver or administrator) through uploading,
+ * extracting, reviewing, comparing and resolving Loan Estimate / Closing
+ * Disclosure documents. All financial values come from the server's
+ * deterministic extraction and evaluation; the browser never computes them.
+ *
+ * Steps:
+ *   1. Create case + upload Loan Estimate
+ *   2. Review extracted financial terms
+ *   3. Confirm or correct ambiguous/missing fields
+ *   4. Upload a second document (LE or CD) to compare
+ *   5. Compare documents field-by-field
+ *   6. Examine meaningful financial differences
+ *   7. Prepare questions for the lender
+ *   8. Save unresolved discrepancies
+ *   9. Upload a revised document and verify discrepancies were resolved
+ */
+import {
+  api, esc, paint, loading, errorNotice, sheet, toast, notice,
+  money, percent, shortDate,
+} from "../core.js";
+
+const STEPS = [
+  { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
+  { id: "2", label: "Review extracted terms", title: "Step 2 · Review the extracted terms" },
+  { id: "3", label: "Resolve fields", title: "Step 3 · Confirm or correct fields" },
+  { id: "4", label: "Upload second document", title: "Step 4 · Upload a document to compare" },
+  { id: "5", label: "Compare documents", title: "Step 5 · Compare the two documents" },
+  { id: "6", label: "Review differences", title: "Step 6 · Review financial differences" },
+  { id: "7", label: "Prepare questions", title: "Step 7 · Questions for your lender" },
+  { id: "8", label: "Save discrepancies", title: "Step 8 · Save unresolved discrepancies" },
+  { id: "9", label: "Upload revised document", title: "Step 9 · Upload a revised document" },
+];
+
+const stepIndex = (id) => STEPS.findIndex((s) => s.id === id);
+
+let state = {
+  step: "1",
+  loanId: null,
+  artifacts: [],           // { artifact_id, kind, filename, state, fields }
+  doc1ArtifactId: null,    // first document (LE)
+  doc2ArtifactId: null,    // second document (LE or CD)
+  doc1Fields: [],          // extracted fields from doc 1
+  doc2Fields: [],          // extracted fields from doc 2
+  comparison: null,        // { added, removed, changed, summary }
+  confirmedFields: new Map(), // field_id -> { review_status, normalized_value }
+  questions: "",           // questions for the lender
+  discrepancies: [],       // unresolved discrepancies
+  revisedArtifactId: null, // revised document
+  revisedComparison: null, // comparison after revision
+  uploadInProgress: false,
+};
+
+const stepNode = (id) => {
+  const idx = stepIndex(id);
+  return STEPS[idx];
+};
+
+const progressPct = () => Math.round(((stepIndex(state.step) + 1) / STEPS.length) * 100);
+
+/* Escape and format a value for display. */
+const displayValue = (v) => {
+  if (v === null || v === undefined) return "<span class=" + '"quiet"' + ">&mdash;</span>";
+  if (typeof v === "number") return money(v);
+  return esc(String(v));
+};
+
+/* Paint the whole verify page. */
+const paintPage = (bodyHtml) => {
+  const pct = progressPct();
+  const current = STEPS.find((s) => s.id === state.step);
+  paint(`
+    <div class="page verify">
+      <header class="i-head">
+        <div class="i-head__copy">
+          <p class="kicker">Verdict Verify</p>
+          <h1>${esc(current.title)}</h1>
+          <p class="lede">Step ${stepIndex(state.step) + 1} of ${STEPS.length} &middot; ${esc(current.label)}</p>
+        </div>
+        <div class="i-head__act">
+          <div class="progress" style="--p:${pct}%">
+            <div class="progress__track"><div class="progress__fill"></div></div>
+            <span class="progress__label">${pct}%</span>
+          </div>
+        </div>
+      </header>
+      <nav class="verify__steps">
+        ${STEPS.map((s, i) => {
+          const done = stepIndex(s.id) < stepIndex(state.step);
+          const active = s.id === state.step;
+          const upcoming = stepIndex(s.id) > stepIndex(state.step);
+          return `<button class="step ${done ? "step--done" : ""} ${active ? "step--active" : ""} ${upcoming ? "step--upcoming" : ""}" data-step="${esc(s.id)}" ${!active || upcoming ? "disabled" : ""}>
+            <span class="step__num">${String(i + 1)}</span><span class="step__lbl">${esc(s.label)}</span>
+          </button>`;
+        }).join("")}
+      </nav>
+      <main class="verify__body">${bodyHtml}</main>
+    </div>
+  `);
+  wireStepButtons();
+};
+
+/* Wire step navigation buttons. */
+const wireStepButtons = () => {
+  document.querySelectorAll(".step").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.step;
+      const idx = stepIndex(id);
+      const cur = stepIndex(state.step);
+      // Only allow moving to already-completed steps or the current step
+      if (idx <= cur) {
+        state.step = id;
+        render();
+      }
+    });
+  });
+};
+
+/* Main render dispatch. */
+export async function viewVerify(stepParam) {
+  if (stepParam) state.step = stepParam;
+  render();
+}
+
+async function render() {
+  switch (state.step) {
+    case "1": await renderStep1(); break;
+    case "2": await renderStep2(); break;
+    case "3": await renderStep3(); break;
+    case "4": await renderStep4(); break;
+    case "5": await renderStep5(); break;
+    case "6": await renderStep6(); break;
+    case "7": await renderStep7(); break;
+    case "8": await renderStep8(); break;
+    case "9": await renderStep9(); break;
+  }
+}
+
+/* ── Step 1: Create case + upload Loan Estimate ─────────────────────────── */
+
+async function renderStep1() {
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>1. Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
+      <div class="panel__body">
+        <p class="quiet">Verdict creates a private case for your document comparison. Nothing is shared with your lender unless you choose to.</p>
+        <form class="form-grid" id="verify-step1-form" novalidate>
+          ${fieldRow("loan-ref", "Case reference", "SYN-VERIFY-" + Math.floor(Math.random() * 90000) + 1000, "A reference for your case. Must begin with SYN-.")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-create-loan" type="button">Create case</button>
+          </div>
+        </form>
+      </div>
+    </section>
+    ${state.loanId ? `
+    <section class="panel verify__panel verify__panel--highlight">
+      <div class="panel__head"><h2>2. Upload your Loan Estimate</h2><span>Upload a digitally generated, selectable-text Loan Estimate PDF.</span></div>
+      <div class="panel__body">
+        <form class="form-grid" id="verify-upload-le" novalidate>
+          ${fieldRow("le-file", "Loan Estimate PDF", "", "Select a .pdf file (max 1 MB). Scanned documents are not supported.", "file")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-upload-le-btn" type="button">Upload Loan Estimate</button>
+          </div>
+        </form>
+        <p class="quiet quiet--small">Supported: digitally generated Loan Estimate PDFs with selectable text. Scans and image-only PDFs are not supported.</p>
+      </div>
+    </section>
+    ` : ""
+  });
+
+  document.getElementById("verify-create-loan")?.addEventListener("click", async () => {
+    const ref = document.getElementById("loan-ref").value.trim();
+    if (!ref || !ref.startsWith("SYN-")) {
+      toast("Reference must begin with SYN-", "bad");
+      return;
+    }
+    try {
+      const result = await api.createLoan({
+        external_ref: ref,
+        terms: {
+          closing_date: new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10),
+          principal_minor: 40000000,
+          note_rate_pct: "6.500",
+          payment_minor: 252853,
+          term_months: 360,
+          payment_frequency: "MONTHLY",
+          schedule_type: "REGULAR",
+        },
+      });
+      state.loanId = result.loan_id;
+      toast("Case created: " + esc(ref), "ok");
+      render();
+    } catch (error) {
+      paint(errorNotice(error, { retry: "Try again" }));
+    }
+  });
+
+  document.getElementById("verify-upload-le-btn")?.addEventListener("click", async () => {
+    const input = document.getElementById("le-file");
+    if (!input.files.length) { toast("Choose a PDF file first", "bad"); return; }
+    const file = input.files[0];
+    if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
+    if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
+
+    state.uploadInProgress = true;
+    render();
+    try {
+      const bytes = await file.arrayBuffer();
+      const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      const result = await api.uploadArtifact(state.loanId, {
+        kind: "loan_estimate",
+        mime: "application/pdf",
+        filename: file.name,
+        content_base64: b64,
+      });
+      state.uploadInProgress = false;
+
+      // Wait for processing
+      const artifactId = result.artifact_id;
+      state.doc1ArtifactId = artifactId;
+      toast("Uploaded. Processing…", "info");
+
+      // Poll for processing to complete
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const arts = await api.artifacts(state.loanId);
+        const art = arts.items.find((a) => a.artifact_id === artifactId);
+        if (art && art.state !== "QUARANTINED") {
+          state.artifacts = arts.items;
+          state.doc1ArtifactId = artifactId;
+          if (art.state === "APPLIED" || art.state === "EVIDENCE_ONLY") {
+            state.step = "2";
+            toast("Document processed", "ok");
+            render();
+            return;
+          }
+          if (art.state === "REJECTED") {
+            toast("Document was rejected: " + (art.reason || "unknown reason"), "bad");
+            render();
+            return;
+          }
+        }
+      }
+      toast("Processing is taking longer than expected. Check the Loans page for status.", "warn");
+      render();
+    } catch (error) {
+      state.uploadInProgress = false;
+      paint(errorNotice(error, { retry: "Try again" }));
+    }
+  });
+}
+
+/* ── Step 2: Review extracted terms ─────────────────────────────────────── */
+
+async function renderStep2() {
+  if (!state.doc1ArtifactId) {
+    state.step = "1";
+    render();
+    return;
+  }
+
+  // Fetch evidence if not already loaded
+  if (!state.doc1Fields.length) {
+    try {
+      const ev = await api.evidence(state.doc1ArtifactId);
+      state.doc1Fields = ev.fields;
+    } catch (error) {
+      paint(errorNotice(error, { retry: "Try again" }));
+      return;
+    }
+  }
+
+  const scalarFields = state.doc1Fields.filter((f) =>
+    !f.json_pointer.startsWith("/loan_estimate/fees/")
+  );
+  const feeFields = state.doc1Fields.filter((f) =>
+    f.json_pointer.startsWith("/loan_estimate/fees/")
+  );
+
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Review extracted terms</h2><span>These values were extracted from your Loan Estimate. Review them carefully.</span></div>
+      <div class="panel__body">
+        <table class="verify__table">
+          <caption>Loan terms</caption>
+          ${scalarFields.map((f) => `
+            <tr>
+              <td class="verify__label">${esc(f.json_pointer.replace("/", "").replace("/", " &middot; "))}</td>
+              <td class="verify__value">${displayValue(f.normalized_value)}</td>
+              <td class="verify__status"><span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></td>
+            </tr>
+          `).join("")}
+        </table>
+        ${feeFields.length ? `
+        <table class="verify__table">
+          <caption>Fees</caption>
+          <thead><tr><th>Fee</th><th>Section</th><th>Amount</th><th>Status</th></tr></thead>
+          <tbody>
+          ${feeFields.map((f) => {
+            const pointer = f.json_pointer;
+            const idx = pointer.split("/")[3];
+            const sub = pointer.split("/").pop();
+            const labelField = state.doc1Fields.find((x) => x.json_pointer === `/loan_estimate/fees/${idx}/label`);
+            const amountField = state.doc1Fields.find((x) => x.json_pointer === `/loan_estimate/fees/${idx}/amount_minor`);
+            return `
+              <tr>
+                <td>${esc(labelField?.normalized_value || sub)}</td>
+                <td class="quiet">${esc(state.doc1Fields.find((x) => x.json_pointer === `/loan_estimate/fees/${idx}/section`)?.normalized_value || "&mdash;")}</td>
+                <td>${displayValue(amountField?.normalized_value)}</td>
+                <td><span class="pill pill--${amountField?.extraction_status}">${esc(amountField?.extraction_status || "&mdash;")}</span></td>
+              </tr>
+            `;
+          }).join("")}
+          </tbody>
+        </table>
+        ` : ""
+      }
+        <p class="quiet quiet--small">Values marked <span class="pill pill--ambiguous">ambiguous</span> or <span class="pill pill--missing">missing</span> need your attention in the next step.</p>
+      </div>
+    </section>
+    <div class="form-actions">
+      <button class="btn btn-primary" id="verify-continue-step2" type="button">Continue to field resolution</button>
+    </div>
+  `);
+
+  document.getElementById("verify-continue-step2")?.addEventListener("click", () => {
+    state.step = "3";
+    render();
+  });
+}
+
+/* ── Step 3: Resolve fields ─────────────────────────────────────────────── */
+
+async function renderStep3() {
+  if (!state.doc1Fields.length) {
+    try {
+      const ev = await api.evidence(state.doc1ArtifactId);
+      state.doc1Fields = ev.fields;
+    } catch (error) {
+      paint(errorNotice(error, { retry: "Try again" }));
+      return;
+    }
+  }
+
+  const needsAttention = state.doc1Fields.filter((f) =>
+    f.extraction_status === "ambiguous" ||
+    f.extraction_status === "missing" ||
+    f.extraction_status === "conflicting"
+  );
+
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Confirm or correct fields</h2><span>Review fields that need attention. You can confirm a value as-is or provide a corrected value.</span></div>
+      <div class="panel__body">
+        ${needsAttention.length ? `
+        <form class="form-grid" id="verify-resolve-form" novalidate>
+          ${needsAttention.map((f) => {
+            const isConfirmed = state.confirmedFields.has(f.field_id);
+            const confirmed = state.confirmedFields.get(f.field_id);
+            const currentValue = isConfirmed ? confirmed.normalized_value : f.normalized_value;
+            return `
+              <div class="panel verify__panel--small">
+                <div class="panel__body">
+                  <p class="verify__field-label">${esc(f.json_pointer.replace("/", "").replace("/", " &middot; "))}</p>
+                  <p class="quiet quiet--small">Raw text: ${esc(f.raw_text || "&mdash;")}</p>
+                  <p class="quiet quiet--small">Current value: <strong>${displayValue(currentValue)}</strong> <span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></p>
+                  <label class="field">
+                    <span>Corrected value (optional)</span>
+                    <input type="text" id="verify-field-${esc(f.field_id)}" value="${esc(isConfirmed ? confirmed.normalized_value : "")}" placeholder="Leave blank to keep current value">
+                  </label>
+                  <div class="form-actions" style="margin-top:0.5rem;">
+                    <button class="btn btn-sm btn-primary" type="button" data-action="confirm" data-field-id="${esc(f.field_id)}">Confirm as-is</button>
+                    <button class="btn btn-sm" type="button" data-action="correct" data-field-id="${esc(f.field_id)}">Save correction</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </form>
+        ` : `
+        <p class="quiet">All fields have clear extraction status. No fields require your attention.</p>
+        `}
+      </div>
+    </section>
+    <div class="form-actions">
+      <button class="btn btn-primary" id="verify-continue-step3" type="button">Continue to upload comparison document</button>
+    </div>
+  `);
+
+  // Wire confirm/correct buttons
+  document.querySelectorAll("[data-action='confirm']").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fid = btn.dataset.fieldId;
+      const field = state.doc1Fields.find((f) => f.field_id === fid);
+      state.confirmedFields.set(fid, {
+        review_status: "confirmed",
+        normalized_value: field.normalized_value,
+        extraction_status: field.extraction_status,
+      });
+      toast("Field confirmed", "ok");
+      render();
+    });
+  });
+  document.querySelectorAll("[data-action='correct']").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fid = btn.dataset.fieldId;
+      const input = document.getElementById(`verify-field-${esc(fid)}`);
+      const newValue = input?.value.trim();
+      const field = state.doc1Fields.find((f) => f.field_id === fid);
+      state.confirmedFields.set(fid, {
+        review_status: "corrected",
+        normalized_value: newValue || field.normalized_value,
+        extraction_status: "corrected",
+      });
+      toast("Correction saved", "ok");
+      render();
+    });
+  });
+
+  document.getElementById("verify-continue-step3")?.addEventListener("click", async () => {
+    // Send confirmations to server
+    for (const [fid, conf] of state.confirmedFields) {
+      try {
+        await api.confirmField(state.doc1ArtifactId, fid, conf);
+      } catch (error) {
+        console.error("Failed to confirm field", fid, error);
+      }
+    }
+    state.confirmedFields.clear();
+    state.step = "4";
+    render();
+  });
+}
+
+/* ── Step 4: Upload second document ─────────────────────────────────────── */
+
+async function renderStep4() {
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Upload a second document</h2><span>Upload another Loan Estimate or a Closing Disclosure to compare against your first document.</span></div>
+      <div class="panel__body">
+        <form class="form-grid" id="verify-upload-doc2" novalidate>
+          ${fieldRow("doc2-kind", "Document type", "closing_disclosure", "Choose the type of document you are uploading.", "select")}
+          ${fieldRow("doc2-file", "PDF file", "", "Select a .pdf file (max 1 MB).", "file")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-upload-doc2-btn" type="button">Upload document</button>
+          </div>
+        </form>
+        <p class="quiet quiet--small">The second document can be another Loan Estimate or a Closing Disclosure. It should relate to the same loan.</p>
+      </div>
+    </section>
+  `);
+
+  const kindSelect = document.getElementById("doc2-kind");
+  if (kindSelect) {
+    kindSelect.innerHTML = `
+      <option value="loan_estimate">Loan Estimate</option>
+      <option value="closing_disclosure">Closing Disclosure</option>
+    `;
+  }
+
+  document.getElementById("verify-upload-doc2-btn")?.addEventListener("click", async () => {
+    const input = document.getElementById("doc2-file");
+    if (!input.files.length) { toast("Choose a PDF file first", "bad"); return; }
+    const file = input.files[0];
+    if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
+    if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
+
+    state.uploadInProgress = true;
+    render();
+    try {
+      const bytes = await file.arrayBuffer();
+      const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      const kind = document.getElementById("doc2-kind").value;
+      const result = await api.uploadArtifact(state.loanId, {
+        kind,
+        mime: "application/pdf",
+        filename: file.name,
+        content_base64: b64,
+      });
+      state.uploadInProgress = false;
+
+      const artifactId = result.artifact_id;
+      state.doc2ArtifactId = artifactId;
+      toast("Uploaded. Processing…", "info");
+
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const arts = await api.artifacts(state.loanId);
+        const art = arts.items.find((a) => a.artifact_id === artifactId);
+        if (art && art.state !== "QUARANTINED") {
+          state.artifacts = arts.items;
+          state.doc2ArtifactId = artifactId;
+          if (art.state === "APPLIED" || art.state === "EVIDENCE_ONLY") {
+            state.step = "5";
+            toast("Document processed", "ok");
+            render();
+            return;
+          }
+          if (art.state === "REJECTED") {
+            toast("Document was rejected: " + (art.reason || "unknown reason"), "bad");
+            render();
+            return;
+          }
+        }
+      }
+      toast("Processing is taking longer than expected.", "warn");
+      render();
+    } catch (error) {
+      state.uploadInProgress = false;
+      paint(errorNotice(error, { retry: "Try again" }));
+    }
+  });
+}
+
+/* ── Step 5: Compare documents ────────────────────────────────────────── */
+
+async function renderStep5() {
+  if (!state.doc1ArtifactId || !state.doc2ArtifactId) {
+    state.step = "4";
+    render();
+    return;
+  }
+
+  if (!state.comparison) {
+    try {
+      state.comparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, state.doc2ArtifactId);
+    } catch (error) {
+      paint(errorNotice(error, { retry: "Try again" }));
+      return;
+    }
+  }
+
+  const { added, removed, changed, summary } = state.comparison;
+
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Document comparison</h2><span>Field-by-field comparison between your two documents.</span></div>
+      <div class="panel__body">
+        <div class="verify__stats">
+          <div class="stat"><span class="stat__num">${summary.added}</span><span class="stat__lbl">Added</span></div>
+          <div class="stat"><span class="stat__num">${summary.removed}</span><span class="stat__lbl">Removed</span></div>
+          <div class="stat"><span class="stat__num">${summary.changed}</span><span class="stat__lbl">Changed</span></div>
+        </div>
+        ${changed.length ? `
+        <table class="verify__table">
+          <caption>Changed fields</caption>
+          <thead><tr><th>Field</th><th>Document 1</th><th>Document 2</th></tr></thead>
+          <tbody>
+          ${changed.map((c) => `
+            <tr>
+              <td>${esc(c.json_pointer.replace("/", "").replace("/", " &middot; "))}</td>
+              <td>${displayValue(c.before)}</td>
+              <td>${displayValue(c.after)}</td>
+            </tr>
+          `).join("")}
+          </tbody>
+        </table>
+        ` : "<p class=" + '"quiet"' + ">No fields changed between the two documents.</p>"}
+        ${added.length ? `
+        <table class="verify__table">
+          <caption>Fields only in document 2</caption>
+          <tbody>
+          ${added.map((a) => `
+            <tr><td>${esc(a.json_pointer)}</td><td>${displayValue(a.value)}</td></tr>
+          `).join("")}
+          </tbody>
+        </table>
+        ` : ""}
+        ${removed.length ? `
+        <table class="verify__table">
+          <caption>Fields only in document 1</caption>
+          <tbody>
+          ${removed.map((r) => `
+            <tr><td>${esc(r.json_pointer)}</td><td>${displayValue(r.value)}</td></tr>
+          `).join("")}
+          </tbody>
+        </table>
+        ` : ""}
+      </div>
+    </section>
+    <div class="form-actions">
+      <button class="btn btn-primary" id="verify-continue-step5" type="button">Review financial differences</button>
+    </div>
+  `);
+
+  document.getElementById("verify-continue-step5")?.addEventListener("click", () => {
+    state.step = "6";
+    render();
+  });
+}
+
+/* ── Step 6: Review differences ─────────────────────────────────────────── */
+
+async function renderStep6() {
+  if (!state.comparison) {
+    state.step = "5";
+    render();
+    return;
+  }
+
+  const { changed } = state.comparison;
+
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Financial differences</h2><span>These are the fields where the two documents differ. Review which differences matter to you.</span></div>
+      <div class="panel__body">
+        ${changed.length ? `
+        <form class="form-grid" id="verify-differences-form" novalidate>
+          ${changed.map((c) => {
+            const beforeNum = typeof c.before === "number" ? c.before / 100 : c.before;
+            const afterNum = typeof c.after === "number" ? c.after / 100 : c.after;
+            const diff = typeof beforeNum === "number" && typeof afterNum === "number" ? afterNum - beforeNum : null;
+            return `
+              <div class="panel verify__panel--small">
+                <div class="panel__body">
+                  <p class="verify__field-label">${esc(c.json_pointer.replace("/", "").replace("/", " &middot; "))}</p>
+                  <div class="verify__diff">
+                    <span class="verify__before">Before: ${money(beforeNum)}</span>
+                    <span class="verify__after">After: ${money(afterNum)}</span>
+                    ${diff !== null ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${diff > 0 ? "+" : ""}${money(diff)}</span>` : ""}
+                  </div>
+                  <label class="field">
+                    <span>Is this difference expected?</span>
+                    <select id="verify-diff-${esc(c.field_id || c.json_pointer)}">
+                      <option value="yes">Yes, expected</option>
+                      <option value="no">No, needs clarification</option>
+                      <option value="unsure">Not sure</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </form>
+        ` : "<p class=" + '"quiet"' + ">No differences between the documents.</p>"}
+      </div>
+    </section>
+    <div class="form-actions">
+      <button class="btn btn-primary" id="verify-continue-step6" type="button">Prepare questions for lender</button>
+    </div>
+  `);
+
+  document.getElementById("verify-continue-step6")?.addEventListener("click", () => {
+    state.step = "7";
+    render();
+  });
+}
+
+/* ── Step 7: Prepare questions ──────────────────────────────────────────── */
+
+async function renderStep7() {
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Questions for your lender</h2><span>Write down any questions you want to ask your lender about the documents or the differences.</span></div>
+      <div class="panel__body">
+        <form class="form-grid" id="verify-questions-form" novalidate>
+          ${fieldRow("verify-questions", "Your questions", state.questions || "", "For example: &ldquo;Why did the origination fee increase?&rdquo; or &ldquo;Can you explain the cash to close difference?&rdquo;", "textarea")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-save-questions" type="button">Save questions</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  `);
+
+  document.getElementById("verify-save-questions")?.addEventListener("click", () => {
+    const input = document.getElementById("verify-questions");
+    state.questions = input?.value.trim() || "";
+    toast("Questions saved", "ok");
+    state.step = "8";
+    render();
+  });
+}
+
+/* ── Step 8: Save discrepancies ─────────────────────────────────────────── */
+
+async function renderStep8() {
+  paintPage(`
+    <section class="panel verify__panel">
+      <div class="panel__head"><h2>Save unresolved discrepancies</h2><span>Record any discrepancies that remain unresolved. These will be tracked and can be verified when you upload a revised document.</span></div>
+      <div class="panel__body">
+        <form class="form-grid" id="verify-discrepancies-form" novalidate>
+          ${fieldRow("verify-discrepancy", "Describe the discrepancy", state.discrepancies.length ? state.discrepancies.join("; ") : "", "Describe what differs between the documents and why it matters.", "textarea")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-save-discrepancy" type="button">Save discrepancy</button>
+          </div>
+        </form>
+        ${state.discrepancies.length ? `
+        <div class="verify__discrepancies">
+          <h3>Saved discrepancies</h3>
+          <ul>
+            ${state.discrepancies.map((d, i) => `<li>${esc(d)} <button class="btn btn-sm btn-danger" type="button" data-action="remove-disc" data-index="${i}">Remove</button></li>`).join("")}
+          </ul>
+        </div>
+        ` : "<p class=" + '"quiet"' + ">No discrepancies saved yet.</p>"}
+      </div>
+    </section>
+    <div class="form-actions">
+      <button class="btn btn-primary" id="verify-continue-step8" type="button">Upload revised document</button>
+    </div>
+  `);
+
+  document.getElementById("verify-save-discrepancy")?.addEventListener("click", () => {
+    const input = document.getElementById("verify-discrepancy");
+    const text = input?.value.trim();
+    if (text) {
+      state.discrepancies.push(text);
+      input.value = "";
+      toast("Discrepancy saved", "ok");
+      render();
+    }
+  });
+
+  document.querySelectorAll("[data-action='remove-disc']").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = parseInt(btn.dataset.index);
+      state.discrepancies.splice(idx, 1);
+      toast("Discrepancy removed", "ok");
+      render();
+    });
+  });
+
+  document.getElementById("verify-continue-step8")?.addEventListener("click", () => {
+    state.step = "9";
+    render();
+  });
+}
+
+/* ── Step 9: Upload revised document ───────────────────────────────────── */
+
+async function renderStep9() {
+  paintPage(`
+    <section class="panel verify__panel verify__panel--highlight">
+      <div class="panel__head"><h2>Upload revised document</h2><span>Upload a revised version of either document to check whether your discrepancies were resolved.</span></div>
+      <div class="panel__body">
+        <form class="form-grid" id="verify-upload-revised" novalidate>
+          ${fieldRow("revised-kind", "Document type", "loan_estimate", "What type of revised document are you uploading?", "select")}
+          ${fieldRow("revised-file", "Revised PDF", "", "Select a .pdf file (max 1 MB).", "file")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-upload-revised-btn" type="button">Upload revised document</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  `);
+
+  const kindSelect = document.getElementById("revised-kind");
+  if (kindSelect) {
+    kindSelect.innerHTML = `
+      <option value="loan_estimate">Loan Estimate (revised)</option>
+      <option value="closing_disclosure">Closing Disclosure (revised)</option>
+    `;
+  }
+
+  document.getElementById("verify-upload-revised-btn")?.addEventListener("click", async () => {
+    const input = document.getElementById("revised-file");
+    if (!input.files.length) { toast("Choose a PDF file first", "bad"); return; }
+    const file = input.files[0];
+    if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
+    if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
+
+    state.uploadInProgress = true;
+    render();
+    try {
+      const bytes = await file.arrayBuffer();
+      const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      const kind = document.getElementById("revised-kind").value;
+      const result = await api.uploadArtifact(state.loanId, {
+        kind,
+        mime: "application/pdf",
+        filename: file.name,
+        content_base64: b64,
+      });
+      state.uploadInProgress = false;
+
+      const artifactId = result.artifact_id;
+      state.revisedArtifactId = artifactId;
+      toast("Uploaded. Processing…", "info");
+
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const arts = await api.artifacts(state.loanId);
+        const art = arts.items.find((a) => a.artifact_id === artifactId);
+        if (art && art.state !== "QUARANTINED") {
+          state.revisedArtifactId = artifactId;
+          if (art.state === "APPLIED" || art.state === "EVIDENCE_ONLY") {
+            // Compare revised document against doc 1
+            try {
+              state.revisedComparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, artifactId);
+            } catch (e) {
+              state.revisedComparison = null;
+            }
+            state.step = "9";
+            toast("Revised document processed", "ok");
+            render();
+            return;
+          }
+          if (art.state === "REJECTED") {
+            toast("Document was rejected: " + (art.reason || "unknown reason"), "bad");
+            render();
+            return;
+          }
+        }
+      }
+      toast("Processing is taking longer than expected.", "warn");
+      render();
+    } catch (error) {
+      state.uploadInProgress = false;
+      paint(errorNotice(error, { retry: "Try again" }));
+    }
+  });
+
+  if (state.revisedComparison) {
+    const { summary } = state.revisedComparison;
+    paintPage(`
+      <section class="panel verify__panel">
+        <div class="panel__head"><h2>Revised document comparison results</h2><span>Comparison between your original Loan Estimate and the revised document.</span></div>
+        <div class="panel__body">
+          <div class="verify__stats">
+            <div class="stat"><span class="stat__num">${summary.changed}</span><span class="stat__lbl">Changed fields</span></div>
+          </div>
+          <p class="quiet">Review the changes to see whether your previously recorded discrepancies were resolved.</p>
+        </div>
+      </section>
+      <div class="form-actions">
+        <button class="btn btn-primary" id="verify-finish" type="button">Finish verification</button>
+      </div>
+    `);
+    document.getElementById("verify-finish")?.addEventListener("click", () => {
+      toast("Verification complete. Thank you for using Verdict Verify.", "ok");
+      state.step = "1";
+      render();
+    });
+  }
+}
+
+/* ── helpers ───────────────────────────────────────────────────────────── */
+
+function fieldRow(id, label, value, hint, type = "text") {
+  if (type === "textarea") {
+    return `<label class="field" for="${id}">
+      <span>${esc(label)}</span>
+      <textarea id="${id}" name="${id}" aria-describedby="${id}-hint">${esc(value)}</textarea>
+      <span class="hint" id="${id}-hint">${esc(hint)}</span>
+    </label>`;
+  }
+  if (type === "select") {
+    return `<label class="field" for="${id}">
+      <span>${esc(label)}</span>
+      <select id="${id}" name="${id}"></select>
+      <span class="hint" id="${id}-hint">${esc(hint)}</span>
+    </label>`;
+  }
+  return `<label class="field" for="${id}">
+    <span>${esc(label)}</span>
+    <input id="${id}" name="${id}" type="${type}" value="${esc(value)}" ${type === "text" ? 'inputmode="decimal"' : ""} aria-describedby="${id}-hint">
+    <span class="hint" id="${id}-hint">${esc(hint)}</span>
+  </label>`;
+}

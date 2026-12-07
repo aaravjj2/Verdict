@@ -57,6 +57,7 @@ export const roleLabel = () => ({
 const NAV = [
   ["overview", "Overview"],
   ["loans", "Loans"],
+  ["verify", "Verify Documents"],
   ["tasks", "Tasks"],
   ["approvals", "Approvals"],
   ["activity", "Activity"],
@@ -68,6 +69,7 @@ export function nav() {
   const allowed = {
     overview: true,
     loans: canLoans(),
+    verify: true,
     tasks: role() === "closer" || can("task.read_assigned") || can("task.read_any"),
     approvals: canDecide(),
     activity: canAudit(),

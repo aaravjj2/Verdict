@@ -25,8 +25,8 @@ PARSER_VERSION = "verdict-standard-disclosure-v1"
 EXTRACTION_METHOD = "pdf_text_extract"
 
 MAX_BYTES = 1_000_000
-MAX_PAGES = 12
-MAX_TEXT = 32_000
+MAX_PAGES = 15
+MAX_TEXT = 64_000
 MAX_STREAM = 512_000
 
 # Root-level active content that makes a PDF unsafe to parse.
@@ -72,8 +72,8 @@ def _read_pages(data: bytes):
     reader = PdfReader(
         io.BytesIO(data),
         strict=True,
-        xref_stream_maximum_entries=4_000,
-        xref_rebuild_maximum_entries=4_000,
+        xref_stream_maximum_entries=10_000,
+        xref_rebuild_maximum_entries=10_000,
     )
     if reader.is_encrypted or ROOT_BLOCKED.intersection(reader.root_object):
         raise ValueError(UNSUPPORTED)
@@ -673,8 +673,8 @@ def parse(data: bytes) -> dict[str, Any]:
     """
     try:
         pages = list(_read_pages(data))
-    except ValueError as exc:
-        return {"reason": str(exc), "rejected": False}
+    except Exception as exc:
+        return {"reason": UNSUPPORTED, "rejected": False}
 
     if not pages:
         return {"reason": UNSUPPORTED, "rejected": False}
