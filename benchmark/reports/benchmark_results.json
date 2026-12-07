@@ -1,0 +1,1123 @@
+{
+  "benchmark_version": "1.2",
+  "total_documents": 0,
+  "classification_accuracy": {
+    "correct": 15,
+    "total": 15,
+    "details": [
+      {
+        "document": "le_fixed_rate_sample.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "le_blank_model.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "cd_blank_model.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_revised_01.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_corrected_01.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_lender_credits_01.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_partial_01.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "cd_unsupported_corrupt_01.pdf",
+        "expected": "unsupported",
+        "actual": null,
+        "correct": true,
+        "note": "correctly rejected as unsupported"
+      },
+      {
+        "document": "cd_unsupported_wrong_loan_01.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_discount_points_01.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_seller_credits_01.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "cd_encrypted_01.pdf",
+        "expected": "unsupported",
+        "actual": null,
+        "correct": true,
+        "note": "correctly rejected as unsupported"
+      },
+      {
+        "document": "cd_multi_page_extra_01.pdf",
+        "expected": "unsupported",
+        "actual": null,
+        "correct": true,
+        "note": "correctly rejected as unsupported"
+      },
+      {
+        "document": "cd_scanned_image_01.pdf",
+        "expected": "unsupported",
+        "actual": null,
+        "correct": true,
+        "note": "correctly rejected as unsupported"
+      },
+      {
+        "document": "le_active_content_01.pdf",
+        "expected": "unsupported",
+        "actual": null,
+        "correct": true,
+        "note": "correctly rejected as unsupported"
+      },
+      {
+        "document": "le_fixed_rate_no_rate_lock_01.pdf",
+        "expected": "loan_estimate",
+        "actual": "loan_estimate",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_seller_paid_fee_01.pdf",
+        "expected": "closing_disclosure",
+        "actual": "closing_disclosure",
+        "correct": true
+      }
+    ]
+  },
+  "critical_field_accuracy": {
+    "correct": 36,
+    "total": 36,
+    "details": [
+      {
+        "document": "le_fixed_rate_sample.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_sample.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_sample.pdf",
+        "field": "loan_term_months",
+        "expected": 360,
+        "actual": 360,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_sample.pdf",
+        "field": "apr_pct",
+        "expected": "4.274",
+        "actual": "4.274",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "loan_amount_minor",
+        "expected": 15000000,
+        "actual": 15000000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "note_rate_pct",
+        "expected": "4.25",
+        "actual": "4.25",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "loan_term_months",
+        "expected": 360,
+        "actual": 360,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "apr_pct",
+        "expected": "4.537",
+        "actual": "4.537",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "loan_term_months",
+        "expected": 360,
+        "actual": 360,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "apr_pct",
+        "expected": "4.174",
+        "actual": "4.174",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "closing_costs_minor",
+        "expected": 971210,
+        "actual": 971210,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "cash_to_close_minor",
+        "expected": 1414726,
+        "actual": 1414726,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "finance_charge_minor",
+        "expected": 11883027,
+        "actual": 11883027,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "field": "amount_financed_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "loan_amount_minor",
+        "expected": 15000000,
+        "actual": 15000000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "note_rate_pct",
+        "expected": "4.25",
+        "actual": "4.25",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "loan_term_months",
+        "expected": 360,
+        "actual": 360,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "apr_pct",
+        "expected": "4.543",
+        "actual": "4.543",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "finance_charge_minor",
+        "expected": 12102900,
+        "actual": 12102900,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "amount_financed_minor",
+        "expected": 14824194,
+        "actual": 14824194,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_revised_01.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_revised_01.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_corrected_01.pdf",
+        "field": "closing_costs_minor",
+        "expected": 970660,
+        "actual": 970660,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_lender_credits_01.pdf",
+        "field": "closing_costs_minor",
+        "expected": 971210,
+        "actual": 971210,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_partial_01.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_partial_01.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_discount_points_01.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_discount_points_01.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_seller_credits_01.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_seller_credits_01.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_no_rate_lock_01.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_no_rate_lock_01.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_seller_paid_fee_01.pdf",
+        "field": "loan_amount_minor",
+        "expected": 16200000,
+        "actual": 16200000,
+        "status": "extracted",
+        "correct": true
+      },
+      {
+        "document": "cd_fixed_rate_seller_paid_fee_01.pdf",
+        "field": "note_rate_pct",
+        "expected": "3.875",
+        "actual": "3.875",
+        "status": "extracted",
+        "correct": true
+      }
+    ]
+  },
+  "fee_row_precision_recall": {
+    "details": [
+      {
+        "document": "cd_fixed_rate_sample.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_blank_model.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_fixed_rate_corrected_01.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_fixed_rate_lender_credits_01.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_unsupported_wrong_loan_01.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_fixed_rate_discount_points_01.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      },
+      {
+        "document": "cd_fixed_rate_seller_paid_fee_01.pdf",
+        "expected_fees": 0,
+        "actual_fees": 0,
+        "matched": 0,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    ]
+  },
+  "missing_field_detection": {
+    "correct": 10,
+    "total": 10,
+    "details": [
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "sale_price",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "down_payment",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "le_refinance_sample.pdf",
+        "field": "deposit",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "sale_price",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "cd_refinance_sample.pdf",
+        "field": "seller",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "le_blank_model.pdf",
+        "field": "loan_amount",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "le_blank_model.pdf",
+        "field": "note_rate",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "cd_blank_model.pdf",
+        "field": "note_rate",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_partial_01.pdf",
+        "field": "rate_lock",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      },
+      {
+        "document": "le_fixed_rate_partial_01.pdf",
+        "field": "down_payment",
+        "expected_missing": true,
+        "actually_missing": true,
+        "correct": true
+      }
+    ]
+  },
+  "unsupported_rejection": {
+    "correct": 5,
+    "total": 5,
+    "details": [
+      {
+        "document": "cd_unsupported_corrupt_01.pdf",
+        "rejected": true,
+        "reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+        "actual_type": null
+      },
+      {
+        "document": "cd_encrypted_01.pdf",
+        "rejected": true,
+        "reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+        "actual_type": null
+      },
+      {
+        "document": "cd_multi_page_extra_01.pdf",
+        "rejected": true,
+        "reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+        "actual_type": null
+      },
+      {
+        "document": "cd_scanned_image_01.pdf",
+        "rejected": true,
+        "reason": "No Loan Estimate or Closing Disclosure form detected in this PDF.",
+        "actual_type": null
+      },
+      {
+        "document": "le_active_content_01.pdf",
+        "rejected": true,
+        "reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+        "actual_type": null
+      }
+    ]
+  },
+  "provenance_coverage": {
+    "total_fields": 389,
+    "with_full_provenance": 389,
+    "details": []
+  },
+  "processing_latency": [
+    {
+      "document": "le_fixed_rate_sample.pdf",
+      "latency_ms": 59.19
+    },
+    {
+      "document": "le_refinance_sample.pdf",
+      "latency_ms": 40.3
+    },
+    {
+      "document": "cd_fixed_rate_sample.pdf",
+      "latency_ms": 107.79
+    },
+    {
+      "document": "cd_refinance_sample.pdf",
+      "latency_ms": 89.21
+    },
+    {
+      "document": "le_blank_model.pdf",
+      "latency_ms": 116.36
+    },
+    {
+      "document": "cd_blank_model.pdf",
+      "latency_ms": 251.69
+    },
+    {
+      "document": "le_fixed_rate_revised_01.pdf",
+      "latency_ms": 0.96
+    },
+    {
+      "document": "cd_fixed_rate_corrected_01.pdf",
+      "latency_ms": 1.08
+    },
+    {
+      "document": "cd_fixed_rate_lender_credits_01.pdf",
+      "latency_ms": 1.04
+    },
+    {
+      "document": "le_fixed_rate_partial_01.pdf",
+      "latency_ms": 0.72
+    },
+    {
+      "document": "cd_unsupported_corrupt_01.pdf",
+      "latency_ms": 0.03
+    },
+    {
+      "document": "cd_unsupported_wrong_loan_01.pdf",
+      "latency_ms": 0.9
+    },
+    {
+      "document": "cd_fixed_rate_discount_points_01.pdf",
+      "latency_ms": 1.03
+    },
+    {
+      "document": "le_fixed_rate_seller_credits_01.pdf",
+      "latency_ms": 0.73
+    },
+    {
+      "document": "cd_encrypted_01.pdf",
+      "latency_ms": 0.02
+    },
+    {
+      "document": "cd_multi_page_extra_01.pdf",
+      "latency_ms": 1.06
+    },
+    {
+      "document": "cd_scanned_image_01.pdf",
+      "latency_ms": 0.19
+    },
+    {
+      "document": "le_active_content_01.pdf",
+      "latency_ms": 0.18
+    },
+    {
+      "document": "le_fixed_rate_no_rate_lock_01.pdf",
+      "latency_ms": 0.95
+    },
+    {
+      "document": "cd_fixed_rate_seller_paid_fee_01.pdf",
+      "latency_ms": 1.41
+    }
+  ],
+  "held_out": [
+    {
+      "document": "le_refinance_sample.pdf",
+      "source_type": "independently_sourced_cfpb",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 40.3,
+      "held_out": true,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 15000000,
+          "actual": 15000000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "4.25",
+          "actual": "4.25",
+          "correct": true
+        },
+        "loan_term_months": {
+          "expected": 360,
+          "actual": 360,
+          "correct": true
+        },
+        "apr_pct": {
+          "expected": "4.537",
+          "actual": "4.537",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_refinance_sample.pdf",
+      "source_type": "independently_sourced_cfpb",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 89.21,
+      "held_out": true,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 15000000,
+          "actual": 15000000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "4.25",
+          "actual": "4.25",
+          "correct": true
+        },
+        "loan_term_months": {
+          "expected": 360,
+          "actual": 360,
+          "correct": true
+        },
+        "apr_pct": {
+          "expected": "4.543",
+          "actual": "4.543",
+          "correct": true
+        },
+        "finance_charge_minor": {
+          "expected": 12102900,
+          "actual": 12102900,
+          "correct": true
+        },
+        "amount_financed_minor": {
+          "expected": 14824194,
+          "actual": 14824194,
+          "correct": true
+        }
+      }
+    }
+  ],
+  "development": [
+    {
+      "document": "le_fixed_rate_sample.pdf",
+      "source_type": "independently_sourced_cfpb",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 59.19,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        },
+        "loan_term_months": {
+          "expected": 360,
+          "actual": 360,
+          "correct": true
+        },
+        "apr_pct": {
+          "expected": "4.274",
+          "actual": "4.274",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_fixed_rate_sample.pdf",
+      "source_type": "independently_sourced_cfpb",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 107.79,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        },
+        "loan_term_months": {
+          "expected": 360,
+          "actual": 360,
+          "correct": true
+        },
+        "apr_pct": {
+          "expected": "4.174",
+          "actual": "4.174",
+          "correct": true
+        },
+        "closing_costs_minor": {
+          "expected": 971210,
+          "actual": 971210,
+          "correct": true
+        },
+        "cash_to_close_minor": {
+          "expected": 1414726,
+          "actual": 1414726,
+          "correct": true
+        },
+        "finance_charge_minor": {
+          "expected": 11883027,
+          "actual": 11883027,
+          "correct": true
+        },
+        "amount_financed_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "le_blank_model.pdf",
+      "source_type": "independently_sourced_cfpb",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 116.36,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {}
+    },
+    {
+      "document": "cd_blank_model.pdf",
+      "source_type": "independently_sourced_cfpb",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 251.69,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {}
+    },
+    {
+      "document": "le_fixed_rate_revised_01.pdf",
+      "source_type": "generated",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 0.96,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_fixed_rate_corrected_01.pdf",
+      "source_type": "generated",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 1.08,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "closing_costs_minor": {
+          "expected": 970660,
+          "actual": 970660,
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_fixed_rate_lender_credits_01.pdf",
+      "source_type": "generated",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 1.04,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "closing_costs_minor": {
+          "expected": 971210,
+          "actual": 971210,
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "le_fixed_rate_partial_01.pdf",
+      "source_type": "generated",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 0.72,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_unsupported_corrupt_01.pdf",
+      "source_type": "generated",
+      "expected_type": "unsupported",
+      "actual_type": null,
+      "parse_reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+      "latency_ms": 0.03,
+      "held_out": false,
+      "is_unsupported": true,
+      "fields": {}
+    },
+    {
+      "document": "cd_unsupported_wrong_loan_01.pdf",
+      "source_type": "generated",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 0.9,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {}
+    },
+    {
+      "document": "cd_fixed_rate_discount_points_01.pdf",
+      "source_type": "generated",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 1.03,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "le_fixed_rate_seller_credits_01.pdf",
+      "source_type": "generated",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 0.73,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_encrypted_01.pdf",
+      "source_type": "generated",
+      "expected_type": "unsupported",
+      "actual_type": null,
+      "parse_reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+      "latency_ms": 0.02,
+      "held_out": false,
+      "is_unsupported": true,
+      "fields": {}
+    },
+    {
+      "document": "cd_multi_page_extra_01.pdf",
+      "source_type": "generated",
+      "expected_type": "unsupported",
+      "actual_type": null,
+      "parse_reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+      "latency_ms": 1.06,
+      "held_out": false,
+      "is_unsupported": true,
+      "fields": {}
+    },
+    {
+      "document": "cd_scanned_image_01.pdf",
+      "source_type": "generated",
+      "expected_type": "unsupported",
+      "actual_type": null,
+      "parse_reason": "No Loan Estimate or Closing Disclosure form detected in this PDF.",
+      "latency_ms": 0.19,
+      "held_out": false,
+      "is_unsupported": true,
+      "fields": {}
+    },
+    {
+      "document": "le_active_content_01.pdf",
+      "source_type": "generated",
+      "expected_type": "unsupported",
+      "actual_type": null,
+      "parse_reason": "This PDF is not a readable Loan Estimate or Closing Disclosure. Scanned documents, encrypted files, active content, and unfamiliar layouts require manual review or a structured JSON export.",
+      "latency_ms": 0.18,
+      "held_out": false,
+      "is_unsupported": true,
+      "fields": {}
+    },
+    {
+      "document": "le_fixed_rate_no_rate_lock_01.pdf",
+      "source_type": "generated",
+      "expected_type": "loan_estimate",
+      "actual_type": "loan_estimate",
+      "parse_reason": null,
+      "latency_ms": 0.95,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        }
+      }
+    },
+    {
+      "document": "cd_fixed_rate_seller_paid_fee_01.pdf",
+      "source_type": "generated",
+      "expected_type": "closing_disclosure",
+      "actual_type": "closing_disclosure",
+      "parse_reason": null,
+      "latency_ms": 1.41,
+      "held_out": false,
+      "is_unsupported": false,
+      "fields": {
+        "loan_amount_minor": {
+          "expected": 16200000,
+          "actual": 16200000,
+          "correct": true
+        },
+        "note_rate_pct": {
+          "expected": "3.875",
+          "actual": "3.875",
+          "correct": true
+        }
+      }
+    }
+  ],
+  "summary": {
+    "classification_accuracy_pct": 100.0,
+    "critical_field_accuracy_pct": 100.0,
+    "missing_field_detection_pct": 100.0,
+    "unsupported_rejection_pct": 100.0,
+    "provenance_coverage_pct": 100.0,
+    "avg_latency_ms": 33.7,
+    "total_documents_evaluated": 20,
+    "development_count": 18,
+    "held_out_count": 2
+  }
+}

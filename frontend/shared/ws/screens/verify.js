@@ -24,11 +24,11 @@ import {
 const STEPS = [
   { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
   { id: "2", label: "Review extracted terms", title: "Step 2 · Review the extracted terms" },
-  { id: "3", label: "Resolve fields", title: "Step 3 · Confirm or correct fields" },
+  { id: "3", label: "Confirm fields", title: "Step 3 · Confirm or correct fields" },
   { id: "4", label: "Upload second document", title: "Step 4 · Upload a document to compare" },
   { id: "5", label: "Compare documents", title: "Step 5 · Compare the two documents" },
   { id: "6", label: "Review differences", title: "Step 6 · Review financial differences" },
-  { id: "7", label: "Prepare questions", title: "Step 7 · Questions for your lender" },
+  { id: "7", label: "Questions for lender", title: "Step 7 · Questions for your lender" },
   { id: "8", label: "Save discrepancies", title: "Step 8 · Save unresolved discrepancies" },
   { id: "9", label: "Upload revised document", title: "Step 9 · Upload a revised document" },
 ];
@@ -265,6 +265,7 @@ async function renderStep2() {
     try {
       const ev = await api.evidence(state.doc1ArtifactId);
       state.doc1Fields = ev.fields;
+      state.doc1ViewUrl = ev.view_url;
     } catch (error) {
       paint(errorNotice(error, { retry: "Try again" }));
       return;
@@ -280,8 +281,14 @@ async function renderStep2() {
 
   paintPage(`
     <section class="panel verify__panel">
-      <div class="panel__head"><h2>Review extracted terms</h2><span>These values were extracted from your Loan Estimate. Review them carefully.</span></div>
+      <div class="panel__head"><h2>Review extracted terms</h2><span>These values were extracted from your Loan Estimate. Review them carefully against the source document.</span></div>
       <div class="panel__body">
+        ${state.doc1ViewUrl ? `
+        <p class="quiet quiet--small">
+          <a href="${esc(state.doc1ViewUrl)}" target="_blank" rel="noopener">View source document</a>
+          &middot; extracted values are shown exactly as received from the server.
+        </p>
+        ` : ""}
         <table class="verify__table">
           <caption>Loan terms</caption>
           ${scalarFields.map((f) => `
@@ -316,11 +323,11 @@ async function renderStep2() {
         </table>
         ` : ""
       }
-        <p class="quiet quiet--small">Values marked <span class="pill pill--ambiguous">ambiguous</span> or <span class="pill pill--missing">missing</span> need your attention in the next step.</p>
+        <p class="quiet quiet--small">Values marked <span class="pill pill--ambiguous">unclear</span> or <span class="pill pill--missing">not found</span> need your attention in the next step.</p>
       </div>
     </section>
     <div class="form-actions">
-      <button class="btn btn-primary" id="verify-continue-step2" type="button">Continue to field resolution</button>
+      <button class="btn btn-primary" id="verify-continue-step2" type="button">Continue to confirm fields</button>
     </div>
   `);
 
