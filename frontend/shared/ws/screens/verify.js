@@ -140,6 +140,21 @@ async function render() {
 /* ── Step 1: Create case + upload Loan Estimate ─────────────────────────── */
 
 async function renderStep1() {
+    const uploadHtml = state.loanId
+      ? `<section class="panel verify__panel verify__panel--highlight">
+      <div class="panel__head"><h2>2. Upload your Loan Estimate</h2><span>Upload a digitally generated, selectable-text Loan Estimate PDF.</span></div>
+      <div class="panel__body">
+        <form class="form-grid" id="verify-upload-le" novalidate>
+          ${fieldRow("le-file", "Loan Estimate PDF", "", "Select a .pdf file (max 1 MB). Scanned documents are not supported.", "file")}
+          <div class="form-actions">
+            <button class="btn btn-primary" id="verify-upload-le-btn" type="button">Upload Loan Estimate</button>
+          </div>
+        </form>
+        <p class="quiet quiet--small">Supported: digitally generated Loan Estimate PDFs with selectable text. Scans and image-only PDFs are not supported.</p>
+      </div>
+    </section>`
+      : "";
+
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>1. Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
@@ -153,21 +168,8 @@ async function renderStep1() {
         </form>
       </div>
     </section>
-    ${state.loanId ? `
-    <section class="panel verify__panel verify__panel--highlight">
-      <div class="panel__head"><h2>2. Upload your Loan Estimate</h2><span>Upload a digitally generated, selectable-text Loan Estimate PDF.</span></div>
-      <div class="panel__body">
-        <form class="form-grid" id="verify-upload-le" novalidate>
-          ${fieldRow("le-file", "Loan Estimate PDF", "", "Select a .pdf file (max 1 MB). Scanned documents are not supported.", "file")}
-          <div class="form-actions">
-            <button class="btn btn-primary" id="verify-upload-le-btn" type="button">Upload Loan Estimate</button>
-          </div>
-        </form>
-        <p class="quiet quiet--small">Supported: digitally generated Loan Estimate PDFs with selectable text. Scans and image-only PDFs are not supported.</p>
-      </div>
-    </section>
-    ` : ""
-  });
+    ${uploadHtml}
+  `);
 
   document.getElementById("verify-create-loan")?.addEventListener("click", async () => {
     const ref = document.getElementById("loan-ref").value.trim();
@@ -279,16 +281,15 @@ async function renderStep2() {
     f.json_pointer.startsWith("/loan_estimate/fees/")
   );
 
+  const viewUrlHtml = state.doc1ViewUrl
+    ? `<p class="quiet quiet--small"><a href="${esc(state.doc1ViewUrl)}" target="_blank" rel="noopener">View source document</a> &middot; extracted values are shown exactly as received from the server.</p>`
+    : "";
+
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Review extracted terms</h2><span>These values were extracted from your Loan Estimate. Review them carefully against the source document.</span></div>
       <div class="panel__body">
-        ${state.doc1ViewUrl ? `
-        <p class="quiet quiet--small">
-          <a href="${esc(state.doc1ViewUrl)}" target="_blank" rel="noopener">View source document</a>
-          &middot; extracted values are shown exactly as received from the server.
-        </p>
-        ` : ""}
+        ${viewUrlHtml}
         <table class="verify__table">
           <caption>Loan terms</caption>
           ${scalarFields.map((f) => `
@@ -619,6 +620,9 @@ async function renderStep6() {
             const beforeNum = typeof c.before === "number" ? c.before / 100 : c.before;
             const afterNum = typeof c.after === "number" ? c.after / 100 : c.after;
             const diff = typeof beforeNum === "number" && typeof afterNum === "number" ? afterNum - beforeNum : null;
+            const diffAmountHtml = diff !== null
+              ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${diff > 0 ? "+" : ""}${money(diff)}</span>`
+              : "";
             return `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
@@ -626,7 +630,7 @@ async function renderStep6() {
                   <div class="verify__diff">
                     <span class="verify__before">Before: ${money(beforeNum)}</span>
                     <span class="verify__after">After: ${money(afterNum)}</span>
-                    ${diff !== null ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${diff > 0 ? "+" : ""}${money(diff)}</span>` : ""}
+                    ${diffAmountHtml}
                   </div>
                   <label class="field">
                     <span>Is this difference expected?</span>
