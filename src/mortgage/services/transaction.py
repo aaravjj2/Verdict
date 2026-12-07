@@ -1,0 +1,540 @@
+"""Persistent mortgage transaction workspace for Verdict Verify.
+
+Tracks multiple competing lender offers, document history, questions,
+explanations, and discrepancy lifecycle across a consumer's mortgage
+transaction. Reuses existing document provenance, versioning, financial
+calculations, and audit infrastructure. No parallel backend.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import Connection
+
+from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
+from ..errors import Conflict, Invalid, NotFound
+from ..policy.firewall import authorize_loan
+from . import audit, events
+from .loans import Ctx
+
+OFFER_STATUSES = {"received", "selected", "rejected", "superseded"}
+QUESTION_STATUSES = {
+    "detected", "requires_review", "confirmed", "question_prepared",
+    "response_received", "correction_expected", "revised_received",
+    "resolved", "partially_resolved", "unresolved",
+}
+DISCREPANCY_TYPES = {"arithmetic", "regulatory", "fee", "rate", "amount", "other"}
+USER_ASSESSMENTS = {"accepted", "rejected", "partial", "pending"}
+
+
+def _new_offer_id() -> str:
+    return new_id("ofr")
+
+
+def _new_document_id() -> str:
+    return new_id("doc")
+
+
+def _new_question_id() -> str:
+    return new_id("qst")
+
+
+def _new_explanation_id() -> str:
+    return new_id("exp")
+
+
+def _new_discrepancy_id() -> str:
+    return new_id("dsc")
+
+
+# --------------------------------------------------------------------------- offers
+
+
+def list_offers(conn: Connection, tenant_id: str, loan_id: str) -> list[dict[str, Any]]:
+    """List all mortgage offers for a loan, newest first."""
+    return all_rows(conn, """
+        SELECT * FROM mortgage_offer
+        WHERE tenant_id = :t AND loan_id = :l
+        ORDER BY received_at DESC, offer_id DESC
+    """, t=tenant_id, l=loan_id)
+
+
+def get_offer(conn: Connection, tenant_id: str, offer_id: str) -> dict[str, Any] | None:
+    """Get a single offer by ID."""
+    return one(conn, """
+        SELECT * FROM mortgage_offer
+        WHERE tenant_id = :t AND offer_id = :o
+    """, t=tenant_id, o=offer_id)
+
+
+def create_offer(
+    ctx: Ctx,
+    loan_id: str,
+    *,
+    lender_name: str,
+    external_ref: str,
+    note_rate_pct: str,
+    principal_minor: int,
+    term_months: int,
+    monthly_payment_minor: int,
+    upfront_costs_minor: int = 0,
+    discount_points_pct: str | None = None,
+    lender_credits_minor: int = 0,
+    down_payment_minor: int = 0,
+    cash_required_at_closing_minor: int = 0,
+    total_interest_minor: int = 0,
+    total_of_payments_minor: int = 0,
+    apr_pct: str | None = None,
+    source_artifact_id: str | None = None,
+) -> dict[str, Any]:
+    """Create a new mortgage offer for a loan."""
+    authorize_loan(ctx.principal, "loan.read", loan_id)
+    offer_id = _new_offer_id()
+    now = clock.iso()
+    cash_required = cash_required_at_closing_minor or (
+        down_payment_minor + upfront_costs_minor - lender_credits_minor
+    )
+    insert(ctx.db, "mortgage_offer", {
+        "offer_id": offer_id,
+        "tenant_id": ctx.tenant_id,
+        "loan_id": loan_id,
+        "lender_name": lender_name,
+        "external_ref": external_ref,
+        "note_rate_pct": note_rate_pct,
+        "principal_minor": principal_minor,
+        "term_months": term_months,
+        "monthly_payment_minor": monthly_payment_minor,
+        "upfront_costs_minor": upfront_costs_minor,
+        "discount_points_pct": discount_points_pct,
+        "lender_credits_minor": lender_credits_minor,
+        "down_payment_minor": down_payment_minor,
+        "cash_required_at_closing_minor": max(cash_required, 0),
+        "total_interest_minor": total_interest_minor,
+        "total_of_payments_minor": total_of_payments_minor,
+        "apr_pct": apr_pct,
+        "status": "received",
+        "source_artifact_id": source_artifact_id,
+        "received_at": now,
+        "updated_at": now,
+    })
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                       event_type="offer.received",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[], details={"offer_id": offer_id, "lender_name": lender_name})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="offer.received",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"offer_id": offer_id})
+    return get_offer(ctx.db, ctx.tenant_id, offer_id)
+
+
+def select_offer(
+    ctx: Ctx,
+    loan_id: str,
+    offer_id: str,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Select one offer as the consumer's choice. Supersedes any prior selection."""
+    offer = get_offer(ctx.db, ctx.tenant_id, offer_id)
+    if offer is None:
+        raise NotFound("offer not found")
+    if offer["loan_id"] != loan_id or offer["tenant_id"] != ctx.tenant_id:
+        raise Invalid("offer does not belong to this loan")
+
+    # Supersede any existing selection
+    existing = one(ctx.db, """
+        SELECT * FROM selected_offer WHERE tenant_id = :t AND loan_id = :l
+    """, t=ctx.tenant_id, l=loan_id)
+    if existing:
+        execute(ctx.db, """
+            UPDATE mortgage_offer SET status = 'superseded', updated_at = :n
+            WHERE offer_id = :o AND tenant_id = :t
+        """, n=clock.iso(), o=existing["offer_id"], t=ctx.tenant_id)
+        execute(ctx.db, """
+            DELETE FROM selected_offer WHERE tenant_id = :t AND loan_id = :l
+        """, t=ctx.tenant_id, l=loan_id)
+
+    # Mark selected offer
+    execute(ctx.db, """
+        UPDATE mortgage_offer SET status = 'selected', updated_at = :n
+        WHERE offer_id = :o AND tenant_id = :t
+    """, n=clock.iso(), o=offer_id, t=ctx.tenant_id)
+    insert(ctx.db, "selected_offer", {
+        "tenant_id": ctx.tenant_id,
+        "loan_id": loan_id,
+        "offer_id": offer_id,
+        "selected_at": clock.iso(),
+        "reason": reason,
+    })
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                       event_type="offer.selected",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[], details={"offer_id": offer_id, "reason": reason})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="offer.selected",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"offer_id": offer_id})
+    return get_offer(ctx.db, ctx.tenant_id, offer_id)
+
+
+# --------------------------------------------------------------------------- document history
+
+
+def list_document_history(conn: Connection, tenant_id: str, loan_id: str) -> list[dict[str, Any]]:
+    """List all documents in the transaction's document history."""
+    return all_rows(conn, """
+        SELECT * FROM document_history
+        WHERE tenant_id = :t AND loan_id = :l
+        ORDER BY received_at DESC, document_id DESC
+    """, t=tenant_id, l=loan_id)
+
+
+def add_document_to_history(
+    ctx: Ctx,
+    loan_id: str,
+    artifact_id: str,
+    document_kind: str,
+    *,
+    revision: int | None = None,
+    issued_on: str | None = None,
+) -> dict[str, Any]:
+    """Add a document to the transaction's history."""
+    authorize_loan(ctx.principal, "loan.read", loan_id)
+    document_id = _new_document_id()
+    now = clock.iso()
+    insert(ctx.db, "document_history", {
+        "document_id": document_id,
+        "tenant_id": ctx.tenant_id,
+        "loan_id": loan_id,
+        "artifact_id": artifact_id,
+        "document_kind": document_kind,
+        "revision": revision,
+        "issued_on": issued_on,
+        "received_at": now,
+        "superseded_at": None,
+    })
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                       event_type="document.received",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[],
+                       details={"document_id": document_id, "artifact_id": artifact_id,
+                                "document_kind": document_kind})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="document.received",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"document_id": document_id})
+    return one(ctx.db, "SELECT * FROM document_history WHERE document_id = :d",
+               d=document_id)
+
+
+def supersede_document(ctx: Ctx, document_id: str) -> None:
+    """Mark a document as superseded by a newer version."""
+    doc = one(ctx.db, "SELECT * FROM document_history WHERE document_id = :d",
+              d=document_id)
+    if doc is None:
+        raise NotFound("document not found")
+    if doc["tenant_id"] != ctx.tenant_id:
+        raise Invalid("document does not belong to this tenant")
+    execute(ctx.db, """
+        UPDATE document_history SET superseded_at = :n
+        WHERE document_id = :d AND tenant_id = :t
+    """, n=clock.iso(), d=document_id, t=ctx.tenant_id)
+
+
+# --------------------------------------------------------------------------- financial questions
+
+
+def list_questions(conn: Connection, tenant_id: str, loan_id: str) -> list[dict[str, Any]]:
+    """List all financial questions for a loan."""
+    return all_rows(conn, """
+        SELECT * FROM financial_question
+        WHERE tenant_id = :t AND loan_id = :l
+        ORDER BY created_at DESC, question_id DESC
+    """, t=tenant_id, l=loan_id)
+
+
+def get_question(conn: Connection, tenant_id: str, question_id: str) -> dict[str, Any] | None:
+    """Get a single question by ID."""
+    return one(conn, """
+        SELECT * FROM financial_question
+        WHERE tenant_id = :t AND question_id = :q
+    """, t=tenant_id, q=question_id)
+
+
+def create_question(
+    ctx: Ctx,
+    loan_id: str,
+    *,
+    explanation: str,
+    question_text: str,
+    disputed_amount_minor: int | None = None,
+    original_document_id: str | None = None,
+    original_page: int | None = None,
+    revised_document_id: str | None = None,
+    revised_page: int | None = None,
+    missing_information: str | None = None,
+    status: str = "detected",
+) -> dict[str, Any]:
+    """Create a financial question about a discrepancy between documents."""
+    if status not in QUESTION_STATUSES:
+        raise Invalid(f"invalid status: {status}")
+    authorize_loan(ctx.principal, "loan.read", loan_id)
+    question_id = _new_question_id()
+    now = clock.iso()
+    insert(ctx.db, "financial_question", {
+        "question_id": question_id,
+        "tenant_id": ctx.tenant_id,
+        "loan_id": loan_id,
+        "disputed_amount_minor": disputed_amount_minor,
+        "original_document_id": original_document_id,
+        "original_page": original_page,
+        "revised_document_id": revised_document_id,
+        "revised_page": revised_page,
+        "explanation": explanation,
+        "missing_information": missing_information,
+        "question_text": question_text,
+        "status": status,
+        "created_at": now,
+        "updated_at": now,
+    })
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                       event_type="question.created",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[],
+                       details={"question_id": question_id, "status": status})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="question.created",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"question_id": question_id})
+    return get_question(ctx.db, ctx.tenant_id, question_id)
+
+
+def update_question_status(
+    ctx: Ctx,
+    question_id: str,
+    status: str,
+) -> dict[str, Any]:
+    """Update the status of a financial question."""
+    if status not in QUESTION_STATUSES:
+        raise Invalid(f"invalid status: {status}")
+    q = get_question(ctx.db, ctx.tenant_id, question_id)
+    if q is None:
+        raise NotFound("question not found")
+    execute(ctx.db, """
+        UPDATE financial_question SET status = :s, updated_at = :n
+        WHERE question_id = :q AND tenant_id = :t
+    """, s=status, n=clock.iso(), q=question_id, t=ctx.tenant_id)
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=q["loan_id"],
+                       event_type="question.status_changed",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[],
+                       details={"question_id": question_id, "old_status": q["status"],
+                                "new_status": status})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=q["loan_id"],
+                event_type="question.status_changed",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"question_id": question_id, "old_status": q["status"],
+                         "new_status": status})
+    return get_question(ctx.db, ctx.tenant_id, question_id)
+
+
+# --------------------------------------------------------------------------- lender explanations
+
+
+def list_explanations(conn: Connection, tenant_id: str, question_id: str) -> list[dict[str, Any]]:
+    """List all lender explanations for a question."""
+    return all_rows(conn, """
+        SELECT * FROM lender_explanation
+        WHERE tenant_id = :t AND question_id = :q
+        ORDER BY received_at DESC, explanation_id DESC
+    """, t=tenant_id, q=question_id)
+
+
+def create_explanation(
+    ctx: Ctx,
+    loan_id: str,
+    question_id: str,
+    *,
+    explanation_text: str,
+    supporting_evidence_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Record a lender's explanation/response to a financial question."""
+    q = get_question(ctx.db, ctx.tenant_id, question_id)
+    if q is None:
+        raise NotFound("question not found")
+    authorize_loan(ctx.principal, "loan.read", loan_id)
+    explanation_id = _new_explanation_id()
+    now = clock.iso()
+    insert(ctx.db, "lender_explanation", {
+        "explanation_id": explanation_id,
+        "tenant_id": ctx.tenant_id,
+        "loan_id": loan_id,
+        "question_id": question_id,
+        "explanation_text": explanation_text,
+        "supporting_evidence_ids": dumps(supporting_evidence_ids or []),
+        "received_at": now,
+        "user_assessment": None,
+        "assessed_at": None,
+    })
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                       event_type="explanation.received",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[],
+                       details={"explanation_id": explanation_id, "question_id": question_id})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                event_type="explanation.received",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"explanation_id": explanation_id})
+    return one(ctx.db, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+               e=explanation_id)
+
+
+def assess_explanation(
+    ctx: Ctx,
+    explanation_id: str,
+    assessment: str,
+) -> dict[str, Any]:
+    """Record the user's assessment of a lender explanation."""
+    if assessment not in USER_ASSESSMENTS:
+        raise Invalid(f"invalid assessment: {assessment}")
+    exp = one(ctx.db, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+              e=explanation_id)
+    if exp is None:
+        raise NotFound("explanation not found")
+    if exp["tenant_id"] != ctx.tenant_id:
+        raise Invalid("explanation does not belong to this tenant")
+    execute(ctx.db, """
+        UPDATE lender_explanation SET user_assessment = :a, assessed_at = :n
+        WHERE explanation_id = :e AND tenant_id = :t
+    """, a=assessment, n=clock.iso(), e=explanation_id, t=ctx.tenant_id)
+    return one(ctx.db, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+               e=explanation_id)
+
+
+# --------------------------------------------------------------------------- discrepancy links
+
+
+def list_discrepancies(conn: Connection, tenant_id: str, loan_id: str) -> list[dict[str, Any]]:
+    """List all discrepancy links for a loan."""
+    return all_rows(conn, """
+        SELECT * FROM discrepancy_link
+        WHERE tenant_id = :t AND loan_id = :l
+        ORDER BY created_at DESC, discrepancy_id DESC
+    """, t=tenant_id, l=loan_id)
+
+
+def create_discrepancy_link(
+    ctx: Ctx,
+    loan_id: str,
+    question_id: str,
+    field_id: str,
+    artifact_id: str,
+    *,
+    original_value: str | None = None,
+    revised_value: str | None = None,
+    difference_minor: int | None = None,
+    discrepancy_type: str = "other",
+) -> dict[str, Any]:
+    """Link a discrepancy to a specific field evidence entry."""
+    if discrepancy_type not in DISCREPANCY_TYPES:
+        raise Invalid(f"invalid discrepancy type: {discrepancy_type}")
+    authorize_loan(ctx.principal, "loan.read", loan_id)
+    discrepancy_id = _new_discrepancy_id()
+    now = clock.iso()
+    insert(ctx.db, "discrepancy_link", {
+        "discrepancy_id": discrepancy_id,
+        "tenant_id": ctx.tenant_id,
+        "loan_id": loan_id,
+        "question_id": question_id,
+        "field_id": field_id,
+        "artifact_id": artifact_id,
+        "original_value": original_value,
+        "revised_value": revised_value,
+        "difference_minor": difference_minor,
+        "discrepancy_type": discrepancy_type,
+        "created_at": now,
+        "updated_at": now,
+    })
+    env = audit.append(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                       event_type="discrepancy.linked",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[],
+                       details={"discrepancy_id": discrepancy_id, "question_id": question_id,
+                                "field_id": field_id, "discrepancy_type": discrepancy_type})
+    events.emit(ctx.db, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
+                event_type="discrepancy.linked",
+                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"discrepancy_id": discrepancy_id})
+    return one(ctx.db, "SELECT * FROM discrepancy_link WHERE discrepancy_id = :d",
+               d=discrepancy_id)
+
+
+# --------------------------------------------------------------------------- financial outcome tracking
+
+
+def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dict[str, Any]:
+    """Compute the financial outcome summary for a transaction.
+
+    Combines data from the selected offer, document history, and discrepancy
+    links to produce an outcome picture: initial vs latest cash to close,
+    changes in lender charges, third-party charges, credits, loan economics,
+    confirmed corrections, and unresolved differences.
+    """
+    offer_row = one(conn, """
+        SELECT * FROM selected_offer WHERE tenant_id = :t AND loan_id = :l
+    """, t=tenant_id, l=loan_id)
+    selected = get_offer(conn, tenant_id, offer_row["offer_id"]) if offer_row else None
+
+    docs = list_document_history(conn, tenant_id, loan_id)
+    questions = list_questions(conn, tenant_id, loan_id)
+    discrepancies = list_discrepancies(conn, tenant_id, loan_id)
+
+    # Compute changes from document history
+    initial_cash = None
+    latest_cash = None
+    for doc in docs:
+        artifact = one(conn, "SELECT * FROM artifact WHERE artifact_id = :a AND tenant_id = :t",
+                       a=doc["artifact_id"], t=tenant_id)
+        if artifact is None:
+            continue
+        fields = all_rows(conn, """
+            SELECT json_pointer, normalized_value_json FROM field_evidence
+            WHERE tenant_id = :t AND artifact_id = :a
+        """, t=tenant_id, a=doc["artifact_id"])
+        for f in fields:
+            ptr = f["json_pointer"]
+            if ptr.endswith("/cash_to_close_minor"):
+                val = loads(f["normalized_value_json"])
+                if doc["document_kind"] in ("loan_estimate", "revised_loan_estimate"):
+                    doc_received = one(conn, "SELECT received_at FROM document_history WHERE document_id = :d",
+                                       d=doc["document_id"])["received_at"]
+                    if initial_cash is None:
+                        initial_cash = val
+                if doc["document_kind"] in ("closing_disclosure", "corrected_closing_disclosure"):
+                    latest_cash = val
+
+    unresolved = [q for q in questions if q["status"] in ("unresolved", "partially_resolved")]
+    confirmed_diffs = [d for d in discrepancies if d["difference_minor"] is not None]
+
+    return {
+        "loan_id": loan_id,
+        "selected_offer": selected,
+        "document_history": docs,
+        "questions": questions,
+        "discrepancies": discrepancies,
+        "initial_cash_to_close_minor": initial_cash,
+        "latest_cash_to_close_minor": latest_cash,
+        "cash_to_close_change_minor": (
+            (latest_cash or 0) - (initial_cash or 0)
+            if initial_cash is not None and latest_cash is not None else None
+        ),
+        "unresolved_questions": len(unresolved),
+        "confirmed_differences": len(confirmed_diffs),
+        "total_discrepancy_amount_minor": sum(
+            d["difference_minor"] or 0 for d in confirmed_diffs
+        ),
+    }

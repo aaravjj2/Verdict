@@ -70,7 +70,7 @@ from ..metrics import metrics
 from ..policy import rule_pack
 from ..policy.firewall import Principal, authorize, authorize_loan
 from ..seed import bootstrap, seed_run
-from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks
+from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks, transaction
 from ..services.evaluations import get_evaluation, run_evaluation
 from ..services.loans import Ctx, get_loan_row
 from . import accounts as account_routes
@@ -493,6 +493,160 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             "changed": changed,
             "summary": {"added": len(added), "removed": len(removed), "changed": len(changed)},
         }
+
+    # ------------------------------------------------------------------ transaction workspace
+
+    @app.get("/v1/loans/{loan_id}/offers", tags=["transaction"])
+    def list_offers(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """List all mortgage offers for a loan."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return {"items": transaction.list_offers(conn, c.tenant_id, loan_id)}
+
+    @app.post("/v1/loans/{loan_id}/offers", status_code=201, tags=["transaction"])
+    def create_offer(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Create a new mortgage offer for a loan."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.create_offer(
+                c, loan_id,
+                lender_name=body["lender_name"],
+                external_ref=body["external_ref"],
+                note_rate_pct=body["note_rate_pct"],
+                principal_minor=body["principal_minor"],
+                term_months=body["term_months"],
+                monthly_payment_minor=body["monthly_payment_minor"],
+                upfront_costs_minor=body.get("upfront_costs_minor", 0),
+                discount_points_pct=body.get("discount_points_pct"),
+                lender_credits_minor=body.get("lender_credits_minor", 0),
+                down_payment_minor=body.get("down_payment_minor", 0),
+                cash_required_at_closing_minor=body.get("cash_required_at_closing_minor", 0),
+                total_interest_minor=body.get("total_interest_minor", 0),
+                total_of_payments_minor=body.get("total_of_payments_minor", 0),
+                apr_pct=body.get("apr_pct"),
+                source_artifact_id=body.get("source_artifact_id"),
+            )
+
+    @app.post("/v1/loans/{loan_id}/offers/{offer_id}/select", tags=["transaction"])
+    def select_offer_endpoint(loan_id: str, offer_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Select an offer as the consumer's choice."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.select_offer(c, loan_id, offer_id,
+                                            reason=body.get("reason", ""))
+
+    @app.get("/v1/loans/{loan_id}/offers/selected", tags=["transaction"])
+    def get_selected_offer(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Get the currently selected offer for a loan."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            row = one(conn, "SELECT offer_id FROM selected_offer WHERE tenant_id = :t AND loan_id = :l",
+                      t=c.tenant_id, l=loan_id)
+            if row is None:
+                return {"selected": None}
+            return {"selected": transaction.get_offer(conn, c.tenant_id, row["offer_id"])}
+
+    @app.get("/v1/loans/{loan_id}/documents/history", tags=["transaction"])
+    def list_document_history(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """List all documents in the transaction's document history."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return {"items": transaction.list_document_history(conn, c.tenant_id, loan_id)}
+
+    @app.post("/v1/loans/{loan_id}/documents/history", status_code=201, tags=["transaction"])
+    def add_document_history(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Add a document to the transaction's document history."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.add_document_to_history(
+                c, loan_id, body["artifact_id"], body["document_kind"],
+                revision=body.get("revision"), issued_on=body.get("issued_on"),
+            )
+
+    @app.get("/v1/loans/{loan_id}/questions", tags=["transaction"])
+    def list_questions(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """List all financial questions for a loan."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return {"items": transaction.list_questions(conn, c.tenant_id, loan_id)}
+
+    @app.post("/v1/loans/{loan_id}/questions", status_code=201, tags=["transaction"])
+    def create_question(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Create a financial question about a discrepancy."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.create_question(
+                c, loan_id,
+                explanation=body["explanation"],
+                question_text=body["question_text"],
+                disputed_amount_minor=body.get("disputed_amount_minor"),
+                original_document_id=body.get("original_document_id"),
+                original_page=body.get("original_page"),
+                revised_document_id=body.get("revised_document_id"),
+                revised_page=body.get("revised_page"),
+                missing_information=body.get("missing_information"),
+                status=body.get("status", "detected"),
+            )
+
+    @app.patch("/v1/loans/{loan_id}/questions/{question_id}/status", tags=["transaction"])
+    def update_question_status(loan_id: str, question_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Update the status of a financial question."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.update_question_status(c, question_id, body["status"])
+
+    @app.get("/v1/loans/{loan_id}/questions/{question_id}/explanations", tags=["transaction"])
+    def list_explanations(loan_id: str, question_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """List all lender explanations for a question."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return {"items": transaction.list_explanations(conn, c.tenant_id, question_id)}
+
+    @app.post("/v1/loans/{loan_id}/questions/{question_id}/explanations", status_code=201, tags=["transaction"])
+    def create_explanation(loan_id: str, question_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Record a lender's explanation/response to a financial question."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.create_explanation(
+                c, loan_id, question_id,
+                explanation_text=body["explanation_text"],
+                supporting_evidence_ids=body.get("supporting_evidence_ids"),
+            )
+
+    @app.patch("/v1/loans/{loan_id}/explanations/{explanation_id}/assess", tags=["transaction"])
+    def assess_explanation(loan_id: str, explanation_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Record the user's assessment of a lender explanation."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.assess_explanation(c, explanation_id, body["assessment"])
+
+    @app.get("/v1/loans/{loan_id}/discrepancies", tags=["transaction"])
+    def list_discrepancies(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """List all discrepancy links for a loan."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return {"items": transaction.list_discrepancies(conn, c.tenant_id, loan_id)}
+
+    @app.post("/v1/loans/{loan_id}/discrepancies", status_code=201, tags=["transaction"])
+    def create_discrepancy(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Link a discrepancy to a specific field evidence entry."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.tx() as conn:
+            return transaction.create_discrepancy_link(
+                c, loan_id, body["question_id"], body["field_id"],
+                body["artifact_id"],
+                original_value=body.get("original_value"),
+                revised_value=body.get("revised_value"),
+                difference_minor=body.get("difference_minor"),
+                discrepancy_type=body.get("discrepancy_type", "other"),
+            )
+
+    @app.get("/v1/loans/{loan_id}/financial-outcome", tags=["transaction"])
+    def get_financial_outcome(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Get the financial outcome summary for a transaction."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return transaction.get_financial_outcome(conn, c.tenant_id, loan_id)
 
     # ------------------------------------------------------------------ evaluations
 
