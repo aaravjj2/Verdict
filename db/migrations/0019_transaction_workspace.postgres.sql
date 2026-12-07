@@ -66,7 +66,6 @@ CREATE TABLE financial_question (
   status          TEXT NOT NULL CHECK (status IN ('detected', 'requires_review', 'confirmed', 'question_prepared', 'response_received', 'correction_expected', 'revised_received', 'resolved', 'partially_resolved', 'unresolved')),
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL,
-  PRIMARY KEY (question_id),
   FOREIGN KEY (tenant_id, loan_id) REFERENCES loan (tenant_id, loan_id),
   FOREIGN KEY (original_document_id) REFERENCES document_history (document_id),
   FOREIGN KEY (revised_document_id) REFERENCES document_history (document_id)
