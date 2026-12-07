@@ -852,7 +852,7 @@ async function renderStep9() {
         <div class="panel__head"><h2>Revised document comparison results</h2><span>Comparison between your original Loan Estimate and the revised document.</span></div>
         <div class="panel__body">
           <div class="verify__stats">
-            <div class="stat"><span class="stat__num">${summary.changed}</span><span class="stat__lbl">Changed fields</span></div>
+            <div class="stat"><span class="stat__num">${summary.changed}</span> <span class="stat__lbl">Changed fields</span></div>
           </div>
           <p class="quiet">Review the changes to see whether your previously recorded discrepancies were resolved.</p>
         </div>
