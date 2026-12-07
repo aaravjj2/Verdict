@@ -648,6 +648,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         with c.db.read() as conn:
             return transaction.get_financial_outcome(conn, c.tenant_id, loan_id)
 
+    @app.get("/v1/loans/{loan_id}/lender-question-report", tags=["transaction"])
+    def generate_lender_question_report_endpoint(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Generate a structured lender-question report for unresolved discrepancies.
+
+        Returns exact disputed amounts, original/revised document and page
+        references, explanations, missing information, and specific questions
+        for the lender. Suitable for copy or export; does not contact the lender.
+        """
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return transaction.generate_lender_question_report(conn, c.tenant_id, loan_id)
+
     # ------------------------------------------------------------------ evaluations
 
     @app.post("/v1/loans/{loan_id}/evaluations", tags=["evaluations"], response_model=EvaluationRecord)

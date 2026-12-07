@@ -538,3 +538,95 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dic
             d["difference_minor"] or 0 for d in confirmed_diffs
         ),
     }
+
+
+# --------------------------------------------------------------------------- lender-question report
+
+
+def generate_lender_question_report(
+    conn: Connection,
+    tenant_id: str,
+    loan_id: str,
+) -> dict[str, Any]:
+    """Generate a structured lender-question report for unresolved discrepancies.
+
+    Returns a report with:
+    - Exact disputed amount
+    - Original document and page
+    - Revised document and page
+    - Explanation of the difference
+    - Missing supporting information
+    - Specific question requiring a response
+
+    Suitable for copy or export; does not contact the lender.
+    """
+    questions = list_questions(conn, tenant_id, loan_id)
+    docs = {d["document_id"]: d for d in list_document_history(conn, tenant_id, loan_id)}
+    discrepancies = list_discrepancies(conn, tenant_id, loan_id)
+    disc_by_question = {}
+    for d in discrepancies:
+        disc_by_question.setdefault(d["question_id"], []).append(d)
+
+    report_items = []
+    for q in questions:
+        if q["status"] not in ("detected", "requires_review", "confirmed",
+                                "question_prepared", "response_received",
+                                "correction_expected", "unresolved",
+                                "partially_resolved"):
+            continue
+
+        disc_links = disc_by_question.get(q["question_id"], [])
+        orig_doc = docs.get(q["original_document_id"]) if q["original_document_id"] else None
+        rev_doc = docs.get(q["revised_document_id"]) if q["revised_document_id"] else None
+
+        field_details = []
+        for d in disc_links:
+            field = one(conn, """
+                SELECT * FROM field_evidence
+                WHERE field_id = :f AND tenant_id = :t
+            """, f=d["field_id"], t=tenant_id)
+            field_details.append({
+                "field_id": d["field_id"],
+                "json_pointer": field["json_pointer"] if field else None,
+                "raw_text": field["raw_text"] if field else None,
+                "normalized_value": loads(field["normalized_value_json"]) if field else None,
+                "page": field["page"] if field else None,
+                "original_value": d["original_value"],
+                "revised_value": d["revised_value"],
+                "difference_minor": d["difference_minor"],
+                "discrepancy_type": d["discrepancy_type"],
+            })
+
+        report_items.append({
+            "question_id": q["question_id"],
+            "status": q["status"],
+            "question_text": q["question_text"],
+            "explanation": q["explanation"],
+            "disputed_amount_minor": q["disputed_amount_minor"],
+            "missing_information": q["missing_information"],
+            "original_document": {
+                "document_id": q["original_document_id"],
+                "document_kind": orig_doc["document_kind"] if orig_doc else None,
+                "received_at": orig_doc["received_at"] if orig_doc else None,
+                "page": q["original_page"],
+            },
+            "revised_document": {
+                "document_id": q["revised_document_id"],
+                "document_kind": rev_doc["document_kind"] if rev_doc else None,
+                "received_at": rev_doc["received_at"] if rev_doc else None,
+                "page": q["revised_page"],
+            },
+            "field_details": field_details,
+        })
+
+    return {
+        "loan_id": loan_id,
+        "report_generated_at": clock.iso(),
+        "total_questions": len(report_items),
+        "questions": report_items,
+        "export_note": (
+            "This report is for the consumer's records. It does not contact "
+            "the lender. Copy or export the contents to share with your lender "
+            "through your preferred channel."
+        ),
+    }
