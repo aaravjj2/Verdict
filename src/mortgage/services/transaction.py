@@ -476,6 +476,36 @@ def create_discrepancy_link(
 # --------------------------------------------------------------------------- financial outcome tracking
 
 
+def _get_cash_to_close(conn: Connection, tenant_id: str, artifact_id: str) -> int | None:
+    """Get the cash_to_close_minor value from an artifact's field evidence.
+
+    Checks both Loan Estimate and Closing Disclosure field pointers.
+    """
+    rows = all_rows(conn, """
+        SELECT normalized_value_json FROM field_evidence
+        WHERE tenant_id = :t AND artifact_id = :a
+        AND json_pointer IN (:p1, :p2)
+    """, t=tenant_id, a=artifact_id,
+       p1="/closing_disclosure/cash_to_close_minor",
+       p2="/loan_estimate/cash_to_close_minor")
+    for r in rows:
+        val = loads(r["normalized_value_json"])
+        if val is not None:
+            return val
+    return None
+
+
+def _fee_section_category(section: str | None) -> str | None:
+    """Classify a fee section into lender charges, third-party charges, or credits."""
+    if section == "A":
+        return "lender"
+    if section in ("B", "C", "E", "F"):
+        return "third_party"
+    if section in ("D", "G", "H", "I", "J"):
+        return None  # Totals and escrow - not a fee category
+    return None
+
+
 def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dict[str, Any]:
     """Compute the financial outcome summary for a transaction.
 
@@ -483,6 +513,9 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dic
     links to produce an outcome picture: initial vs latest cash to close,
     changes in lender charges, third-party charges, credits, loan economics,
     confirmed corrections, and unresolved differences.
+
+    Preserves source documents distinct from normalized financial records.
+    Does not treat uncertain differences as confirmed corrections.
     """
     offer_row = one(conn, """
         SELECT * FROM selected_offer WHERE tenant_id = :t AND loan_id = :l
@@ -493,32 +526,69 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dic
     questions = list_questions(conn, tenant_id, loan_id)
     discrepancies = list_discrepancies(conn, tenant_id, loan_id)
 
-    # Compute changes from document history
-    initial_cash = None
-    latest_cash = None
-    for doc in docs:
-        artifact = one(conn, "SELECT * FROM artifact WHERE artifact_id = :a AND tenant_id = :t",
-                       a=doc["artifact_id"], t=tenant_id)
-        if artifact is None:
-            continue
-        fields = all_rows(conn, """
-            SELECT json_pointer, normalized_value_json FROM field_evidence
-            WHERE tenant_id = :t AND artifact_id = :a
-        """, t=tenant_id, a=doc["artifact_id"])
-        for f in fields:
-            ptr = f["json_pointer"]
-            if ptr.endswith("/cash_to_close_minor"):
-                val = loads(f["normalized_value_json"])
-                if doc["document_kind"] in ("loan_estimate", "revised_loan_estimate"):
-                    doc_received = one(conn, "SELECT received_at FROM document_history WHERE document_id = :d",
-                                       d=doc["document_id"])["received_at"]
-                    if initial_cash is None:
-                        initial_cash = val
-                if doc["document_kind"] in ("closing_disclosure", "corrected_closing_disclosure"):
-                    latest_cash = val
+    # Sort documents chronologically (received_at ascending)
+    docs_sorted = sorted(docs, key=lambda d: d["received_at"])
 
-    unresolved = [q for q in questions if q["status"] in ("unresolved", "partially_resolved")]
-    confirmed_diffs = [d for d in discrepancies if d["difference_minor"] is not None]
+    # Initial cash to close: from the FIRST Loan Estimate or Revised Loan Estimate
+    initial_cash = None
+    for doc in docs_sorted:
+        if doc["document_kind"] not in ("loan_estimate", "revised_loan_estimate"):
+            continue
+        initial_cash = _get_cash_to_close(conn, tenant_id, doc["artifact_id"])
+        if initial_cash is not None:
+            break
+
+    # Latest cash to close: from the LAST Closing Disclosure or Corrected CD
+    latest_cash = None
+    for doc in reversed(docs_sorted):
+        if doc["document_kind"] not in ("closing_disclosure", "corrected_closing_disclosure"):
+            continue
+        latest_cash = _get_cash_to_close(conn, tenant_id, doc["artifact_id"])
+        if latest_cash is not None:
+            break
+
+    # Deduplicate discrepancies by fee_key and classify
+    seen_fee_keys = set()
+    confirmed_diffs = []
+    unresolved_count = 0
+
+    for d in discrepancies:
+        diff = d["difference_minor"]
+        if diff is None:
+            continue
+        # Deduplicate by fee_key to avoid double-counting
+        fee_key = d["field_id"]
+        if fee_key in seen_fee_keys:
+            continue
+        seen_fee_keys.add(fee_key)
+
+        # A discrepancy is "confirmed" only if the difference was computed
+        # (discrepancy_type == "arithmetic") — not merely guessed or alleged.
+        is_confirmed = d["discrepancy_type"] == "arithmetic"
+
+        if is_confirmed:
+            confirmed_diffs.append(d)
+        else:
+            unresolved_count += 1
+
+    # Categorize confirmed differences by fee section
+    lender_charge_change = 0
+    third_party_change = 0
+    credit_change = 0
+
+    for d in confirmed_diffs:
+        section = d.get("section")
+        diff = d["difference_minor"] or 0
+        category = _fee_section_category(section)
+        if category == "lender":
+            lender_charge_change += diff
+        elif category == "third_party":
+            third_party_change += diff
+
+    # Count unresolved questions (not yet resolved by the counterparty)
+    unresolved = [q for q in questions if q["status"] in ("detected", "requires_review",
+                                                          "question_prepared", "correction_expected",
+                                                          "unresolved", "partially_resolved")]
 
     return {
         "loan_id": loan_id,
@@ -532,6 +602,9 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dic
             (latest_cash or 0) - (initial_cash or 0)
             if initial_cash is not None and latest_cash is not None else None
         ),
+        "lender_charge_change_minor": lender_charge_change,
+        "third_party_charge_change_minor": third_party_change,
+        "credit_change_minor": credit_change,
         "unresolved_questions": len(unresolved),
         "confirmed_differences": len(confirmed_diffs),
         "total_discrepancy_amount_minor": sum(

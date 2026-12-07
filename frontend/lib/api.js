@@ -130,6 +130,16 @@ export const api = {
     call("GET", `/loans/${encodeURIComponent(loanId)}/documents/compare?artifact1=${encodeURIComponent(artifact1)}&artifact2=${encodeURIComponent(artifact2)}`),
   confirmField: (artifactId, fieldId, body) =>
     call("PATCH", `/artifacts/${encodeURIComponent(artifactId)}/fields/${encodeURIComponent(fieldId)}`, { body }),
+  createQuestion: (loanId, body) =>
+    call("POST", `/loans/${encodeURIComponent(loanId)}/questions`, { body }),
+  updateQuestionStatus: (loanId, questionId, body) =>
+    call("PATCH", `/loans/${encodeURIComponent(loanId)}/questions/${encodeURIComponent(questionId)}/status`, { body }),
+  createExplanation: (loanId, questionId, body) =>
+    call("POST", `/loans/${encodeURIComponent(loanId)}/questions/${encodeURIComponent(questionId)}/explanations`, { body }),
+  createDiscrepancy: (loanId, body) =>
+    call("POST", `/loans/${encodeURIComponent(loanId)}/discrepancies`, { body }),
+  getFinancialOutcome: (loanId) =>
+    call("GET", `/loans/${encodeURIComponent(loanId)}/financial-outcome`),
   members: () => call("GET", "/organization/members"),
   inviteMember: (body) => call("POST", "/organization/invitations", { body }),
   patchMember: (principalId, body) => call("PATCH", `/organization/members/${principalId}`, { body }),

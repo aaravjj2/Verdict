@@ -87,6 +87,8 @@ def _read_pages(data: bytes):
         if len(stream_data) > MAX_STREAM:
             raise ValueError(UNSUPPORTED)
         text = page.extract_text() or ""
+        # Normalize non-breaking spaces so regex \s matches them
+        text = text.replace("\xa0", " ")
         total += len(text)
         if total > MAX_TEXT:
             raise ValueError(UNSUPPORTED)
@@ -217,15 +219,17 @@ _NON_FEE = re.compile(
     r"DISBURSEMENT|SETTLEMENT|PROPERTY|TRANSACTION|LOAN\s+INFORMATION|"
     r"CLOSING\s+INFORMATION|COSTS\s+AT\s+CLOSING|Loan\s+Information|"
     r"Closing\s+Information|Transaction\s+Information|Borrower|Seller|Lender|"
-    r"Additional Information|Other Considerations|Appraisal|Assumption|"
-    r"Homeowner|Late Payment|Refinance|Servicing|Contract Details|"
+    r"Additional Information|Other Considerations|Assumption|"
+    r"Homeowner's Insurance\s|Late Payment|Refinance|Servicing|Contract Details|"
     r"Liability after|Tax Deductions|Total of Payments|Finance Charge\.|"
     r"Amount Financed\.|Annual Percentage|Total Interest|Loan Calculations)",
     re.IGNORECASE,
 )
 
 # A plausible fee amount: 1-12 digits, optional cents, not a year or ID.
-_PLAUSIBLE_FEE = re.compile(r"^\$?[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?$")
+# No ^/$ anchors: we search for a money amount anywhere within the line,
+# not require the entire line to be just a number.
+_PLAUSIBLE_FEE = re.compile(r"\$?[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?")
 
 
 def _is_fee_line(line: str) -> bool:
@@ -595,17 +599,32 @@ _SECTION_HEADER = re.compile(r"^([A-I])\.\s+(.+)")
 
 
 def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list[dict[str, Any]]:
-    """Extract fee rows from Loan Costs / Other Costs / Closing Cost Details tables."""
+    """Extract fee rows from Loan Costs / Other Costs / Closing Cost Details tables.
+
+    Only pages that contain section headers (A-I) are treated as fee-table pages;
+    this prevents extracting rows from Calculating Cash to Close or Loan
+    Calculations pages that happen to contain dollar amounts.
+    """
     fees: list[dict[str, Any]] = []
     current_section: str | None = None
     current_payer: str | None = None
 
     for page_index, lines in enumerate(lines_by_page, 1):
+        # Only process pages that contain section headers (fee tables).
+        # Pages like "Calculating Cash to Close" or "Loan Calculations" contain
+        # dollar amounts but are not fee tables.
+        if not any(_SECTION_HEADER.match(line) for line in lines):
+            continue
+
         for line in lines:
             # Section header: "A. Origination Charges"
             sec_m = _SECTION_HEADER.match(line)
             if sec_m:
                 current_section = sec_m.group(1).strip()
+                # Clean the section label: strip trailing amounts
+                current_section_label = re.sub(
+                    r"\s+\$?[0-9][0-9,\.]*\s*$", "", sec_m.group(2).strip()
+                ).strip()
                 continue
             # Payer column headers on CD page 2
             if "Borrower-Paid" in line:
@@ -614,7 +633,6 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
             if "Seller-Paid" in line:
                 current_payer = "seller"
                 continue
-            # Reset payer when we leave page 2's fee table (new section header handles this too)
             # Fee line
             if not _is_fee_line(line) or current_section is None:
                 continue
@@ -633,7 +651,13 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
             label = re.sub(r"^\d{1,2}\s+", "", label).strip()
             # Remove trailing section letter remnants
             label = re.sub(r"\s+[A-I]\s*$", "", label).strip()
-            if not label or label.upper().startswith("TOTAL") or "SUBTOTAL" in label.upper():
+            if not label:
+                continue
+            # Skip section-header lines (label starts with "A. ", "B. ", etc.)
+            if _SECTION_HEADER.match(label):
+                continue
+            # Skip section-total and subtotal lines
+            if label.upper().startswith("TOTAL") or "SUBTOTAL" in label.upper():
                 continue
             # Skip lines where the label looks like a page footer
             if _NON_FEE.match(label):
