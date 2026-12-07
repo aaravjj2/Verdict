@@ -147,6 +147,7 @@ export async function render({ api, me, loan, panel, loanId, reload, onCleanup, 
           { label: "Sensitivity", render: (f) => titleCase(f.taint.sensitivity) },
           { label: "Source identity", render: (f) => who(f.taint.source_identity) },
           { label: "Review", render: (f) => pill(f.review_status) },
+          { label: "Extract Status", tech: true, render: (f) => pill(f.extraction_status || "extracted") },
         ], rows: ev.fields }),
         restricted.length && me.actions.includes("proposal.create")
           ? h("div", { class: "notice notice-warn" },

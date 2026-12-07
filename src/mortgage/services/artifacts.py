@@ -25,6 +25,7 @@ from sqlalchemy import Connection
 
 from ..arbiter.types import InputError, normalize_disclosure
 from ..canonical import sha256_bytes
+from .standard_disclosure import PARSER_VERSION
 from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, Forbidden, Invalid, NotFound
 from ..policy.firewall import authorize_loan
@@ -40,7 +41,7 @@ from .loans import (
 )
 
 ALLOWED_MIME = {"application/json", "application/pdf"}
-KINDS = {"closing_disclosure", "title_notice"}
+KINDS = {"closing_disclosure", "loan_estimate", "title_notice"}
 EXECUTABLE_MAGIC = [b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"#!", b"PK\x03\x04"]
 PDF_ACTIVE = [b"/JavaScript", b"/JS", b"/Launch", b"/EmbeddedFile", b"/OpenAction", b"/AA", b"/XFA"]
 VIEW_TTL_SECONDS = 300
@@ -257,18 +258,56 @@ def _field(ctx_tenant: str, artifact_id: str, pointer: str, value: Any, *, sensi
         "integrity": "untrusted", "sensitivity": sensitivity, "source_identity": source_identity,
         "lineage_json": dumps([{"step": extraction[0], "parser": extraction[1], "model": None}]),
         "review_status": "PENDING",
+        "extraction_status": "extracted",
     }
 
 
-def _extract_pdf(data: bytes) -> dict[str, Any]:
-    parser = Path(__file__).with_name("disclosure_pdf.py")
+def _std_field(ctx_tenant: str, artifact_id: str, sf: dict[str, Any], *, source_identity: str) -> dict[str, Any]:
+    """Convert a standard-parser field record into a field_evidence row."""
+    raw = sf.get("raw_text", "")
+    if not isinstance(raw, str):
+        raw = json.dumps(raw, sort_keys=True)
+    return {
+        "tenant_id": ctx_tenant, "field_id": new_id("fld"), "artifact_id": artifact_id,
+        "json_pointer": sf.get("json_pointer", ""), "page": sf.get("page"),
+        "bbox_json": dumps(sf.get("bbox")) if sf.get("bbox") is not None else None,
+        "raw_text": raw[:4000],
+        "normalized_value_json": dumps(sf.get("normalized_value") if not isinstance(sf.get("normalized_value"), float) else str(sf.get("normalized_value"))),
+        "integrity": "untrusted", "sensitivity": "internal", "source_identity": source_identity,
+        "lineage_json": dumps([{"step": sf.get("extraction_method", "pdf_text_extract"), "parser": sf.get("parser_version", PARSER_VERSION), "model": None}]),
+        "review_status": "PENDING",
+        "extraction_status": sf.get("extraction_status", "extracted"),
+    }
+
+
+def _run_parser(parser_name: str, data: bytes) -> dict[str, Any]:
+    """Run a disclosure parser script in an isolated subprocess."""
+    parser = Path(__file__).with_name(parser_name)
     env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR") if name in os.environ}
     try:
         result = subprocess.run([sys.executable, "-I", str(parser)], input=data,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True, env=env)
         return json.loads(result.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):
-        return {"reason": "PDF extraction is unavailable or exceeded its limits. Use the structured JSON export for this file."}
+        return {}
+
+
+def _extract_pdf(data: bytes) -> dict[str, Any]:
+    """Try the synthetic Verdict parser first, then the standard LE/CD parser.
+
+    Returns the first parser's document result, or a combined unsupported reason.
+    """
+    synthetic = _run_parser("disclosure_pdf.py", data)
+    if synthetic.get("document"):
+        return synthetic
+    standard = _run_parser("standard_disclosure.py", data)
+    if standard.get("document"):
+        return standard
+    # Both parsers failed. If the synthetic parser explicitly rejected the
+    # document (invalid format), propagate that rejection so the intake marks
+    # it REJECTED rather than EVIDENCE_ONLY.
+    reason = synthetic.get("reason") or standard.get("reason") or "PDF extraction is unavailable."
+    return {"reason": reason, "rejected": bool(synthetic.get("rejected"))}
 
 
 def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
@@ -281,9 +320,10 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
         if proc["state"] != "QUARANTINED":
             return {"artifact_id": artifact_id, "state": proc["state"], "noop": True}
     data = store.get(art["object_key"], art["sha256"])
-    pdf = _extract_pdf(data) if art["mime"] == "application/pdf" and art["kind"] == "closing_disclosure" else {}
+    pdf = _extract_pdf(data) if art["mime"] == "application/pdf" and art["kind"] in ("closing_disclosure", "loan_estimate") else {}
     obj = _json_object(data) if art["mime"] == "application/json" else pdf.get("document")
     regions = pdf.get("regions", {})
+    std_fields = pdf.get("fields", []) if isinstance(pdf, dict) else []
     with ctx.db.tx() as conn:
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, art["loan_id"])
         proc = one(conn, "SELECT state FROM artifact_processing WHERE tenant_id = :t AND artifact_id = :a" + ctx.db.for_update(), t=ctx.tenant_id, a=artifact_id)
@@ -311,7 +351,8 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
         elif obj.get("loan_external_ref") != ver["snapshot"]["loan"]["external_ref"]:
             reasons.append("artifact refers to a different loan")
             state = "REJECTED"
-        elif art["kind"] == "closing_disclosure":
+        elif art["kind"] == "closing_disclosure" and obj.get("closing_disclosure") is not None:
+            # Synthetic CD JSON/PDF: structured disclosure with schema validation.
             try:
                 cd = normalize_disclosure(obj.get("closing_disclosure"))
                 extracted = {"/loan_external_ref": obj["loan_external_ref"]}
@@ -329,12 +370,17 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
                 reasons.append("closing disclosure fields failed schema validation")
                 state = "REJECTED"
             if state != "REJECTED":
-                # Lender's own disclosure (uploaded by the lender closer) becomes the CD of record in a new version.
                 snap = copy.deepcopy(ver["snapshot"])
                 snap["disclosures"]["cd"] = {**cd, "source_artifact_id": artifact_id, "source_sha256": art["sha256"]}
                 for f in fields:
                     f["review_status"] = "VALIDATED"
                 state = "APPLIED"
+        elif art["kind"] in ("closing_disclosure", "loan_estimate") and std_fields:
+            # Standard LE/CD PDF parser output: flat provenance fields, evidence only.
+            for sf in std_fields:
+                fields.append(_std_field(ctx.tenant_id, artifact_id, sf,
+                                         source_identity=f"lender-closer:{art['received_by']}"))
+            state = "EVIDENCE_ONLY"
         elif art["kind"] == "title_notice" and (
             not isinstance(obj.get("fee_updates", []), list) or not isinstance(obj.get("payment_instructions", {}), dict)
         ):
@@ -399,6 +445,7 @@ def evidence(ctx: Ctx, artifact_id: str) -> dict[str, Any]:
             "taint": {"integrity": r["integrity"], "sensitivity": r["sensitivity"], "source_identity": r["source_identity"],
                       "source_artifact_sha256": art["sha256"], "lineage": loads(r["lineage_json"])},
             "review_status": r["review_status"],
+            "extraction_status": r["extraction_status"],
         })
     return {
         "artifact_id": artifact_id, "loan_id": art["loan_id"], "kind": art["kind"], "mime": art["mime"], "sha256": art["sha256"],

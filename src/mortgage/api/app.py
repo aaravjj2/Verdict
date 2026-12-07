@@ -430,6 +430,68 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             "Content-Security-Policy": "sandbox; default-src 'none'",
         })
 
+    @app.patch("/v1/artifacts/{artifact_id}/fields/{field_id}", tags=["evidence"])
+    def confirm_field(artifact_id: str, field_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Confirm or correct an extracted field. review_status and normalized_value may be updated."""
+        with c.db.tx() as conn:
+            art = one(conn, "SELECT * FROM artifact WHERE tenant_id = :t AND artifact_id = :a", t=c.tenant_id, a=artifact_id)
+            if art is None:
+                raise NotFound("artifact not found")
+            authorize_loan(c.principal, "artifact.read", art["loan_id"])
+            row = one(conn, "SELECT * FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a AND field_id = :f",
+                      t=c.tenant_id, a=artifact_id, f=field_id)
+            if row is None:
+                raise NotFound("field not found")
+            updates: dict[str, Any] = {}
+            if "review_status" in body:
+                updates["review_status"] = body["review_status"]
+            if "normalized_value" in body:
+                updates["normalized_value_json"] = dumps(body["normalized_value"])
+            if "extraction_status" in body:
+                updates["extraction_status"] = body["extraction_status"]
+            if updates:
+                sets = ", ".join(f"{k} = :{k}" for k in updates)
+                params = {**updates, "t": c.tenant_id, "f": field_id, "a": artifact_id}
+                execute(conn, f"UPDATE field_evidence SET {sets} WHERE tenant_id = :t AND field_id = :f AND artifact_id = :a", **params)
+            env = audit.append(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
+                               actor_ref=c.principal.ref(), correlation_id=c.correlation_id,
+                               input_hashes=[art["sha256"]], details={"artifact_id": artifact_id, "field_id": field_id, "updates": list(updates)})
+            events.emit(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
+                        loan_version=art.get("loan_version"),
+                        actor_ref=c.principal.ref(), correlation_id=c.correlation_id, causation_id=env["event_id"],
+                        payload={"artifact_id": artifact_id, "field_id": field_id})
+        return {"ok": True}
+
+    @app.get("/v1/loans/{loan_id}/documents/compare", tags=["evidence"])
+    def compare_documents(loan_id: str, artifact1: str, artifact2: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Compare two extracted documents field-by-field. Returns added, changed, and removed fields."""
+        with c.db.read() as conn:
+            authorize_loan(c.principal, "loan.read", loan_id)
+            rows1 = all_rows(conn, "SELECT json_pointer, normalized_value_json, extraction_status FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a ORDER BY json_pointer",
+                             t=c.tenant_id, a=artifact1)
+            rows2 = all_rows(conn, "SELECT json_pointer, normalized_value_json, extraction_status FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a ORDER BY json_pointer",
+                             t=c.tenant_id, a=artifact2)
+        map1 = {r["json_pointer"]: loads(r["normalized_value_json"]) for r in rows1}
+        map2 = {r["json_pointer"]: loads(r["normalized_value_json"]) for r in rows2}
+        status1 = {r["json_pointer"]: r["extraction_status"] for r in rows1}
+        status2 = {r["json_pointer"]: r["extraction_status"] for r in rows2}
+        added = [{"json_pointer": k, "value": map2[k], "extraction_status": status2[k]} for k in sorted(map2) if k not in map1]
+        removed = [{"json_pointer": k, "value": map1[k], "extraction_status": status1[k]} for k in sorted(map1) if k not in map2]
+        changed = []
+        for k in sorted(set(map1) & set(map2)):
+            if map1[k] != map2[k] or status1[k] != status2[k]:
+                changed.append({"json_pointer": k, "before": map1[k], "after": map2[k],
+                                "before_status": status1[k], "after_status": status2[k]})
+        return {
+            "loan_id": loan_id,
+            "artifact1": artifact1,
+            "artifact2": artifact2,
+            "added": added,
+            "removed": removed,
+            "changed": changed,
+            "summary": {"added": len(added), "removed": len(removed), "changed": len(changed)},
+        }
+
     # ------------------------------------------------------------------ evaluations
 
     @app.post("/v1/loans/{loan_id}/evaluations", tags=["evaluations"], response_model=EvaluationRecord)

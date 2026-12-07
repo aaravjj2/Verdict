@@ -1,0 +1,189 @@
+{
+  "benchmark_version": "1.0",
+  "created": "2026-12-06",
+  "source": "CFPB TILA-RESPA Integrated Disclosures forms and samples page (consumerfinance.gov, last modified Dec. 17, 2024)",
+  "documents": {
+    "le_fixed_rate_sample.pdf": {
+      "source_type": "independently_sourced_cfpb",
+      "document_type": "loan_estimate",
+      "form_pages": 3,
+      "pdf_pages": 4,
+      "expected": {
+        "document_type": "loan_estimate",
+        "issue_date": "2013-02-15",
+        "loan_id": "1234567891330172608",
+        "loan_amount_minor": 16200000,
+        "note_rate_pct": "3.875",
+        "loan_term_months": 360,
+        "loan_purpose": "purchase",
+        "product": "Fixed Rate",
+        "rate_lock": "yes_until_2013-04-16_17:00_EDT",
+        "principal_interest_payment_minor": 76178,
+        "mortgage_insurance_minor": 8235,
+        "estimated_total_monthly_payment_minor": {"years_1_to_7": 105000, "years_8_to_30": 96800},
+        "estimated_closing_costs_minor": 805400,
+        "estimated_cash_to_close_minor": 1605400,
+        "apr_pct": "4.274",
+        "total_interest_percentage_pct": "69.45",
+        "loan_type": "conventional",
+        "sale_price_minor": 18000000,
+        "borrower": "Michael Jones and Mary Stone",
+        "property": "456 Somewhere Avenue, Anytown, ST 12345",
+        "lender": "Ficus Bank",
+        "loan_officer": "Joe Smith",
+        "loan_officer_nmls": "12345",
+        "fees": [
+          {"section": "A", "label": "Origination Charges", "amount_minor": 180200, "subitems": [{"label": "0.25 % of Loan Amount (Points)", "amount_minor": 40500}, {"label": "Application Fee", "amount_minor": 30000}, {"label": "Underwriting Fee", "amount_minor": 109700}]},
+          {"section": "B", "label": "Services You Cannot Shop For", "amount_minor": 67200, "subitems": [{"label": "Appraisal Fee", "amount_minor": 40500}, {"label": "Credit Report Fee", "amount_minor": 3000}, {"label": "Flood Determination Fee", "amount_minor": 2000}, {"label": "Flood Monitoring Fee", "amount_minor": 3200}, {"label": "Tax Monitoring Fee", "amount_minor": 7500}, {"label": "Tax Status Research Fee", "amount_minor": 11000}]},
+          {"section": "C", "label": "Services You Can Shop For", "amount_minor": 319800, "subitems": [{"label": "Pest Inspection Fee", "amount_minor": 13500}, {"label": "Survey Fee", "amount_minor": 6500}, {"label": "Title - Insurance Binder", "amount_minor": 70000}, {"label": "Title - Lender's Title Policy", "amount_minor": 53500}, {"label": "Title - Settlement Agent Fee", "amount_minor": 50200}, {"label": "Title - Title Search", "amount_minor": 126100}]},
+          {"section": "D", "label": "TOTAL LOAN COSTS", "amount_minor": 567200},
+          {"section": "E", "label": "Taxes and Other Government Fees", "amount_minor": 8500},
+          {"section": "F", "label": "Prepaids", "amount_minor": 86700, "subitems": [{"label": "Homeowner's Insurance Premium (6 months)", "amount_minor": 60500}, {"label": "Prepaid Interest ($17.44 per day for 15 days @ 3.875%)", "amount_minor": 26200}]},
+          {"section": "G", "label": "Initial Escrow Payment at Closing", "amount_minor": 41300},
+          {"section": "H", "label": "Other", "amount_minor": 101700, "subitems": [{"label": "Title - Owner's Title Policy (optional)", "amount_minor": 101700}]},
+          {"section": "I", "label": "TOTAL OTHER COSTS", "amount_minor": 238200},
+          {"section": "J", "label": "TOTAL CLOSING COSTS", "amount_minor": 805400}
+        ],
+        "lender_credits_minor": 0,
+        "seller_credits_minor": 0,
+        "down_payment_minor": 1800000,
+        "deposit_minor": 1000000
+      }
+    },
+    "le_refinance_sample.pdf": {
+      "source_type": "independently_sourced_cfpb",
+      "document_type": "loan_estimate",
+      "form_pages": 3,
+      "pdf_pages": 4,
+      "expected": {
+        "document_type": "loan_estimate",
+        "loan_purpose": "refinance",
+        "fees": []
+      }
+    },
+    "cd_fixed_rate_sample.pdf": {
+      "source_type": "independently_sourced_cfpb",
+      "document_type": "closing_disclosure",
+      "form_pages": 5,
+      "pdf_pages": 6,
+      "expected": {
+        "document_type": "closing_disclosure",
+        "issue_date": "2013-04-15",
+        "closing_date": "2013-04-15",
+        "disbursement_date": "2013-04-15",
+        "loan_id": "123456789",
+        "mic_number": "000654321",
+        "loan_amount_minor": 16200000,
+        "note_rate_pct": "3.875",
+        "loan_term_months": 360,
+        "loan_purpose": "purchase",
+        "product": "Fixed Rate",
+        "loan_type": "conventional",
+        "sale_price_minor": 18000000,
+        "property": "456 Somewhere Ave, Anytown, ST 12345",
+        "borrower": "Michael Jones and Mary Stone",
+        "seller": "Steve Cole and Amy Doe",
+        "lender": "Ficus Bank",
+        "settlement_agent": "Epsilon Title Co.",
+        "file_number": "12-3456",
+        "principal_interest_payment_minor": 76178,
+        "mortgage_insurance_minor": 8235,
+        "estimated_escrow_minor": 20613,
+        "estimated_total_monthly_payment_minor": {"years_1_to_7": 105026, "years_8_to_30": 96791},
+        "closing_costs_minor": 971210,
+        "cash_to_close_minor": 1414726,
+        "apr_pct": "4.174",
+        "finance_charge_minor": 11883027,
+        "amount_financed_minor": 16200000,
+        "total_interest_percentage_pct": "69.46",
+        "total_of_payments_minor": 28580336,
+        "lender_credits_minor": 0,
+        "fees": [
+          {"section": "A", "label": "Origination Charges", "amount_minor": 180200, "payer": "borrower", "subitems": [{"label": "0.25 % of Loan Amount (Points)", "amount_minor": 40500, "payer": "borrower"}, {"label": "Application Fee", "amount_minor": 30000, "payer": "borrower"}, {"label": "Underwriting Fee", "amount_minor": 109700, "payer": "borrower"}]},
+          {"section": "B", "label": "Services Borrower Did Not Shop For", "amount_minor": 23655, "payer": "borrower", "subitems": [{"label": "Appraisal Fee", "amount_minor": 40500, "payer": "borrower", "provider": "John Smith Appraisers Inc."}, {"label": "Credit Report Fee", "amount_minor": 2980, "payer": "borrower", "provider": "Information Inc."}, {"label": "Flood Determination Fee", "amount_minor": 2000, "payer": "borrower", "provider": "Info Co."}, {"label": "Flood Monitoring Fee", "amount_minor": 3175, "payer": "borrower", "provider": "Info Co."}, {"label": "Tax Monitoring Fee", "amount_minor": 7500, "payer": "borrower", "provider": "Info Co."}, {"label": "Tax Status Research Fee", "amount_minor": 8000, "payer": "borrower", "provider": "Info Co."}]},
+          {"section": "C", "label": "Services Borrower Did Shop For", "amount_minor": 265550, "payer": "borrower", "subitems": [{"label": "Pest Inspection Fee", "amount_minor": 12050, "payer": "borrower", "provider": "Pests Co."}, {"label": "Survey Fee", "amount_minor": 8500, "payer": "borrower", "provider": "Surveys Co."}, {"label": "Title - Insurance Binder", "amount_minor": 65000, "payer": "borrower", "provider": "Epsilon Title Co."}, {"label": "Title - Lender's Title Insurance", "amount_minor": 50000, "payer": "borrower", "provider": "Epsilon Title Co."}, {"label": "Title - Settlement Agent Fee", "amount_minor": 50000, "payer": "borrower", "provider": "Epsilon Title Co."}, {"label": "Title - Title Search", "amount_minor": 80000, "payer": "borrower", "provider": "Epsilon Title Co."}]},
+          {"section": "D", "label": "TOTAL LOAN COSTS", "amount_minor": 469405, "payer": "borrower"},
+          {"section": "E", "label": "Taxes and Other Government Fees", "amount_minor": 8500, "subitems": [{"label": "Recording Fees - Deed", "amount_minor": 4000}, {"label": "Recording Fees - Mortgage", "amount_minor": 4500}, {"label": "Transfer Tax", "amount_minor": 95000}]},
+          {"section": "F", "label": "Prepaids", "amount_minor": 212080, "subitems": [{"label": "Homeowner's Insurance Premium (12 mo.)", "amount_minor": 120996, "provider": "Insurance Co."}, {"label": "Prepaid Interest ($17.44 per day from 4/15/13 to 5/1/13)", "amount_minor": 27904}, {"label": "Property Taxes (6 mo.)", "amount_minor": 63180}]},
+          {"section": "G", "label": "Initial Escrow Payment at Closing", "amount_minor": 41225, "subitems": [{"label": "Homeowner's Insurance", "amount_minor": 20166}, {"label": "Property Taxes", "amount_minor": 21060}]},
+          {"section": "H", "label": "Other", "amount_minor": 240000, "subitems": [{"label": "HOA Capital Contribution", "amount_minor": 50000, "provider": "HOA Acre Inc."}, {"label": "HOA Processing Fee", "amount_minor": 15000, "provider": "HOA Acre Inc."}, {"label": "Home Inspection Fee", "amount_minor": 75000, "provider": "Engineers Inc."}, {"label": "Home Warranty Fee", "amount_minor": 45000, "provider": "XYZ Warranty Inc."}, {"label": "Real Estate Commission", "amount_minor": 570000, "provider": "Alpha Real Estate Broker"}, {"label": "Real Estate Commission", "amount_minor": 570000, "provider": "Omega Real Estate Broker"}, {"label": "Title - Owner's Title Insurance (optional)", "amount_minor": 100000, "provider": "Epsilon Title Co."}]},
+          {"section": "I", "label": "TOTAL OTHER COSTS", "amount_minor": 501805, "payer": "borrower"},
+          {"section": "J", "label": "TOTAL CLOSING COSTS", "amount_minor": 971210, "payer": "borrower"}
+        ],
+        "seller_credits_minor": 250000,
+        "title_owner_policy_optional_minor": 100000
+      }
+    },
+    "cd_refinance_sample.pdf": {
+      "source_type": "independently_sourced_cfpb",
+      "document_type": "closing_disclosure",
+      "form_pages": 5,
+      "pdf_pages": 6,
+      "expected": {
+        "document_type": "closing_disclosure",
+        "loan_purpose": "refinance"
+      }
+    }
+  },
+  "generated_variants": {
+    "le_fixed_rate_revised_01.pdf": {
+      "source_type": "generated",
+      "source_document": "le_fixed_rate_sample.pdf",
+      "transformation": "Changed revision from 1 to 2 and issue date from 2/15/2013 to 2/20/2013",
+      "document_type": "loan_estimate",
+      "expected": {
+        "revision": 2,
+        "issue_date": "2013-02-20",
+        "loan_id": "1234567891330172608"
+      }
+    },
+    "cd_fixed_rate_corrected_01.pdf": {
+      "source_type": "generated",
+      "source_document": "cd_fixed_rate_sample.pdf",
+      "transformation": "Corrected underwriting fee from $1,097.00 to $1,050.00 in section A",
+      "document_type": "closing_disclosure",
+      "expected": {
+        "fee_section_A_underwriting_fee_amount_minor": 105000
+      }
+    },
+    "cd_fixed_rate_lender_credits_01.pdf": {
+      "source_type": "generated",
+      "source_document": "cd_fixed_rate_sample.pdf",
+      "transformation": "Added $500 lender credit",
+      "document_type": "closing_disclosure",
+      "expected": {
+        "lender_credits_minor": 50000
+      }
+    },
+    "le_fixed_rate_partial_01.pdf": {
+      "source_type": "generated",
+      "source_document": "le_fixed_rate_sample.pdf",
+      "transformation": "Removed rate lock and down payment fields",
+      "document_type": "loan_estimate",
+      "expected": {
+        "rate_lock": null,
+        "down_payment_minor": null
+      }
+    },
+    "cd_unsupported_corrupt_01.pdf": {
+      "source_type": "generated",
+      "source_document": "cd_fixed_rate_sample.pdf",
+      "transformation": "Truncated PDF (corrupt file)",
+      "document_type": "unsupported",
+      "expected": {
+        "extraction_status": "unsupported"
+      }
+    },
+    "cd_unsupported_wrong_loan_01.pdf": {
+      "source_type": "generated",
+      "source_document": "cd_fixed_rate_sample.pdf",
+      "transformation": "Changed loan ID to a different loan",
+      "document_type": "closing_disclosure",
+      "expected": {
+        "extraction_status": "conflicting",
+        "reason": "loan ID does not match case"
+      }
+    }
+  },
+  "held_out_subset": ["le_refinance_sample.pdf", "cd_refinance_sample.pdf"]
+}
