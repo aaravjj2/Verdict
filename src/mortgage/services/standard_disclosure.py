@@ -216,7 +216,7 @@ _NON_FEE = re.compile(
     r"^(PAGE\s+\d+\s+OF\s+\d+|CLOSING\s+DISCLOSURE|LOAN\s+ESTIMATE|LOAN\s+ID|"
     r"MIC\s*#|FILE\s*#|NMLS|ADDRESS|EMAIL|PHONE|CONTACT|QUESTIONS|BY SIGNING|"
     r"CONFIRM\s+RECEIPT|APPLICANT|CO-APPLICANT|DATE\s+ISSUED|CLOSING\s+DATE|"
-    r"DISBURSEMENT|SETTLEMENT|PROPERTY|TRANSACTION|LOAN\s+INFORMATION|"
+    r"DISBURSEMENT|SETTLEMENT|PROPERTY\s+[0-9]|TRANSACTION|LOAN\s+INFORMATION|"
     r"CLOSING\s+INFORMATION|COSTS\s+AT\s+CLOSING|Loan\s+Information|"
     r"Closing\s+Information|Transaction\s+Information|Borrower|Seller|Lender|"
     r"Additional Information|Other Considerations|Assumption|"
@@ -597,6 +597,15 @@ def _extract_closing_disclosure(lines_by_page: list[list[str]]) -> dict[str, Any
 
 _SECTION_HEADER = re.compile(r"^([A-I])\.\s+(.+)")
 
+# Cash-to-close summary rows (LE page 2 / CD page 3) appear on fee-table pages
+# but are totals/rollups, not individual fees.
+_CASH_TO_CLOSE = re.compile(
+    r"^([J-Z]\.\s|[A-Z]\s*\+|Total\s+Closing\s+Costs|Closing\s+Costs\s+Financed|"
+    r"Down\s*Payment|Deposit|Funds\s+for\s+Borrower|Adjustments\s+and\s+Other\s+Credits|"
+    r"Estimated\s+Cash\s+to\s+Close)",
+    re.IGNORECASE,
+)
+
 
 def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list[dict[str, Any]]:
     """Extract fee rows from Loan Costs / Other Costs / Closing Cost Details tables.
@@ -658,6 +667,9 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
                 continue
             # Skip section-total and subtotal lines
             if label.upper().startswith("TOTAL") or "SUBTOTAL" in label.upper():
+                continue
+            # Skip cash-to-close summary rows that share the fee-table page
+            if _CASH_TO_CLOSE.match(label):
                 continue
             # Skip lines where the label looks like a page footer
             if _NON_FEE.match(label):
