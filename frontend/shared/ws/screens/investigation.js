@@ -22,6 +22,7 @@ import { nextActionView } from "../guidance.js";
 import { changesTable, taskName } from "../presentation.js";
 import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamView } from "./investigation-exam.js";
 import { frame, TABS } from "./investigation-frame.js";
+import { evidenceAgent, fillEvidenceAgent } from "./evidence-agent.js";
 import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 
@@ -233,6 +234,7 @@ function renderBody() {
   const actions = caseActions(state.data);
   host.innerHTML = {
     examine: (data) => examine(data, state.selected, actions),
+    agent: evidenceAgent,
     documents: documents,
     requests: (data) => requests(data, actions),
     correction: (data) => correction(data, actions),
@@ -254,6 +256,7 @@ function focusFee() {
 
 /* Tab reads that are not part of the case bundle are fetched after paint, into their own hosts. */
 function afterRender() {
+  if (state.tab === "agent") fillEvidenceAgent(state.data);
   if (state.tab === "correction") { fillCorrectionPreview(state.data); fillAssist(state.data); }
   if (state.tab === "history") fillEvaluations(state.data);
   if (state.tab === "documents") {
