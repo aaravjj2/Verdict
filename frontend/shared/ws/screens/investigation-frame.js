@@ -8,7 +8,7 @@ import { journeyMarkup, nextActionView, stageCopy } from "../guidance.js";
 import { actionLabel } from "../presentation.js";
 import { actionControl, opsFrame } from "./investigation-summary.js";
 
-export const TABS = [["examine", "Examination"], ["documents", "Documents"], ["requests", "Requests"], ["correction", "Correction"], ["history", "History"]];
+export const TABS = [["examine", "Examination"], ["agent", "Agent Review"], ["documents", "Documents"], ["requests", "Requests"], ["correction", "Correction"], ["history", "History"]];
 
 const statusCopy = (readiness) => ({
   HELD: "Held for correction",

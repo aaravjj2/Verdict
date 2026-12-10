@@ -149,9 +149,11 @@ export const api = {
    * create response is never kept by the browser; the cookie session resumes the run. */
   createAgentRun: (body) => call("POST", "/agent-runs", { body, idempotency: key("agent-run") }),
   agentRuns: (loanId) => call("GET", `/agent-runs?loan_id=${encodeURIComponent(loanId)}`),
+  agentRun: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}`),
   automation: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}/automation`),
   resumeAutomation: (runId, body = {}) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/automation/resume`, { body, idempotency: key("automation") }),
   cancelAgentRun: (runId, reason) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/cancel`, { body: { reason }, idempotency: key("agent-cancel") }),
+  transitionAgentRun: (runId, state, reason = "") => call("POST", `/agent-runs/${encodeURIComponent(runId)}/transitions`, { body: { state, reason }, idempotency: key("agent-transition") }),
   queue: ({ readiness = "", mine = false, limit = 8 } = {}) => {
     const query = new URLSearchParams({ limit: String(limit) });
     if (readiness) query.set("readiness", readiness);

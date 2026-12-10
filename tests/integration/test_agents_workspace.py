@@ -269,6 +269,68 @@ def test_mcp_endpoint_with_official_client(env):
     assert [i["tool"] for i in inv] == ["list_open_findings", "verify_audit_receipt"]
 
 
+
+def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
+    """The LabLab evidence reviewer receives only scoped read tools over the real MCP endpoint."""
+    import anyio
+    import httpx2
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    capabilities = [
+        "get_loan_summary",
+        "list_open_findings",
+        "list_evidence",
+        "get_evidence_field",
+        "list_loan_tasks",
+        "verify_audit_receipt",
+    ]
+    run = start_run(
+        env,
+        kind="external_mcp",
+        caps=capabilities,
+        network_name="verdict-evidence-review",
+        inference={"mode": "evidence_review", "provider": "test-router", "model": "test-model"},
+        max_steps=16,
+    )
+
+    async def main():
+        transport = httpx2.ASGITransport(app=env.client.app)
+        async with env.client.app.router.lifespan_context(env.client.app):
+            async with httpx2.AsyncClient(
+                transport=transport,
+                base_url="http://127.0.0.1",
+                headers={"Authorization": f"Bearer {run['run_token']}"},
+            ) as http:
+                async with streamable_http_client("http://127.0.0.1/mcp", http_client=http) as streams:
+                    async with ClientSession(streams[0], streams[1]) as session:
+                        await session.initialize()
+                        tools = {tool.name for tool in (await session.list_tools()).tools}
+                        summary = await session.call_tool("get_loan_summary", {"loan_id": "loan-demo-001"})
+                        denied = await session.call_tool("create_correction_proposal", {})
+                        return tools, summary, denied
+
+    tools, summary, denied = anyio.run(main)
+    assert tools == set(capabilities)
+    summary_payload = json.loads(summary.content[0].text)
+    assert summary_payload["status"] == "SUCCEEDED"
+    assert summary_payload["result"]["release_allowed"] is False
+    assert denied.is_error
+    assert json.loads(denied.content[0].text)["error_code"] == "CAPABILITY_NOT_APPROVED"
+
+    detail = env.client.get(f"/v1/agent-runs/{run['run_id']}", headers=CLOSER).json()
+    assert [item["tool"] for item in detail["invocations"]] == [
+        "get_loan_summary",
+        "create_correction_proposal",
+    ]
+    finished = env.client.post(
+        f"/v1/agent-runs/{run['run_id']}/transitions",
+        headers=CLOSER,
+        json={"state": "COMPLETED", "reason": "evidence review test complete"},
+    )
+    assert finished.status_code == 200 and finished.json()["state"] == "COMPLETED"
+
+
 def test_mcp_rejects_non_run_tokens(env):
     assert env.client.post("/mcp", json={}).status_code == 503  # transport not started outside the app lifespan
     with env.client as c:
