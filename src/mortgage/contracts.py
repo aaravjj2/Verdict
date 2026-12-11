@@ -471,8 +471,12 @@ ReviewId = Annotated[str, Field(min_length=1, max_length=100)]
 
 class EvidenceObservation(Strict):
     interpretation: ReviewText
-    field_ids: list[ReviewId] = Field(min_length=1, max_length=10)
+    # What kind of claim this is, and therefore which references can support it.
+    claim_type: Literal["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"] = "SOURCE"
+    field_ids: list[ReviewId] = Field(default_factory=list, max_length=10)
     finding_id: ReviewId | None = None
+    invocation_ids: list[ReviewId] = Field(default_factory=list, max_length=10)
+    task_ids: list[ReviewId] = Field(default_factory=list, max_length=10)
 
 
 class ReviewUsage(Strict):

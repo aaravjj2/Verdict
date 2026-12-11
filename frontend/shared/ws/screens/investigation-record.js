@@ -257,6 +257,7 @@ export function requests(data, actions) {
         <p class="mono fine">${esc((task.permitted_fields || Object.keys(taskFields(task.kind))).join(" · "))}</p>
         ${finding ? `<p><a class="linkish" href="#/loans/${esc(loan.loan_id)}/examine/${esc(finding.finding_id)}">Open finding · ${esc(titleCase(finding.rule_id.replaceAll("_", " ")))}</a></p>`
           : task.finding_id ? `<p class="fine">Linked historical finding <code>${esc(task.finding_id)}</code></p>` : ""}
+        ${task.instructions ? `<p class="fine">Request context · ${esc(task.instructions)}</p>` : ""}
         ${evaluationText ? `<p class="fine">${esc(evaluationText)}</p>` : ""}
       </div>
       ${submissionReceipt(task)}

@@ -3,6 +3,40 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## V3.1 evidence provenance and citation integrity · 2026-12-11
+
+The independent review found that two citations in a historical Free-Pi report resolved to real
+source fields but did not support the task and audit claims beside them. The fix is architectural:
+every report claim now declares a type, and the server accepts only the receipt that can support it.
+
+| Claim type | Accepted support | Rejected |
+| --- | --- | --- |
+| `SOURCE` | one or more inspected `field_ids` (optionally a finding) | no field, execution/task refs |
+| `FINANCIAL` | a deterministic `finding_id` (may also cite an inspected field) | neither finding nor field |
+| `EXECUTION` | `invocation_ids` from this run's succeeded receipts | a field, finding, task or unknown receipt |
+| `AUDIT` | the run's audit verification read | any field or other reference |
+| `TASK` | `task_ids` present on this case | an unknown request or any field |
+| `HYPOTHESIS` | nothing; it is labelled unverified | any reference |
+
+* Schema: `EvidenceObservation.claim_type`, `field_ids`, `finding_id`, `invocation_ids`, `task_ids`.
+* Server: `src/mortgage/services/evidence_review.py` validates each claim against the run's own
+  receipts and stores `claim_support` counts with the report.
+* Client: the prompt asks for typed claims; `normalizeDraft` preserves receipts and moves
+  unsupported notes to limitations; the report renders the claim type and its receipt; the
+  `execution_receipts` list is part of the compact context.
+* Evidence requests carry the observation, run id, report hash and cited fields in the task's
+  `instructions` (contract `CounterpartyInvite.instructions`), shown in Requests as "Request context".
+* Historical reports without `claim_type` still render as `SOURCE` and have no support summary.
+
+Verified: adversarial test covers a field cited for an execution claim, an execution claim with a
+foreign receipt, an audit claim citing a field, a task claim citing another case's task, a source
+claim with no field, and a mixed claim (execution + finding). A fresh external Free-Pi run
+`run-4c3a0bd28ef554ca` completed at 39,152 tokens with 12 model-selected MCP calls and claims:
+3 SOURCE, 6 FINANCIAL, 1 EXECUTION with six receipts, 1 AUDIT, 1 TASK and 1 HYPOTHESIS; report
+hash `4a0adf8311154e6b`, audit valid, `release_allowed=false`, key absent from log/DB/report.
+The human-confirmed request `task-b25d6f47d5578032` preserves finding `fnd-683412eb73642ba0`,
+run `run-0f8a73ce1d80c016`, report `e983397d1c74f818` and four cited fields.
+
 ## V3 transaction intelligence checkpoint · 2026-12-11
 
 | Item | State |
@@ -149,3 +183,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 10 | Resolution and approval audit fixes | Evidence requests now link the finding; APR/finance-charge previews and correction gating no longer hide valid work; the approver sees submission values and the review's revision status; reassessment copy is accurate; the reconciliations tab shows resolved/still-open/new findings; open requests use real task states; report typography, citation and list grammar refined; mobile case figures become a two-column ruled grid |
 | 11 | Interactive evidence inspector | Report citations and the documents register open an integrated inspector with the source page (or an honest open-document fallback), the extracted value, pointer, page, review/extraction status, sensitivity, linked contradictions and finding navigation; PDF artifacts are served inline with `nosniff` |
 | 12 | Transaction timeline | The history tab now presents an authoritative, filterable timeline of documents, deterministic financial results, investigations, evidence requests, corrections and decisions, each with a hash-chained receipt, document inspection and financial-detail navigation; inspector panes fit the viewport |
+| 13 | V3.1 claim-to-receipt provenance | Typed claims (SOURCE/FINANCIAL/EXECUTION/AUDIT/TASK/HYPOTHESIS) validated against their own receipts; authority assertions rejected; evidence requests carry finding, run, report hash and cited fields; adversarial tests and a fresh Free-Pi run covering every claim type |

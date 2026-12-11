@@ -472,6 +472,62 @@ def test_contradictions_endpoint_and_report_embedding(env):
     assert got["report_hash"] == report["report_hash"]
 
 
+def test_claim_types_require_their_own_receipts(env):
+    """A valid field citation cannot support an execution, task or audit claim."""
+    load_cd(env)
+    version = env.loan("loan-demo-001")["version"]
+    run = start_run(env, kind="external_mcp", caps=EVIDENCE_READ_ONLY, network_name="verdict-evidence-review",
+                    inference={"mode": "evidence_review", "provider": "test", "model": "test-model"},
+                    max_steps=16, expected_version=version)
+    call(env, run, "get_loan_summary", {"loan_id": "loan-demo-001"})
+    findings = call(env, run, "list_open_findings", {"loan_id": "loan-demo-001"})["result"]
+    evidence = call(env, run, "list_evidence", {"loan_id": "loan-demo-001"})["result"]
+    inspected = None
+    for artifact in evidence["artifacts"]:
+        if artifact["field_count"] and artifact["state"] in ("APPLIED", "EVIDENCE_ONLY"):
+            inspected = call(env, run, "get_evidence_field", {"artifact_id": artifact["artifact_id"]})["result"]
+            break
+    call(env, run, "list_loan_tasks", {"loan_id": "loan-demo-001"})
+    call(env, run, "verify_audit_receipt", {"loan_id": "loan-demo-001"})
+    field_id = inspected["fields"][0]["field_id"]
+    finding_id = next(f["finding_id"] for f in findings["findings"])
+    detail = env.client.get(f"/v1/agent-runs/{run['run_id']}", headers=CLOSER).json()
+    invocation_id = next(i["invocation_id"] for i in detail["invocations"] if i["tool"] == "get_loan_summary")
+
+    def draft(observations):
+        return {"assessment": "Synthetic review.", "observations": observations, "missing": [], "conflicts": [],
+                "actions": ["Review the deterministic findings."], "limitations": []}
+
+    cases = [
+        ({"interpretation": "A tool ran.", "claim_type": "EXECUTION", "field_ids": [field_id]}, "CLAIM_RECEIPT_REQUIRED"),
+        ({"interpretation": "A tool ran.", "claim_type": "EXECUTION", "invocation_ids": ["inv-not-this-run"]}, "CLAIM_RECEIPT_INVALID"),
+        ({"interpretation": "The audit is valid.", "claim_type": "AUDIT", "field_ids": [field_id]}, "CLAIM_REFERENCE_MISMATCH"),
+        ({"interpretation": "A request exists.", "claim_type": "TASK", "task_ids": ["task-not-this-case"]}, "CLAIM_TASK_INVALID"),
+        ({"interpretation": "A value was seen.", "claim_type": "SOURCE"}, "CLAIM_UNSUPPORTED"),
+        ({"interpretation": "The tool ran.", "claim_type": "EXECUTION", "invocation_ids": [invocation_id], "finding_id": finding_id}, "CLAIM_REFERENCE_MISMATCH"),
+        ({"interpretation": "The correction was approved by the approver.", "claim_type": "SOURCE", "field_ids": [field_id]}, "CLAIM_AUTHORITY_UNSUPPORTED"),
+    ]
+    for claim, code in cases:
+        r = env.client.post(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER, json=draft([claim]))
+        assert r.status_code == 422 and r.json()["code"] == code, (claim, r.status_code, r.text)
+
+    saved = env.client.post(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER, json=draft([
+        {"interpretation": "The disclosed fee is supported.", "claim_type": "SOURCE", "field_ids": [field_id]},
+        {"interpretation": "The cure finding is server-computed.", "claim_type": "FINANCIAL", "finding_id": finding_id, "field_ids": [field_id]},
+        {"interpretation": "The loan summary read completed.", "claim_type": "EXECUTION", "invocation_ids": [invocation_id]},
+        {"interpretation": "The audit verification read reported the chain state.", "claim_type": "AUDIT"},
+        {"interpretation": "A second binder might exist.", "claim_type": "HYPOTHESIS"},
+    ]))
+    assert saved.status_code == 200, saved.text
+    report = saved.json()
+    assert report["claim_support"]["SOURCE"] == 1 and report["claim_support"]["FINANCIAL"] == 1
+    assert report["claim_support"]["EXECUTION"] == 1 and report["claim_support"]["AUDIT"] == 1
+    assert report["claim_support"]["HYPOTHESIS"] == 1 and report["claim_support"]["validated"] is True
+    assert [item["claim_type"] for item in report["model_review"]["observations"]] == [
+        "SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "HYPOTHESIS"]
+    assert report["release_allowed"] is False
+
+
 def test_mcp_rejects_non_run_tokens(env):
     assert env.client.post("/mcp", json={}).status_code == 503  # transport not started outside the app lifespan
     with env.client as c:

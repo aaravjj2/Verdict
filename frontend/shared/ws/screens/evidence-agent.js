@@ -35,7 +35,7 @@ const SYSTEM_PROMPT = [
   "Do not request evidence, create tasks, create or modify proposals, approve or reject anything, change committed loan values, or release funds. The server has not granted those capabilities.",
   "If no current evaluation exists, report that fact. Do not try to run a calculation because no write capability is available.",
   "Never invent field IDs or finding IDs. The server resolves citations to actual metadata.",
-  "Return one JSON object with assessment (string), observations (array), missing (array of strings), conflicts (array), actions (nonempty array of strings), and limitations (array of strings). Each observation or conflict has interpretation (string), field_ids (array of actual field IDs), and optionally finding_id. Every observation and conflict MUST include at least one real field_id from the inspected evidence; put any uncited thought in limitations instead. Keep each text entry under 1200 characters.",
+  "Return one JSON object with assessment (string), observations (array), missing (array of strings), conflicts (array), actions (nonempty array of strings), and limitations (array of strings). Each observation or conflict has interpretation (string), claim_type, and only the references that support that exact claim: SOURCE (a value read from a document) needs field_ids; FINANCIAL (a deterministic finding) needs finding_id and may also cite field_ids; EXECUTION (a tool ran) needs invocation_ids from the execution receipts; AUDIT needs no field ids and is supported only by the audit verification read; TASK (an evidence request) needs task_ids; HYPOTHESIS is your own unverified idea and must carry no references. A real field id never supports an execution, task or audit claim. Put any claim you cannot support in limitations instead. Keep each text entry under 1200 characters.",
   "Clearly distinguish source evidence, deterministic server findings, and your own interpretation. State uncertainty explicitly.",
   "Verdict release_allowed is always false. Do not imply that this review authorizes closing, funding, or disbursement.",
 ].join("\n");
@@ -311,6 +311,13 @@ function wireAgent(host, data) {
     const request = event.target.closest("[data-ea-request]");
     if (request) {
       sessionStorage.setItem("verdict-request-finding", request.dataset.eaRequest);
+      sessionStorage.setItem("verdict-request-context", JSON.stringify({
+        finding_id: request.dataset.eaRequest,
+        run_id: request.dataset.eaRequestRun || null,
+        report_hash: request.dataset.eaRequestHash || null,
+        observation: request.dataset.eaRequestNote || "",
+        field_ids: String(request.dataset.eaRequestFields || "").split(",").filter(Boolean),
+      }));
       location.hash = "#/loans/" + encodeURIComponent(loanId) + "/requests";
     }
     const rerun = event.target.closest("[data-ea-rerun]");
@@ -473,22 +480,45 @@ function providerErrorMessage(error) {
   return error?.message || "The model provider request failed.";
 }
 
+const CLAIM_TYPES = new Set(["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"]);
+
+function normalizeClaim(item) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const ids = (value, limit) => list(value).filter((id) => typeof id === "string" && id.trim()).slice(0, limit);
+  const interpretation = String(item?.interpretation || "").slice(0, 1200);
+  const fieldIds = ids(item?.field_ids, 10);
+  const invocationIds = ids(item?.invocation_ids, 10);
+  const taskIds = ids(item?.task_ids, 10);
+  const findingId = typeof item?.finding_id === "string" && item.finding_id.trim() ? item.finding_id : null;
+  let claimType = String(item?.claim_type || "").toUpperCase();
+  if (!CLAIM_TYPES.has(claimType)) {
+    claimType = findingId ? "FINANCIAL" : invocationIds.length ? "EXECUTION" : taskIds.length ? "TASK" : "SOURCE";
+  }
+  if (claimType === "AUDIT") return { interpretation, claim_type: "AUDIT" };
+  if (claimType === "HYPOTHESIS") return { interpretation, claim_type: "HYPOTHESIS" };
+  if (claimType === "SOURCE" && !fieldIds.length) claimType = findingId ? "FINANCIAL" : "SOURCE";
+  return {
+    interpretation, claim_type: claimType, field_ids: fieldIds,
+    ...(findingId ? { finding_id: findingId } : {}),
+    invocation_ids: invocationIds, task_ids: taskIds,
+  };
+}
+
 export function normalizeDraft(draft) {
   const list = (value) => (Array.isArray(value) ? value : []);
-  const cited = (items) => list(items).flatMap((item) => {
-    const ids = Array.isArray(item?.field_ids) ? item.field_ids.filter((id) => typeof id === "string" && id.trim()) : [];
-    return ids.length ? [{ ...item, field_ids: ids }] : [];
-  });
+  const claimSupported = (claim) => claim.claim_type === "AUDIT" || claim.claim_type === "HYPOTHESIS"
+    || Boolean(claim.field_ids.length || claim.invocation_ids.length || claim.task_ids.length || claim.finding_id);
+  const claims = (items) => list(items).map(normalizeClaim).filter(claimSupported);
   const dropped = [...list(draft?.observations), ...list(draft?.conflicts)]
-    .filter((item) => !(Array.isArray(item?.field_ids) && item.field_ids.length))
-    .map((item) => "Uncited model note: " + String(item?.interpretation || "").slice(0, 300))
-    .filter((text) => text !== "Uncited model note: ");
+    .map(normalizeClaim).filter((claim) => !claimSupported(claim))
+    .map((claim) => "Unsupported model note: " + claim.interpretation.slice(0, 300))
+    .filter((text) => text !== "Unsupported model note: ");
   const actions = list(draft?.actions).filter((action) => typeof action === "string" && action.trim());
   return {
     assessment: String(draft?.assessment || "No assessment was returned.").slice(0, 4000),
-    observations: cited(draft?.observations),
+    observations: claims(draft?.observations),
     missing: list(draft?.missing).filter((item) => typeof item === "string"),
-    conflicts: cited(draft?.conflicts),
+    conflicts: claims(draft?.conflicts),
     actions: actions.length ? actions : ["Request human review of the deterministic findings."],
     limitations: [...list(draft?.limitations), ...dropped].filter((item) => typeof item === "string").slice(0, 12),
   };
@@ -686,6 +716,12 @@ export async function runModel(setup, run, mcp, data, host) {
       throw new Error("Verdict could not complete " + name.replaceAll("_", " ") + ".");
     }
     if (remember) readCache.set(cacheKey, receipt.result);
+    if (receipt?.invocation_id) {
+      run.receipts = run.receipts || [];
+      if (!run.receipts.some((entry) => entry.invocation_id === receipt.invocation_id)) {
+        run.receipts.push({ invocation_id: receipt.invocation_id, tool: name, status: receipt.status });
+      }
+    }
     return receipt.result;
   }
 
@@ -728,6 +764,7 @@ export async function runModel(setup, run, mcp, data, host) {
       state: artifact.state, applied_to_version: artifact.applied_to_version, field_count: artifact.field_count,
       sha256_prefix: String(artifact.sha256 || "").slice(0, 16) })),
     counterparty_tasks: (input.list_loan_tasks.items || []).map((task) => ({ task_id: task.task_id, kind: task.kind, state: task.state })),
+    execution_receipts: (run.receipts || []).slice(-24),
     audit: { valid: input.verify_audit_receipt.valid, checked: input.verify_audit_receipt.checked },
     contradictions: analysis ? {
       summary: analysis.summary,
@@ -877,8 +914,17 @@ function renderReport(report, currentVersion, runs = []) {
   const list = (items, empty) => items.length
     ? `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`
     : `<p>${esc(empty)}</p>`;
+  const claimTone = (type) => type === "HYPOTHESIS" ? "warn" : type === "AUDIT" ? "info" : type === "EXECUTION" ? "ok" : "mute";
+  const claimRefs = (item) => {
+    const type = item.claim_type || "SOURCE";
+    if (type === "EXECUTION") return (item.invocation_ids || []).map((id) => `<span class="mono fine">receipt ${esc(id)}</span>`).join(" ");
+    if (type === "TASK") return (item.task_ids || []).map((id) => `<a class="linkish mono" href="#/loans/${esc(report.loan_id)}/requests">${esc(id)}</a>`).join(" ");
+    if (type === "AUDIT") return `<span class="fine">Audit verification read · ${report.audit?.valid ? "valid" : "not valid"} · ${esc(report.audit?.checked ?? 0)} events</span>`;
+    if (type === "HYPOTHESIS") return '<span class="fine">Hypothesis · not verified</span>';
+    return `${(item.field_ids || []).map(cite).join("")}${item.finding_id ? `<span class="mono fine">${esc(item.finding_id)}</span>` : ""}`;
+  };
   const observations = (items, empty) => items.length
-    ? `<ul>${items.map((item) => `<li><p>${esc(item.interpretation)}</p><div class="ea__actions">${item.field_ids.map(cite).join("")}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}">Request evidence for this finding</button>` : ""}</div></li>`).join("")}</ul>`
+    ? `<ul>${items.map((item) => `<li><p>${badge(titleCase(String(item.claim_type || "SOURCE").toLowerCase()), claimTone(item.claim_type))} ${esc(item.interpretation)}</p><div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}</div></li>`).join("")}</ul>`
     : `<p>${esc(empty)}</p>`;
   const alternatives = runs.filter((run) => run.state === "COMPLETED" && run.run_id !== report.run_id);
   return `<article class="ea__report" aria-label="Evidence review report">
@@ -886,6 +932,7 @@ function renderReport(report, currentVersion, runs = []) {
       ${badge(prior ? "Historical revision" : report.status.replaceAll("_", " "), prior || report.status !== "HUMAN_REVIEW" ? "warn" : "ok")}
       ${prior ? `<button class="btn" type="button" data-ea-rerun="${esc(report.run_id)}">Start a review on the current revision</button>` : ""}</header>
     <p class="fine">${esc(report.created_at)} · ${esc([report.provider, report.model].filter(Boolean).join(" · "))}${Number.isSafeInteger(usage.total_tokens) ? " · " + esc(usage.total_tokens) + " provider tokens" : ""}</p>
+    ${report.claim_support ? `<p class="fine">Claim support · ${["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"].map((kind) => `${kind.toLowerCase()} ${esc(report.claim_support[kind] || 0)}`).join(" · ")} · each claim is validated against its own receipt type</p>` : ""}
     <div class="ea__actions">
       <button class="btn" type="button" data-ea-export="${esc(report.run_id)}">Export JSON</button>
       ${alternatives.length ? `<label class="field"><span>Compare with a saved review</span><select data-ea-compare="${esc(report.run_id)}"><option value="">Select report</option>${alternatives.map((run) => `<option value="${esc(run.run_id)}">v${esc(run.loan_version_at_start)} · ${esc(dateTime(run.created_at))} · ${esc(run.run_id.slice(-6))}</option>`).join("")}</select></label>` : ""}

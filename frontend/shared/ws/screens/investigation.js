@@ -516,10 +516,18 @@ function requestEvidence() {
   const { version } = data.loan;
   const finding = selectedFinding(data, selected);
   const feeKey = (finding?.intermediates?.lines || [])[0]?.fee_key || "";
+  const context = (() => {
+    try { return JSON.parse(sessionStorage.getItem("verdict-request-context") || "null"); } catch { return null; }
+  })();
+  const carryContext = Boolean(context && (!context.finding_id || context.finding_id === finding?.finding_id));
+  const contextNote = carryContext
+    ? `<p class="fine">This request carries the Evidence Review observation${context.run_id ? ` from run <span class="mono">${esc(context.run_id)}</span>` : ""} and its report reference. The server stores that context with the task.</p>`
+    : "";
   sheet({
     title: "Request counterparty evidence",
     body: `<p>The counterparty receives one request and only the fields the server permits. The invitation code is shown once; Verdict does not deliver it.</p>
       <p class="fine">${esc(data.loan.external_ref || loanId)} · v${esc(version)}${finding ? ` · ${esc(ruleTitle(finding.rule_id))}` : ""}</p>
+      ${contextNote}
       <label class="field"><span>Evidence kind</span>
         <select name="kind">
           <option value="INSURANCE_BINDER">Insurance binder</option>
@@ -547,7 +555,17 @@ function requestEvidence() {
         if (!key) throw new Error("A title revision needs a fee key.");
         body.fee_key = key;
       }
+      if (carryContext) {
+        body.instructions = [
+          context.observation,
+          context.run_id ? `investigation ${context.run_id}` : "",
+          context.report_hash ? `report ${String(context.report_hash).slice(0, 16)}` : "",
+          (context.field_ids || []).length ? `cited fields ${context.field_ids.join(", ")}` : "",
+        ].filter(Boolean).join(" · ").slice(0, 1000);
+      }
       const result = await api.requestTask(loanId, body);
+      sessionStorage.removeItem("verdict-request-context");
+      sessionStorage.removeItem("verdict-request-finding");
       sheet({
         title: "Request created — record the code now",
         body: `<p>Give this single-use code to ${esc(display_name)} through a trusted channel. It is not delivered by the system and will not be shown again in this interface.</p>

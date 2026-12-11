@@ -6,15 +6,24 @@ globalThis.document = { documentElement: { dataset: {} }, querySelector: () => n
 const { runModel, knownModels, normalizeDraft, reportChanges } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
 const { toBase64 } = await import("../../frontend/shared/ws/core.js");
 
-test("normalizeDraft keeps only cited observations and records uncited notes as limitations", () => {
+test("normalizeDraft keeps claim-specific receipts and moves unsupported notes to limitations", () => {
   const draft = normalizeDraft({
     assessment: "Synthetic assessment",
-    observations: [{ interpretation: "Cited", field_ids: ["fld-1"] }, { interpretation: "Uncited", field_ids: [] }],
+    observations: [
+      { interpretation: "Cited", field_ids: ["fld-1"] },
+      { interpretation: "Unsupported", field_ids: [] },
+      { interpretation: "Tool ran", claim_type: "EXECUTION", invocation_ids: ["inv-1"] },
+      { interpretation: "Audit read", claim_type: "AUDIT", field_ids: ["fld-2"] },
+      { interpretation: "Maybe", claim_type: "HYPOTHESIS" },
+    ],
     conflicts: [], missing: [], actions: [],
     limitations: ["Known limitation"],
   });
-  assert.deepEqual(draft.observations, [{ interpretation: "Cited", field_ids: ["fld-1"] }]);
-  assert.ok(draft.limitations.some((item) => item.includes("Uncited model note: Uncited")));
+  assert.deepEqual(draft.observations.map((item) => item.claim_type), ["SOURCE", "EXECUTION", "AUDIT", "HYPOTHESIS"]);
+  assert.deepEqual(draft.observations[0].field_ids, ["fld-1"]);
+  assert.deepEqual(draft.observations[1].invocation_ids, ["inv-1"]);
+  assert.equal(draft.observations[2].field_ids, undefined);
+  assert.ok(draft.limitations.some((item) => item.includes("Unsupported model note: Unsupported")));
   assert.deepEqual(draft.actions, ["Request human review of the deterministic findings."]);
 });
 

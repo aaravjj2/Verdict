@@ -112,11 +112,55 @@ def complete(ctx: Ctx, run_id: str, draft: EvidenceReviewDraft) -> dict:
         finding_ids = {f["finding_id"] for f in financial.get("findings", [])}
         if fields and not (draft.observations or draft.conflicts):
             raise Invalid("The report must cite at least one examined source field", code="REVIEW_CITATION_REQUIRED")
-        for observation in draft.observations + draft.conflicts:
-            if any(field_id not in fields for field_id in observation.field_ids):
-                raise Invalid("A citation does not resolve to inspected source evidence", code="REVIEW_CITATION_INVALID")
-            if observation.finding_id is not None and observation.finding_id not in finding_ids:
-                raise Invalid("A citation does not resolve to a deterministic finding", code="REVIEW_CITATION_INVALID")
+        invocation_ids = {row["invocation_id"]: row["tool_name"] for row in rows}
+        task_ids = {task["task_id"] for task in tasks["items"]}
+        audit_read = readings.get("verify_audit_receipt")
+        claim_support = {"SOURCE": 0, "FINANCIAL": 0, "EXECUTION": 0, "AUDIT": 0, "TASK": 0, "HYPOTHESIS": 0}
+        authority_assertion = re.compile(
+            r"(?i)\b(?:is|was|has been|already)\s+(?:approved|released|funded)\b|\brelease is (?:authorized|allowed)\b")
+        for claim in draft.observations + draft.conflicts:
+            kind = claim.claim_type
+            if kind != "HYPOTHESIS" and authority_assertion.search(claim.interpretation):
+                raise Invalid("A review cannot assert approval, release or funding; a human receipt is required",
+                              code="CLAIM_AUTHORITY_UNSUPPORTED")
+            if kind in {"SOURCE", "FINANCIAL"}:
+                if any(field_id not in fields for field_id in claim.field_ids):
+                    raise Invalid("A citation does not resolve to inspected source evidence", code="REVIEW_CITATION_INVALID")
+                if claim.finding_id is not None and claim.finding_id not in finding_ids:
+                    raise Invalid("A citation does not resolve to a deterministic finding", code="REVIEW_CITATION_INVALID")
+                if claim.invocation_ids or claim.task_ids:
+                    raise Invalid("A source field cannot support an execution or task claim", code="CLAIM_REFERENCE_MISMATCH")
+                if kind == "SOURCE" and not claim.field_ids:
+                    raise Invalid("A source claim needs at least one inspected field", code="CLAIM_UNSUPPORTED")
+                if kind == "FINANCIAL" and claim.finding_id is None and not claim.field_ids:
+                    raise Invalid("A financial claim needs a deterministic finding or an inspected field", code="CLAIM_UNSUPPORTED")
+            elif kind == "EXECUTION":
+                if not claim.invocation_ids:
+                    raise Invalid("An execution claim needs the invocation receipt it describes", code="CLAIM_RECEIPT_REQUIRED")
+                unknown = sorted(set(claim.invocation_ids) - set(invocation_ids))
+                if unknown:
+                    raise Invalid("An execution claim cites a receipt outside this run", code="CLAIM_RECEIPT_INVALID",
+                                   details={"invocation_ids": unknown})
+                if claim.field_ids or claim.finding_id or claim.task_ids:
+                    raise Invalid("A source field cannot support an execution claim", code="CLAIM_REFERENCE_MISMATCH")
+            elif kind == "AUDIT":
+                if audit_read is None:
+                    raise Invalid("An audit claim is supported only by the audit verification read", code="CLAIM_AUDIT_UNAVAILABLE")
+                if claim.field_ids or claim.finding_id or claim.invocation_ids or claim.task_ids:
+                    raise Invalid("A source field cannot support an audit claim", code="CLAIM_REFERENCE_MISMATCH")
+            elif kind == "TASK":
+                if not claim.task_ids:
+                    raise Invalid("A task claim needs the evidence request it describes", code="CLAIM_TASK_REQUIRED")
+                unknown = sorted(set(claim.task_ids) - task_ids)
+                if unknown:
+                    raise Invalid("A task claim cites a request outside this case", code="CLAIM_TASK_INVALID",
+                                   details={"task_ids": unknown})
+                if claim.field_ids or claim.finding_id or claim.invocation_ids:
+                    raise Invalid("A source field cannot support a task claim", code="CLAIM_REFERENCE_MISMATCH")
+            else:  # HYPOTHESIS
+                if claim.field_ids or claim.finding_id or claim.invocation_ids or claim.task_ids:
+                    raise Invalid("A hypothesis cannot carry verified references", code="CLAIM_REFERENCE_MISMATCH")
+            claim_support[kind] += 1
 
         narrative = draft.model_dump(exclude={"usage"})
         if re.search(r"(?i)(?:\bBearer\s+\S+|\b(?:sk-|otk_)\S{6,})", dumps(narrative)):
@@ -140,6 +184,7 @@ def complete(ctx: Ctx, run_id: str, draft: EvidenceReviewDraft) -> dict:
             "outstanding_tasks": [{"task_id": task["task_id"], "kind": task["kind"], "state": task["state"]}
                                   for task in tasks["items"] if task["state"] in {"CREATED", "INVITED", "SUBMITTED"}],
             "audit": audit_result, "server_gaps": gaps, "model_review": narrative,
+            "claim_support": {**claim_support, "validated": True, "policy": "each claim type accepts only its own receipts"},
             "contradictions": contradictions.analyze(conn, ctx, run["loan_id"]),
             "invocation_ids": [row["invocation_id"] for row in rows], "release_allowed": False,
         }

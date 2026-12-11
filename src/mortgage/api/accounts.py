@@ -68,6 +68,7 @@ class CounterpartyInvite(Strict):
     expires_in_seconds: int = Field(default=72 * 3600, ge=60, le=14 * 24 * 3600)
     finding_id: str | None = Field(default=None, max_length=80)
     fee_key: str | None = Field(default=None, min_length=1, max_length=100)
+    instructions: str = Field(default="", max_length=1000)
 
 
 class CounterpartyInvitation(Strict):
