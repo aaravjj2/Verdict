@@ -447,6 +447,7 @@ table { border-collapse: collapse; width: 100%; }
 .ea__report section { border-top: 1px solid var(--line); padding-top: 12px; }
 .ea__report h2, .ea__report h3 { margin: 0 0 4px; font-family: var(--display); }
 .ea__report h2 { scroll-margin-block-start: 72px; }
+.appr-decision { scroll-margin-block-start: 72px; }
 .ea__report h3 small { font: 10px var(--mono); color: var(--muted); text-transform: uppercase; }
 .ea__report ul, .ea__preflight ul { padding-inline-start: 20px; }
 .ea__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px 16px; margin: 8px 0; }

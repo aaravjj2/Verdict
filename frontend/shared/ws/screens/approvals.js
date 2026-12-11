@@ -37,6 +37,7 @@ function valuesTable(proposal, loan) {
 }
 
 const state = { selected: null, items: [], refs: new Map(), flash: "" };
+let decisionRequest = 0;
 
 export async function viewApprovals() {
   if (!canDecide()) {
@@ -176,16 +177,24 @@ function wireQueue() {
 async function paintDecision(scroll = false) {
   const host = document.getElementById("decision");
   if (!host) return;
+  const request = ++decisionRequest;
+  const current = () => host.isConnected && request === decisionRequest;
   const item = state.items.find((entry) => entry.proposal_id === state.selected);
   if (!item) { host.innerHTML = `<p class="quiet">Select a proposal.</p>`; return; }
   host.innerHTML = `<div class="loading" role="status">Reading the proposal and its case</div>`;
   try {
     const proposal = await api.proposal(item.proposal_id);
+    if (!current()) return;
     const bundle = await loanBundle(proposal.loan_id);
+    if (!current()) return;
     host.innerHTML = decisionSheet(proposal, bundle);
     wireDecision(proposal, bundle);
-    if (scroll) host.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scroll) host.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "start",
+    });
   } catch (error) {
+    if (!current()) return;
     host.innerHTML = errorNotice(error, { retry: "Re-read the proposal" });
     wireRetry(() => paintDecision());
   }
@@ -310,15 +319,15 @@ function decisionReceipt(receipt, loanId) {
 
 function wireDecision(proposal, { loan }) {
   const status = document.getElementById("decision-status");
+  const caseReference = esc(loan.external_ref || proposal.loan_id);
 
-  document.querySelector("[data-approve]")?.addEventListener("click", (event) => {
-    const button = event.currentTarget;
+  document.querySelector("[data-approve]")?.addEventListener("click", () => {
     sheet({
       title: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness?" : "Approve this correction?",
       body: `<p>${proposal.action_type === "READY_FOR_EXTERNAL_REVIEW"
         ? "This confirms the file may move to external review. It does not release funds."
         : "The server will apply the proposal's operations and advance the case version. This cannot be undone; a further correction would need its own proposal."}</p>
-        <p class="fine">Decision recorded against intent hash ${esc(String(proposal.intent_hash || "").slice(0, 20))}… and version v${esc(proposal.expected_version)}.</p>`,
+        <p class="fine">Case <strong>${caseReference}</strong> · version v${esc(proposal.expected_version)} · intent ${esc(String(proposal.intent_hash || "").slice(0, 20))}…</p>`,
       confirm: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness" : "Approve",
       tone: "primary",
       onConfirm: async () => {
@@ -363,6 +372,7 @@ function wireDecision(proposal, { loan }) {
     sheet({
       title: "Reject this proposal?",
       body: `<p>The server records the rejection with your reason code. No figure changes. The proposer must prepare a new proposal against the current version.</p>
+        <p class="fine">Case <strong>${caseReference}</strong> · version v${esc(proposal.expected_version)}</p>
         <label class="field"><span>Reason code</span>
           <select name="reason">
             <option value="EVIDENCE_INSUFFICIENT">Evidence insufficient</option>
