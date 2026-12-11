@@ -12,21 +12,31 @@ every report claim now declares a type, and the server accepts only the receipt 
 | Claim type | Accepted support | Rejected |
 | --- | --- | --- |
 | `SOURCE` | one or more inspected `field_ids` (optionally a finding) | no field, execution/task refs |
-| `FINANCIAL` | a deterministic `finding_id` (may also cite an inspected field) | neither finding nor field |
+| `FINANCIAL` | a deterministic `finding_id` or an inspected `field_id` | neither finding nor field |
 | `EXECUTION` | `invocation_ids` from this run's succeeded receipts | a field, finding, task or unknown receipt |
-| `AUDIT` | the run's audit verification read | any field or other reference |
+| `AUDIT` | the run's *valid* audit verification read | an invalid read, any field or other reference |
 | `TASK` | `task_ids` present on this case | an unknown request or any field |
 | `HYPOTHESIS` | nothing; it is labelled unverified | any reference |
+
+`validated: true` means **structural** receipt resolution: every reference exists and belongs to
+this run, revision and case. It does not mean the text is semantically entailed by the citation.
+The independent check below found both fully and partially supported claims in the same report,
+which is why V3.2 adds an explicit support classification instead of treating a resolving citation
+as positive support.
 
 * Schema: `EvidenceObservation.claim_type`, `field_ids`, `finding_id`, `invocation_ids`, `task_ids`.
 * Server: `src/mortgage/services/evidence_review.py` validates each claim against the run's own
   receipts and stores `claim_support` counts with the report.
-* Client: the prompt asks for typed claims; `normalizeDraft` preserves receipts and moves
-  unsupported notes to limitations; the report renders the claim type and its receipt; the
-  `execution_receipts` list is part of the compact context.
+* Client: the prompt asks for typed claims; `normalizeDraft` keeps only the resolved type's
+  allow-listed references (a mixed claim cannot be relabelled and then fail the server), never
+  promotes an unsupported `SOURCE` note into `FINANCIAL`, and moves unsupported notes to
+  limitations; the report renders the claim type and its receipt; `execution_receipts` is part of
+  the compact context.
 * Evidence requests carry the observation, run id, report hash and cited fields in the task's
   `instructions` (contract `CounterpartyInvite.instructions`), shown in Requests as "Request context".
-* Historical reports without `claim_type` still render as `SOURCE` and have no support summary.
+  The context is consumed once, so a cancelled sheet cannot attach it to a later request.
+* Historical reports without `claim_type` still render: a finding-only observation is labelled
+  `FINANCIAL`, otherwise `SOURCE`, and there is no support summary.
 
 Verified: adversarial test covers a field cited for an execution claim, an execution claim with a
 foreign receipt, an audit claim citing a field, a task claim citing another case's task, a source
@@ -36,6 +46,26 @@ claim with no field, and a mixed claim (execution + finding). A fresh external F
 hash `4a0adf8311154e6b`, audit valid, `release_allowed=false`, key absent from log/DB/report.
 The human-confirmed request `task-b25d6f47d5578032` preserves finding `fnd-683412eb73642ba0`,
 run `run-0f8a73ce1d80c016`, report `e983397d1c74f818` and four cited fields.
+
+### Semantic claim inspection (independent, against persisted data)
+
+The report above was checked claim by claim against the database, not only against the schema:
+
+* **EXECUTION** — all six invocation ids resolve to `SUCCEEDED` read receipts on this run at
+  version 2, with the tool names in the claim text.
+* **AUDIT** — the stored read is `valid=true`, `checked=20`, no bad sequence; the claim matches.
+* **TASK** — `task-b25d6f47d5578032` is `INVITED`, permits exactly `amount_minor`, `fee_key`,
+  `reason`, has zero submissions, expires 2026-12-14, and is linked to the zero-tolerance finding.
+* **SOURCE** — every cited field exists, is `VALIDATED`/`extracted`, and its raw text and
+  normalized value match the quoted numbers (e.g. 49500, 56268628, 7.1163, 108000).
+* **FINANCIAL** — finding ids, rule ids, statuses, blocking flags and amounts match the stored
+  evaluation (49500, 12000, 61500, 49500, `UNKNOWN` hazard, `PASS` APR).
+
+Two claims are **partially** supported and are recorded as limitations rather than false:
+observation 0 also asserts the payer and provider choice without citing those fields, and
+observations 1, 3 and 5 include loan-summary facts inside `FINANCIAL` claims. The model was honest
+that the LE/CD settlement-fee comparison was not verified at field level. No claim asserted
+approval, release, funding, a wrong revision or another case's data.
 
 ## V3 transaction intelligence checkpoint · 2026-12-11
 

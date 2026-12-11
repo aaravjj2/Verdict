@@ -272,6 +272,8 @@ function afterRender() {
       if (state.data.findings.some((finding) => finding.finding_id === suggested)) {
         state.selected = suggested;
         requestAnimationFrame(() => requestEvidence());
+      } else {
+        sessionStorage.removeItem("verdict-request-context");
       }
     }
   }
@@ -519,6 +521,8 @@ function requestEvidence() {
   const context = (() => {
     try { return JSON.parse(sessionStorage.getItem("verdict-request-context") || "null"); } catch { return null; }
   })();
+  // Consume the context once: a cancelled or failed sheet must not attach it to a later request.
+  sessionStorage.removeItem("verdict-request-context");
   const carryContext = Boolean(context && (!context.finding_id || context.finding_id === finding?.finding_id));
   const contextNote = carryContext
     ? `<p class="fine">This request carries the Evidence Review observation${context.run_id ? ` from run <span class="mono">${esc(context.run_id)}</span>` : ""} and its report reference. The server stores that context with the task.</p>`

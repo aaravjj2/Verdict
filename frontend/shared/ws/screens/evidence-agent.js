@@ -494,20 +494,19 @@ function normalizeClaim(item) {
   if (!CLAIM_TYPES.has(claimType)) {
     claimType = findingId ? "FINANCIAL" : invocationIds.length ? "EXECUTION" : taskIds.length ? "TASK" : "SOURCE";
   }
-  if (claimType === "AUDIT") return { interpretation, claim_type: "AUDIT" };
-  if (claimType === "HYPOTHESIS") return { interpretation, claim_type: "HYPOTHESIS" };
-  if (claimType === "SOURCE" && !fieldIds.length) claimType = findingId ? "FINANCIAL" : "SOURCE";
-  return {
-    interpretation, claim_type: claimType, field_ids: fieldIds,
-    ...(findingId ? { finding_id: findingId } : {}),
-    invocation_ids: invocationIds, task_ids: taskIds,
-  };
+  const base = { interpretation, claim_type: claimType };
+  if (claimType === "AUDIT" || claimType === "HYPOTHESIS") return base;
+  if (claimType === "EXECUTION") return { ...base, invocation_ids: invocationIds };
+  if (claimType === "TASK") return { ...base, task_ids: taskIds };
+  if (claimType === "SOURCE") return { ...base, field_ids: fieldIds };
+  return { ...base, field_ids: fieldIds, ...(findingId ? { finding_id: findingId } : {}) };
 }
 
 export function normalizeDraft(draft) {
   const list = (value) => (Array.isArray(value) ? value : []);
   const claimSupported = (claim) => claim.claim_type === "AUDIT" || claim.claim_type === "HYPOTHESIS"
-    || Boolean(claim.field_ids.length || claim.invocation_ids.length || claim.task_ids.length || claim.finding_id);
+    || Boolean((claim.field_ids || []).length || (claim.invocation_ids || []).length
+      || (claim.task_ids || []).length || claim.finding_id);
   const claims = (items) => list(items).map(normalizeClaim).filter(claimSupported);
   const dropped = [...list(draft?.observations), ...list(draft?.conflicts)]
     .map(normalizeClaim).filter((claim) => !claimSupported(claim))
@@ -915,8 +914,10 @@ function renderReport(report, currentVersion, runs = []) {
     ? `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`
     : `<p>${esc(empty)}</p>`;
   const claimTone = (type) => type === "HYPOTHESIS" ? "warn" : type === "AUDIT" ? "info" : type === "EXECUTION" ? "ok" : "mute";
+  const claimTypeOf = (item) => item.claim_type
+    || (item.finding_id && !(item.field_ids || []).length ? "FINANCIAL" : "SOURCE");
   const claimRefs = (item) => {
-    const type = item.claim_type || "SOURCE";
+    const type = claimTypeOf(item);
     if (type === "EXECUTION") return (item.invocation_ids || []).map((id) => `<span class="mono fine">receipt ${esc(id)}</span>`).join(" ");
     if (type === "TASK") return (item.task_ids || []).map((id) => `<a class="linkish mono" href="#/loans/${esc(report.loan_id)}/requests">${esc(id)}</a>`).join(" ");
     if (type === "AUDIT") return `<span class="fine">Audit verification read · ${report.audit?.valid ? "valid" : "not valid"} · ${esc(report.audit?.checked ?? 0)} events</span>`;
@@ -924,7 +925,7 @@ function renderReport(report, currentVersion, runs = []) {
     return `${(item.field_ids || []).map(cite).join("")}${item.finding_id ? `<span class="mono fine">${esc(item.finding_id)}</span>` : ""}`;
   };
   const observations = (items, empty) => items.length
-    ? `<ul>${items.map((item) => `<li><p>${badge(titleCase(String(item.claim_type || "SOURCE").toLowerCase()), claimTone(item.claim_type))} ${esc(item.interpretation)}</p><div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}</div></li>`).join("")}</ul>`
+    ? `<ul>${items.map((item) => `<li><p>${badge(titleCase(String(claimTypeOf(item)).toLowerCase()), claimTone(claimTypeOf(item)))} ${esc(item.interpretation)}</p><div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}</div></li>`).join("")}</ul>`
     : `<p>${esc(empty)}</p>`;
   const alternatives = runs.filter((run) => run.state === "COMPLETED" && run.run_id !== report.run_id);
   return `<article class="ea__report" aria-label="Evidence review report">

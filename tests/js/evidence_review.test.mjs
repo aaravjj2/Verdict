@@ -15,15 +15,20 @@ test("normalizeDraft keeps claim-specific receipts and moves unsupported notes t
       { interpretation: "Tool ran", claim_type: "EXECUTION", invocation_ids: ["inv-1"] },
       { interpretation: "Audit read", claim_type: "AUDIT", field_ids: ["fld-2"] },
       { interpretation: "Maybe", claim_type: "HYPOTHESIS" },
+      { interpretation: "Mixed", finding_id: "fnd-1", invocation_ids: ["inv-9"] },
+      { interpretation: "Promoted", claim_type: "SOURCE", finding_id: "fnd-2" },
     ],
     conflicts: [], missing: [], actions: [],
     limitations: ["Known limitation"],
   });
-  assert.deepEqual(draft.observations.map((item) => item.claim_type), ["SOURCE", "EXECUTION", "AUDIT", "HYPOTHESIS"]);
+  assert.deepEqual(draft.observations.map((item) => item.claim_type), ["SOURCE", "EXECUTION", "AUDIT", "HYPOTHESIS", "FINANCIAL"]);
   assert.deepEqual(draft.observations[0].field_ids, ["fld-1"]);
   assert.deepEqual(draft.observations[1].invocation_ids, ["inv-1"]);
   assert.equal(draft.observations[2].field_ids, undefined);
+  assert.equal(draft.observations[4].finding_id, "fnd-1");
+  assert.equal(draft.observations[4].invocation_ids, undefined);
   assert.ok(draft.limitations.some((item) => item.includes("Unsupported model note: Unsupported")));
+  assert.ok(draft.limitations.some((item) => item.includes("Unsupported model note: Promoted")));
   assert.deepEqual(draft.actions, ["Request human review of the deterministic findings."]);
 });
 

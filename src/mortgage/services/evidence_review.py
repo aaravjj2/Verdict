@@ -117,7 +117,8 @@ def complete(ctx: Ctx, run_id: str, draft: EvidenceReviewDraft) -> dict:
         audit_read = readings.get("verify_audit_receipt")
         claim_support = {"SOURCE": 0, "FINANCIAL": 0, "EXECUTION": 0, "AUDIT": 0, "TASK": 0, "HYPOTHESIS": 0}
         authority_assertion = re.compile(
-            r"(?i)\b(?:is|was|has been|already)\s+(?:approved|released|funded)\b|\brelease is (?:authorized|allowed)\b")
+            r"(?i)\b(?:the\s+)?(?:correction|proposal|decision|loan|file|release|funding)\s+"
+            r"(?:is|was|has been|already)\s+(?:approved|released|funded)\b|\brelease is (?:authorized|allowed)\b")
         for claim in draft.observations + draft.conflicts:
             kind = claim.claim_type
             if kind != "HYPOTHESIS" and authority_assertion.search(claim.interpretation):
@@ -144,8 +145,9 @@ def complete(ctx: Ctx, run_id: str, draft: EvidenceReviewDraft) -> dict:
                 if claim.field_ids or claim.finding_id or claim.task_ids:
                     raise Invalid("A source field cannot support an execution claim", code="CLAIM_REFERENCE_MISMATCH")
             elif kind == "AUDIT":
-                if audit_read is None:
-                    raise Invalid("An audit claim is supported only by the audit verification read", code="CLAIM_AUDIT_UNAVAILABLE")
+                if audit_read is None or not audit_read.get("valid"):
+                    raise Invalid("An audit claim is supported only by a valid audit verification read",
+                                  code="CLAIM_AUDIT_UNAVAILABLE")
                 if claim.field_ids or claim.finding_id or claim.invocation_ids or claim.task_ids:
                     raise Invalid("A source field cannot support an audit claim", code="CLAIM_REFERENCE_MISMATCH")
             elif kind == "TASK":
