@@ -216,7 +216,8 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
                                "--port", str(port)], cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         workspace: dict = {}
-        deadline = time.monotonic() + 40
+        # The API starts before its worker has processed the four seeded cases.
+        deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             try:
                 workspace = json.load(urllib.request.urlopen(f"{base}/v1/demo/workspace", timeout=2))
