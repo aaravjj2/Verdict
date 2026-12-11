@@ -13,7 +13,7 @@ unified product so later sessions do not re-litigate consolidation or repeat ver
 | Branch cleanup | `agentplace/final-integration`, `feat/standard-document-intelligence`, `lablab/evidence-review-agent`, `submission/agent-stack-48` deleted after ancestor checks |
 | PR #4 | Already merged; its commits are ancestors of `main` |
 
-Update the **Current head** row below on every checkpoint; the table is not a changelog.
+Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 
 | Current head | Date | Notes |
 | --- | --- |
