@@ -20,7 +20,7 @@
  *   9. Upload revised document
  */
 
-import { api, esc, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64 } from "../core.js";
+import { api, esc, me, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64 } from "../core.js";
 
 const STEPS = [
   { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
@@ -52,6 +52,36 @@ const newVerification = () => ({
 });
 
 let state = newVerification();
+
+function resumeKey() {
+  const { tenant_id, principal_id } = me();
+  return tenant_id && principal_id ? `verdict.verify.resume.v1.${tenant_id}.${principal_id}` : "";
+}
+
+function savedComparison(key) {
+  if (!key) return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    if (/^loan-[a-z0-9-]+$/i.test(saved?.loanId) && /^art-[a-z0-9-]+$/i.test(saved?.doc1ArtifactId)
+        && /^art-[a-z0-9-]+$/i.test(saved?.doc2ArtifactId)) {
+      return saved;
+    }
+  } catch {}
+  return null;
+}
+
+function rememberComparison(comparison) {
+  const key = resumeKey();
+  if (!key) return;
+  try {
+    if (comparison) {
+      const { loanId, doc1ArtifactId, doc2ArtifactId } = comparison;
+      sessionStorage.setItem(key, JSON.stringify({ loanId, doc1ArtifactId, doc2ArtifactId }));
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  } catch {}
+}
 
 const stepNode = (id) => {
   const idx = stepIndex(id);
@@ -85,6 +115,54 @@ function correctionValue(value, pointer) {
 }
 
 const extracted = (artifact) => artifact.state === "APPLIED" || artifact.state === "EVIDENCE_ONLY";
+
+async function resumeComparison(saved, key, button) {
+  const previous = state;
+  const { loanId, doc1ArtifactId, doc2ArtifactId } = saved;
+  const feedback = document.getElementById("verify-resume-error");
+  feedback.textContent = "";
+  button.disabled = true;
+  try {
+    const [loan, inventory] = await Promise.all([api.loan(loanId), api.artifacts(loanId)]);
+    const first = inventory.items.find((item) => item.artifact_id === doc1ArtifactId);
+    const second = inventory.items.find((item) => item.artifact_id === doc2ArtifactId);
+    if (loan.loan_id !== loanId || first?.kind !== "loan_estimate"
+        || !["loan_estimate", "closing_disclosure"].includes(second?.kind)
+        || !first.field_count || !second.field_count || !extracted(first) || !extracted(second)) {
+      throw new Error("Comparison artifacts are unavailable");
+    }
+    const [comparison, outcome, source] = await Promise.all([
+      api.compareDocuments(loanId, doc1ArtifactId, doc2ArtifactId),
+      api.getFinancialOutcome(loanId),
+      api.evidence(doc2ArtifactId),
+    ]);
+    if (!button.isConnected || previous !== state || resumeKey() !== key) return;
+    const documentsMatch = comparison.loan_id === loanId && comparison.artifact1 === doc1ArtifactId
+      && comparison.artifact2 === doc2ArtifactId && source.loan_id === loanId && source.artifact_id === doc2ArtifactId;
+    if (!documentsMatch) throw new Error("Comparison does not match the selected case");
+    const fields = new Map(source.fields
+      .filter((field) => !["restricted", "npi"].includes(field.taint?.sensitivity))
+      .map((field) => [field.field_id, pointerOf(field)]));
+    const questions = new Map(outcome.questions.map((question) => [question.question_id, question]));
+    const discrepancies = outcome.discrepancies.flatMap((discrepancy) => {
+      const pointer = fields.get(discrepancy.field_id);
+      const question = questions.get(discrepancy.question_id);
+      if (discrepancy.artifact_id !== doc2ArtifactId || !pointer || !question) return [];
+      const value = (stored) => pointer.endsWith("_minor") && /^-?\d+$/.test(stored) && Number.isSafeInteger(Number(stored))
+        ? Number(stored) : stored;
+      return [{ question: { ...question, discrepancy }, change: {
+        json_pointer: pointer, before: value(discrepancy.original_value), after: value(discrepancy.revised_value),
+      } }];
+    });
+    state = { ...newVerification(), step: "5", loanId, doc1ArtifactId, doc2ArtifactId,
+      doc2Kind: second.kind, comparison, discrepancies };
+    await render();
+  } catch {
+    if (feedback.isConnected) feedback.textContent = "The previous comparison could not be reopened. You can retry or create a case.";
+  } finally {
+    button.disabled = false;
+  }
+}
 
 const paintPage = (bodyHtml) => {
   const pct = progressPct();
@@ -156,11 +234,15 @@ async function render() {
 /* ── Step 1: Create case + upload Loan Estimate ─────────────────────────── */
 
 async function renderStep1() {
+  const key = resumeKey();
+  const resume = savedComparison(key);
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>1. Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
       <div class="panel__body">
         <p class="quiet">Use synthetic documents in this workspace. Create a case to compare what the documents say and prepare questions for your lender.</p>
+        ${resume ? `<p><button class="btn" id="verify-resume" type="button">Resume previous comparison</button></p>
+          <p id="verify-resume-error" role="alert"></p>` : ""}
         <form class="form-grid" id="verify-step1-form" novalidate>
           ${fieldRow("loan-ref", "Case reference", "SYN-VERIFY-" + Math.floor(Math.random() * 90000) + 1000, "A reference for your case. Must begin with SYN-.")}
           <div class="form-actions">
@@ -185,6 +267,7 @@ async function renderStep1() {
     ` : ""}
   `);
 
+  document.getElementById("verify-resume")?.addEventListener("click", (event) => resumeComparison(resume, key, event.currentTarget));
   document.getElementById("verify-create-loan")?.addEventListener("click", async () => {
     const ref = document.getElementById("loan-ref").value.trim();
     if (!ref || !ref.startsWith("SYN-")) {
@@ -203,6 +286,7 @@ async function renderStep1() {
         },
       });
       state = { ...newVerification(), loanId: result.loan_id };
+      rememberComparison(null);
       toast("Case created: " + esc(ref), "ok");
       render();
     } catch (error) {
@@ -521,6 +605,7 @@ async function renderStep5() {
   if (!state.comparison) {
     try {
       state.comparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, state.doc2ArtifactId);
+      rememberComparison(state);
     } catch (error) {
       paint(errorNotice(error, { retry: "Try again" }));
       return;
@@ -660,12 +745,17 @@ async function renderStep7() {
           ${fieldRow("verify-questions", "Your questions", state.questions || "", "For example: &ldquo;Why did the origination fee increase?&rdquo; or &ldquo;Can you explain the cash to close difference?&rdquo;", "textarea")}
           <div class="form-actions">
             <button class="btn btn-primary" id="verify-save-questions" type="button">Save questions</button>
+            <button class="btn" id="verify-skip-questions" type="button">Continue to discrepancies</button>
           </div>
         </form>
       </div>
     </section>
   `);
 
+  document.getElementById("verify-skip-questions")?.addEventListener("click", () => {
+    state.step = "8";
+    render();
+  });
   document.getElementById("verify-save-questions")?.addEventListener("click", async () => {
     const input = document.getElementById("verify-questions");
     const text = input?.value.trim() || "";
@@ -680,6 +770,7 @@ async function renderStep7() {
       toast("Questions saved", "ok");
     } catch (error) {
       toast("Failed to save questions", "bad");
+      return;
     }
     state.step = "8";
     render();
@@ -939,6 +1030,7 @@ async function renderStep9(comparePending = false) {
     document.getElementById("verify-finish")?.addEventListener("click", () => {
       toast("Verification complete. Thank you for using Verdict Verify.", "ok");
       state = newVerification();
+      rememberComparison(null);
       render();
     });
   }
