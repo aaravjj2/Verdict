@@ -16,7 +16,8 @@ unified product so later sessions do not re-litigate consolidation or repeat ver
 Update the **Current head** row below on every checkpoint; the table is not a changelog.
 
 | Current head | Date | Notes |
-| --- | --- | --- |
+| --- | --- |
+| `3cc913d` | 2026-12-11 | Demo guide accessible-name fix |
 | `0e52ed3` | 2026-12-11 | Provider model suggestion + production-state record |
 | `b630791` | 2026-12-11 | Free-Pi HTTP 400 `model_not_supported` classification restored |
 
@@ -25,7 +26,7 @@ Update the **Current head** row below on every checkpoint; the table is not a ch
 | Gate | Result |
 | --- | --- |
 | Python (`uv run pytest tests/unit tests/integration`) | 437 collected, 436 passed, 1 skipped (Windows symlink privilege), exit 0 |
-| JavaScript (`node --test tests/js/*.test.mjs`) | 41 passed |
+| JavaScript (`node --test tests/js/*.test.mjs`) | 42 passed |
 | Migration 0020 upgrade | applies to a pre-0020 database, correct columns, re-open no-op |
 | OpenAPI exports | `tools/export_openapi.py --check` passes |
 | Browser | landing + cinematic intro, sign-in, workspace, Verify 9 steps, Evidence Review structured report (persisted, hash, citations), mobile 390 px |
@@ -69,3 +70,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | --- | --- | --- |
 | 1 | Restore Free-Pi HTTP 400 `model_not_supported` guidance | Implemented, JS + Python tests, live browser check |
 | 2 | One-click Free-Pi model selection | Router selection prefills `deepseek-v4.1-flash`; JS test + live browser check |
+| 3 | Workspace accessibility | Demo guide name matches visible text; Lighthouse zero findings |
