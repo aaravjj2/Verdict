@@ -3,8 +3,20 @@ import test from "node:test";
 
 globalThis.location = new URL("https://verdict.example/app.html");
 globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
-const { runModel, knownModels } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+const { runModel, knownModels, normalizeDraft } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
 const { toBase64 } = await import("../../frontend/shared/ws/core.js");
+
+test("normalizeDraft keeps only cited observations and records uncited notes as limitations", () => {
+  const draft = normalizeDraft({
+    assessment: "Synthetic assessment",
+    observations: [{ interpretation: "Cited", field_ids: ["fld-1"] }, { interpretation: "Uncited", field_ids: [] }],
+    conflicts: [], missing: [], actions: [],
+    limitations: ["Known limitation"],
+  });
+  assert.deepEqual(draft.observations, [{ interpretation: "Cited", field_ids: ["fld-1"] }]);
+  assert.ok(draft.limitations.some((item) => item.includes("Uncited model note: Uncited")));
+  assert.deepEqual(draft.actions, ["Request human review of the deterministic findings."]);
+});
 
 test("Free-Pi publishes its model identifier without a network call", () => {
   assert.deepEqual(knownModels("https://inference.freepi.ai/v1"), ["deepseek-v4.1-flash"]);

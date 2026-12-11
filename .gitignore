@@ -12,6 +12,7 @@ var/
 >>>>>>> origin/release/verdict-r18
 .env
 .env.*
+keys.env
 !.env.example
 *.db
 *.db-wal

@@ -37,6 +37,7 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 | Contradictions | 8 unit classification tests; integration test for endpoint + report embedding; live browser case with 1 confirmed + 3 ambiguous findings |
 | Model relay | 4 integration tests: session/key required, forwarding without cookies, provider error pass-through, unlisted origin rejected |
 | Free-Pi transport (real provider) | `GET /v1/models` 200 through the relay; chat with an invalid key returned the provider's 403; no key in logs, database or report |
+| Real Free-Pi inference | run `run-639e278bd2bc1042` COMPLETED: 16 model-directed MCP calls, 403,666 provider tokens, 7 cited observations (23 citations), 1 confirmed + 3 ambiguous contradictions, report SHA-256 `f9fc960bd6788a42`, audit valid, `release_allowed=false`, key absent from log/DB/report |
 
 Environment: Python 3.13.17 with SQLAlchemy 2.1.9 pure-Python (Windows Application Control
 blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
@@ -104,3 +105,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 4 | Provider-key scope and Verify recovery from the UX audit | Scoped storage, sign-out clearing, API-origin rejection, route guard, retry wiring, mobile input fix; tests + live browser checks |
 | 5 | Deterministic cross-document contradiction intelligence | Read-only endpoint, report embedding, model context; unit + integration tests; browser-verified on a synthetic conflict case |
 | 6 | Real-provider transport | Session-auth relay for CORS-less providers; real Free-Pi models call and 403 auth path verified without exposing the key; actual inference awaits the user's key |
+| 7 | Real Free-Pi inference and JSON hardening | Key auth confirmed; fixed relay CSRF header and Verdict-envelope error labelling; compacted evidence prompt; added one bounded JSON repair turn and uncited-observation normalization; real review completed with 16 MCP calls and 23 citations |
