@@ -150,7 +150,7 @@ function intakePanel(data) {
         <thead><tr><th>Received</th><th>File</th><th>Role on this case</th><th>Intake state</th><th class="num">Applied to</th><th>Server reason</th></tr></thead>
         <tbody>${artifacts.map((artifact) => { const role = artifactRole(artifact, data, newest); return `<tr class="art art--${esc(role.code)}" data-artifact-row="${esc(artifact.artifact_id)}" id="art-${esc(artifact.artifact_id)}">
           <td data-label="Received">${esc(dateTime(artifact.received_at))}</td>
-          <td data-label="File"><span class="mono">${esc(artifact.artifact_id)}</span><span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))} · ${esc(artifact.field_count ?? 0)} fields · sha256 ${esc(String(artifact.sha256 || "").slice(0, 12))}…</span></td>
+          <td data-label="File"><span class="mono">${esc(artifact.artifact_id)}</span><span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))} · ${esc(artifact.field_count ?? 0)} fields · sha256 ${esc(String(artifact.sha256 || "").slice(0, 12))}…</span><button class="btn btn--quiet" type="button" data-inspect-artifact="${esc(artifact.artifact_id)}">Inspect source</button></td>
           <td data-label="Role on this case"><span class="art-role art-role--${esc(role.code)}">${esc(role.label)}</span>${role.latest ? `<span class="art-role art-role--latest">Latest attempt</span>` : ""}<span class="fine">${esc(role.note)}</span></td>
           <td data-label="Intake state">${intakeBadge(artifact.state)}</td>
           <td data-label="Applied to" class="num">${artifact.applied_to_version != null ? `v${esc(artifact.applied_to_version)}` : "—"}</td>

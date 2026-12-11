@@ -23,6 +23,7 @@ import { changesTable, taskName } from "../presentation.js";
 import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamView } from "./investigation-exam.js";
 import { frame, TABS } from "./investigation-frame.js";
 import { evidenceAgent, fillEvidenceAgent } from "./evidence-agent.js";
+import { openEvidenceInspector } from "../evidence-inspector.js";
 import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 
@@ -304,6 +305,11 @@ function wireBody() {
   });
   document.querySelectorAll("[data-doc-artifact]").forEach((link) => {
     link.addEventListener("click", () => sessionStorage.setItem("verdict-focus-artifact", link.dataset.docArtifact));
+  });
+  document.querySelectorAll("[data-inspect-artifact]").forEach((button) => {
+    button.addEventListener("click", () => openEvidenceInspector({
+      artifactId: button.dataset.inspectArtifact, loanId: state.loanId,
+    }));
   });
   document.querySelectorAll("[data-finding]").forEach((button) => {
     button.addEventListener("click", () => {

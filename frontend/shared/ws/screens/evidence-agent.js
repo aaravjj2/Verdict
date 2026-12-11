@@ -3,6 +3,8 @@ import {
 } from "../core.js";
 import { ruleTitle } from "./investigation-exam.js";
 
+import { openEvidenceInspector } from "../evidence-inspector.js";
+
 const READ_ONLY_TOOLS = [
   "get_loan_summary",
   "list_open_findings",
@@ -936,19 +938,7 @@ async function viewSource(button, host) {
     const evidence = await api.evidence(button.dataset.eaSource);
     const field = evidence.fields.find((item) => item.field_id === button.dataset.eaField);
     if (!field || evidence.loan_id !== host.dataset.loanId) throw new Error("Source field unavailable.");
-    const region = field.source_region || {};
-    const sourceUrl = evidence.view_url ? apiUrl(evidence.view_url) : "";
-    sheet({ title: "Cited source field", closeOnly: true, cancel: "Close", body: `
-      <dl class="ea__facts">
-        <div><dt>Artifact</dt><dd>${esc(evidence.artifact_id)}</dd></div>
-        <div><dt>Page</dt><dd>${esc(region.page ?? "Not recorded")}</dd></div>
-        <div><dt>Field</dt><dd>${esc(sourceLabel(region) || field.field_id)}</dd></div>
-        <div><dt>Field path</dt><dd>${esc(region.json_pointer || "Not recorded")}</dd></div>
-        <div><dt>Review</dt><dd>${esc(field.review_status)}</dd></div>
-      </dl>
-      <p class="mono">SHA-256 ${esc(evidence.sha256)}</p>
-      <p>${field.display_text_escaped || "No displayable source text."}</p>
-      ${sourceUrl ? `<a class="btn" target="_blank" rel="noopener" href="${esc(sourceUrl + (region.page ? "#page=" + region.page : ""))}">Open original document</a>` : ""}` });
+    await openEvidenceInspector({ artifactId: evidence.artifact_id, fieldId: field.field_id, loanId: host.dataset.loanId });
   } catch {
     toast("The original source field could not be opened.", "warn");
   }

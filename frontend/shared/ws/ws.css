@@ -491,3 +491,18 @@ table { border-collapse: collapse; width: 100%; }
   .ea__fields { grid-template-columns: 1fr; }
   .ea__report { padding: 13px; font-size: 12px; }
 }
+
+.inspector { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; }
+.inspector__source { min-width: 0; display: grid; gap: 8px; }
+.inspector__frame { width: 100%; height: min(72vh, 760px); border: 1px solid var(--line); background: #151515; }
+.inspector__raw { max-height: min(72vh, 760px); overflow: auto; border: 1px solid var(--line); }
+.inspector__meta { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.inspector__block h3 { margin: 0 0 4px; font-family: var(--display); font-size: 18px; }
+.inspector__conflicts { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.inspector__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inspector__raw tr.is-focus td { background: rgba(199, 165, 106, .12); }
+@media (max-width: 860px) { .inspector { grid-template-columns: 1fr; } .inspector__frame { height: 60vh; } }
+
+.inspector__doc { display: grid; gap: 6px; }
+.inspector__docbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inspector__fallback { display: grid; place-content: center; gap: 10px; height: 100%; padding: 24px; color: var(--muted); font-size: 12px; line-height: 1.5; text-align: center; }

@@ -427,10 +427,17 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     @app.get("/v1/artifacts/{artifact_id}/content", tags=["evidence"])
     def artifact_content(artifact_id: str, exp: int, sig: str, c: Ctx = Depends(ctx)) -> Response:
-        data, _mime = artifacts.content(c, state.store, artifact_id, exp, sig)
+        data, mime = artifacts.content(c, state.store, artifact_id, exp, sig)
+        # PDFs render inline for the evidence inspector; every other type stays an opaque download.
+        if mime == "application/pdf":
+            return Response(data, media_type="application/pdf", headers={
+                "Content-Disposition": f'inline; filename="{artifact_id}.pdf"',
+                "X-Content-Type-Options": "nosniff",
+            })
         return Response(data, media_type="application/octet-stream", headers={
             "Content-Disposition": f'attachment; filename="{artifact_id}.bin"',
             "Content-Security-Policy": "sandbox; default-src 'none'",
+            "X-Content-Type-Options": "nosniff",
         })
 
     @app.patch("/v1/artifacts/{artifact_id}/fields/{field_id}", tags=["evidence"])
