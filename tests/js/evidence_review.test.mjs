@@ -3,8 +3,14 @@ import test from "node:test";
 
 globalThis.location = new URL("https://verdict.example/app.html");
 globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
-const { runModel } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+const { runModel, knownModels } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
 const { toBase64 } = await import("../../frontend/shared/ws/core.js");
+
+test("Free-Pi publishes its model identifier without a network call", () => {
+  assert.deepEqual(knownModels("https://inference.freepi.ai/v1"), ["deepseek-v4.1-flash"]);
+  assert.deepEqual(knownModels("https://inference.freepi.ai/v1/"), ["deepseek-v4.1-flash"]);
+  assert.deepEqual(knownModels("https://example.com/v1"), []);
+});
 
 test("document upload encoding preserves every byte across chunks", () => {
   const bytes = Uint8Array.from({ length: 300_000 }, (_, index) => index % 256);

@@ -15,6 +15,11 @@ const READ_ONLY_SET = new Set(READ_ONLY_TOOLS);
 const STORE_KEY = "verdict.evidence-review.setup.v1";
 const DEFAULT_ROUTER = "https://openrouter.ai/api/v1";
 const FREE_PI_ROUTER = "https://inference.freepi.ai/v1";
+// Models a provider publishes for this exact base URL, offered before any network call.
+const PROVIDER_MODELS = { [FREE_PI_ROUTER]: ["deepseek-v4.1-flash"] };
+export function knownModels(router) {
+  return PROVIDER_MODELS[String(router || "").trim().replace(/\/+$/, "")] || [];
+}
 const MAX_MODEL_TURNS = 9;
 const MAX_TOOL_CALLS = 60;
 const PROVIDER_TIMEOUT_MS = 45000;
@@ -223,6 +228,17 @@ function resetConsent(host) {
   if (consent) consent.checked = false;
 }
 
+function suggestProviderModels(host, { fillEmpty = false } = {}) {
+  const router = host.querySelector("[data-ea-router]")?.value.trim() || "";
+  const model = host.querySelector("[data-ea-model]");
+  const known = knownModels(router);
+  if (known.length) {
+    host.querySelector("#ea-provider-models")?.replaceChildren(...known.map((id) => new Option(id)));
+    if (fillEmpty && model && !model.value.trim()) model.value = known[0];
+  }
+  keyStatus(host);
+}
+
 function wireAgent(host, data) {
   const loanId = data.loan.loan_id;
   const consent = host.querySelector("[data-ea-consent]");
@@ -244,6 +260,7 @@ function wireAgent(host, data) {
   ["[data-ea-router]", "[data-ea-model]", "[data-ea-key]"].forEach((selector) => {
     host.querySelector(selector)?.addEventListener("input", () => keyStatus(host));
   });
+  host.querySelector("[data-ea-router]")?.addEventListener("input", () => suggestProviderModels(host, { fillEmpty: true }));
   host.addEventListener("change", (event) => {
     if (event.target.matches("[data-ea-compare]")) compareReports(host, event.target);
   });
@@ -261,6 +278,7 @@ function wireAgent(host, data) {
     if (download) runBusy(download, () => exportReport(download.dataset.eaExport));
   });
   keyStatus(host);
+  suggestProviderModels(host);
   syncControls(host, loanId);
 }
 
