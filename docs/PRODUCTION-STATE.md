@@ -3,6 +3,27 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## V3 transaction intelligence checkpoint · 2026-12-11
+
+| Item | State |
+| --- | --- |
+| Publication | GitHub `main`. OpenCode handed over local `6a4dc1e` with published `7018de7` as its ancestor. Verify the remote tip with `git ls-remote origin refs/heads/main`. |
+| Tested checkout | `C:/Users/Aarav/.codex/worktrees/verdict-v3/Verdict`, local `codex/verdict-v3`. Product commits `67fccf2` and `c1efa2b`. |
+| Runtime | Existing OpenCode Python 3.13 environment with candidate `src` on `PYTHONPATH`. Synthetic API, worker and frontend at `http://127.0.0.1:8155`, deterministic provider at `:8154`. |
+| Preserved sessions | OpenCode `:8100` and its clean `main` checkout are in use. The earlier Codex worktree's uncommitted Verify patch remains there. Its recovery feature already reached this history via `bff57df`. |
+| Ownership | Lead integrated the workspace and borrower UI. Independent domain and product reviewers checked financial sources, exact deltas and Requests. Creative review produced the FRMS packet and found the desktop source-link defect. |
+| Release boundary | Synthetic workflow, `release_allowed=false`. Creative integration requires a local human FRMS receipt. |
+
+Delivered immutable snapshot comparison in History with exact cents and percentage points, timeline links and original disclosure inspection. Reconciliation requires an explicit PASS to call a check resolved. Desktop findings open original evidence. Borrower Verify compares its selected documents even after a newer upload, distinguishes reviewed amounts and preserves the selected pair on reload. The case financial outcome separately exposes the first accepted estimate and latest accepted disclosure with field provenance and artifact authorization. Requests connect findings, submission receipts and reassessment status.
+
+- Full Python suite: **450 passed, 1 skipped** for Windows symlink privileges. JavaScript: **45 passed**. OpenAPI export and targeted serial migration tests passed. The last reassessment patch changed JavaScript only and was included in the JavaScript run.
+- Chrome verified History and the evidence inspector at desktop and mobile sizes. Three real synthetic PDFs verified exact source linking, revised comparison, saved discrepancy recovery and zero replayed writes. Independent counterparty QA recorded the same binder receipt for two identities. Reassessment of v3 still showed the $615 shortfall and release disabled.
+- Browser Evidence Review used a deterministic local provider against the real API and run-scoped MCP server. Run `run-2d6f258c640185a7` completed with seven calls, a valid audit, a cited original field and the same report hash after reload. No new external inference was exercised.
+- Local evidence in the chat visualization root: `verdict-v3-before`, `verdict-v3-after`, `verdict-v3-borrower`, `verdict-v3-requests-qa` and `verdict-v3-python.xml`.
+- Creative packet: `verdict-v3-frms`, including desktop and portrait concepts, film contact sheets and provenance. The shipped Dossier film remains in use while approval is pending.
+
+Next batch: carry the selected investigation observation and its real citation through a human-confirmed request, receipt and reassessment. Evaluate the linked reports with an authorized external provider. Start from verified main history and keep a recoverable checkpoint.
+
 ## Authoritative branch and publication
 
 | Item | Value |
