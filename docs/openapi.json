@@ -257,6 +257,7 @@
           "kind": {
             "enum": [
               "closing_disclosure",
+              "loan_estimate",
               "title_notice"
             ],
             "title": "Kind",
@@ -4399,6 +4400,87 @@
         ]
       }
     },
+    "/v1/artifacts/{artifact_id}/fields/{field_id}": {
+      "patch": {
+        "description": "Confirm or correct an extracted field. review_status and normalized_value may be updated.",
+        "operationId": "confirm_field_v1_artifacts__artifact_id__fields__field_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "field_id",
+            "required": true,
+            "schema": {
+              "title": "Field Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Field V1 Artifacts  Artifact Id  Fields  Field Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Confirm Field",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
     "/v1/assigned-tasks": {
       "get": {
         "operationId": "list_assigned_v1_assigned_tasks_get",
@@ -5789,6 +5871,344 @@
         ]
       }
     },
+    "/v1/loans/{loan_id}/discrepancies": {
+      "get": {
+        "description": "List all discrepancy links for a loan.",
+        "operationId": "list_discrepancies_v1_loans__loan_id__discrepancies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Discrepancies V1 Loans  Loan Id  Discrepancies Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "List Discrepancies",
+        "tags": [
+          "transaction"
+        ]
+      },
+      "post": {
+        "description": "Link a discrepancy to a specific field evidence entry.",
+        "operationId": "create_discrepancy_v1_loans__loan_id__discrepancies_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Discrepancy V1 Loans  Loan Id  Discrepancies Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Create Discrepancy",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/documents/compare": {
+      "get": {
+        "description": "Compare two extracted documents field-by-field. Returns added, changed, and removed fields.",
+        "operationId": "compare_documents_v1_loans__loan_id__documents_compare_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact1",
+            "required": true,
+            "schema": {
+              "title": "Artifact1",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact2",
+            "required": true,
+            "schema": {
+              "title": "Artifact2",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Compare Documents V1 Loans  Loan Id  Documents Compare Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Compare Documents",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/documents/history": {
+      "get": {
+        "description": "List all documents in the transaction's document history.",
+        "operationId": "list_document_history_v1_loans__loan_id__documents_history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Document History V1 Loans  Loan Id  Documents History Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "List Document History",
+        "tags": [
+          "transaction"
+        ]
+      },
+      "post": {
+        "description": "Add a document to the transaction's document history.",
+        "operationId": "add_document_history_v1_loans__loan_id__documents_history_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Add Document History V1 Loans  Loan Id  Documents History Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Add Document History",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
     "/v1/loans/{loan_id}/evaluations": {
       "get": {
         "operationId": "list_evaluations_v1_loans__loan_id__evaluations_get",
@@ -6015,6 +6435,478 @@
         ]
       }
     },
+    "/v1/loans/{loan_id}/explanations/{explanation_id}/assess": {
+      "patch": {
+        "description": "Record the user's assessment of a lender explanation.",
+        "operationId": "assess_explanation_v1_loans__loan_id__explanations__explanation_id__assess_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "explanation_id",
+            "required": true,
+            "schema": {
+              "title": "Explanation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Assess Explanation V1 Loans  Loan Id  Explanations  Explanation Id  Assess Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Assess Explanation",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/financial-outcome": {
+      "get": {
+        "description": "Get the financial outcome summary for a transaction.",
+        "operationId": "get_financial_outcome_v1_loans__loan_id__financial_outcome_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Financial Outcome V1 Loans  Loan Id  Financial Outcome Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Get Financial Outcome",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/lender-question-report": {
+      "get": {
+        "description": "Generate a structured lender-question report for unresolved discrepancies.\n\nReturns exact disputed amounts, original/revised document and page\nreferences, explanations, missing information, and specific questions\nfor the lender. Suitable for copy or export; does not contact the lender.",
+        "operationId": "generate_lender_question_report_endpoint_v1_loans__loan_id__lender_question_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Generate Lender Question Report Endpoint V1 Loans  Loan Id  Lender Question Report Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Generate Lender Question Report Endpoint",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/offers": {
+      "get": {
+        "description": "List all mortgage offers for a loan.",
+        "operationId": "list_offers_v1_loans__loan_id__offers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Offers V1 Loans  Loan Id  Offers Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "List Offers",
+        "tags": [
+          "transaction"
+        ]
+      },
+      "post": {
+        "description": "Create a new mortgage offer for a loan.",
+        "operationId": "create_offer_v1_loans__loan_id__offers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Offer V1 Loans  Loan Id  Offers Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Create Offer",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/offers/selected": {
+      "get": {
+        "description": "Get the currently selected offer for a loan.",
+        "operationId": "get_selected_offer_v1_loans__loan_id__offers_selected_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Selected Offer V1 Loans  Loan Id  Offers Selected Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Get Selected Offer",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/offers/{offer_id}/select": {
+      "post": {
+        "description": "Select an offer as the consumer's choice.",
+        "operationId": "select_offer_endpoint_v1_loans__loan_id__offers__offer_id__select_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Select Offer Endpoint V1 Loans  Loan Id  Offers  Offer Id  Select Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Select Offer Endpoint",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
     "/v1/loans/{loan_id}/payment-schedule": {
       "get": {
         "operationId": "payment_schedule_v1_loans__loan_id__payment_schedule_get",
@@ -6223,6 +7115,365 @@
         "summary": "Create Proposal",
         "tags": [
           "proposals"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/questions": {
+      "get": {
+        "description": "List all financial questions for a loan.",
+        "operationId": "list_questions_v1_loans__loan_id__questions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Questions V1 Loans  Loan Id  Questions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "List Questions",
+        "tags": [
+          "transaction"
+        ]
+      },
+      "post": {
+        "description": "Create a financial question about a discrepancy.",
+        "operationId": "create_question_v1_loans__loan_id__questions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Question V1 Loans  Loan Id  Questions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Create Question",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/questions/{question_id}/explanations": {
+      "get": {
+        "description": "List all lender explanations for a question.",
+        "operationId": "list_explanations_v1_loans__loan_id__questions__question_id__explanations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Explanations V1 Loans  Loan Id  Questions  Question Id  Explanations Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "List Explanations",
+        "tags": [
+          "transaction"
+        ]
+      },
+      "post": {
+        "description": "Record a lender's explanation/response to a financial question.",
+        "operationId": "create_explanation_v1_loans__loan_id__questions__question_id__explanations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Explanation V1 Loans  Loan Id  Questions  Question Id  Explanations Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Create Explanation",
+        "tags": [
+          "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/questions/{question_id}/status": {
+      "patch": {
+        "description": "Update the status of a financial question.",
+        "operationId": "update_question_status_v1_loans__loan_id__questions__question_id__status_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Question Status V1 Loans  Loan Id  Questions  Question Id  Status Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Update Question Status",
+        "tags": [
+          "transaction"
         ]
       }
     },
