@@ -42,9 +42,15 @@ let activeRun = null;
 let mcpRequestId = 0;
 let historyRequestId = 0;
 
+function setupScope() {
+  const who = me();
+  return who?.tenant_id && who?.principal_id ? who.tenant_id + "." + who.principal_id : "anonymous";
+}
+
 function readStoredSetup() {
+  const scope = setupScope();
   try {
-    const value = JSON.parse(sessionStorage.getItem(STORE_KEY) || "null");
+    const value = JSON.parse(sessionStorage.getItem(STORE_KEY + "." + scope) || "null");
     if (value && typeof value === "object") {
       return {
         router: String(value.router || DEFAULT_ROUTER),
@@ -53,17 +59,20 @@ function readStoredSetup() {
       };
     }
   } catch {}
-  return storedSetupFallback || { router: DEFAULT_ROUTER, model: "", key: "" };
+  return storedSetupFallback?.scope === scope
+    ? { router: storedSetupFallback.router, model: storedSetupFallback.model, key: storedSetupFallback.key }
+    : { router: DEFAULT_ROUTER, model: "", key: "" };
 }
 
 function saveSetup(setup) {
+  const scope = setupScope();
   const safe = {
     router: String(setup.router || "").trim().replace(/\/+$/, ""),
     model: String(setup.model || "").trim(),
     key: String(setup.key || ""),
   };
-  storedSetupFallback = safe;
-  try { sessionStorage.setItem(STORE_KEY, JSON.stringify(safe)); } catch {}
+  storedSetupFallback = { scope, ...safe };
+  try { sessionStorage.setItem(STORE_KEY + "." + scope, JSON.stringify(safe)); } catch {}
 }
 
 function currentSetup(host) {
@@ -85,7 +94,9 @@ function routerError(value) {
   if (url.username || url.password || url.search || url.hash) {
     return "The provider URL must not contain credentials, query parameters, or a fragment.";
   }
-  if (url.origin === location.origin) return "The model key must not be sent to the Verdict workspace origin.";
+  if (url.origin === location.origin || url.origin === new URL(apiUrl("/"), location.href).origin) {
+    return "The model key must not be sent to the Verdict workspace or API origin.";
+  }
   return "";
 }
 

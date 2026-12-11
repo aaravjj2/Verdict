@@ -20,7 +20,7 @@
  *   9. Upload revised document
  */
 
-import { api, esc, me, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64 } from "../core.js";
+import { api, esc, me, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
 
 const STEPS = [
   { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
@@ -164,7 +164,15 @@ async function resumeComparison(saved, key, button) {
   }
 }
 
+// A Verify error keeps a working retry: the notice's button re-renders the step after paint.
+function retryNotice(error) {
+  queueMicrotask(() => wireRetry(() => render()));
+  return errorNotice(error, { retry: "Try again" });
+}
+
 const paintPage = (bodyHtml) => {
+  // A slow request must never repaint Verify over another screen the person moved to.
+  if (!location.hash.startsWith("#/verify")) return;
   const pct = progressPct();
   const current = STEPS.find((s) => s.id === state.step);
   paint(`
@@ -218,6 +226,7 @@ export async function viewVerify(stepParam) {
 }
 
 async function render() {
+  if (!location.hash.startsWith("#/verify")) return;
   switch (state.step) {
     case "1": await renderStep1(); break;
     case "2": await renderStep2(); break;
@@ -268,10 +277,14 @@ async function renderStep1() {
   `);
 
   document.getElementById("verify-resume")?.addEventListener("click", (event) => resumeComparison(resume, key, event.currentTarget));
-  document.getElementById("verify-create-loan")?.addEventListener("click", async () => {
+  document.getElementById("verify-create-loan")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
     const ref = document.getElementById("loan-ref").value.trim();
     if (!ref || !ref.startsWith("SYN-")) {
       toast("Reference must begin with SYN-", "bad");
+      button.disabled = false;
       return;
     }
     try {
@@ -290,7 +303,7 @@ async function renderStep1() {
       toast("Case created: " + esc(ref), "ok");
       render();
     } catch (error) {
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
     }
   });
 
@@ -314,10 +327,13 @@ async function renderStep1() {
 
       const artifactId = result.artifact_id;
       state.doc1ArtifactId = artifactId;
+      state.doc1Fields = null;
+      state.doc1ViewUrl = null;
       toast("Uploaded. Processing…", "info");
 
       for (let i = 0; i < 20; i++) {
         await new Promise((r) => setTimeout(r, 500));
+        if (!location.hash.startsWith("#/verify")) return;
         const arts = await api.artifacts(state.loanId);
         const art = arts.items.find((a) => a.artifact_id === artifactId);
         if (art && art.state !== "QUARANTINED") {
@@ -339,7 +355,7 @@ async function renderStep1() {
       render();
     } catch (error) {
       state.uploadInProgress = false;
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
     }
   });
 }
@@ -359,7 +375,7 @@ async function renderStep2() {
       state.doc1Fields = ev.fields;
       state.doc1ViewUrl = ev.view_url;
     } catch (error) {
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
       return;
     }
   }
@@ -431,7 +447,7 @@ async function renderStep3() {
       const ev = await api.evidence(state.doc1ArtifactId);
       state.doc1Fields = ev.fields;
     } catch (error) {
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
       return;
     }
   }
@@ -588,7 +604,7 @@ async function renderStep4() {
       render();
     } catch (error) {
       state.uploadInProgress = false;
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
     }
   });
 }
@@ -607,7 +623,7 @@ async function renderStep5() {
       state.comparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, state.doc2ArtifactId);
       rememberComparison(state);
     } catch (error) {
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
       return;
     }
   }
@@ -756,7 +772,10 @@ async function renderStep7() {
     state.step = "8";
     render();
   });
-  document.getElementById("verify-save-questions")?.addEventListener("click", async () => {
+  document.getElementById("verify-save-questions")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
     const input = document.getElementById("verify-questions");
     const text = input?.value.trim() || "";
     state.questions = text;
@@ -770,6 +789,7 @@ async function renderStep7() {
       toast("Questions saved", "ok");
     } catch (error) {
       toast("Failed to save questions", "bad");
+      button.disabled = false;
       return;
     }
     state.step = "8";
@@ -998,7 +1018,7 @@ async function renderStep9(comparePending = false) {
       render();
     } catch (error) {
       state.uploadInProgress = false;
-      paint(errorNotice(error, { retry: "Try again" }));
+      paint(retryNotice(error));
     }
   });
 
@@ -1056,7 +1076,7 @@ function fieldRow(id, label, value, hint, type = "text") {
   }
   return `<label class="field" for="${id}">
     <span>${esc(label)}</span>
-    <input id="${id}" name="${id}" type="${type}" value="${esc(value)}" ${type === "text" ? 'inputmode="decimal"' : ""} aria-describedby="${id}-hint">
+    <input id="${id}" name="${id}" type="${type}" value="${esc(value)}" aria-describedby="${id}-hint">
     <span class="hint" id="${id}-hint">${esc(hint)}</span>
   </label>`;
 }

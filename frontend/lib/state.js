@@ -92,6 +92,13 @@ export async function loadSession() {
 
 export async function signOut() {
   try { await api.logout(); } catch { /* the cookie is cleared server-side when possible */ }
+  // A model-provider key must never outlive the signed-in principal in this tab.
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const name = sessionStorage.key(i);
+      if (name && name.startsWith("verdict.evidence-review.setup")) sessionStorage.removeItem(name);
+    }
+  } catch { /* storage can be unavailable; the in-memory setup is scoped per principal */ }
   store.set({ me: null, organization: null, mode: "signed-out", draft: {} });
 }
 
