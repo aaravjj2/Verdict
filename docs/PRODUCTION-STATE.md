@@ -38,6 +38,8 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 | Model relay | 4 integration tests: session/key required, forwarding without cookies, provider error pass-through, unlisted origin rejected |
 | Free-Pi transport (real provider) | `GET /v1/models` 200 through the relay; chat with an invalid key returned the provider's 403; no key in logs, database or report |
 | Real Free-Pi inference | run `run-639e278bd2bc1042` COMPLETED: 16 model-directed MCP calls, 403,666 provider tokens, 7 cited observations (23 citations), 1 confirmed + 3 ambiguous contradictions, report SHA-256 `f9fc960bd6788a42`, audit valid, `release_allowed=false`, key absent from log/DB/report |
+| Financially grounded real run | run `run-0f8a73ce1d80c016` (SYN-DEMO-0001) COMPLETED: 68,872 tokens (53,682 prompt + 15,190 completion), 12 model-directed MCP calls, 9 observations / 24 citations, $615 cure and $495 finance-charge understatement quoted separately, report SHA-256 `e983397d1c74f818`, audit valid, `release_allowed=false` |
+| Token efficiency | 403,666 -> 68,872 provider-reported tokens (-83%, under the 100k target; stretch <40k not met). Context is the compact case summary; evidence is fetched on demand and bounded to 90 financially relevant fields |
 
 Environment: Python 3.13.17 with SQLAlchemy 2.1.9 pure-Python (Windows Application Control
 blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
@@ -106,3 +108,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 5 | Deterministic cross-document contradiction intelligence | Read-only endpoint, report embedding, model context; unit + integration tests; browser-verified on a synthetic conflict case |
 | 6 | Real-provider transport | Session-auth relay for CORS-less providers; real Free-Pi models call and 403 auth path verified without exposing the key; actual inference awaits the user's key |
 | 7 | Real Free-Pi inference and JSON hardening | Key auth confirmed; fixed relay CSRF header and Verdict-envelope error labelling; compacted evidence prompt; added one bounded JSON repair turn and uncited-observation normalization; real review completed with 16 MCP calls and 23 citations |
+| 8 | Efficient financially grounded investigation and closed loop | Targeted retrieval, bounded evidence and safe dedupe cut tokens 83%; real SYN-DEMO-0001 run completed with separate $615/$495 figures; observation -> prefilled evidence request; stale-report rerun button |

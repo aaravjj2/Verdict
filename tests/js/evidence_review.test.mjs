@@ -60,7 +60,10 @@ test("review reads the required MCP evidence and calls a provider without forwar
     assert.equal(url, setup.router + "/chat/completions");
     assert.equal(init.headers.Authorization, "Bearer " + setup.key);
     assert.equal(init.redirect, "error");
-    assert.ok(body.messages.some((message) => message.content?.includes("field-1")));
+    if (providerTurns === 0) {
+      assert.ok(body.messages.some((message) => message.content?.includes("Compact case context")));
+      assert.equal(JSON.stringify(body.messages).includes("field-1"), false, "evidence fields are fetched on demand");
+    }
     if (typeof providerFailure === "number") return Response.json({ error: { message: setup.key } }, { status: providerFailure });
     if (providerFailure && typeof providerFailure === "object") {
       return Response.json({ error: { message: "the provider said " + setup.key, code: providerFailure.code } }, { status: providerFailure.status });
@@ -73,6 +76,7 @@ test("review reads the required MCP evidence and calls a provider without forwar
       : { content: JSON.stringify(modelDraft) };
     if (providerTurns === 2) {
       assert.equal(body.messages.find((item) => item.role === "assistant").reasoning_content, "Check the source before drafting.");
+      assert.ok(body.messages.some((item) => item.role === "tool" && item.content.includes("field-1")));
     }
     return Response.json({ choices: [{ message }], usage: { total_tokens: 25 } });
   };

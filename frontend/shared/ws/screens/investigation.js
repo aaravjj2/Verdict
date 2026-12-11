@@ -258,6 +258,18 @@ function focusFee() {
 /* Tab reads that are not part of the case bundle are fetched after paint, into their own hosts. */
 function afterRender() {
   if (state.tab === "agent") fillEvidenceAgent(state.data);
+  if (state.tab === "requests") {
+    // A closed loop from an Evidence Review observation: prefill the existing request sheet
+    // for the cited finding. The human still confirms; the model never creates a task.
+    const suggested = sessionStorage.getItem("verdict-request-finding");
+    if (suggested) {
+      sessionStorage.removeItem("verdict-request-finding");
+      if (state.data.findings.some((finding) => finding.finding_id === suggested)) {
+        state.selected = suggested;
+        requestAnimationFrame(() => requestEvidence());
+      }
+    }
+  }
   if (state.tab === "correction") { fillCorrectionPreview(state.data); fillAssist(state.data); }
   if (state.tab === "history") fillEvaluations(state.data);
   if (state.tab === "documents") {
