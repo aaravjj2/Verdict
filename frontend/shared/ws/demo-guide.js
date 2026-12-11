@@ -256,7 +256,7 @@ export async function mountDemoGuide() {
   button.type = "button";
   button.className = "demo-flag";
   button.dataset.demoGuide = "";
-  button.innerHTML = `<i aria-hidden="true"></i><span class="demo-flag__t">Synthetic demo</span><b>Guide</b>`;
+  button.innerHTML = `<i aria-hidden="true"></i><span class="demo-flag__t">Synthetic demo</span> <b>Guide</b>`;
   button.setAttribute("aria-label", "Synthetic demo guide");
   button.setAttribute("aria-haspopup", "dialog");
   button.addEventListener("click", openGuide);
