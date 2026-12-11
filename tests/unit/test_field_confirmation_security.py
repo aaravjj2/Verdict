@@ -151,6 +151,27 @@ def test_confirmed_value_does_not_overwrite_original_evidence(tmp_path):
     db.engine.dispose()
 
 
+def test_monetary_correction_uses_integer_cents_and_preserves_extraction(tmp_path):
+    app, db, settings = _make_app(tmp_path)
+    with TestClient(app) as client:
+        artifact_id = _upload_cd(client, CLOSER)
+        Worker(db, settings, worker_id="sec-worker").run_until_idle()
+        evidence_url = f"/v1/artifacts/{artifact_id}/evidence"
+        fields = client.get(evidence_url, headers=CLOSER).json()["fields"]
+        original = next(field for field in fields if field["source_region"]["json_pointer"].endswith("/amount_financed_minor"))
+        endpoint = f"/v1/artifacts/{artifact_id}/fields/{original['field_id']}"
+        assert client.patch(endpoint, headers=CLOSER, json={"normalized_value": "$1,200.34"}).status_code == 422
+        assert client.patch(endpoint, headers=CLOSER, json={"extraction_status": "corrected"}).status_code == 422
+        accepted = client.patch(endpoint, headers=CLOSER, json={"review_status": "corrected", "normalized_value": 120034})
+        assert accepted.status_code == 200, accepted.text
+        updated = next(field for field in client.get(evidence_url, headers=CLOSER).json()["fields"]
+                       if field["field_id"] == original["field_id"])
+        assert updated["normalized_value"] == 120034 and updated["review_status"] == "corrected"
+        assert updated["extraction_status"] == original["extraction_status"]
+        assert updated["display_text_escaped"] == original["display_text_escaped"]
+    db.engine.dispose()
+
+
 def test_concurrent_field_updates(tmp_path):
     """Concurrent updates to the same field - both accepted, last wins."""
     app, db, settings = _make_app(tmp_path)

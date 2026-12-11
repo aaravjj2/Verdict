@@ -72,6 +72,18 @@ const displayValue = (v, pointer) => {
 const fieldLabel = (pointer) => pointer.split("/").filter(Boolean)
   .map((part) => titleCase(part.replace(/_(minor|pct)$/, ""))).join(" · ");
 
+function correctionValue(value, pointer) {
+  if (!value) throw new Error("Enter the corrected value.");
+  if (!pointer.endsWith("_minor")) return value;
+  if (!/^[+-]?\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) {
+    throw new Error("Enter a dollar amount with no more than two decimal places.");
+  }
+  const [whole, decimal = ""] = value.replace(/[$,]/g, "").split(".");
+  const minor = Number(whole + decimal.padEnd(2, "0"));
+  if (!Number.isSafeInteger(minor)) throw new Error("Enter a dollar amount in the supported range.");
+  return minor;
+}
+
 const extracted = (artifact) => artifact.state === "APPLIED" || artifact.state === "EVIDENCE_ONLY";
 
 const paintPage = (bodyHtml) => {
@@ -341,9 +353,8 @@ async function renderStep3() {
   }
 
   const needsAttention = state.doc1Fields.filter((f) =>
-    f.extraction_status === "ambiguous" ||
-    f.extraction_status === "missing" ||
-    f.extraction_status === "conflicting"
+    ["ambiguous", "missing", "conflicting"].includes(f.extraction_status)
+      || ["confirmed", "corrected"].includes(f.review_status)
   );
 
   paintPage(`
@@ -352,27 +363,25 @@ async function renderStep3() {
       <div class="panel__body">
         ${needsAttention.length ? `
         <form class="form-grid" id="verify-resolve-form" novalidate>
-          ${needsAttention.map((f) => {
-            const confirmed = state.confirmedFields?.[f.field_id];
-            const currentValue = confirmed ? confirmed.normalized_value : f.normalized_value;
-            return `
+          ${needsAttention.map((f) => `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
                   <p class="verify__field-label" title="${esc(pointerOf(f))}">${esc(fieldLabel(pointerOf(f)))}</p>
                   <p class="quiet quiet--small">Raw text: ${f.display_text_escaped || "&mdash;"}</p>
-                  <p class="quiet quiet--small">Current value: <strong>${displayValue(currentValue, pointerOf(f))}</strong> <span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></p>
+                  <p class="quiet quiet--small">Current value: <strong>${displayValue(f.normalized_value, pointerOf(f))}</strong></p>
+                  <p class="quiet quiet--small">Extraction: ${esc(titleCase(f.extraction_status))} · Review: ${esc(titleCase(f.review_status))}</p>
                   <label class="field">
-                    <span>Corrected value (optional)</span>
-                    <input type="text" id="verify-field-${esc(f.field_id)}" value="${esc(confirmed ? confirmed.normalized_value : "")}" placeholder="Leave blank to keep current value">
+                    <span>${pointerOf(f).endsWith("_minor") ? "Corrected amount in dollars" : "Corrected value"}</span>
+                    <input type="text" id="verify-field-${esc(f.field_id)}">
                   </label>
+                  <p data-field-error role="alert"></p>
                   <div class="form-actions" style="margin-top:0.5rem;">
-                    <button class="btn btn-sm btn-primary" type="button" data-action="confirm" data-field-id="${esc(f.field_id)}">Confirm as-is</button>
+                    <button class="btn btn-sm btn-primary" type="button" data-action="confirm" data-field-id="${esc(f.field_id)}" ${f.normalized_value == null ? "disabled" : ""}>Confirm as-is</button>
                     <button class="btn btn-sm" type="button" data-action="correct" data-field-id="${esc(f.field_id)}">Save correction</button>
                   </div>
                 </div>
               </div>
-            `;
-          }).join("")}
+            `).join("")}
         </form>
         ` : `
         <p class="quiet">All fields have clear extraction status. No fields require your attention.</p>
@@ -384,39 +393,31 @@ async function renderStep3() {
     </div>
   `);
 
-  document.querySelectorAll("[data-action='confirm']").forEach((btn) => {
+  document.querySelectorAll("#verify-resolve-form [data-field-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const fid = btn.dataset.fieldId;
-      const field = state.doc1Fields.find((f) => f.field_id === fid);
+      const verification = state;
+      const field = verification.doc1Fields.find((f) => f.field_id === fid);
+      const row = btn.closest(".verify__panel--small");
+      const errorLine = row.querySelector("[data-field-error]");
+      const correcting = btn.dataset.action === "correct";
+      const reviewStatus = correcting ? "corrected" : "confirmed";
+      const buttons = [...row.querySelectorAll("button:enabled")];
+      errorLine.textContent = "";
+      buttons.forEach((button) => { button.disabled = true; });
       try {
-        await api.confirmField(state.doc1ArtifactId, fid, {
-          review_status: "confirmed",
-          normalized_value: field.normalized_value,
-          extraction_status: field.extraction_status,
-        });
-        toast("Field confirmed", "ok");
-        render();
+        const value = correcting ? correctionValue(row.querySelector("input").value.trim(), pointerOf(field)) : field.normalized_value;
+        await api.confirmField(verification.doc1ArtifactId, fid, { review_status: reviewStatus, normalized_value: value });
+        field.review_status = reviewStatus;
+        field.normalized_value = value;
+        if (btn.isConnected && verification === state) {
+          toast(correcting ? "Correction saved" : "Field confirmed", "ok");
+          render();
+        }
       } catch (error) {
-        paint(errorNotice(error, { retry: "Try again" }));
-      }
-    });
-  });
-  document.querySelectorAll("[data-action='correct']").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const fid = btn.dataset.fieldId;
-      const input = document.getElementById(`verify-field-${esc(fid)}`);
-      const newValue = input?.value.trim();
-      const field = state.doc1Fields.find((f) => f.field_id === fid);
-      try {
-        await api.confirmField(state.doc1ArtifactId, fid, {
-          review_status: "corrected",
-          normalized_value: newValue || field.normalized_value,
-          extraction_status: "corrected",
-        });
-        toast("Correction saved", "ok");
-        render();
-      } catch (error) {
-        paint(errorNotice(error, { retry: "Try again" }));
+        errorLine.textContent = error.message || "The correction could not be saved.";
+      } finally {
+        buttons.forEach((button) => { button.disabled = false; });
       }
     });
   });

@@ -73,6 +73,7 @@ from ..seed import bootstrap, seed_run
 from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks, transaction
 from ..services.evaluations import get_evaluation, run_evaluation
 from ..services.loans import Ctx, get_loan_row, lock_loan
+from ..services.standard_disclosure import ExtractionStatus
 from . import accounts as account_routes
 from .accounts import ShowcaseEntry, cookie_identity
 from . import agents as agent_routes
@@ -447,9 +448,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             if "review_status" in body:
                 updates["review_status"] = body["review_status"]
             if "normalized_value" in body:
-                updates["normalized_value_json"] = dumps(body["normalized_value"])
+                value = body["normalized_value"]
+                if row["json_pointer"].endswith("_minor") and value is not None and (type(value) is not int or abs(value) >= 2**53):
+                    raise Invalid("A monetary field requires integer cents in the supported range")
+                updates["normalized_value_json"] = dumps(value)
             if "extraction_status" in body:
-                updates["extraction_status"] = body["extraction_status"]
+                try:
+                    updates["extraction_status"] = ExtractionStatus(body["extraction_status"]).value
+                except (TypeError, ValueError) as error:
+                    raise Invalid("Invalid extraction status") from error
             if updates:
                 sets = ", ".join(f"{k} = :{k}" for k in updates)
                 params = {**updates, "t": c.tenant_id, "f": field_id, "a": artifact_id}
