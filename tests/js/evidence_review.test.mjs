@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+globalThis.location = new URL("https://verdict.example/app.html");
+globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
+const { runModel } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+
+test("review reads the required MCP evidence and calls a provider without forwarding its key to Verdict", async () => {
+  const setup = { router: "https://provider.example/v1", model: "test-model", key: "synthetic-canary" };
+  const run = { loanId: "loan-1", version: 2, runToken: "run-test", controller: new AbortController(),
+    stages: [], calls: [], usage: {} };
+  const host = { isConnected: true, dataset: { loanId: "loan-1" }, querySelector: () => null };
+  const data = { loan: { loan_id: "loan-1", external_ref: "SYN-001" } };
+  const responses = {
+    get_loan_summary: { version: 2, release_allowed: false },
+    list_open_findings: { version: 2 },
+    list_evidence: { artifacts: [{ artifact_id: "art-1", state: "APPLIED", field_count: 1 }] },
+    get_evidence_field: { fields: [{ field_id: "field-1", display_text_escaped: "Synthetic fee" }] },
+    list_loan_tasks: { items: [] },
+    verify_audit_receipt: { valid: true },
+  };
+  const modelDraft = { assessment: "Review SYN-001", observations: [{ interpretation: "Review the fee", field_ids: ["field-1"] }],
+    missing: [], conflicts: [], actions: ["Inspect the fee."], limitations: [] };
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  let providerTurns = 0;
+  let providerFailure = null;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url === "/mcp") {
+      assert.equal(init.headers.Authorization, "Bearer run-test");
+      assert.equal(JSON.stringify(body).includes(setup.key), false);
+      calls.push(body.params.name);
+      return Response.json({ result: { structuredContent: { status: "SUCCEEDED", result: responses[body.params.name] } } });
+    }
+    assert.equal(url, setup.router + "/chat/completions");
+    assert.equal(init.headers.Authorization, "Bearer " + setup.key);
+    assert.equal(init.redirect, "error");
+    assert.ok(body.messages.some((message) => message.content?.includes("field-1")));
+    if (providerFailure === "unavailable") return Response.json({ error: { message: setup.key } }, { status: 503 });
+    if (providerFailure === "malformed") return Response.json({ choices: [{ message: { content: "Incomplete report" } }] });
+    const message = ++providerTurns === 1
+      ? { tool_calls: [{ id: "call-1", type: "function", function: {
+        name: "get_evidence_field", arguments: '{"artifact_id":"art-1"}',
+      } }] }
+      : { content: JSON.stringify(modelDraft) };
+    return Response.json({ choices: [{ message }], usage: { total_tokens: 25 } });
+  };
+  try {
+    const mcp = { meta: {}, tools: Object.keys(responses).map((name) => ({ name })) };
+    assert.deepEqual(await runModel(setup, run, mcp, data, host), modelDraft);
+    assert.deepEqual(calls, [...Object.keys(responses), "get_evidence_field"]);
+    assert.equal(run.usage.total_tokens, 50);
+    providerFailure = "unavailable";
+    await assert.rejects(runModel(setup, run, mcp, data, host), { message: "Model provider returned HTTP 503." });
+    providerFailure = "malformed";
+    await assert.rejects(runModel(setup, run, mcp, data, host), /invalid structured report/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

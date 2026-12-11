@@ -150,6 +150,8 @@ export const api = {
   createAgentRun: (body) => call("POST", "/agent-runs", { body, idempotency: key("agent-run") }),
   agentRuns: (loanId) => call("GET", `/agent-runs?loan_id=${encodeURIComponent(loanId)}`),
   agentRun: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}`),
+  reviewReport: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}` + "/report"),
+  saveReview: (runId, body) => call("POST", `/agent-runs/${encodeURIComponent(runId)}` + "/report", { body }),
   automation: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}/automation`),
   resumeAutomation: (runId, body = {}) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/automation/resume`, { body, idempotency: key("automation") }),
   cancelAgentRun: (runId, reason) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/cancel`, { body: { reason }, idempotency: key("agent-cancel") }),

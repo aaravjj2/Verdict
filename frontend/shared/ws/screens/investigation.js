@@ -66,7 +66,7 @@ function caseActions(data) {
   };
 }
 
-export async function viewInvestigation(loanId, tab = "examine") {
+export async function viewInvestigation(loanId, tab = "examine", selectedFindingId) {
   stopLive();
   const context = refreshContext;
   paint(loading("Reading the case and its evidence"));
@@ -76,7 +76,8 @@ export async function viewInvestigation(loanId, tab = "examine") {
     state.loanId = loanId;
     state.data = data;
     state.tab = TABS.some(([id]) => id === tab) ? tab : "examine";
-    state.selected = firstFail(data.findings);
+    state.selected = data.findings.some((finding) => finding.finding_id === selectedFindingId)
+      ? selectedFindingId : firstFail(data.findings);
     paint(frame(data, state.tab));
     renderBody();
     startLive();

@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import JSONResponse
 
 from .. import automation, gateway
-from ..contracts import AgentRunRequest, AutomationAdvanceRequest, CancelRequest, InvocationReceipt, InvocationRequest, ModelContract, RunTransitionRequest
-from ..services import agents
+from ..contracts import AgentRunRequest, AutomationAdvanceRequest, CancelRequest, EvidenceReviewDraft, InvocationReceipt, InvocationRequest, ModelContract, RunTransitionRequest
+from ..services import agents, evidence_review
 from ..services.loans import Ctx
 
 
@@ -34,6 +34,14 @@ def router(ctx):
     @routes.get("/v1/agent-runs/{run_id}", tags=["agents"])
     def read_agent_run(run_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
         return agents.get_run(c, run_id)
+
+    @routes.get("/v1/agent-runs/{run_id}/report", tags=["agents"])
+    def read_review_report(run_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        return evidence_review.get_report(c, run_id)
+
+    @routes.post("/v1/agent-runs/{run_id}/report", tags=["agents"])
+    def complete_review_report(run_id: str, body: EvidenceReviewDraft, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        return evidence_review.complete(c, run_id, body)
 
     @routes.get("/v1/agent-runs/{run_id}/model-contract", tags=["agents"], response_model=ModelContract)
     def model_contract(run_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:

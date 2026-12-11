@@ -102,9 +102,11 @@ def build(db: Database, settings: Settings, allowed_hosts: list[str]) -> Streama
     async def list_tools(ctx, params) -> types.ListToolsResult:
         p = _principal(db, ctx.request, demo_mode=settings.demo_mode)
         with db.read() as conn:
-            run = one(conn, "SELECT agent_kind, approved_capabilities_json FROM agent_run WHERE tenant_id = :t AND run_id = :r",
+            run = one(conn, "SELECT agent_kind, approved_capabilities_json, network_name, inference_json FROM agent_run WHERE tenant_id = :t AND run_id = :r",
                       t=p.tenant_id, r=p.run_id)
         approved = set(loads(run["approved_capabilities_json"])) if run else set()
+        if run and gateway.is_evidence_review(run):
+            approved.intersection_update(gateway.REVIEW_READS)
         tools = []
         for cap in gateway.capabilities_for(run["agent_kind"] if run else ""):
             if cap.name not in approved:

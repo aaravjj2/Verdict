@@ -33,6 +33,18 @@
           "consent": {
             "$ref": "#/components/schemas/Consent"
           },
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
           "inference": {
             "additionalProperties": {
               "type": "string"
@@ -1400,6 +1412,130 @@
         "title": "EvaluationRequest",
         "type": "object"
       },
+      "EvidenceObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "field_ids": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Field Ids",
+            "type": "array"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Id"
+          },
+          "interpretation": {
+            "maxLength": 1200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Interpretation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interpretation",
+          "field_ids"
+        ],
+        "title": "EvidenceObservation",
+        "type": "object"
+      },
+      "EvidenceReviewDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "maxLength": 1200,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Actions",
+            "type": "array"
+          },
+          "assessment": {
+            "maxLength": 1200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Assessment",
+            "type": "string"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceObservation"
+            },
+            "maxItems": 12,
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "limitations": {
+            "items": {
+              "maxLength": 1200,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Limitations",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 1200,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Missing",
+            "type": "array"
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceObservation"
+            },
+            "maxItems": 16,
+            "title": "Observations",
+            "type": "array"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "assessment",
+          "observations",
+          "missing",
+          "conflicts",
+          "actions",
+          "limitations"
+        ],
+        "title": "EvidenceReviewDraft",
+        "type": "object"
+      },
       "Finding": {
         "additionalProperties": true,
         "properties": {
@@ -2688,6 +2824,49 @@
         "title": "QueuePage",
         "type": "object"
       },
+      "ReviewUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "completion_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Tokens"
+          },
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          }
+        },
+        "title": "ReviewUsage",
+        "type": "object"
+      },
       "RunTransitionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3823,6 +4002,132 @@
           }
         ],
         "summary": "Model Contract",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agent-runs/{run_id}/report": {
+      "get": {
+        "operationId": "read_review_report_v1_agent_runs__run_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Review Report V1 Agent Runs  Run Id  Report Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Read Review Report",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "operationId": "complete_review_report_v1_agent_runs__run_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceReviewDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Complete Review Report V1 Agent Runs  Run Id  Report Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          }
+        ],
+        "summary": "Complete Review Report",
         "tags": [
           "agents"
         ]

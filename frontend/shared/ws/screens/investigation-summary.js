@@ -29,7 +29,7 @@ export function actionControl(next, loan, { primary = false } = {}) {
   return `<span class="ops-note">${esc(actionLabel(next.raw))}</span>`;
 }
 
-export function opsFrame({ loan, evaluation, proposals, why, next, journey, counts, tab }) {
+export function opsFrame({ loan, evaluation, proposals, why, next, journey, tabs, tab }) {
   const amounts = evaluation?.amounts || {};
   const apr = evaluation?.apr || {};
   const workflow = loan.workflow || {};
@@ -70,7 +70,7 @@ export function opsFrame({ loan, evaluation, proposals, why, next, journey, coun
       </div>
     </details>
     <div class="ops-toolbar">
-      ${tabRow([["examine", "Examination", counts.examine], ["documents", "Documents"], ["requests", "Requests", counts.requests], ["correction", "Correction", counts.correction], ["history", "History", counts.history]], tab, `#/loans/${esc(loan.loan_id)}`)}
+      ${tabRow(tabs, tab, `#/loans/${esc(loan.loan_id)}`)}
       <span class="ops-swipe" aria-hidden="true">Swipe tabs →</span>
     </div>
     <div id="inv-body" data-tab="${esc(tab)}"></div>

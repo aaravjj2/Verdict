@@ -72,7 +72,14 @@ class ObjectStore:
                     tmp.unlink(missing_ok=True)
                     raise
             try:
-                os.replace(tmp, path)
+                # Windows rename preserves the first publisher's file even while a reader has it open.
+                if os.name == "nt":
+                    try:
+                        os.rename(tmp, path)
+                    except FileExistsError:
+                        pass
+                else:
+                    os.replace(tmp, path)
             finally:
                 tmp.unlink(missing_ok=True)
         return digest, key

@@ -44,7 +44,7 @@ async function route() {
     switch (current.name) {
       case "overview": await viewOverview(); break;
       case "loans": await viewPortfolio(); break;
-      case "loan": await viewInvestigation(current.id, current.tab); break;
+      case "loan": await viewInvestigation(current.id, current.tab, current.parts[3]); break;
       case "newloan": await viewNewLoan(current.id); break;
       case "tasks": await viewTasks(); break;
       case "task": await viewTask(current.id); break;

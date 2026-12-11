@@ -440,6 +440,7 @@ class AgentRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     agent_kind: Literal["closing_coordinator", "title_escrow", "hazard_insurance", "external_mcp"]
     loan_id: str | None = Field(default=None, max_length=80)
+    expected_version: int | None = Field(default=None, ge=1, strict=True)
     objective: str = Field(default="", max_length=1000)
     network_name: str = Field(min_length=1, max_length=120)
     network_digest: str | None = Field(default=None, max_length=128)
@@ -462,6 +463,32 @@ class RunTransitionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: Literal["WAITING_FOR_EVIDENCE", "WAITING_FOR_HUMAN", "COMPLETED", "FAILED"]
     reason: str = Field(default="", max_length=300)
+
+
+ReviewText = Annotated[str, Field(min_length=1, max_length=1200, pattern=r"\S")]
+ReviewId = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class EvidenceObservation(Strict):
+    interpretation: ReviewText
+    field_ids: list[ReviewId] = Field(min_length=1, max_length=10)
+    finding_id: ReviewId | None = None
+
+
+class ReviewUsage(Strict):
+    prompt_tokens: int | None = Field(default=None, ge=0)
+    completion_tokens: int | None = Field(default=None, ge=0)
+    total_tokens: int | None = Field(default=None, ge=0)
+
+
+class EvidenceReviewDraft(Strict):
+    assessment: ReviewText
+    observations: list[EvidenceObservation] = Field(max_length=16)
+    missing: list[ReviewText] = Field(max_length=12)
+    conflicts: list[EvidenceObservation] = Field(max_length=12)
+    actions: list[ReviewText] = Field(min_length=1, max_length=12)
+    limitations: list[ReviewText] = Field(max_length=12)
+    usage: ReviewUsage | None = None
 
 
 class AutomationAdvanceRequest(BaseModel):

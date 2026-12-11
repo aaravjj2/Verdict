@@ -102,6 +102,15 @@ def _obj(*required: str, **props: str) -> dict[str, Any]:
 
 
 COORD = frozenset({"closing_coordinator", "external_mcp"})
+REVIEW_READS = frozenset({
+    "get_loan_summary", "list_open_findings", "list_evidence",
+    "get_evidence_field", "list_loan_tasks", "verify_audit_receipt",
+})
+
+
+def is_evidence_review(run: dict[str, Any]) -> bool:
+    return (run.get("network_name") == "verdict-evidence-review"
+            or loads(run.get("inference_json") or "{}").get("mode") == "evidence_review")
 TITLE = frozenset({"title_escrow"})
 INSURE = frozenset({"hazard_insurance"})
 PEERS = TITLE | INSURE

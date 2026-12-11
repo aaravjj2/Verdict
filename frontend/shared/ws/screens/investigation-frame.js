@@ -52,6 +52,7 @@ export function frame(data, tab) {
     correction: proposals.length || null,
     history: audit.length || null,
   };
+  const tabs = TABS.map(([id, label]) => [id, label, counts[id]]);
 
   const figures = `
     <div class="case-figures">
@@ -80,12 +81,12 @@ export function frame(data, tab) {
       ${figures}
       ${nextStep(next, loan)}
       ${journey}
-      ${tabRow(TABS.map(([id, label]) => [id, label, counts[id]]), tab, `#/loans/${esc(loan.loan_id)}`)}
+      ${tabRow(tabs, tab, `#/loans/${esc(loan.loan_id)}`)}
       <div id="inv-body" data-tab="${esc(tab)}"></div>
     </div>`;
   }
 
-  return opsFrame({ loan, evaluation, proposals, why, next, journey, counts, tab: tab });
+  return opsFrame({ loan, evaluation, proposals, why, next, journey, tabs, tab });
 }
 
 function nextStep(next, loan) {

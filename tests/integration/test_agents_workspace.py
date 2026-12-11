@@ -277,6 +277,9 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
+    load_cd(env)
+    loan_id = "loan-demo-001"
+    version = env.client.get(f"/v1/loans/{loan_id}", headers=CLOSER).json()["version"]
     capabilities = [
         "get_loan_summary",
         "list_open_findings",
@@ -291,6 +294,7 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
         caps=capabilities,
         network_name="verdict-evidence-review",
         inference={"mode": "evidence_review", "provider": "test-router", "model": "test-model"},
+        expected_version=version,
         max_steps=16,
     )
 
@@ -306,11 +310,20 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
                     async with ClientSession(streams[0], streams[1]) as session:
                         await session.initialize()
                         tools = {tool.name for tool in (await session.list_tools()).tools}
-                        summary = await session.call_tool("get_loan_summary", {"loan_id": "loan-demo-001"})
+                        summary = await session.call_tool("get_loan_summary", {"loan_id": loan_id})
                         denied = await session.call_tool("create_correction_proposal", {})
-                        return tools, summary, denied
+                        for name in ("list_open_findings", "list_loan_tasks", "verify_audit_receipt"):
+                            assert not (await session.call_tool(name, {"loan_id": loan_id})).is_error
+                        inventory = await session.call_tool("list_evidence", {"loan_id": loan_id})
+                        fields = []
+                        for artifact in json.loads(inventory.content[0].text)["result"]["artifacts"]:
+                            if artifact["field_count"] and artifact["state"] in {"APPLIED", "EVIDENCE_ONLY"}:
+                                evidence = await session.call_tool("get_evidence_field", {"artifact_id": artifact["artifact_id"]})
+                                assert not evidence.is_error
+                                fields.extend(json.loads(evidence.content[0].text)["result"]["fields"])
+                        return tools, summary, denied, fields
 
-    tools, summary, denied = anyio.run(main)
+    tools, summary, denied, fields = anyio.run(main)
     assert tools == set(capabilities)
     summary_payload = json.loads(summary.content[0].text)
     assert summary_payload["status"] == "SUCCEEDED"
@@ -319,7 +332,7 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
     assert json.loads(denied.content[0].text)["error_code"] == "CAPABILITY_NOT_APPROVED"
 
     detail = env.client.get(f"/v1/agent-runs/{run['run_id']}", headers=CLOSER).json()
-    assert [item["tool"] for item in detail["invocations"]] == [
+    assert [item["tool"] for item in detail["invocations"][:2]] == [
         "get_loan_summary",
         "create_correction_proposal",
     ]
@@ -328,7 +341,42 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
         headers=CLOSER,
         json={"state": "COMPLETED", "reason": "evidence review test complete"},
     )
-    assert finished.status_code == 200 and finished.json()["state"] == "COMPLETED"
+    assert finished.status_code == 409
+    report_url = f"/v1/agent-runs/{run['run_id']}/report"
+    draft = {"assessment": "The file needs a closing specialist.", "observations": [], "missing": [],
+             "conflicts": [], "actions": ["Inspect the committed disclosure."], "limitations": []}
+    invalid = {**draft, "observations": [{"interpretation": "Unknown field.", "field_ids": ["made-up"]}]}
+    assert env.client.post(report_url, headers=CLOSER, json=invalid).status_code == 422
+    assert fields
+    draft["observations"] = [{"interpretation": "The file contains an extracted disclosure field.",
+                              "field_ids": [fields[0]["field_id"]]}]
+    saved = env.client.post(report_url, headers=CLOSER, json=draft)
+    assert saved.status_code == 200, saved.text
+    report = saved.json()
+    assert report["loan_version"] == version and report["release_allowed"] is False
+    assert report["financial"]["amounts"]["trid_cure_minor"] == 61500
+    assert report["audit"]["valid"] and report["report_hash"]
+    assert env.client.get(report_url, headers=CLOSER).json() == report
+    assert env.client.get(report_url, headers=OTHER).status_code in (403, 404)
+    assert env.client.get(f"/v1/agent-runs/{run['run_id']}", headers=CLOSER).json()["state"] == "COMPLETED"
+
+
+def test_evidence_review_requires_approved_revision_and_server_scope(env):
+    loan_id = "loan-demo-001"
+    version = env.client.get(f"/v1/loans/{loan_id}", headers=CLOSER).json()["version"]
+    payload = {"agent_kind": "external_mcp", "loan_id": loan_id, "network_name": "verdict-evidence-review",
+               "expected_version": version, "consent": CONSENT}
+    create = "/v1/agent-runs"
+    assert env.client.post(create, headers=CLOSER, json={**payload, "expected_version": version + 1}).status_code == 409
+    assert env.client.post(create, headers=CLOSER,
+                           json={**payload, "capabilities": ["calculate_closing_compliance"]}).status_code == 403
+    run = env.client.post(create, headers=CLOSER, json=payload)
+    assert run.status_code == 201
+    draft = {"assessment": "No required reads.", "observations": [], "missing": [], "conflicts": [],
+             "actions": ["Review the case."], "limitations": []}
+    assert env.client.post(f"/v1/agent-runs/{run.json()['run_id']}/report", headers=CLOSER, json=draft).status_code == 409
+    load_cd(env)
+    call(env, run.json(), "get_loan_summary", {"loan_id": loan_id}, expect=409)
 
 
 def test_mcp_rejects_non_run_tokens(env):
