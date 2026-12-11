@@ -601,6 +601,58 @@ def test_claim_reviews_are_advisory_and_bound_to_the_stored_report(env):
     assert env.client.post(url, headers=run_headers, json=body).status_code == 401
 
 
+def test_evidence_request_origin_is_validated_and_stored(env):
+    load_cd(env)
+    version = env.loan("loan-demo-001")["version"]
+    run = start_run(env, kind="external_mcp", caps=EVIDENCE_READ_ONLY, network_name="verdict-evidence-review",
+                    inference={"mode": "evidence_review", "provider": "test", "model": "test-model"},
+                    max_steps=16, expected_version=version)
+    call(env, run, "get_loan_summary", {"loan_id": "loan-demo-001"})
+    findings = call(env, run, "list_open_findings", {"loan_id": "loan-demo-001"})["result"]
+    evidence = call(env, run, "list_evidence", {"loan_id": "loan-demo-001"})["result"]
+    artifact = next(item for item in evidence["artifacts"] if item["field_count"]
+                    and item["state"] in ("APPLIED", "EVIDENCE_ONLY"))
+    inspected = call(env, run, "get_evidence_field", {"artifact_id": artifact["artifact_id"]})["result"]
+    call(env, run, "list_loan_tasks", {"loan_id": "loan-demo-001"})
+    call(env, run, "verify_audit_receipt", {"loan_id": "loan-demo-001"})
+    field_id = inspected["fields"][0]["field_id"]
+    finding_id = findings["findings"][0]["finding_id"]
+    draft = {"assessment": "Synthetic review.", "observations": [
+        {"interpretation": "The quoted fee is supported.", "claim_type": "SOURCE", "field_ids": [field_id]},
+        {"interpretation": "The zero-tolerance finding is server-computed.", "claim_type": "FINANCIAL",
+         "finding_id": finding_id}],
+        "missing": [], "conflicts": [], "actions": ["Review the deterministic findings."], "limitations": []}
+    saved = env.client.post(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER, json=draft)
+    assert saved.status_code == 200, saved.text
+    report = saved.json()
+    origin = {"run_id": run["run_id"], "report_hash": report["report_hash"],
+              "claim_group": "observations", "claim_index": 0, "field_ids": [field_id]}
+    title = next(item["principal_id"] for item in
+                 env.client.get("/v1/directory", headers=CLOSER).json()["counterparties"] if item["role"] == "title_peer")
+    invite = {"kind": "TITLE_FEE_REVISION", "assignee_principal_id": title,
+              "finding_id": finding_id, "origin": origin}
+    url = "/v1/loans/loan-demo-001/tasks"
+
+    def invite_with(body, key):
+        return env.client.post(url, headers={**CLOSER, "Idempotency-Key": key}, json=body)
+
+    changed = invite_with({**invite, "origin": {**origin, "report_hash": "0" * 64}}, "origin-bad-hash")
+    assert changed.status_code == 422 and changed.json()["code"] == "ORIGIN_REPORT_CHANGED", changed.text
+    outside = invite_with({**invite, "origin": {**origin, "field_ids": ["fld-not-in-claim"]}}, "origin-bad-field")
+    assert outside.status_code == 422 and outside.json()["code"] == "ORIGIN_INVALID"
+    no_claim = invite_with({**invite, "origin": {**origin, "claim_index": 9}}, "origin-bad-index")
+    assert no_claim.status_code == 422 and no_claim.json()["code"] == "ORIGIN_INVALID"
+
+    created = invite_with(invite, "origin-ok")
+    assert created.status_code == 201, created.text
+    task_id = created.json()["task_id"]
+    task = env.client.get(f"/v1/tasks/{task_id}", headers=CLOSER).json()
+    assert task["origin"] == {"run_id": run["run_id"], "report_hash": report["report_hash"],
+                              "claim_group": "observations", "claim_type": "SOURCE",
+                              "claim_index": 0, "field_ids": [field_id]}
+    assert task["finding_id"] == finding_id
+
+
 def test_mcp_rejects_non_run_tokens(env):
     assert env.client.post("/mcp", json={}).status_code == 503  # transport not started outside the app lifespan
     with env.client as c:

@@ -258,6 +258,8 @@ export function requests(data, actions) {
         ${finding ? `<p><a class="linkish" href="#/loans/${esc(loan.loan_id)}/examine/${esc(finding.finding_id)}">Open finding · ${esc(titleCase(finding.rule_id.replaceAll("_", " ")))}</a></p>`
           : task.finding_id ? `<p class="fine">Linked historical finding <code>${esc(task.finding_id)}</code></p>` : ""}
         ${task.instructions ? `<p class="fine">Request context · ${esc(task.instructions)}</p>` : ""}
+        ${task.origin ? `<p class="fine">Originating claim · ${esc(titleCase(String(task.origin.claim_type || "").replaceAll("_", " ").toLowerCase()))} · ${esc(task.origin.claim_group)} ${esc(Number(task.origin.claim_index) + 1)} · report ${esc(String(task.origin.report_hash || "").slice(0, 16))}
+          <button class="btn btn--quiet" type="button" data-open-origin-claim="${esc(task.task_id)}" data-origin-run="${esc(task.origin.run_id)}" data-origin-group="${esc(task.origin.claim_group)}" data-origin-index="${esc(task.origin.claim_index)}">Open the claim</button></p>` : ""}
         ${evaluationText ? `<p class="fine">${esc(evaluationText)}</p>` : ""}
       </div>
       ${submissionReceipt(task)}

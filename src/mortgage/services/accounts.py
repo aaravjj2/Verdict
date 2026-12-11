@@ -299,6 +299,7 @@ def invite_counterparty(ctx, loan_id, body, idem_key):
         task = tasks.create_request(conn, ctx, loan_id, {
             "kind": body["kind"], "assignee_principal_id": pid, "expires_in_seconds": body["expires_in_seconds"],
             "finding_id": body.get("finding_id"), "instructions": body.get("instructions", ""),
+            "origin": body.get("origin"),
         }, invited_fee_key=fee_key)
         execute(conn, """UPDATE membership SET active = 0, task_scope_id = :k, loan_scope_json = :s
                         WHERE tenant_id = :t AND principal_id = :p""",

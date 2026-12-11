@@ -27,6 +27,25 @@ def claim_type_of(claim: dict[str, Any]) -> str:
     return "FINANCIAL" if claim.get("finding_id") and not claim.get("field_ids") else "SOURCE"
 
 
+def validate_origin(conn, tenant_id: str, loan_id: str, origin: dict[str, Any]) -> dict[str, Any]:
+    """Resolve one report claim for an evidence request; the task stores only validated provenance."""
+    report = stored_report(conn, tenant_id, origin["run_id"])
+    if report is None or report["loan_id"] != loan_id:
+        raise Invalid("The originating review is not available on this case", code="ORIGIN_INVALID")
+    if origin["report_hash"] != report["report_hash"]:
+        raise Invalid("The originating report has a different hash", code="ORIGIN_REPORT_CHANGED")
+    claims = report["model_review"].get(origin["claim_group"]) or []
+    if origin["claim_index"] >= len(claims):
+        raise Invalid("The originating claim is not in that report", code="ORIGIN_INVALID")
+    claim = claims[origin["claim_index"]]
+    cited = set(claim.get("field_ids") or [])
+    if not set(origin["field_ids"]).issubset(cited):
+        raise Invalid("The origin cites a field outside that claim", code="ORIGIN_INVALID")
+    return {"run_id": origin["run_id"], "report_hash": report["report_hash"],
+            "claim_group": origin["claim_group"], "claim_type": claim_type_of(claim),
+            "claim_index": origin["claim_index"], "field_ids": sorted(set(origin["field_ids"]))}
+
+
 def _view(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row[key] for key in ("claim_review_id", "run_id", "report_hash", "loan_id", "claim_group",
                                       "claim_index", "claim_type", "classification", "note",

@@ -75,11 +75,21 @@ def create_request(conn, ctx: Ctx, loan_id: str, body: dict[str, Any], *, invite
     quotas.check(conn, ctx.settings, ctx.tenant_id, "task")
     task_id = new_id("task")
     now = clock.now()
+    origin = body.get("origin")
+    if origin is not None:
+        from . import claim_reviews  # local import keeps the task service free of a module cycle
+        origin = claim_reviews.validate_origin(conn, ctx.tenant_id, loan_id, origin)
+    else:
+        origin = {}
     insert(conn, "task", {
         "tenant_id": ctx.tenant_id, "task_id": task_id, "loan_id": loan_id, "kind": kind, "assignee_principal_id": assignee,
         "permitted_fields_json": dumps(sorted(PERMITTED_FIELDS[kind])), "finding_id": finding_id,
         "expected_version": loan["current_version"],
         "instructions": str(body.get("instructions", ""))[:1000], "state": "CREATED",
+        "origin_run_id": origin.get("run_id"), "origin_report_hash": origin.get("report_hash"),
+        "origin_claim_group": origin.get("claim_group"), "origin_claim_type": origin.get("claim_type"),
+        "origin_claim_index": origin.get("claim_index"),
+        "origin_field_ids_json": dumps(origin.get("field_ids") or []),
         "expires_at": clock.iso(now + timedelta(seconds=ttl)), "created_by": ctx.principal.principal_id,
         "invited_fee_key": invited_fee_key,
         "created_at": clock.iso(now), "updated_at": clock.iso(now),
@@ -110,6 +120,11 @@ def format_task(t: dict[str, Any], *, loan_ref: str | None, peer: bool, restrict
         view["requested_fee_key"] = t["invited_fee_key"]
     if not peer:
         view.update({"loan_id": t["loan_id"], "assignee_principal_id": t["assignee_principal_id"], "finding_id": t["finding_id"]})
+        if t.get("origin_run_id"):
+            view["origin"] = {"run_id": t["origin_run_id"], "report_hash": t["origin_report_hash"],
+                              "claim_group": t["origin_claim_group"], "claim_type": t["origin_claim_type"],
+                              "claim_index": t["origin_claim_index"],
+                              "field_ids": loads(t.get("origin_field_ids_json") or "[]")}
     return view
 
 

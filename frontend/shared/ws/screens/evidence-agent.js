@@ -323,6 +323,9 @@ function wireAgent(host, data) {
         finding_id: request.dataset.eaRequest,
         run_id: request.dataset.eaRequestRun || null,
         report_hash: request.dataset.eaRequestHash || null,
+        claim_group: request.dataset.eaRequestGroup || null,
+        claim_index: Number.isInteger(Number(request.dataset.eaRequestIndex)) && request.dataset.eaRequestIndex !== ""
+          ? Number(request.dataset.eaRequestIndex) : null,
         observation: request.dataset.eaRequestNote || "",
         field_ids: String(request.dataset.eaRequestFields || "").split(",").filter(Boolean),
       }));
@@ -978,7 +981,7 @@ function renderReport(report, currentVersion, runs = []) {
   const observations = (items, empty, group) => items.length
     ? `<ul>${items.map((item, index) => `<li class="ea__claim">
         <div class="ea__claim-head"><p>${badge(titleCase(String(claimTypeOf(item)).toLowerCase()), claimTone(claimTypeOf(item)))} <span data-ea-claim-support="${group}:${index}">${supportBadge(latest(group, index))}</span> ${esc(item.interpretation)}</p>
-        <div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}
+        <div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-group="${group}" data-ea-request-index="${index}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}
           <button class="btn btn--quiet" type="button" data-ea-claim="${group}:${index}" aria-expanded="false" aria-controls="${esc(panelId(report.run_id, group, index))}">Inspect claim</button></div></div>
         <div class="ea__claim-panel" id="${esc(panelId(report.run_id, group, index))}" data-ea-claim-panel="${group}:${index}" data-ea-claim-run="${esc(report.run_id)}" hidden></div>
       </li>`).join("")}</ul>`
@@ -1398,7 +1401,10 @@ async function loadLatest(host, data) {
     }
     history.innerHTML = runs.map((run) => `<div class="ea__history-row"><span class="mono">v${esc(run.loan_version_at_start)} · ${esc(run.state)} · ${esc(run.created_at)}</span>
       <button class="btn" type="button" data-ea-open-report="${esc(run.run_id)}">Open record</button></div>`).join("") + '<div data-ea-history-detail></div>';
-    const selection = runs.find((run) => run.run_id === host.selectedRun)
+    const requested = sessionStorage.getItem("verdict-open-run");
+    if (requested) sessionStorage.removeItem("verdict-open-run");
+    const selection = (requested && runs.find((run) => run.run_id === requested))
+      || runs.find((run) => run.run_id === host.selectedRun)
       || runs.find((run) => run.state === "COMPLETED" && run.loan_version_at_start === data.loan.version)
       || runs.find((run) => run.state === "COMPLETED") || runs[0];
     const stale = host.querySelector("[data-ea-stale]");

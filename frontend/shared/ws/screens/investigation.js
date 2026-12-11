@@ -366,6 +366,15 @@ function wireBody() {
     button.addEventListener("click", () => act(button.dataset.action, button));
   });
 
+  document.querySelectorAll("[data-open-origin-claim]").forEach((button) => {
+    button.addEventListener("click", () => {
+      sessionStorage.setItem("verdict-claim-focus",
+        `${button.dataset.originGroup}:${button.dataset.originIndex}|${button.dataset.originRun}`);
+      sessionStorage.setItem("verdict-open-run", button.dataset.originRun);
+      location.hash = `#/loans/${encodeURIComponent(state.loanId)}/agent`;
+    });
+  });
+
   document.querySelectorAll("[data-proposal]").forEach((button) => {
     button.addEventListener("click", async () => {
       const host = button.closest(".prop")?.querySelector(".prop__detail");
@@ -566,6 +575,11 @@ function requestEvidence() {
           context.report_hash ? `report ${String(context.report_hash).slice(0, 16)}` : "",
           (context.field_ids || []).length ? `cited fields ${context.field_ids.join(", ")}` : "",
         ].filter(Boolean).join(" · ").slice(0, 1000);
+        if (context.run_id && context.report_hash && context.claim_group != null && context.claim_index != null) {
+          body.origin = { run_id: context.run_id, report_hash: context.report_hash,
+            claim_group: context.claim_group, claim_index: context.claim_index,
+            field_ids: context.field_ids || [] };
+        }
       }
       const result = await api.requestTask(loanId, body);
       sessionStorage.removeItem("verdict-request-context");

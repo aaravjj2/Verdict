@@ -3,6 +3,28 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## V3.2 follow-up: structured evidence-request provenance · 2026-12-11
+
+V3.1 carried the originating observation, run, report hash and cited fields as free text in the
+task's `instructions`. A request now also stores the exact claim, validated before the task exists.
+
+* **Contract** — `TaskRequest` and `CounterpartyInvite` accept an optional `origin`
+  (`run_id`, `report_hash`, `claim_group`, `claim_index`, `field_ids`). The server resolves the
+  stored report, requires the same case and hash (`ORIGIN_REPORT_CHANGED`), a real claim index and
+  a cited-field subset of that claim (`ORIGIN_INVALID`). Only a stored report can be an origin.
+* **Schema** — migration 0022 adds the origin columns to `task`; `format_task` exposes `origin`
+  only to lender-side reads, never to the counterparty.
+* **UI** — Requests shows “Originating claim · type · group n · report hash” with an “Open the
+  claim” action. It opens the exact report run and expands that claim in the V3.2 inspector, so
+  request → claim → citation → request is a closed loop. `instructions` remains the readable note.
+
+Verified: the integration test rejects a changed hash, a claim index outside the report and a field
+outside the claim, then stores a valid origin and asserts the task projection. In the browser, the
+saved report's TRID_ZERO observation created `task-390db5316cf5b229` with a `FINANCIAL` origin at
+report `4a0adf83…`; Requests rendered “Originating claim” and the action reopened that run with
+observation 2 expanded. JavaScript **48 passed**; the focused agent, onboarding, closing and
+task-access suites passed.
+
 ## V3.2 interactive claim and evidence review · 2026-12-11
 
 A saved report is now inspectable claim by claim in the same workspace. The inspector opens inline
@@ -258,3 +280,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 12 | Transaction timeline | The history tab now presents an authoritative, filterable timeline of documents, deterministic financial results, investigations, evidence requests, corrections and decisions, each with a hash-chained receipt, document inspection and financial-detail navigation; inspector panes fit the viewport |
 | 13 | V3.1 claim-to-receipt provenance | Typed claims (SOURCE/FINANCIAL/EXECUTION/AUDIT/TASK/HYPOTHESIS) validated against their own receipts; authority assertions rejected; evidence requests carry finding, run, report hash and cited fields; adversarial tests and a fresh Free-Pi run covering every claim type |
 | 14 | V3.2 claim and evidence review | Inline claim inspector with resolved field values, findings, execution receipts, audit reads and tasks; citation-to-source, finding, request, activity and run navigation; five explicit support classifications with append-only advisory annotations bound to the report hash; desktop and 390 px captures |
+| 15 | Structured request provenance | Evidence requests store a validated origin claim (run, report hash, claim coordinates, cited fields); Requests links back to the exact claim in the report run, and the counterparty never sees internal origin data |

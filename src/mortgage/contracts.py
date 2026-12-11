@@ -410,12 +410,22 @@ class DecisionRequest(Strict):
     expected_state_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
 
+class EvidenceRequestOrigin(Strict):
+    # The exact report claim a human chose; validated against the stored report before the task exists.
+    run_id: str = Field(min_length=1, max_length=100)
+    report_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    claim_group: Literal["observations", "conflicts"]
+    claim_index: int = Field(ge=0, le=27)
+    field_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
 class TaskRequest(Strict):
     kind: Literal["INSURANCE_BINDER", "TITLE_FEE_REVISION"]
     assignee_principal_id: str = Field(max_length=100)
     finding_id: str | None = None
     instructions: str = Field(default="", max_length=1000)
     expires_in_seconds: int = Field(default=259200, ge=60, le=1209600)
+    origin: EvidenceRequestOrigin | None = None
 
 
 class SubmissionRequest(BaseModel):

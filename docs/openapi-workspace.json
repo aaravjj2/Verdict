@@ -1178,6 +1178,16 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceRequestOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1652,6 +1662,52 @@
           "interpretation"
         ],
         "title": "EvidenceObservation",
+        "type": "object"
+      },
+      "EvidenceRequestOrigin": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_group": {
+            "enum": [
+              "observations",
+              "conflicts"
+            ],
+            "title": "Claim Group",
+            "type": "string"
+          },
+          "claim_index": {
+            "maximum": 27.0,
+            "minimum": 0.0,
+            "title": "Claim Index",
+            "type": "integer"
+          },
+          "field_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Field Ids",
+            "type": "array"
+          },
+          "report_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Report Hash",
+            "type": "string"
+          },
+          "run_id": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "report_hash",
+          "claim_group",
+          "claim_index"
+        ],
+        "title": "EvidenceRequestOrigin",
         "type": "object"
       },
       "EvidenceReviewDraft": {
@@ -3694,6 +3750,16 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceRequestOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.security import APIKeyCookie
 from pydantic import Field, SecretStr
 
-from ..contracts import AuditReceipt, Strict
+from ..contracts import AuditReceipt, EvidenceRequestOrigin, Strict
 from ..db import Database, clock
 from ..errors import Forbidden, Invalid
 from ..services import accounts
@@ -69,6 +69,7 @@ class CounterpartyInvite(Strict):
     finding_id: str | None = Field(default=None, max_length=80)
     fee_key: str | None = Field(default=None, min_length=1, max_length=100)
     instructions: str = Field(default="", max_length=1000)
+    origin: EvidenceRequestOrigin | None = None
 
 
 class CounterpartyInvitation(Strict):
