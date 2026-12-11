@@ -480,6 +480,9 @@ table { border-collapse: collapse; width: 100%; }
 .ea__support-choice input { accent-color: var(--signal); }
 @media (max-width: 720px) {
   .ea__claim-head { flex-direction: column; }
+  .ea__claim-head > p { flex: 1 1 auto; }
+  /* Citations stay one tap away in the inspector; keep the report row short on phones. */
+  .ea__claim-head .ea__actions [data-ea-source] { display: none; }
   .ea__claim-panel { padding: 12px 10px; }
 }
 .ea__trail { border-top: 1px solid var(--line); padding-top: 10px; }

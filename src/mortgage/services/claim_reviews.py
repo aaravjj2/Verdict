@@ -14,6 +14,7 @@ from ..policy.firewall import authorize
 from . import agents, audit, events
 from .evidence_review import stored_report
 from .loans import Ctx, lock_loan
+from .sessions import verify_workspace_credential
 
 CLASSIFICATIONS = ("DIRECTLY_SUPPORTED", "PARTIALLY_SUPPORTED", "UNSUPPORTED", "CONTRADICTED", "UNABLE_TO_VERIFY")
 GROUPS = ("observations", "conflicts")
@@ -56,6 +57,9 @@ def annotate(ctx: Ctx, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
     authorize(ctx.principal, "review.annotate")
     run = agents.get_run(ctx, run_id)
     with ctx.db.tx() as conn:
+        # The agent-run prefix is excluded from the write-fencing database, so re-verify here.
+        if not ctx.settings.demo_mode:
+            verify_workspace_credential(conn, ctx.principal, lock=True)
         report = stored_report(conn, ctx.tenant_id, run_id)
         if report is None:
             raise NotFound("review report not found")
@@ -78,6 +82,7 @@ def annotate(ctx: Ctx, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                                 event_type="evidence.claim_reviewed", actor_ref=ctx.principal.ref(),
                                 correlation_id=ctx.correlation_id,
                                 details={"run_id": run_id, "report_hash": report["report_hash"],
+                                         "claim_review_id": row["claim_review_id"],
                                          "claim_group": body["claim_group"], "claim_index": body["claim_index"],
                                          "claim_type": claim_type, "classification": body["classification"],
                                          "note_present": bool(body["note"])})

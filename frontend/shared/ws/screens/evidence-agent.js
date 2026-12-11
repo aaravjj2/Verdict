@@ -1110,7 +1110,7 @@ function claimReferenceList(report, claim, details, invocations) {
     : '<p class="fine">No reference resolves for this claim.</p>';
 }
 
-async function buildClaimPanel(host, report, group, index) {
+async function buildClaimPanel(host, report, group, index, moveFocus = true) {
   const panel = host.querySelector(`[data-ea-claim-panel="${group}:${index}"]`);
   if (!panel) return;
   if (!report) {
@@ -1152,15 +1152,16 @@ async function buildClaimPanel(host, report, group, index) {
     ${claimReferenceList(report, claim, details, invocations)}
     <h5>Reviewer record</h5>
     ${form}`;
-  panel.querySelector("h4")?.focus({ preventScroll: true });
+  if (moveFocus) panel.querySelector("h4")?.focus({ preventScroll: true });
 }
 
-async function toggleClaim(host, button) {
+async function toggleClaim(host, button, moveFocus = true) {
   const panel = document.getElementById(button.getAttribute("aria-controls"));
   if (!panel) return;
   if (button.getAttribute("aria-expanded") === "true") {
     button.setAttribute("aria-expanded", "false");
     panel.hidden = true;
+    sessionStorage.removeItem("verdict-claim-focus");
     return;
   }
   const report = claimReportCache.get(panel.dataset.eaClaimRun);
@@ -1169,14 +1170,14 @@ async function toggleClaim(host, button) {
   panel.hidden = false;
   sessionStorage.setItem("verdict-claim-focus", `${button.dataset.eaClaim}|${panel.dataset.eaClaimRun}`);
   panel.innerHTML = '<p class="fine">Loading the claim and its references…</p>';
-  await buildClaimPanel(host, report, group, Number(rawIndex));
+  await buildClaimPanel(host, report, group, Number(rawIndex), moveFocus);
 }
 
 function restoreClaimFocus(host, report) {
   const stored = sessionStorage.getItem("verdict-claim-focus");
   if (!stored || !stored.endsWith(`|${report.run_id}`)) return;
   const button = host.querySelector(`[data-ea-claim="${stored.split("|")[0]}"]`);
-  if (button && button.getAttribute("aria-expanded") !== "true") toggleClaim(host, button);
+  if (button && button.getAttribute("aria-expanded") !== "true") toggleClaim(host, button, false);
 }
 
 async function saveClaimReview(form, host) {
@@ -1195,6 +1196,11 @@ async function saveClaimReview(form, host) {
         claim_index: Number(form.dataset.eaReviewIndex), classification,
         note: form.querySelector('textarea[name="note"]')?.value.trim() || "",
       });
+    } catch (error) {
+      if (status) status.textContent = error.message || "The review could not be saved.";
+      return;
+    }
+    try {
       const listing = await api.claimReviews(runId);
       claimReviewCache.set(runId, listing);
       const report = claimReportCache.get(runId);
@@ -1205,8 +1211,9 @@ async function saveClaimReview(form, host) {
       if (summary) summary.textContent = claimSummaryText(listing);
       if (report) await buildClaimPanel(host, report, group, index);
       toast("Claim review saved as an advisory annotation.", "ok");
-    } catch (error) {
-      if (status) status.textContent = error.message || "The review could not be saved.";
+    } catch {
+      // The 201 already committed; never invite a duplicate retry just because the refresh failed.
+      toast("Claim review saved. Refresh the report to load the latest annotation.", "ok");
     }
   });
 }

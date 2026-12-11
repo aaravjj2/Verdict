@@ -592,6 +592,8 @@ def test_claim_reviews_are_advisory_and_bound_to_the_stored_report(env):
     events = [item for item in audit if item["event_type"] == "evidence.claim_reviewed"]
     assert [item["details"]["report_hash"] for item in events] == [report["report_hash"]] * 2
     assert {item["details"]["classification"] for item in events} == {"DIRECTLY_SUPPORTED", "UNABLE_TO_VERIFY"}
+    assert {item["details"]["claim_review_id"] for item in events} == {
+        annotation["claim_review_id"], second.json()["claim_review_id"]}
 
     assert env.client.get(url, headers=OTHER).status_code == 404
     assert env.client.post(url, headers=OTHER, json=body).status_code == 404
