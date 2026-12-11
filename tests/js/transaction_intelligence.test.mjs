@@ -29,4 +29,8 @@ test("submission receipt and reassessment stay distinct from a resolved finding"
   assert.match(after, /Linked historical finding/);
   assert.match(after, /reconciliation recorded at v3/);
   assert.doesNotMatch(after, /awaiting reassessment|Resolved/);
+  const unavailable = requests({ loan: { ...loan, latest_evaluation_id: "eval-demo" },
+    tasks: [task], findings, evaluation: null }, actions);
+  assert.match(unavailable, /reassessment status unavailable/);
+  assert.doesNotMatch(unavailable, /awaiting reassessment/);
 });

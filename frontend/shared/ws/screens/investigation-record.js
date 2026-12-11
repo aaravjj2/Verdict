@@ -220,7 +220,11 @@ function submissionReceipt(task) {
 export function requests(data, actions) {
   const { loan, evaluation } = data;
   const applied = (task) => Math.max(0, ...(task.submissions || []).map((submission) => submission.applied_version || 0));
-  const needsReassessment = (task) => applied(task) > (evaluation?.loan_version ?? 0);
+  const recorded = (data.audit || []).filter((event) => event.event_type === "evaluation.completed")
+    .map((event) => event.details?.loan_version).filter(Number.isInteger);
+  const evaluatedVersion = Math.max(0, evaluation?.loan_version ?? 0, ...recorded);
+  const needsReassessment = (task) => applied(task) > evaluatedVersion
+    && (evaluation != null || !loan.latest_evaluation_id && applied(task) === loan.version);
   const pending = data.tasks.filter(needsReassessment);
   const ordered = [...pending, ...data.tasks.filter((task) => !needsReassessment(task))];
   return `<section class="reqs">
@@ -236,9 +240,10 @@ export function requests(data, actions) {
     </div><div id="requests-status" role="status"></div>` : ""}
     ${ordered.length ? ordered.map((task) => {
       const finding = data.findings.find((record) => record.finding_id === task.finding_id);
-      const evaluationText = !applied(task) ? "" : needsReassessment(task)
-        ? `Evidence applied at v${applied(task)} · reassessment pending`
-        : `Evidence applied at v${applied(task)} · reconciliation recorded at v${evaluation.loan_version}`;
+      const version = applied(task);
+      const review = version <= evaluatedVersion ? `reconciliation recorded at v${evaluatedVersion}`
+        : needsReassessment(task) ? "reassessment pending" : "reassessment status unavailable";
+      const evaluationText = version > 0 ? `Evidence applied at v${version} · ${review}` : "";
       return `<article class="req${task.access_revoked ? " req--revoked" : ""}">
       <div class="req__head">
         <div><h3>${esc(taskName(task))}</h3><p class="fine">${esc(task.task_id)} · assigned to ${esc(task.assignee_principal_id || "—")}</p></div>
