@@ -98,7 +98,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
 
   const { close } = sheet({
     title: "Evidence inspector",
-    width: "1100px",
+    width: "min(1100px, 96vw)",
     cancel: "Close",
     closeOnly: true,
     body: `<div class="inspector" data-field-id="${esc(fieldId)}">

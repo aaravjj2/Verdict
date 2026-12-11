@@ -609,26 +609,109 @@ export async function fillCorrectionPreview(data) {
   }
 }
 
+const TIMELINE_KIND = {
+  case: "Case", document: "Document", financial: "Financial", evidence: "Evidence",
+  investigation: "Investigation", resolution: "Resolution", audit: "Record",
+};
+
+function timelineEvent(event, loanId) {
+  const d = event.details || {};
+  const at = event.occurred_at_utc || event.occurred_at;
+  const actions = [];
+  const doc = d.artifact_id;
+  const scroll = [];
+  switch (event.event_type) {
+    case "loan.created":
+      return { kind: "case", title: "Case opened", body: `Loan Estimate baseline recorded${d.version ? ` at v${d.version}` : ""}.` };
+    case "loan.draft_updated":
+      return { kind: "financial", title: "Draft terms updated", body: "A draft version was recorded before a disclosure governed the case.", scroll: "evals" };
+    case "artifact.quarantined":
+      return { kind: "document", title: "Document received", body: `${titleCase(String(d.kind || "document").replaceAll("_", " "))} queued for extraction${d.size_bytes ? ` · ${Math.round(d.size_bytes / 1024)} KB` : ""}.`, doc };
+    case "artifact.applied":
+      return { kind: "document", title: "Document applied", body: `${plural(d.fields || 0, "extracted field")} committed to the case${(d.reasons || []).length ? ` · ${d.reasons.join("; ")}` : ""}.`, doc };
+    case "artifact.evidence_only":
+      return { kind: "document", title: "Evidence recorded", body: "Kept as supporting evidence; no committed value changed.", doc };
+    case "artifact.rejected":
+      return { kind: "document", title: "Document refused", body: (d.reasons || []).join("; ") || "The server refused this intake.", doc };
+    case "evaluation.completed": {
+      const failing = d.failing_rules || [];
+      const action = failing.length ? ` · failing ${failing.join(", ")}` : " · no failing rule";
+      return { kind: "financial", title: "Deterministic reconciliation", body: `${d.status || "Evaluated"}${action}.`, scroll: "evals" };
+    }
+    case "proposal.created":
+      return { kind: "resolution", title: "Correction proposed", body: `${titleCase(String(d.action_type || "Proposal").replaceAll("_", " "))} awaiting an independent decision.`, link: `#/loans/${loanId}/correction` };
+    case "proposal.expired":
+      return { kind: "resolution", title: "Proposal expired", body: "The intent expired before a decision; it cannot be approved.", link: `#/loans/${loanId}/correction` };
+    case "task.created":
+    case "task.invited":
+      return { kind: "evidence", title: "Evidence requested", body: `${titleCase(String(d.kind || "Evidence").replaceAll("_", " "))} request issued to one counterparty.`, link: `#/loans/${loanId}/requests` };
+    case "task.validated":
+      return { kind: "evidence", title: "Counterparty evidence validated", body: "A submission created a new version; the server must reassess it.", link: `#/loans/${loanId}/requests` };
+    case "agent.run.authorized":
+      return { kind: "investigation", title: "Investigation authorized", body: "A human authorized a read-only Evidence Review run.", link: `#/loans/${loanId}/agent` };
+    case "agent.run.completed":
+      return { kind: "investigation", title: "Investigation completed", body: `${plural(d.invocations || 0, "capability call")}${d.report_hash ? ` · report ${String(d.report_hash).slice(0, 12)}…` : ""}.`, link: `#/loans/${loanId}/agent` };
+    case "agent.run.failed":
+      return { kind: "investigation", title: "Investigation failed", body: d.reason || "The run ended without a saved report.", link: `#/loans/${loanId}/agent` };
+    case "decision.recorded":
+      return { kind: "resolution", title: "Human decision recorded", body: `${titleCase(String(d.decision || "Decision"))} · ${String(d.reason_code || "no reason code").replaceAll("_", " ")}.`, link: `#/loans/${loanId}/correction` };
+    case "organization.admin_invited":
+    case "organization.member_invited":
+    case "organization.invitation_accepted":
+    case "task.access_invited":
+      return { kind: "case", title: titleCase(String(event.event_type).split(".").pop().replaceAll("_", " ")), body: "Access was granted through the workspace's invitation flow." };
+    default:
+      return { kind: "audit", title: titleCase(String(event.event_type || "event").replaceAll(".", " ")), body: "" };
+  }
+}
+
+function transactionTimeline(data) {
+  const events = [...data.audit].sort((a, b) => Number(b.seq) - Number(a.seq));
+  const orders = {};
+  const items = events.map((event) => {
+    const entry = timelineEvent(event, data.loan.loan_id);
+    const key = entry.kind;
+    orders[key] = (orders[key] || 0) + 1;
+    const actions = [];
+    if (entry.doc) actions.push(`<button class="btn btn--quiet" type="button" data-txn-doc="${esc(entry.doc)}">Inspect document</button>`);
+    if (entry.link) actions.push(`<a class="btn btn--quiet" href="${esc(entry.link)}">Open ${esc(entry.kind === "evidence" ? "requests" : entry.kind === "investigation" ? "investigation" : "correction")}</a>`);
+    if (entry.scroll) actions.push(`<button class="btn btn--quiet" type="button" data-txn-scroll="${esc(entry.scroll)}">Financial detail</button>`);
+    return `<li class="txn__item" data-txn-kind="${esc(entry.kind)}">
+      <div class="txn__when"><time datetime="${esc(event.occurred_at_utc || event.occurred_at || "")}">${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time>
+        <span class="txn__kind">${esc(TIMELINE_KIND[entry.kind] || "Record")}</span><span class="mono fine">#${esc(event.seq)}</span></div>
+      <div class="txn__what"><h3>${esc(entry.title)}</h3>
+        ${entry.body ? `<p>${esc(entry.body)}</p>` : ""}
+        <p class="fine">${esc(String(event.actor_ref || "server").replace("principal:", "").slice(0, 28))}</p>
+        ${actions.length ? `<div class="txn__actions">${actions.join("")}</div>` : ""}
+        <details class="tech"><summary>Audit receipt</summary><pre>${esc(JSON.stringify(event, null, 2))}</pre></details>
+      </div></li>`;
+  }).join("");
+  const filters = ["all", ...Object.keys(orders)];
+  return `<section class="txn" aria-label="Transaction timeline">
+    <div class="txn__head">
+      <div><p class="panel__k">Transaction timeline</p><h2>How this closing file evolved</h2>
+        <p class="fine">Newest first. Each entry is an authoritative server record; documents, financial results, investigations and decisions are linked to their records.</p></div>
+      <label class="field txn__filter"><span>Show</span>
+        <select data-timeline-filter>${filters.map((kind) => `<option value="${esc(kind)}">${esc(kind === "all" ? "All events" : TIMELINE_KIND[kind] || kind)} (${esc(kind === "all" ? events.length : orders[kind])})</option>`).join("")}</select></label>
+    </div>
+    ${items ? `<ol class="txn__list">${items}</ol>` : `<p class="quiet">No transaction events have been recorded yet.</p>`}
+  </section>`;
+}
+
 export function history(data) {
   const events = [...data.audit].sort((a, b) => Number(b.seq) - Number(a.seq));
   const decisions = data.proposals.filter((proposal) => ["APPROVED", "REJECTED"].includes(proposal.status));
   return `<div class="hist">
     <section class="hist__main">
       <header class="hist__head">
-        <div><p class="kicker">Audit history</p><h2>Append-only receipts for this case</h2>
-          <p>Each event carries the hash of the one before it. The server verifies the chain; this page displays the result.</p></div>
+        <div><p class="kicker">Transaction history</p><h2>The record of how this file evolved</h2>
+          <p>Documents, deterministic financial results, investigations, evidence requests, corrections and decisions in one authoritative sequence. Every entry carries a hash-chained receipt.</p></div>
         <button class="btn" type="button" data-action="verify">Verify chain</button>
       </header>
       <div id="verify-output" role="status" aria-live="polite"></div>
       ${versionsTable(data)}
       <section class="evals" data-evals aria-live="polite"><p class="panel__k">Reconciliations</p><p class="fine">Reading the evaluations recorded on this case…</p></section>
-      <p class="panel__k hist__k">Audit events</p>
-      ${events.length ? `<ol class="timeline">${events.map((event) => `<li>
-        <div class="timeline__meta"><span class="mono">#${esc(event.seq)}</span><time>${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time></div>
-        <div class="timeline__body"><h3>${esc(titleCase(event.event_type || ""))}</h3>
-          <p class="fine">${esc(event.actor_ref || "server")} · loan version ${esc(event.loan_version ?? "—")}</p>
-          <details class="tech"><summary>Receipt</summary><pre>${esc(JSON.stringify(event, null, 2))}</pre></details></div>
-      </li>`).join("")}</ol>` : `<p class="quiet">No audit events recorded yet.</p>`}
+      ${transactionTimeline(data)}
     </section>
     <aside class="hist__side">
       <section class="panel">

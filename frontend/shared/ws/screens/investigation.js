@@ -311,6 +311,18 @@ function wireBody() {
       artifactId: button.dataset.inspectArtifact, loanId: state.loanId,
     }));
   });
+  document.querySelector("[data-timeline-filter]")?.addEventListener("change", (event) => {
+    const kind = event.currentTarget.value;
+    document.querySelectorAll("[data-txn-kind]").forEach((item) => {
+      item.hidden = kind !== "all" && item.dataset.txnKind !== kind;
+    });
+  });
+  document.querySelectorAll("[data-txn-doc]").forEach((button) => {
+    button.addEventListener("click", () => openEvidenceInspector({ artifactId: button.dataset.txnDoc, loanId: state.loanId }));
+  });
+  document.querySelectorAll("[data-txn-scroll]").forEach((button) => {
+    button.addEventListener("click", () => document.querySelector("[data-evals]")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  });
   document.querySelectorAll("[data-finding]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selected = button.dataset.finding;
