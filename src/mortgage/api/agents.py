@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import JSONResponse
 
 from .. import automation, gateway
-from ..contracts import AgentRunRequest, AutomationAdvanceRequest, CancelRequest, EvidenceReviewDraft, InvocationReceipt, InvocationRequest, ModelContract, RunTransitionRequest
-from ..services import agents, evidence_review
+from ..contracts import AgentRunRequest, AutomationAdvanceRequest, CancelRequest, ClaimReviewRequest, EvidenceReviewDraft, InvocationReceipt, InvocationRequest, ModelContract, RunTransitionRequest
+from ..services import agents, claim_reviews, evidence_review
 from ..services.loans import Ctx
 
 
@@ -42,6 +42,15 @@ def router(ctx):
     @routes.post("/v1/agent-runs/{run_id}/report", tags=["agents"])
     def complete_review_report(run_id: str, body: EvidenceReviewDraft, c: Ctx = Depends(ctx)) -> dict[str, Any]:
         return evidence_review.complete(c, run_id, body)
+
+    @routes.get("/v1/agent-runs/{run_id}/claim-reviews", tags=["agents"])
+    def list_claim_reviews(run_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Advisory human support reviews for each stored report claim."""
+        return claim_reviews.list_reviews(c, run_id)
+
+    @routes.post("/v1/agent-runs/{run_id}/claim-reviews", status_code=201, tags=["agents"])
+    def annotate_claim(run_id: str, body: ClaimReviewRequest, c: Ctx = Depends(ctx)) -> JSONResponse:
+        return JSONResponse(claim_reviews.annotate(c, run_id, body.model_dump()), status_code=201)
 
     @routes.get("/v1/agent-runs/{run_id}/model-contract", tags=["agents"], response_model=ModelContract)
     def model_contract(run_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:

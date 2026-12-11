@@ -528,6 +528,77 @@ def test_claim_types_require_their_own_receipts(env):
     assert report["release_allowed"] is False
 
 
+def test_claim_reviews_are_advisory_and_bound_to_the_stored_report(env):
+    from mortgage.services.claim_reviews import claim_type_of
+
+    assert claim_type_of({"finding_id": "fnd-1", "field_ids": []}) == "FINANCIAL"
+    assert claim_type_of({"finding_id": "fnd-1", "field_ids": ["fld-1"]}) == "SOURCE"
+    assert claim_type_of({"claim_type": "AUDIT"}) == "AUDIT"
+    load_cd(env)
+    version = env.loan("loan-demo-001")["version"]
+    run = start_run(env, kind="external_mcp", caps=EVIDENCE_READ_ONLY, network_name="verdict-evidence-review",
+                    inference={"mode": "evidence_review", "provider": "test", "model": "test-model"},
+                    max_steps=16, expected_version=version)
+    call(env, run, "get_loan_summary", {"loan_id": "loan-demo-001"})
+    call(env, run, "list_open_findings", {"loan_id": "loan-demo-001"})
+    evidence = call(env, run, "list_evidence", {"loan_id": "loan-demo-001"})["result"]
+    artifact = next(item for item in evidence["artifacts"] if item["field_count"]
+                    and item["state"] in ("APPLIED", "EVIDENCE_ONLY"))
+    inspected = call(env, run, "get_evidence_field", {"artifact_id": artifact["artifact_id"]})["result"]
+    call(env, run, "list_loan_tasks", {"loan_id": "loan-demo-001"})
+    call(env, run, "verify_audit_receipt", {"loan_id": "loan-demo-001"})
+    field_id = inspected["fields"][0]["field_id"]
+    draft = {"assessment": "Synthetic review.",
+             "observations": [
+                 {"interpretation": "The disclosed value is quoted.", "claim_type": "SOURCE", "field_ids": [field_id]},
+                 {"interpretation": "A second binder might exist.", "claim_type": "HYPOTHESIS"}],
+             "missing": [], "conflicts": [], "actions": ["Review the deterministic findings."], "limitations": []}
+    saved = env.client.post(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER, json=draft)
+    assert saved.status_code == 200, saved.text
+    report = saved.json()
+    url = f"/v1/agent-runs/{run['run_id']}/claim-reviews"
+    body = {"report_hash": report["report_hash"], "claim_group": "observations", "claim_index": 0,
+            "classification": "DIRECTLY_SUPPORTED", "note": "Checked the quoted amount against the source line."}
+
+    empty = env.client.get(url, headers=CLOSER).json()
+    assert empty["report_hash"] == report["report_hash"] and empty["items"] == [] and empty["summary"]["reviewed"] == 0
+    assert empty["summary"]["claims"] == 2 and empty["summary"]["DIRECTLY_SUPPORTED"] == 0
+
+    stale = env.client.post(url, headers=CLOSER, json={**body, "report_hash": "0" * 64})
+    assert stale.status_code == 409 and stale.json()["code"] == "REPORT_REVISION_CHANGED"
+    missing = env.client.post(url, headers=CLOSER, json={**body, "claim_index": 9})
+    assert missing.status_code == 422 and missing.json()["code"] == "CLAIM_NOT_FOUND"
+    too_long = env.client.post(url, headers=CLOSER, json={**body, "note": "x" * 1001})
+    assert too_long.status_code == 422
+
+    first = env.client.post(url, headers=CLOSER, json=body)
+    assert first.status_code == 201, first.text
+    annotation = first.json()
+    assert annotation["claim_type"] == "SOURCE" and annotation["classification"] == "DIRECTLY_SUPPORTED"
+    assert annotation["audit_event_id"].startswith("aud-")
+    second = env.client.post(url, headers=APPROVER, json={
+        **body, "claim_index": 1, "classification": "UNABLE_TO_VERIFY", "note": "No second binder is in the inventory."})
+    assert second.status_code == 201 and second.json()["claim_type"] == "HYPOTHESIS"
+
+    listing = env.client.get(url, headers=CLOSER).json()
+    assert [item["claim_index"] for item in listing["items"]] == [0, 1]
+    assert listing["summary"]["reviewed"] == 2 and listing["summary"]["claims"] == 2
+    assert listing["summary"]["DIRECTLY_SUPPORTED"] == 1 and listing["summary"]["UNABLE_TO_VERIFY"] == 1
+
+    unchanged = env.client.get(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER).json()
+    assert unchanged["report_hash"] == report["report_hash"]
+    assert unchanged["model_review"] == report["model_review"]
+    audit = env.client.get("/v1/loans/loan-demo-001/audit", headers=AUDITOR).json()["items"]
+    events = [item for item in audit if item["event_type"] == "evidence.claim_reviewed"]
+    assert [item["details"]["report_hash"] for item in events] == [report["report_hash"]] * 2
+    assert {item["details"]["classification"] for item in events} == {"DIRECTLY_SUPPORTED", "UNABLE_TO_VERIFY"}
+
+    assert env.client.get(url, headers=OTHER).status_code == 404
+    assert env.client.post(url, headers=OTHER, json=body).status_code == 404
+    run_headers = {"Authorization": f"Bearer {run['run_token']}"}
+    assert env.client.post(url, headers=run_headers, json=body).status_code == 401
+
+
 def test_mcp_rejects_non_run_tokens(env):
     assert env.client.post("/mcp", json={}).status_code == 503  # transport not started outside the app lifespan
     with env.client as c:

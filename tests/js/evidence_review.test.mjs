@@ -3,7 +3,7 @@ import test from "node:test";
 
 globalThis.location = new URL("https://verdict.example/app.html");
 globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
-const { runModel, knownModels, normalizeDraft, reportChanges } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+const { runModel, knownModels, normalizeDraft, reportChanges, latestClaimReview, claimSupportLabel } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
 const { toBase64 } = await import("../../frontend/shared/ws/core.js");
 
 test("normalizeDraft keeps claim-specific receipts and moves unsupported notes to limitations", () => {
@@ -139,4 +139,21 @@ test("review reads the required MCP evidence and calls a provider without forwar
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("claim reviews resolve the latest annotation per claim and never imply support by default", () => {
+  const listing = { items: [
+    { claim_group: "observations", claim_index: 0, classification: "PARTIALLY_SUPPORTED", created_at: "2026-01-01" },
+    { claim_group: "observations", claim_index: 1, classification: "UNSUPPORTED", created_at: "2026-01-01" },
+    { claim_group: "observations", claim_index: 0, classification: "DIRECTLY_SUPPORTED", created_at: "2026-01-02" },
+    { claim_group: "conflicts", claim_index: 0, classification: "CONTRADICTED", created_at: "2026-01-01" },
+  ] };
+  assert.equal(latestClaimReview(listing, "observations", 0).classification, "DIRECTLY_SUPPORTED");
+  assert.equal(latestClaimReview(listing, "observations", 1).classification, "UNSUPPORTED");
+  assert.equal(latestClaimReview(listing, "conflicts", 0).classification, "CONTRADICTED");
+  assert.equal(latestClaimReview(listing, "conflicts", 1), null);
+  assert.equal(latestClaimReview(null, "observations", 0), null);
+  assert.equal(claimSupportLabel("UNABLE_TO_VERIFY"), "Unable to verify");
+  assert.equal(claimSupportLabel("PARTIALLY_SUPPORTED"), "Partially supported");
+  assert.equal(claimSupportLabel("SOMETHING_ELSE"), "Unreviewed");
 });

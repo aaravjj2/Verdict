@@ -42,10 +42,10 @@ ROLE_ACTIONS: dict[str, frozenset[str]] = {
     "closer": frozenset({
         "organization.read", "loan.read", "loan.create", "loan.edit_draft", "artifact.upload", "artifact.read", "evaluation.run", "evaluation.read",
         "proposal.create", "proposal.read", "task.create", "task.invite", "task.revoke_access", "task.read_any", "audit.read", "events.read", "job.read",
-        "agent.run", "agent.read", "directory.read", "boarding.ingest", "servicing.read",
+        "agent.run", "agent.read", "directory.read", "boarding.ingest", "servicing.read", "review.annotate",
     }),
     "approver": frozenset({"organization.read", "loan.read", "artifact.read", "evaluation.read", "proposal.read", "proposal.decide", "task.read_any", "audit.read", "events.read",
-                           "job.read", "agent.read", "servicing.read"}),
+                           "job.read", "agent.read", "servicing.read", "review.annotate"}),
     "auditor": frozenset({"organization.read", "loan.read", "artifact.read", "evaluation.read", "proposal.read", "audit.read", "audit.verify", "events.read",
                           "job.read", "agent.read", "servicing.read"}),
     # Human servicing staff for boarded loans. Intake and drafts only: no action here changes loan terms or payments.
@@ -67,7 +67,7 @@ ROLE_ACTIONS: dict[str, frozenset[str]] = {
 
 # Actions only an authenticated human may take, whatever role a service principal is given.
 HUMAN_ONLY_ACTIONS = frozenset({"loan.create", "loan.edit_draft", "proposal.decide", "artifact.upload", "agent.run", "demo.seed", "boarding.ingest", "case.review",
-                                "consent.write", "organization.manage", "task.invite", "task.revoke_access"})
+                                "consent.write", "organization.manage", "task.invite", "task.revoke_access", "review.annotate"})
 
 TASK_KIND_ROLE = {"INSURANCE_BINDER": "insurance_peer", "TITLE_FEE_REVISION": "title_peer"}
 

@@ -14,7 +14,7 @@ from .loans import Ctx, loan_view
 from .sessions import verify_workspace_credential
 
 
-def _stored(conn, tenant_id: str, run_id: str) -> dict | None:
+def stored_report(conn, tenant_id: str, run_id: str) -> dict | None:
     row = one(conn, """SELECT report_json, report_hash FROM evidence_review_report
                        WHERE tenant_id = :t AND run_id = :r""", t=tenant_id, r=run_id)
     if row is None:
@@ -29,7 +29,7 @@ def get_report(ctx: Ctx, run_id: str) -> dict:
         raise NotFound("review report not found")
     agents.get_run(ctx, run_id)
     with ctx.db.read() as conn:
-        report = _stored(conn, ctx.tenant_id, run_id)
+        report = stored_report(conn, ctx.tenant_id, run_id)
         if report is None:
             raise NotFound("review report not found")
         return report
@@ -43,7 +43,7 @@ def complete(ctx: Ctx, run_id: str, draft: EvidenceReviewDraft) -> dict:
             raise NotFound("review run not found")
         if not ctx.settings.demo_mode:
             verify_workspace_credential(conn, ctx.principal, lock=True)
-        prior = _stored(conn, ctx.tenant_id, run_id)
+        prior = stored_report(conn, ctx.tenant_id, run_id)
         if prior is not None:
             return prior
         if run["state"] in agents.TERMINAL or clock.iso() >= run["deadline_at"]:

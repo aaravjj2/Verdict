@@ -153,6 +153,8 @@ export const api = {
   agentRuns: (loanId) => call("GET", `/agent-runs?loan_id=${encodeURIComponent(loanId)}`),
   agentRun: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}`),
   reviewReport: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}` + "/report"),
+  claimReviews: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}/claim-reviews`),
+  annotateClaim: (runId, body) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/claim-reviews`, { body }),
   saveReview: (runId, body) => call("POST", `/agent-runs/${encodeURIComponent(runId)}` + "/report", { body }),
   automation: (runId) => call("GET", `/agent-runs/${encodeURIComponent(runId)}/automation`),
   resumeAutomation: (runId, body = {}) => call("POST", `/agent-runs/${encodeURIComponent(runId)}/automation/resume`, { body, idempotency: key("automation") }),

@@ -23,6 +23,7 @@ EVENT_TYPES = {
     "offer.received", "offer.selected", "document.received",
     "question.created", "question.status_changed",
     "explanation.received", "discrepancy.linked",
+    "evidence.claim_reviewed",
 }
 SCHEMA_VERSION = 1
 

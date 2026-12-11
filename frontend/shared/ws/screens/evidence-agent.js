@@ -298,8 +298,16 @@ function wireAgent(host, data) {
   host.addEventListener("change", (event) => {
     if (event.target.matches("[data-ea-compare]")) compareReports(host, event.target);
   });
+  host.addEventListener("submit", (event) => {
+    const form = event.target.closest("[data-ea-review-form]");
+    if (!form) return;
+    event.preventDefault();
+    saveClaimReview(form, host);
+  });
   host.addEventListener("click", (event) => {
     if (event.target.closest("[data-ea-jump]")) focusReport(host);
+    const claimButton = event.target.closest("[data-ea-claim]");
+    if (claimButton) toggleClaim(host, claimButton);
     const button = event.target.closest("[data-ea-history-cancel]");
     if (button) cancelHistoryRun(button, host, data);
     const report = event.target.closest("[data-ea-open-report]");
@@ -481,6 +489,48 @@ function providerErrorMessage(error) {
 }
 
 const CLAIM_TYPES = new Set(["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"]);
+const SUPPORT_CLASSES = ["DIRECTLY_SUPPORTED", "PARTIALLY_SUPPORTED", "UNSUPPORTED", "CONTRADICTED", "UNABLE_TO_VERIFY"];
+const SUPPORT_LABELS = {
+  DIRECTLY_SUPPORTED: "Directly supported", PARTIALLY_SUPPORTED: "Partially supported",
+  UNSUPPORTED: "Unsupported", CONTRADICTED: "Contradicted", UNABLE_TO_VERIFY: "Unable to verify",
+};
+const REVIEW_TONE = {
+  DIRECTLY_SUPPORTED: "ok", PARTIALLY_SUPPORTED: "warn", UNSUPPORTED: "bad",
+  CONTRADICTED: "bad", UNABLE_TO_VERIFY: "info",
+};
+const claimReviewCache = new Map();
+const claimReportCache = new Map();
+const claimFieldCache = new Map();
+const claimInvocationCache = new Map();
+
+export function latestClaimReview(listing, group, index) {
+  const matching = (listing?.items || []).filter((item) => item.claim_group === group && item.claim_index === index);
+  return matching.length ? matching[matching.length - 1] : null;
+}
+
+export function claimSupportLabel(classification) {
+  return SUPPORT_LABELS[classification] || "Unreviewed";
+}
+
+function claimSummaryText(listing) {
+  const summary = listing?.summary;
+  if (!summary) return "";
+  return `Reviewed ${summary.reviewed} of ${summary.claims} claims · directly ${summary.DIRECTLY_SUPPORTED} · partially ${summary.PARTIALLY_SUPPORTED}`
+    + ` · unsupported ${summary.UNSUPPORTED} · contradicted ${summary.CONTRADICTED} · unable ${summary.UNABLE_TO_VERIFY}`;
+}
+
+function supportBadge(review) {
+  return review ? badge(claimSupportLabel(review.classification), REVIEW_TONE[review.classification] || "mute")
+    : badge("Unreviewed", "mute");
+}
+
+function claimTypeOf(claim) {
+  return claim.claim_type || (claim.finding_id && !(claim.field_ids || []).length ? "FINANCIAL" : "SOURCE");
+}
+
+function panelId(runId, group, index) {
+  return `ea-claim-${runId}-${group}-${index}`;
+}
 
 function normalizeClaim(item) {
   const list = (value) => (Array.isArray(value) ? value : []);
@@ -914,8 +964,9 @@ function renderReport(report, currentVersion, runs = []) {
     ? `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`
     : `<p>${esc(empty)}</p>`;
   const claimTone = (type) => type === "HYPOTHESIS" ? "warn" : type === "AUDIT" ? "info" : type === "EXECUTION" ? "ok" : "mute";
-  const claimTypeOf = (item) => item.claim_type
-    || (item.finding_id && !(item.field_ids || []).length ? "FINANCIAL" : "SOURCE");
+  const listing = claimReviewCache.get(report.run_id);
+  claimReportCache.set(report.run_id, report);
+  const latest = (group, index) => latestClaimReview(listing, group, index);
   const claimRefs = (item) => {
     const type = claimTypeOf(item);
     if (type === "EXECUTION") return (item.invocation_ids || []).map((id) => `<span class="mono fine">receipt ${esc(id)}</span>`).join(" ");
@@ -924,8 +975,13 @@ function renderReport(report, currentVersion, runs = []) {
     if (type === "HYPOTHESIS") return '<span class="fine">Hypothesis · not verified</span>';
     return `${(item.field_ids || []).map(cite).join("")}${item.finding_id ? `<span class="mono fine">${esc(item.finding_id)}</span>` : ""}`;
   };
-  const observations = (items, empty) => items.length
-    ? `<ul>${items.map((item) => `<li><p>${badge(titleCase(String(claimTypeOf(item)).toLowerCase()), claimTone(claimTypeOf(item)))} ${esc(item.interpretation)}</p><div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}</div></li>`).join("")}</ul>`
+  const observations = (items, empty, group) => items.length
+    ? `<ul>${items.map((item, index) => `<li class="ea__claim">
+        <div class="ea__claim-head"><p>${badge(titleCase(String(claimTypeOf(item)).toLowerCase()), claimTone(claimTypeOf(item)))} <span data-ea-claim-support="${group}:${index}">${supportBadge(latest(group, index))}</span> ${esc(item.interpretation)}</p>
+        <div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}
+          <button class="btn btn--quiet" type="button" data-ea-claim="${group}:${index}" aria-expanded="false" aria-controls="${esc(panelId(report.run_id, group, index))}">Inspect claim</button></div></div>
+        <div class="ea__claim-panel" id="${esc(panelId(report.run_id, group, index))}" data-ea-claim-panel="${group}:${index}" data-ea-claim-run="${esc(report.run_id)}" hidden></div>
+      </li>`).join("")}</ul>`
     : `<p>${esc(empty)}</p>`;
   const alternatives = runs.filter((run) => run.state === "COMPLETED" && run.run_id !== report.run_id);
   return `<article class="ea__report" aria-label="Evidence review report">
@@ -934,6 +990,7 @@ function renderReport(report, currentVersion, runs = []) {
       ${prior ? `<button class="btn" type="button" data-ea-rerun="${esc(report.run_id)}">Start a review on the current revision</button>` : ""}</header>
     <p class="fine">${esc(report.created_at)} · ${esc([report.provider, report.model].filter(Boolean).join(" · "))}${Number.isSafeInteger(usage.total_tokens) ? " · " + esc(usage.total_tokens) + " provider tokens" : ""}</p>
     ${report.claim_support ? `<p class="fine">Claim support · ${["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"].map((kind) => `${kind.toLowerCase()} ${esc(report.claim_support[kind] || 0)}`).join(" · ")} · each claim is validated against its own receipt type</p>` : ""}
+    <p class="fine" data-ea-claim-summary>${esc(listing ? claimSummaryText(listing) : "No claim has been reviewed yet. Open a claim to inspect its evidence.")}</p>
     <div class="ea__actions">
       <button class="btn" type="button" data-ea-export="${esc(report.run_id)}">Export JSON</button>
       ${alternatives.length ? `<label class="field"><span>Compare with a saved review</span><select data-ea-compare="${esc(report.run_id)}"><option value="">Select report</option>${alternatives.map((run) => `<option value="${esc(run.run_id)}">v${esc(run.loan_version_at_start)} · ${esc(dateTime(run.created_at))} · ${esc(run.run_id.slice(-6))}</option>`).join("")}</select></label>` : ""}
@@ -963,12 +1020,12 @@ function renderReport(report, currentVersion, runs = []) {
         <p class="fine">${esc(analysis?.method || "Deterministic comparison of extracted disclosure fields.")}</p></section>`;
     })()}
     <section><h3>Evidence examined</h3><p>${esc(plural(report.artifacts.length, "artifact"))} in inventory · ${esc(plural(report.evidence.length, "field"))} inspected</p>
-      ${observations(narrative.observations, "The model recorded no cited observations.")}
+      ${observations(narrative.observations, "The model recorded no cited observations.", "observations")}
       ${report.evidence.length ? `<details class="ea__trail"><summary>Inspected source fields</summary><div class="ea__actions">${report.evidence.map((field) => cite(field.field_id)).join("")}</div></details>` : ""}
     </section>
     <section><h3>Missing and conflicting evidence</h3>
       ${list([...report.server_gaps, ...narrative.missing], "No missing evidence reported.")}
-      ${observations(narrative.conflicts, "No source conflicts reported by the model.")}
+      ${observations(narrative.conflicts, "No source conflicts reported by the model.", "conflicts")}
       <p>${esc(plural(report.outstanding_tasks.length, "outstanding counterparty task"))}</p>
       ${report.outstanding_tasks.length ? list(report.outstanding_tasks.map((task) => `${task.kind} · ${task.state}`), "") : ""}
     </section>
@@ -979,6 +1036,179 @@ function renderReport(report, currentVersion, runs = []) {
     <section><h3>Limitations and unresolved questions</h3>${list(narrative.limitations, "No additional limitations reported by the model.")}
       <p>Release is disabled. This review does not authorize closing or disbursement.</p></section>
   </article>`;
+}
+
+async function claimFieldDetails(report, fieldIds) {
+  const sourceMap = new Map(report.evidence.map((item) => [item.field_id, item]));
+  const artifactIds = [...new Set(fieldIds.map((id) => sourceMap.get(id)?.artifact_id).filter(Boolean))];
+  await Promise.all(artifactIds.map(async (artifactId) => {
+    if (claimFieldCache.has(artifactId)) return;
+    try {
+      const evidence = await api.evidence(artifactId);
+      claimFieldCache.set(artifactId, evidence.fields || []);
+    } catch {
+      claimFieldCache.set(artifactId, []);
+    }
+  }));
+  const details = new Map();
+  for (const artifactId of artifactIds) {
+    for (const field of claimFieldCache.get(artifactId) || []) details.set(field.field_id, field);
+  }
+  return details;
+}
+
+async function claimInvocations(runId) {
+  if (!claimInvocationCache.has(runId)) {
+    try {
+      claimInvocationCache.set(runId, (await api.agentRun(runId)).invocations || []);
+    } catch {
+      claimInvocationCache.set(runId, []);
+    }
+  }
+  return claimInvocationCache.get(runId);
+}
+
+function claimReferenceList(report, claim, details, invocations) {
+  const type = claimTypeOf(claim);
+  if (type === "HYPOTHESIS") return '<p class="fine">No verified reference: the model marked this as a hypothesis.</p>';
+  const sourceMap = new Map(report.evidence.map((item) => [item.field_id, item]));
+  const findingMap = new Map((report.financial?.findings || []).map((item) => [item.finding_id, item]));
+  const taskMap = new Map((report.outstanding_tasks || []).map((item) => [item.task_id, item]));
+  const items = [];
+  for (const fieldId of claim.field_ids || []) {
+    const source = sourceMap.get(fieldId);
+    const field = details.get(fieldId);
+    const page = source?.source_region?.page;
+    const label = sourceLabel(source?.source_region) || fieldId;
+    const value = field ? JSON.stringify(field.normalized_value) : "";
+    items.push(`<li><button class="btn btn--quiet" type="button" data-ea-source="${esc(source?.artifact_id || "")}" data-ea-field="${esc(fieldId)}">${esc(label)}${page != null ? " · p. " + esc(page) : ""}</button>
+      <p class="fine mono">${field ? field.display_text_escaped : "Source value unavailable"}${value && value !== "null" ? " · normalized " + esc(value) : ""}</p>
+      <p class="fine">${esc(titleCase(String(field?.review_status || "unknown").replaceAll("_", " ")))} · ${esc(titleCase(String(field?.extraction_status || "unknown").replaceAll("_", " ")))}</p>
+      <p class="fine">${esc(titleCase(String(source?.kind || "document").replaceAll("_", " ")))} · ${esc(String(source?.sha256 || "").slice(0, 12))}${page != null ? " · page " + esc(page) : ""}</p></li>`);
+  }
+  if (claim.finding_id) {
+    const finding = findingMap.get(claim.finding_id);
+    items.push(`<li><p><strong>${esc(finding ? ruleTitle(finding.rule_id) : claim.finding_id)}</strong>${finding ? ` · ${esc(titleCase(finding.status.replaceAll("_", " ")))}${finding.blocking ? " · blocking" : ""}${Number.isSafeInteger(finding.amount_minor) ? " · " + esc(plainMoney(finding.amount_minor)) : ""}` : ""}</p>
+      ${finding ? `<button class="btn btn--quiet" type="button" data-ea-finding="${esc(finding.finding_id)}">Open finding</button>` : ""}</li>`);
+  }
+  for (const invocationId of claim.invocation_ids || []) {
+    const invocation = invocations.find((item) => item.invocation_id === invocationId);
+    items.push(`<li><p><strong class="mono">${esc(invocation?.tool || invocationId)}</strong> · ${esc(invocation?.status || "unresolved")}${invocation ? " · call " + esc(invocation.seq) + " · v" + esc(invocation.loan_version) : ""}</p>
+      <p class="fine mono">${esc(invocationId)}</p></li>`);
+  }
+  for (const taskId of claim.task_ids || []) {
+    const task = taskMap.get(taskId);
+    items.push(`<li><p><strong>${esc(task?.kind || "Evidence request")}</strong> · ${esc(task?.state || "not in the current outstanding list")}</p>
+      <a class="linkish mono" href="#/loans/${esc(report.loan_id)}/requests">${esc(taskId)} · open requests</a></li>`);
+  }
+  if (type === "AUDIT") {
+    items.push(`<li><p>Audit verification read · ${report.audit?.valid ? "valid" : "not valid"} · ${esc(report.audit?.checked ?? 0)} events${report.audit?.reason ? " · " + esc(report.audit.reason) : ""}</p>
+      ${report.audit?.head_hash ? `<p class="fine mono">Head ${esc(report.audit.head_hash)}</p>` : ""}
+      <a class="linkish" href="#/activity">Open the activity log</a></li>`);
+  }
+  return items.length ? `<ul class="ea__claim-refs">${items.join("")}</ul>${type === "EXECUTION" ? `<p><a class="linkish" href="#/loans/${esc(report.loan_id)}/agent">Open the run record</a></p>` : ""}`
+    : '<p class="fine">No reference resolves for this claim.</p>';
+}
+
+async function buildClaimPanel(host, report, group, index) {
+  const panel = host.querySelector(`[data-ea-claim-panel="${group}:${index}"]`);
+  if (!panel) return;
+  if (!report) {
+    panel.innerHTML = '<p class="fine">The stored report is unavailable.</p>';
+    return;
+  }
+  const claim = (report.model_review[group] || [])[index];
+  if (!claim) {
+    panel.innerHTML = '<p class="fine">This claim is no longer in the stored report.</p>';
+    return;
+  }
+  const type = claimTypeOf(claim);
+  const listing = claimReviewCache.get(report.run_id);
+  const review = latestClaimReview(listing, group, index);
+  const details = await claimFieldDetails(report, claim.field_ids || []);
+  const invocations = type === "EXECUTION" ? await claimInvocations(report.run_id) : [];
+  const uncertainty = type === "HYPOTHESIS"
+    ? "The model labelled this a hypothesis. It carries no verified reference and is not evidence."
+    : type === "AUDIT" ? "This is tamper evidence for the audit chain, not proof of document content."
+      : "References resolve structurally. Whether they entail the wording is the reviewer's judgement.";
+  const form = can("review.annotate") ? `
+    <form class="ea__review" data-ea-review-form="${group}:${index}" data-ea-review-run="${esc(report.run_id)}" data-ea-review-hash="${esc(report.report_hash)}" data-ea-review-group="${group}" data-ea-review-index="${index}">
+      <fieldset><legend>Support classification</legend>
+        ${SUPPORT_CLASSES.map((name) => `<label class="ea__support-choice"><input type="radio" name="classification" value="${name}"${review?.classification === name ? " checked" : ""} required> <span>${esc(claimSupportLabel(name))}</span></label>`).join("")}
+      </fieldset>
+      <label class="field"><span>Reviewer note</span><textarea name="note" rows="2" maxlength="1000" placeholder="What did you check, and what remains uncertain?">${esc(review?.note || "")}</textarea></label>
+      <div class="ea__actions"><button class="btn btn--primary" type="submit">Save advisory review</button><span data-ea-review-status role="status"></span></div>
+      <p class="fine">Advisory only. The report, its hash, the findings and release status do not change.</p>
+    </form>` : '<p class="fine">Only a closer or approver may record a claim-support review.</p>';
+  panel.innerHTML = `<header class="ea__claim-title"><p class="panel__k">Claim inspector · ${group === "conflicts" ? "source conflict" : "observation"} ${index + 1}</p>
+      <h4 tabindex="-1">${badge(titleCase(String(type).toLowerCase()), "mute")} ${esc(claim.interpretation)}</h4></header>
+    <dl class="ea__facts">
+      <div><dt>Report</dt><dd>revision ${esc(report.loan_version)} · ${esc(String(report.report_hash || "").slice(0, 16))}</dd></div>
+      <div><dt>Support</dt><dd>${supportBadge(review)}</dd></div>
+      <div><dt>Remaining uncertainty</dt><dd>${esc(uncertainty)}</dd></div>
+    </dl>
+    ${review ? `<p class="fine">Latest review · ${esc(claimSupportLabel(review.classification))} by ${esc(review.reviewer_principal_id)} at ${esc(review.created_at)}${review.note ? " · " + esc(review.note) : ""}</p>` : ""}
+    <h5>Supporting references</h5>
+    ${claimReferenceList(report, claim, details, invocations)}
+    <h5>Reviewer record</h5>
+    ${form}`;
+  panel.querySelector("h4")?.focus({ preventScroll: true });
+}
+
+async function toggleClaim(host, button) {
+  const panel = document.getElementById(button.getAttribute("aria-controls"));
+  if (!panel) return;
+  if (button.getAttribute("aria-expanded") === "true") {
+    button.setAttribute("aria-expanded", "false");
+    panel.hidden = true;
+    return;
+  }
+  const report = claimReportCache.get(panel.dataset.eaClaimRun);
+  const [group, rawIndex] = button.dataset.eaClaim.split(":");
+  button.setAttribute("aria-expanded", "true");
+  panel.hidden = false;
+  sessionStorage.setItem("verdict-claim-focus", `${button.dataset.eaClaim}|${panel.dataset.eaClaimRun}`);
+  panel.innerHTML = '<p class="fine">Loading the claim and its references…</p>';
+  await buildClaimPanel(host, report, group, Number(rawIndex));
+}
+
+function restoreClaimFocus(host, report) {
+  const stored = sessionStorage.getItem("verdict-claim-focus");
+  if (!stored || !stored.endsWith(`|${report.run_id}`)) return;
+  const button = host.querySelector(`[data-ea-claim="${stored.split("|")[0]}"]`);
+  if (button && button.getAttribute("aria-expanded") !== "true") toggleClaim(host, button);
+}
+
+async function saveClaimReview(form, host) {
+  const runId = form.dataset.eaReviewRun;
+  const status = form.querySelector("[data-ea-review-status]");
+  const classification = form.querySelector('input[name="classification"]:checked')?.value;
+  if (!classification) {
+    if (status) status.textContent = "Choose a classification first.";
+    return;
+  }
+  const button = form.querySelector('button[type="submit"]');
+  runBusy(button, async () => {
+    try {
+      await api.annotateClaim(runId, {
+        report_hash: form.dataset.eaReviewHash, claim_group: form.dataset.eaReviewGroup,
+        claim_index: Number(form.dataset.eaReviewIndex), classification,
+        note: form.querySelector('textarea[name="note"]')?.value.trim() || "",
+      });
+      const listing = await api.claimReviews(runId);
+      claimReviewCache.set(runId, listing);
+      const report = claimReportCache.get(runId);
+      const [group, index] = [form.dataset.eaReviewGroup, Number(form.dataset.eaReviewIndex)];
+      const slot = host.querySelector(`[data-ea-claim-support="${group}:${index}"]`);
+      if (slot) slot.innerHTML = supportBadge(latestClaimReview(listing, group, index));
+      const summary = host.querySelector("[data-ea-claim-summary]");
+      if (summary) summary.textContent = claimSummaryText(listing);
+      if (report) await buildClaimPanel(host, report, group, index);
+      toast("Claim review saved as an advisory annotation.", "ok");
+    } catch (error) {
+      if (status) status.textContent = error.message || "The review could not be saved.";
+    }
+  });
 }
 
 async function viewSource(button, host) {
@@ -1101,12 +1331,14 @@ async function openReport(host, runId, moveFocus = false) {
   const request = (host.reportRequest || 0) + 1;
   host.reportRequest = request;
   try {
-    const [detail, report] = await Promise.all([
+    const [detail, report, reviews] = await Promise.all([
       api.agentRun(runId),
       api.reviewReport(runId).catch((error) => { if (error.status === 404) return null; throw error; }),
+      api.claimReviews(runId).catch(() => null),
     ]);
     if (!host.isConnected || host.reportRequest !== request) return;
     host.selectedRun = runId;
+    if (reviews) claimReviewCache.set(runId, reviews);
     const target = host.querySelector("[data-ea-history-detail]");
     if (target) renderHistory(target, detail);
     if (activeRun?.runId === runId) {
@@ -1125,6 +1357,7 @@ async function openReport(host, runId, moveFocus = false) {
     if (report) {
       output.innerHTML = renderReport(report, Number(host.dataset.loanVersion), host.reviewRuns);
       if (moveFocus) focusReport(host);
+      else restoreClaimFocus(host, report);
     } else {
       output.innerHTML = `<div class="ea__empty">${esc(TERMINAL.has(detail.state)
         ? "This run ended without a saved report."

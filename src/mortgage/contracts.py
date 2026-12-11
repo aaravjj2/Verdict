@@ -495,6 +495,15 @@ class EvidenceReviewDraft(Strict):
     usage: ReviewUsage | None = None
 
 
+class ClaimReviewRequest(Strict):
+    # Advisory human review of one stored report claim; the report itself is immutable.
+    report_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    claim_group: Literal["observations", "conflicts"]
+    claim_index: int = Field(ge=0, le=27)
+    classification: Literal["DIRECTLY_SUPPORTED", "PARTIALLY_SUPPORTED", "UNSUPPORTED", "CONTRADICTED", "UNABLE_TO_VERIFY"]
+    note: str = Field(default="", max_length=1000)
+
+
 class AutomationAdvanceRequest(BaseModel):
     """Advance an Offline Automation run. confirm/decline name the pending step by the digest the engine returned."""
 

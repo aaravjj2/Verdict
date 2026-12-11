@@ -3,6 +3,38 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## V3.2 interactive claim and evidence review · 2026-12-11
+
+A saved report is now inspectable claim by claim in the same workspace. The inspector opens inline
+under the claim, so the report keeps its context and the reviewer never leaves the case.
+
+* **Claim inspector** — claim type, exact text, report revision and hash prefix, the current support
+  classification, remaining uncertainty, and every reference resolved on demand: field value with
+  extraction and review state, deterministic finding with amount/blocking, invocation receipt with
+  tool/status/version, audit read with checked count and head, and the linked evidence request.
+* **Evidence-to-claim navigation** — a citation button opens the existing evidence inspector over the
+  report; the open claim is remembered per report run. Findings open in investigation, requests in
+  Requests, the audit read in Activity, and execution receipts in the run record.
+* **Support evaluation** — `DIRECTLY_SUPPORTED`, `PARTIALLY_SUPPORTED`, `UNSUPPORTED`,
+  `CONTRADICTED` or `UNABLE_TO_VERIFY`; the default is `UNREVIEWED`. A resolving citation is never
+  presented as positive support, and the inspector states that entailment is the reviewer's call.
+* **Reviewer workflow** — a closer or approver saves an advisory annotation through
+  `POST /v1/agent-runs/{run_id}/claim-reviews`. Annotations are append-only rows in `claim_review`
+  (migration 0021) carrying the report hash, claim coordinates, type, classification, note,
+  reviewer and time; each save appends `evidence.claim_reviewed`. The report JSON, its hash, the
+  findings and `release_allowed` are untouched. An expected-hash mismatch is a 409.
+* **Historical integrity** — old reports without `claim_type` are labelled with the same
+  finding-or-source default the client uses, and annotations never rewrite them.
+
+Verified: integration coverage for a stale hash, a missing claim, an overlong note, two reviewers on
+different claims, summary counts, audit events, tenant isolation, run-token rejection and an
+unchanged report hash. JavaScript **48 passed**. In the browser, `run-4c3a0bd28ef554ca` observation 1
+was annotated `Partially supported` with the note that payer and provider choice were asserted
+without their own cited fields; the badge and summary updated, the report hash stayed
+`4a0adf83…`, and the form remained available for later reviewers. Captures:
+`evidence/claim-review/desktop-claim-inspector.jpeg` and
+`evidence/claim-review/mobile-390-claim-inspector.png` (390 px, no horizontal overflow).
+
 ## V3.1 evidence provenance and citation integrity · 2026-12-11
 
 The independent review found that two citations in a historical Free-Pi report resolved to real
@@ -223,3 +255,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 11 | Interactive evidence inspector | Report citations and the documents register open an integrated inspector with the source page (or an honest open-document fallback), the extracted value, pointer, page, review/extraction status, sensitivity, linked contradictions and finding navigation; PDF artifacts are served inline with `nosniff` |
 | 12 | Transaction timeline | The history tab now presents an authoritative, filterable timeline of documents, deterministic financial results, investigations, evidence requests, corrections and decisions, each with a hash-chained receipt, document inspection and financial-detail navigation; inspector panes fit the viewport |
 | 13 | V3.1 claim-to-receipt provenance | Typed claims (SOURCE/FINANCIAL/EXECUTION/AUDIT/TASK/HYPOTHESIS) validated against their own receipts; authority assertions rejected; evidence requests carry finding, run, report hash and cited fields; adversarial tests and a fresh Free-Pi run covering every claim type |
+| 14 | V3.2 claim and evidence review | Inline claim inspector with resolved field values, findings, execution receipts, audit reads and tasks; citation-to-source, finding, request, activity and run navigation; five explicit support classifications with append-only advisory annotations bound to the report hash; desktop and 390 px captures |

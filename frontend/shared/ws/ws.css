@@ -458,6 +458,30 @@ table { border-collapse: collapse; width: 100%; }
 .ea__report .btn { white-space: normal; text-align: start; }
 .ea__report .ea__findings { list-style: none; padding: 0; margin: 0 0 10px; }
 .ea__findings li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 6px 0; }
+/* Claim inspector: inline, keyboard reachable, never a separate dashboard. */
+.ea__claim { border: 1px solid var(--line); background: var(--surface); }
+.ea__claim + .ea__claim { margin-top: 8px; }
+.ea__claim-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; }
+.ea__claim-head > p { flex: 1 1 320px; margin: 0; }
+.ea__claim-head .ea__actions { margin: 0; }
+.ea__claim-panel { border-top: 1px solid var(--line); padding: 14px; display: grid; gap: 10px; }
+.ea__claim-panel[hidden] { display: none; }
+.ea__claim-title h4 { margin: 2px 0 0; font-family: var(--display); font-size: 16px; font-weight: 500; line-height: 1.45; }
+.ea__claim-title h4:focus { outline: 2px solid var(--signal); outline-offset: 4px; }
+.ea__claim-panel h5 { margin: 4px 0 0; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.ea__claim-panel .ea__facts { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.ea__claim-refs { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.ea__claim-refs > li { border-left: 2px solid var(--line-strong); padding-left: 10px; }
+.ea__claim-refs p { margin: 2px 0; }
+.ea__review { display: grid; gap: 10px; border: 1px solid var(--line); padding: 12px; background: var(--surface); }
+.ea__review fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.ea__review legend { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.ea__support-choice { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.ea__support-choice input { accent-color: var(--signal); }
+@media (max-width: 720px) {
+  .ea__claim-head { flex-direction: column; }
+  .ea__claim-panel { padding: 12px 10px; }
+}
 .ea__trail { border-top: 1px solid var(--line); padding-top: 10px; }
 .ea__trail summary { cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .ea__trail ol { margin: 10px 0 0; padding-left: 22px; display: grid; gap: 7px; }

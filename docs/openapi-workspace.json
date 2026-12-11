@@ -627,6 +627,55 @@
         "title": "CaseReviewRequest",
         "type": "object"
       },
+      "ClaimReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "claim_group": {
+            "enum": [
+              "observations",
+              "conflicts"
+            ],
+            "title": "Claim Group",
+            "type": "string"
+          },
+          "claim_index": {
+            "maximum": 27.0,
+            "minimum": 0.0,
+            "title": "Claim Index",
+            "type": "integer"
+          },
+          "classification": {
+            "enum": [
+              "DIRECTLY_SUPPORTED",
+              "PARTIALLY_SUPPORTED",
+              "UNSUPPORTED",
+              "CONTRADICTED",
+              "UNABLE_TO_VERIFY"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Note",
+            "type": "string"
+          },
+          "report_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Report Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_hash",
+          "claim_group",
+          "claim_index",
+          "classification"
+        ],
+        "title": "ClaimReviewRequest",
+        "type": "object"
+      },
       "ClosingAttestation": {
         "additionalProperties": false,
         "properties": {
@@ -4332,6 +4381,135 @@
           }
         ],
         "summary": "Cancel Agent Run",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/v1/agent-runs/{run_id}/claim-reviews": {
+      "get": {
+        "description": "Advisory human support reviews for each stored report claim.",
+        "operationId": "list_claim_reviews_v1_agent_runs__run_id__claim_reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Claim Reviews V1 Agent Runs  Run Id  Claim Reviews Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          },
+          {
+            "VerdictWorkspaceCookie": []
+          }
+        ],
+        "summary": "List Claim Reviews",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "operationId": "annotate_claim_v1_agent_runs__run_id__claim_reviews_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          },
+          {
+            "VerdictWorkspaceCookie": []
+          }
+        ],
+        "summary": "Annotate Claim",
         "tags": [
           "agents"
         ]
