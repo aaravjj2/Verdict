@@ -49,19 +49,24 @@ function setupScope() {
 
 function readStoredSetup() {
   const scope = setupScope();
+  const fallback = () => {
+    const router = DEFAULT_ROUTER;
+    return { router, model: "", key: "", relay: false };
+  };
   try {
     const value = JSON.parse(sessionStorage.getItem(STORE_KEY + "." + scope) || "null");
     if (value && typeof value === "object") {
+      const router = String(value.router || DEFAULT_ROUTER);
       return {
-        router: String(value.router || DEFAULT_ROUTER),
-        model: String(value.model || ""),
-        key: String(value.key || ""),
+        router, model: String(value.model || ""), key: String(value.key || ""),
+        relay: typeof value.relay === "boolean" ? value.relay : router.replace(/\/+$/, "") === FREE_PI_ROUTER,
       };
     }
   } catch {}
   return storedSetupFallback?.scope === scope
-    ? { router: storedSetupFallback.router, model: storedSetupFallback.model, key: storedSetupFallback.key }
-    : { router: DEFAULT_ROUTER, model: "", key: "" };
+    ? { router: storedSetupFallback.router, model: storedSetupFallback.model, key: storedSetupFallback.key,
+        relay: Boolean(storedSetupFallback.relay) }
+    : fallback();
 }
 
 function saveSetup(setup) {
@@ -70,6 +75,7 @@ function saveSetup(setup) {
     router: String(setup.router || "").trim().replace(/\/+$/, ""),
     model: String(setup.model || "").trim(),
     key: String(setup.key || ""),
+    relay: Boolean(setup.relay),
   };
   storedSetupFallback = { scope, ...safe };
   try { sessionStorage.setItem(STORE_KEY + "." + scope, JSON.stringify(safe)); } catch {}
@@ -81,7 +87,16 @@ function currentSetup(host) {
   const model = host.querySelector("[data-ea-model]")?.value.trim() || "";
   const enteredKey = host.querySelector("[data-ea-key]")?.value.trim() || "";
   const key = enteredKey || (router.replace(/\/+$/, "") === stored.router ? stored.key : "");
-  return { router, model, key };
+  const relay = Boolean(host.querySelector("[data-ea-relay]")?.checked ?? stored.relay);
+  return { router, model, key, relay };
+}
+
+function providerBase(setup) {
+  return setup.router.replace(/\/+$/, "");
+}
+
+function relayUrl(setup, suffix) {
+  return apiUrl("/v1/model-relay/" + suffix) + "?base=" + encodeURIComponent(providerBase(setup));
 }
 
 function routerError(value) {
@@ -168,13 +183,14 @@ export function evidenceAgent(data) {
     '        <label class="field"><span>Model identifier</span><input type="text" data-ea-model list="ea-provider-models" autocomplete="off" spellcheck="false" value="' + esc(setup.model) + '" placeholder="provider/model-name"><datalist id="ea-provider-models"></datalist></label>',
     '        <label class="field"><span>API key</span><input type="password" data-ea-key autocomplete="off" spellcheck="false" value="" placeholder="Paste provider key"></label>',
     '      </div>',
+    '      <label class="ea__consent"><input type="checkbox" data-ea-relay ' + (setup.relay ? "checked" : "") + '><span>Route provider calls through this Verdict server. Required when the provider blocks browser CORS (Free-Pi does). The key is forwarded for that request only and is never stored or logged.</span></label>',
     '      <div class="ea__actions">',
     '        <button class="btn" type="button" data-ea-test>Test connection</button>',
     '        <button class="btn" type="button" data-ea-tool-test>Test tool calling</button>',
     '        <button class="btn btn--quiet" type="button" data-ea-clear-key>Clear key</button>',
     '      </div>',
     '      <p class="fine" data-ea-key-status></p>',
-    '      <p class="fine">The key is stored in this tab\'s session storage and sent only to the router above. It is not sent to Verdict, its audit log, or partner sites. The deployment must permit the router in MODEL_ROUTER_ORIGINS.</p>',
+    '      <p class="fine">Direct mode sends the key only to the router above. With relay on, the key is forwarded through this Verdict server to that router for the request only; it is never stored, logged, put in the audit record, or sent to partner sites.</p>',
     '      <p class="fine">Tool testing and review send inference requests and may incur provider charges.</p>',
     '      <div data-ea-setup-status role="status" aria-live="polite"></div>',
     '    </section>',
@@ -247,6 +263,8 @@ function suggestProviderModels(host, { fillEmpty = false } = {}) {
   if (known.length) {
     host.querySelector("#ea-provider-models")?.replaceChildren(...known.map((id) => new Option(id)));
     if (fillEmpty && model && !model.value.trim()) model.value = known[0];
+    const relay = host.querySelector("[data-ea-relay]");
+    if (fillEmpty && relay) relay.checked = true;
   }
   keyStatus(host);
 }
@@ -263,7 +281,7 @@ function wireAgent(host, data) {
   host.querySelector("[data-ea-tool-test]")?.addEventListener("click", (event) => testToolCalling(event.currentTarget, host));
   host.querySelector("[data-ea-clear-key]")?.addEventListener("click", () => {
     const setup = currentSetup(host);
-    saveSetup({ router: setup.router, model: setup.model, key: "" });
+    saveSetup({ router: setup.router, model: setup.model, key: "", relay: setup.relay });
     const keyInput = host.querySelector("[data-ea-key]");
     if (keyInput) keyInput.value = "";
     keyStatus(host);
@@ -331,10 +349,12 @@ async function testConnection(button, host) {
     keyStatus(host);
     setSetupStatus(host, "Testing provider", "Checking the model list without sending an inference request.", "info");
     try {
-      const response = await fetch(setup.router.replace(/\/+$/, "") + "/models", {
+      const response = await fetch(setup.relay ? relayUrl(setup, "models") : providerBase(setup) + "/models", {
         method: "GET",
-        headers: { Authorization: "Bearer " + setup.key, Accept: "application/json" },
-        credentials: "omit",
+        headers: setup.relay
+          ? { "X-Provider-Key": setup.key, Accept: "application/json" }
+          : { Authorization: "Bearer " + setup.key, Accept: "application/json" },
+        credentials: setup.relay ? "same-origin" : "omit",
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
@@ -342,7 +362,7 @@ async function testConnection(button, host) {
       const text = await response.text();
       let body = null;
       try { body = text ? JSON.parse(text) : null; } catch {}
-      if (!response.ok) throw new Error(providerHttpError(response.status));
+      if (!response.ok) throw new Error(providerHttpError(response.status, body?.error || body?.detail));
       const models = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
       const modelIds = models.map((item) => item?.id || item?.name).filter((id) => typeof id === "string");
       host.querySelector("#ea-provider-models").replaceChildren(...modelIds.slice(0, 2000).map((id) => new Option(id)));
@@ -441,16 +461,17 @@ async function requestModel(setup, messages, tools, signal, maxTokens) {
   const headers = {
     "Content-Type": "application/json",
     Accept: "application/json",
-    Authorization: "Bearer " + setup.key,
   };
+  if (setup.relay) headers["X-Provider-Key"] = setup.key;
+  else headers.Authorization = "Bearer " + setup.key;
   if (new URL(setup.router).hostname === "openrouter.ai") {
     headers["HTTP-Referer"] = location.origin;
     headers["X-Title"] = "Verdict Evidence Review";
   }
-  const response = await fetch(setup.router.replace(/\/+$/, "") + "/chat/completions", {
+  const response = await fetch(setup.relay ? relayUrl(setup, "chat/completions") : providerBase(setup) + "/chat/completions", {
     method: "POST",
     headers,
-    credentials: "omit",
+    credentials: setup.relay ? "same-origin" : "omit",
     cache: "no-store",
     redirect: "error",
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(PROVIDER_TIMEOUT_MS)]) : AbortSignal.timeout(PROVIDER_TIMEOUT_MS),

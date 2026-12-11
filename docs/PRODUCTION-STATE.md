@@ -69,6 +69,17 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
   embed it under `contradictions` and hash it with the report. The model explains a
   conflict but cannot change the deterministic values or resolve it.
 
+## Provider transport
+
+* Direct mode: the browser calls the allowlisted provider origin itself. CSP `connect-src`
+  and `MODEL_ROUTER_ORIGINS` permit exactly those origins.
+* Relay mode: some providers (Free-Pi) send no CORS headers, so the browser calls
+  `POST /v1/model-relay/chat/completions?base=…` (and `GET /v1/model-relay/models`) on the
+  Verdict origin. The relay requires a signed-in session, forwards the key only to an
+  allowlisted origin, never stores, logs, echoes or audits it, sends no cookies upstream and
+  does not follow redirects. The browser supplies the key in `X-Provider-Key`, so the
+  session credential still uses the ordinary header/cookie path.
+
 ## Invariants
 
 * Deterministic arbiter values are authoritative; the model narrates, never computes.

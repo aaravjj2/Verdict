@@ -78,6 +78,7 @@ from . import accounts as account_routes
 from .accounts import ShowcaseEntry, cookie_identity
 from . import agents as agent_routes
 from . import loans as loan_routes
+from . import model_relay as model_relay_routes
 
 CORR_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_EVENT_CURSOR = 2_147_483_647
@@ -410,6 +411,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         return Response(metrics.prometheus(gauges), media_type="text/plain; version=0.0.4; charset=utf-8")
 
     app.include_router(loan_routes.router(ctx, workspace=not settings.demo_mode))
+    app.include_router(model_relay_routes.router(ctx))
     if not settings.demo_mode:
         app.include_router(account_routes.router(db, ctx))
 

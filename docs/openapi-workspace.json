@@ -6100,6 +6100,70 @@
         ]
       }
     },
+    "/v1/loans/{loan_id}/contradictions": {
+      "get": {
+        "description": "Deterministic cross-document conflict analysis over extracted evidence. Read-only.",
+        "operationId": "loan_contradictions_v1_loans__loan_id__contradictions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Loan Contradictions V1 Loans  Loan Id  Contradictions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          },
+          {
+            "VerdictWorkspaceCookie": []
+          }
+        ],
+        "summary": "Loan Contradictions",
+        "tags": [
+          "loans",
+          "loans"
+        ]
+      }
+    },
     "/v1/loans/{loan_id}/correction-preview": {
       "get": {
         "description": "Dry run shared with the agent capability `preview_financial_correction`: nothing is stored.",
@@ -8242,6 +8306,160 @@
         "summary": "Me",
         "tags": [
           "workspace"
+        ]
+      }
+    },
+    "/v1/model-relay/chat/completions": {
+      "post": {
+        "description": "Forward one OpenAI-compatible chat request. The key is forwarded, not stored or logged.",
+        "operationId": "relay_chat_v1_model_relay_chat_completions_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "base",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 8,
+              "title": "Base",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Provider-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Provider-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          },
+          {
+            "VerdictWorkspaceCookie": []
+          }
+        ],
+        "summary": "Relay Chat",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/v1/model-relay/models": {
+      "get": {
+        "description": "List a provider's models through the allowlisted relay. The key is forwarded, not stored.",
+        "operationId": "relay_models_v1_model_relay_models_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "base",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 8,
+              "title": "Base",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Provider-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Provider-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          },
+          {
+            "VerdictWorkspaceCookie": []
+          }
+        ],
+        "summary": "Relay Models",
+        "tags": [
+          "models"
         ]
       }
     },
