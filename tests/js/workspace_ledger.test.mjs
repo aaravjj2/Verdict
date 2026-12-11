@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { money, signedMoney, who } from "../../frontend/workspace/js/dom.js";
-import { percent } from "../../frontend/lib/format.js";
+import { dollarsInput, percent } from "../../frontend/lib/format.js";
 import {
   evaluateDecisionEligibility,
   deriveComplianceSummary,
@@ -34,6 +34,10 @@ test("money and signedMoney format integer minor units without floating-point dr
   assert.equal(money(126100), "$1,261.00");
   assert.equal(money(42000000), "$420,000.00");
   assert.equal(money(-46100), "-$461.00");
+  assert.equal(money(-1), "-$0.01");
+  assert.equal(money(Number.MAX_SAFE_INTEGER), "$90,071,992,547,409.91");
+  assert.equal(money(Number.MIN_SAFE_INTEGER), "-$90,071,992,547,409.91");
+  assert.equal(dollarsInput(Number.MAX_SAFE_INTEGER), "90071992547409.91");
   assert.equal(money(null), "—");
   assert.equal(money(undefined), "—");
   assert.equal(money(Number.NaN), "—");

@@ -5,15 +5,24 @@ export const toMinor = (value) => {
   return Math.round(Number(text) * 100);
 };
 
-export const fromMinor = (minor) => (Number(minor || 0) / 100).toFixed(2);
+export const fromMinor = (minor) => {
+  const value = Number(minor || 0);
+  if (!Number.isSafeInteger(value)) return (value / 100).toFixed(2);
+  const digits = String(Math.abs(value)).padStart(3, "0");
+  return `${value < 0 ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+};
 
 export function money(minor, currency = "USD") {
   const value = Number(minor || 0);
-  return new Intl.NumberFormat("en-US", {
+  const formatter = new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
     minimumFractionDigits: 2,
-  }).format(value / 100);
+  });
+  if (!Number.isSafeInteger(value)) return formatter.format(value / 100);
+  const [whole, cents] = fromMinor(value).split(".");
+  return formatter.formatToParts(Number(whole))
+    .map((part) => part.type === "fraction" ? cents : part.value).join("");
 }
 
 export function dollarsInput(minor) {
