@@ -16,7 +16,7 @@ from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, Invalid, NotFound
 from ..policy.firewall import authorize_loan
 from . import audit, events
-from .loans import Ctx
+from .loans import Ctx, get_loan_row
 
 OFFER_STATUSES = {"received", "selected", "rejected", "superseded"}
 QUESTION_STATUSES = {
@@ -449,7 +449,16 @@ def create_discrepancy_link(
     """Link a discrepancy to a specific field evidence entry."""
     if discrepancy_type not in DISCREPANCY_TYPES:
         raise Invalid(f"invalid discrepancy type: {discrepancy_type}")
-    authorize_loan(ctx.principal, "loan.read", loan_id)
+    authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
+    scope = one(conn, """
+        SELECT f.sensitivity FROM field_evidence f
+        JOIN artifact a ON a.tenant_id = f.tenant_id AND a.artifact_id = f.artifact_id
+        JOIN financial_question q ON q.tenant_id = a.tenant_id AND q.loan_id = a.loan_id
+        WHERE a.tenant_id = :t AND a.loan_id = :l AND a.artifact_id = :a
+          AND f.field_id = :f AND q.question_id = :q
+    """, t=ctx.tenant_id, l=loan_id, a=artifact_id, f=field_id, q=question_id)
+    if scope is None or scope["sensitivity"] in ("restricted", "npi"):
+        raise NotFound("question or source field not found for this case")
     discrepancy_id = _new_discrepancy_id()
     now = clock.iso()
     insert(conn, "discrepancy_link", {
@@ -473,8 +482,8 @@ def create_discrepancy_link(
                        details={"discrepancy_id": discrepancy_id, "question_id": question_id,
                                 "field_id": field_id, "discrepancy_type": discrepancy_type})
     events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
-                event_type="discrepancy.linked",
-                loan_version=1, actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                event_type="discrepancy.linked", loan_version=get_loan_row(conn, ctx.tenant_id, loan_id)["current_version"],
+                actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"discrepancy_id": discrepancy_id})
     return one(conn, "SELECT * FROM discrepancy_link WHERE discrepancy_id = :d",

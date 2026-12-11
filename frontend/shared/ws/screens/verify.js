@@ -11,7 +11,7 @@
  * Steps:
  *   1. Create case + upload Loan Estimate
  *   2. Review extracted terms
- *   3. Confirm or confirm fields
+ *   3. Confirm or correct fields
  *   4. Upload second document
  *   5. Compare documents
  *   6. Review financial differences
@@ -36,20 +36,22 @@ const STEPS = [
 
 const stepIndex = (id) => STEPS.findIndex((s) => s.id === id);
 
-let state = {
+const newVerification = () => ({
   step: "1",
   loanId: null,
   doc1ArtifactId: null,
   doc2ArtifactId: null,
-  revisedArtifactId: null,
+  doc2Kind: null,
+  revisedDocument: null,
   doc1Fields: null,
-  doc2Fields: null,
   comparison: null,
   revisedComparison: null,
   questions: null,
-  discrepancies: null,
+  discrepancies: [],
   uploadInProgress: false,
-};
+});
+
+let state = newVerification();
 
 const stepNode = (id) => {
   const idx = stepIndex(id);
@@ -188,7 +190,7 @@ async function renderStep1() {
           term_months: 360,
         },
       });
-      state.loanId = result.loan_id;
+      state = { ...newVerification(), loanId: result.loan_id };
       toast("Case created: " + esc(ref), "ok");
       render();
     } catch (error) {
@@ -474,7 +476,6 @@ async function renderStep4() {
       state.uploadInProgress = false;
 
       const artifactId = result.artifact_id;
-      state.doc2ArtifactId = artifactId;
       toast("Uploaded. Processing…", "info");
 
       for (let i = 0; i < 20; i++) {
@@ -482,8 +483,10 @@ async function renderStep4() {
         const arts = await api.artifacts(state.loanId);
         const art = arts.items.find((a) => a.artifact_id === artifactId);
         if (art && art.state !== "QUARANTINED") {
-          state.doc2ArtifactId = artifactId;
           if (extracted(art) && art.field_count) {
+            state.doc2ArtifactId = artifactId;
+            state.doc2Kind = art.kind;
+            state.comparison = null;
             state.step = "5";
             toast("Document processed", "ok");
             render();
@@ -684,23 +687,38 @@ async function renderStep7() {
 
 /* ── Step 8: Save discrepancies ─────────────────────────────────────────── */
 
-async function renderStep8() {
-  if (!Array.isArray(state.discrepancies)) state.discrepancies = [];
+async function renderStep8(draft = "", message = "") {
+  const changed = state.comparison?.changed || [];
   paintPage(`
     <section class="panel verify__panel">
-      <div class="panel__head"><h2>Save unresolved discrepancies</h2><span>Record any discrepancies that remain unresolved. These will be tracked and can be verified when you upload a revised document.</span></div>
+      <div class="panel__head"><h2>Save unresolved discrepancies</h2><span>Link each question to the field you reviewed in the comparison document.</span></div>
       <div class="panel__body">
-        <form class="form-grid" id="verify-discrepancies-form" novalidate>
-          ${fieldRow("verify-discrepancy", "Describe the discrepancy", state.discrepancies ? state.discrepancies.join("; ") : "", "Describe what differs between the documents and why it matters.", "textarea")}
+        ${changed.length ? `<form class="form-grid" id="verify-discrepancies-form" novalidate>
+          <label class="field">
+            <span>Changed field</span>
+            <select id="verify-discrepancy-field" aria-describedby="verify-discrepancy-values">
+              <option value="">Choose a field</option>
+              ${changed.map((change) => `<option value="${esc(change.json_pointer)}">${esc(fieldLabel(change.json_pointer))}</option>`).join("")}
+            </select>
+          </label>
+          <p id="verify-discrepancy-values" aria-live="polite"></p>
+          ${fieldRow("verify-discrepancy", "Describe the discrepancy", draft, "Describe what differs between the documents and why it matters.", "textarea")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-save-discrepancy" type="button">Save discrepancy</button>
+            <button class="btn btn-primary" id="verify-save-discrepancy" type="submit">Save discrepancy</button>
           </div>
-        </form>
-        ${state.discrepancies && state.discrepancies.length ? `
+        </form>` : '<p class="quiet">No changed fields are available to link. You can continue to revised documents.</p>'}
+        <p id="verify-discrepancy-error" role="alert">${esc(message)}</p>
+        ${state.discrepancies.length ? `
         <div class="verify__discrepancies">
           <h3>Saved discrepancies</h3>
           <ul>
-            ${state.discrepancies.map((d, i) => `<li>${esc(d)} <button class="btn btn-sm btn-danger" type="button" data-action="remove-disc" data-index="${i}">Remove</button></li>`).join("")}
+            ${state.discrepancies.map(({ question, change }) => `<li data-discrepancy-id="${esc(question.discrepancy.discrepancy_id)}">
+              <div>
+                <strong>${esc(fieldLabel(change.json_pointer))}</strong>
+                <p>${displayValue(change.before, change.json_pointer)} → ${displayValue(change.after, change.json_pointer)}</p>
+                <p>${esc(question.question_text)}</p>
+              </div>
+            </li>`).join("")}
           </ul>
         </div>
         ` : '<p class="quiet">No discrepancies saved yet.</p>'}
@@ -711,51 +729,78 @@ async function renderStep8() {
     </div>
   `);
 
-  document.getElementById("verify-save-discrepancy")?.addEventListener("click", async () => {
-    const input = document.getElementById("verify-discrepancy");
-    const text = input?.value.trim();
-    if (!text) return;
+  const form = document.getElementById("verify-discrepancies-form");
+  const select = document.getElementById("verify-discrepancy-field");
+  const currentChange = () => changed.find((change) => change.json_pointer === select.value);
+  select?.addEventListener("change", () => {
+    const change = currentChange();
+    document.getElementById("verify-discrepancy-values").innerHTML = change
+      ? `Original ${displayValue(change.before, change.json_pointer)} · Comparison ${displayValue(change.after, change.json_pointer)}`
+      : "";
+  });
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const change = currentChange();
+    const text = document.getElementById("verify-discrepancy").value.trim();
+    const feedback = document.getElementById("verify-discrepancy-error");
+    if (!change || !text) {
+      feedback.textContent = "Choose a changed field and describe the discrepancy.";
+      return;
+    }
+    const submit = document.getElementById("verify-save-discrepancy");
+    if (submit.disabled) return;
+    const verification = state;
+    const { loanId, doc1ArtifactId, doc2ArtifactId } = verification;
+    feedback.textContent = "";
+    submit.disabled = true;
     try {
-      // Each saved discrepancy becomes a tracked question, linked to the first
-      // changed field of the compared document when one is available.
-      const question = await api.createQuestion(state.loanId, {
+      const [latest, source] = await Promise.all([
+        api.compareDocuments(loanId, doc1ArtifactId, doc2ArtifactId),
+        api.evidence(doc2ArtifactId),
+      ]);
+      const field = source.fields.find((candidate) => pointerOf(candidate) === change.json_pointer
+        && !["restricted", "npi"].includes(candidate.taint?.sensitivity));
+      const latestChange = latest.changed.find((candidate) => candidate.json_pointer === change.json_pointer);
+      if (!field || source.loan_id !== loanId || source.artifact_id !== doc2ArtifactId
+          || JSON.stringify(latestChange) !== JSON.stringify(change)
+          || JSON.stringify(field.normalized_value) !== JSON.stringify(change.after)
+          || field.extraction_status !== change.after_status) {
+        verification.comparison = latest;
+        if (form.isConnected && state === verification) {
+          await renderStep8(text, "The compared evidence changed. Review the current values and choose the field again before saving.");
+        }
+        return;
+      }
+      const amount = change.json_pointer.endsWith("_minor");
+      const difference = amount && Number.isSafeInteger(change.before) && Number.isSafeInteger(change.after)
+        ? change.after - change.before : null;
+      const question = await api.createQuestion(loanId, {
         explanation: "Unresolved discrepancy recorded by the consumer.",
         question_text: text,
         status: "requires_review",
+        evidence_link: {
+          field_id: field.field_id,
+          artifact_id: doc2ArtifactId,
+          original_value: change.before == null ? null : String(change.before),
+          revised_value: change.after == null ? null : String(change.after),
+          difference_minor: Number.isSafeInteger(difference) ? difference : null,
+          discrepancy_type: amount ? "amount" : "other",
+        },
       });
-      const changed = state.comparison?.changed || [];
-      const firstChanged = changed[0];
-      if (firstChanged) {
-        const ev2 = state.doc2Fields || (await api.evidence(state.doc2ArtifactId)).fields;
-        state.doc2Fields = ev2;
-        const field = ev2.find((f) => pointerOf(f) === firstChanged.json_pointer);
-        if (field) {
-          await api.createDiscrepancy(state.loanId, {
-            question_id: question.question_id,
-            field_id: field.field_id,
-            artifact_id: state.doc2ArtifactId,
-            original_value: firstChanged.before ?? null,
-            revised_value: firstChanged.after ?? null,
-            discrepancy_type: "other",
-          });
-        }
+      if (!question.discrepancy?.discrepancy_id || question.discrepancy.field_id !== field.field_id
+          || question.discrepancy.artifact_id !== doc2ArtifactId) {
+        throw new Error("The server did not confirm the evidence link.");
       }
-      state.discrepancies.push(text);
-      input.value = "";
-      toast("Discrepancy saved", "ok");
-      render();
+      verification.discrepancies.push({ question, change });
+      if (form.isConnected && state === verification) {
+        toast("Discrepancy saved", "ok");
+        render();
+      }
     } catch (error) {
-      toast("Failed to save discrepancy", "bad");
+      if (feedback.isConnected) feedback.textContent = error.message || "The discrepancy could not be saved.";
+    } finally {
+      submit.disabled = false;
     }
-  });
-
-  document.querySelectorAll("[data-action='remove-disc']").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const idx = parseInt(btn.dataset.index);
-      state.discrepancies.splice(idx, 1);
-      toast("Discrepancy removed", "ok");
-      render();
-    });
   });
 
   document.getElementById("verify-continue-step8")?.addEventListener("click", () => {
@@ -766,7 +811,8 @@ async function renderStep8() {
 
 /* ── Step 9: Upload revised document ───────────────────────────────────── */
 
-async function renderStep9() {
+async function renderStep9(comparePending = false) {
+  const verification = state;
   paintPage(`
     <section class="panel verify__panel verify__panel--highlight">
       <div class="panel__head"><h2>Upload revised document</h2><span>Upload a revised version of either document to check whether your discrepancies were resolved.</span></div>
@@ -778,16 +824,36 @@ async function renderStep9() {
             <button class="btn btn-primary" id="verify-upload-revised-btn" type="button">Upload revised document</button>
           </div>
         </form>
+        ${verification.revisedDocument ? `<p id="verify-revision-status" role="status"></p>
+          <button class="btn" id="verify-retry-revision" type="button">Retry comparison</button>` : ""}
       </div>
     </section>
   `);
+
+  const retry = document.getElementById("verify-retry-revision");
+  const compareRevision = async () => {
+    const { baseline, artifactId } = verification.revisedDocument;
+    const status = document.getElementById("verify-revision-status");
+    retry.disabled = true;
+    status.textContent = "Comparing the uploaded revision…";
+    try {
+      verification.revisedComparison = await api.compareDocuments(verification.loanId, baseline, artifactId);
+      if (status.isConnected && state === verification) await renderStep9();
+    } catch {
+      if (status.isConnected) status.textContent = "Comparison could not load. Retry using the uploaded PDF.";
+    } finally {
+      retry.disabled = false;
+    }
+  };
+  retry?.addEventListener("click", compareRevision);
 
   const kindSelect = document.getElementById("revised-kind");
   if (kindSelect) {
     kindSelect.innerHTML = `
       <option value="loan_estimate">Loan Estimate (revised)</option>
-      <option value="closing_disclosure">Closing Disclosure (revised)</option>
+      ${state.doc2Kind === "closing_disclosure" ? '<option value="closing_disclosure">Closing Disclosure (revised)</option>' : ""}
     `;
+    if (state.doc2Kind) kindSelect.value = state.doc2Kind;
   }
 
   document.getElementById("verify-upload-revised-btn")?.addEventListener("click", async () => {
@@ -799,6 +865,11 @@ async function renderStep9() {
 
     // Read the choice before render() replaces the form and resets the select.
     const kind = document.getElementById("revised-kind").value;
+    const baseline = kind === state.doc2Kind ? state.doc2ArtifactId : kind === "loan_estimate" ? state.doc1ArtifactId : null;
+    if (!baseline) {
+      toast("Upload the earlier document of this type before comparing a revision.", "warn");
+      return;
+    }
     state.uploadInProgress = true;
     render();
     try {
@@ -811,7 +882,6 @@ async function renderStep9() {
       state.uploadInProgress = false;
 
       const artifactId = result.artifact_id;
-      state.revisedArtifactId = artifactId;
       toast("Uploaded. Processing…", "info");
 
       for (let i = 0; i < 20; i++) {
@@ -819,16 +889,10 @@ async function renderStep9() {
         const arts = await api.artifacts(state.loanId);
         const art = arts.items.find((a) => a.artifact_id === artifactId);
         if (art && art.state !== "QUARANTINED") {
-          state.revisedArtifactId = artifactId;
           if (extracted(art) && art.field_count) {
-            try {
-              state.revisedComparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, artifactId);
-            } catch (e) {
-              state.revisedComparison = null;
-            }
-            state.step = "9";
-            toast("Revised document processed", "ok");
-            render();
+            verification.revisedDocument = { baseline, artifactId, kind };
+            verification.revisedComparison = null;
+            await renderStep9(true);
             return;
           }
           if (art.state === "REJECTED" || extracted(art)) {
@@ -847,14 +911,23 @@ async function renderStep9() {
   });
 
   if (state.revisedComparison) {
-    const { summary } = state.revisedComparison;
+    const { changed, summary } = state.revisedComparison;
+    const documentLabel = state.revisedDocument.kind === "closing_disclosure" ? "Closing Disclosure" : "Loan Estimate";
     paintPage(`
       <section class="panel verify__panel">
-        <div class="panel__head"><h2>Revised document comparison results</h2><span>Comparison between your original Loan Estimate and the revised document.</span></div>
+        <div class="panel__head"><h2>Revised document comparison results</h2><span>Earlier ${documentLabel} compared with the revised ${documentLabel}.</span></div>
         <div class="panel__body">
           <div class="verify__stats">
             <div class="stat"><span class="stat__num">${summary.changed}</span> <span class="stat__lbl">Changed fields</span></div>
+            <div class="stat"><span class="stat__num">${summary.added}</span> <span class="stat__lbl">Added fields</span></div>
+            <div class="stat"><span class="stat__num">${summary.removed}</span> <span class="stat__lbl">Removed fields</span></div>
           </div>
+          ${changed.length ? `<table class="verify__table">
+            <caption>Changes in the revised ${documentLabel}</caption>
+            <thead><tr><th>Changed field</th><th>Earlier</th><th>Revised</th></tr></thead>
+            <tbody>${changed.map((change) => `<tr><td>${esc(fieldLabel(change.json_pointer))}</td>
+              <td>${displayValue(change.before, change.json_pointer)}</td><td>${displayValue(change.after, change.json_pointer)}</td></tr>`).join("")}</tbody>
+          </table>` : "<p>No comparable fields changed.</p>"}
           <p class="quiet">Review the changes to see whether your previously recorded discrepancies were resolved.</p>
         </div>
       </section>
@@ -864,10 +937,11 @@ async function renderStep9() {
     `);
     document.getElementById("verify-finish")?.addEventListener("click", () => {
       toast("Verification complete. Thank you for using Verdict Verify.", "ok");
-      state.step = "1";
+      state = newVerification();
       render();
     });
   }
+  if (comparePending) await compareRevision();
 }
 
 /* ── helpers ───────────────────────────────────────────────────────────── */

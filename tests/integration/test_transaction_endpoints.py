@@ -4,10 +4,13 @@ Regression guard for the mutating transaction functions, which previously passed
 the Database object where an open Connection was required.
 """
 
+import base64
+
 from fastapi.testclient import TestClient
 
 from mortgage.api.app import create_app
 from mortgage.db import Database, Settings
+from tests.conftest import AUDITOR, CLOSER, FIX
 
 
 def _closer(session):
@@ -66,3 +69,32 @@ def test_question_lifecycle_and_financial_outcome(tmp_path):
 
         outcome = client.get(f"/v1/loans/{loan_id}/financial-outcome", headers=headers)
         assert outcome.status_code == 200, outcome.text
+
+
+def test_question_and_selected_field_are_linked_atomically(env):
+    loan = "/v1/loans/loan-demo-001"
+    artifact = env.client.post(loan + "/artifacts", headers=CLOSER, json={
+        "kind": "closing_disclosure", "mime": "application/json", "filename": "synthetic.json",
+        "content_base64": base64.b64encode((FIX / "scenario_a" / "closing_disclosure.json").read_bytes()).decode(),
+    })
+    assert artifact.status_code == 202
+    env.worker.run_until_idle()
+    artifact_id = artifact.json()["artifact_id"]
+    evidence = env.client.get(f"/v1/artifacts/{artifact_id}/evidence", headers=CLOSER).json()
+    field = next(item for item in evidence["fields"]
+                 if item["source_region"]["json_pointer"] == "/closing_disclosure/fees/2/amount_minor")
+    link = {"artifact_id": artifact_id, "field_id": field["field_id"],
+            "original_value": "0", "revised_value": "49500", "difference_minor": 49500, "discrepancy_type": "amount"}
+    payload = {"explanation": "Disclosed fee changed.", "question_text": "Why was the fee added?", "evidence_link": link}
+    wrong = {**payload, "evidence_link": {**link, "field_id": "unrelated-field"}}
+    assert env.client.post(loan + "/questions", headers=CLOSER, json=wrong).status_code == 404
+    assert env.client.post(loan + "/questions", headers=AUDITOR, json=payload).status_code == 403
+    assert env.client.get(loan + "/questions", headers=CLOSER).json()["items"] == []
+
+    response = env.client.post(loan + "/questions", headers=CLOSER, json=payload)
+    assert response.status_code == 201, response.text
+    result = response.json()
+    discrepancy = result["discrepancy"]
+    assert discrepancy["question_id"] == result["question_id"]
+    assert {key: discrepancy[key] for key in link} == link
+    assert env.client.get(loan + "/discrepancies", headers=CLOSER).json()["items"] == [discrepancy]

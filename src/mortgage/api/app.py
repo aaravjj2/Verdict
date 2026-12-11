@@ -581,8 +581,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def create_question(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Create a financial question about a discrepancy."""
         authorize_loan(c.principal, "loan.read", loan_id)
+        link = body.get("evidence_link")
+        if link is not None:
+            authorize_loan(c.principal, "loan.edit_draft", loan_id)
+            if not isinstance(link, dict) or any(not isinstance(link.get(key), str) or not link[key]
+                                                  for key in ("field_id", "artifact_id")):
+                raise Invalid("evidence_link requires a field_id and artifact_id")
+            if (any(link.get(key) is not None and not isinstance(link[key], str)
+                    for key in ("original_value", "revised_value", "discrepancy_type"))
+                    or (link.get("difference_minor") is not None and type(link["difference_minor"]) is not int)):
+                raise Invalid("evidence_link values must be text or null, and difference_minor must be integer cents or null")
         with c.db.tx() as conn:
-            return transaction.create_question(
+            question = transaction.create_question(
                 conn, c, loan_id,
                 explanation=body["explanation"],
                 question_text=body["question_text"],
@@ -594,6 +604,13 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                 missing_information=body.get("missing_information"),
                 status=body.get("status", "detected"),
             )
+            if link is not None:
+                question["discrepancy"] = transaction.create_discrepancy_link(
+                    conn, c, loan_id, question["question_id"], link["field_id"], link["artifact_id"],
+                    original_value=link.get("original_value"), revised_value=link.get("revised_value"),
+                    difference_minor=link.get("difference_minor"), discrepancy_type=link.get("discrepancy_type") or "other",
+                )
+            return question
 
     @app.patch("/v1/loans/{loan_id}/questions/{question_id}/status", tags=["transaction"])
     def update_question_status(loan_id: str, question_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
