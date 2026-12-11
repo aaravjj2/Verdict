@@ -7,7 +7,7 @@
 import {
   api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
-  plural, proposalChanges, isStale, loanBundle, busy, statusBadge, findingHeadline,
+  plural, proposalChanges, loanBundle, busy, statusBadge, findingHeadline,
 } from "../core.js";
 import { changeLabel, changeValue, changesTable } from "../presentation.js";
 
@@ -187,7 +187,7 @@ async function paintDecision(scroll = false) {
     if (!current()) return;
     const bundle = await loanBundle(proposal.loan_id);
     if (!current()) return;
-    host.innerHTML = decisionSheet(proposal, bundle);
+    host.innerHTML = decisionSheet(proposal, bundle, item);
     wireDecision(proposal, bundle);
     if (scroll) host.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
@@ -200,18 +200,21 @@ async function paintDecision(scroll = false) {
   }
 }
 
-function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
+function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueItem) {
   const changes = proposalChanges(proposal, loan);
-  const stale = isStale(proposal, loan);
-  const mine = String(proposal.intent?.proposed_by || "").includes(me().principal_id);
-  const expired = proposal.intent?.expires_at ? new Date(proposal.intent.expires_at).getTime() < Date.now() : false;
-  const eligible = !stale && !mine && !expired;
+  const stale = proposal.expected_version !== loan.version;
+  const mine = proposal.created_by === me().principal_id;
+  const blocker = loan.unavailable_actions?.find((entry) => entry.proposal_id === proposal.proposal_id);
+  const eligible = proposal.status === "PENDING_REVIEW" && queueItem.can_decide === true
+    && loan.allowed_actions?.includes("DECIDE_PROPOSAL") && !blocker;
+  const blockerMessage = blocker?.message || queueItem.decide_blocker_message || proposal.status_reason
+    || "The server did not offer a decision for this proposal. Reopen the case for its current status.";
   const blocking = findings.filter((finding) => finding.status === "FAIL");
   const ledger = comp === "ledger";
   const ready = proposal.action_type === "READY_FOR_EXTERNAL_REVIEW";
   const amounts = evaluation?.amounts || {};
   const apr = evaluation?.apr || {};
-  const shortfall = Number(amounts.trid_cure_shortfall_minor || 0);
+  const shortfall = amounts.trid_cure_shortfall_minor;
 
   const evidence = `
     <section class="dec__block">
@@ -220,7 +223,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
         <span class="mono">${esc(finding.rule_id)}</span>
         <span>${esc(findingHeadline(finding, loan))}</span>
         <b class="num">${esc(finding.amount_minor ? plainMoney(finding.amount_minor) : "—")}</b></li>`).join("")}</ul>`
-        : `<p class="quiet">No fee finding remains open on this version.</p>`}
+        : `<p class="quiet">${evaluation ? "No fee finding remains open on this version." : "A current evaluation is unavailable for this version."}</p>`}
       <p class="fine">${esc(plural(tasks.length, "counterparty request"))} on the case${tasks.length ? ` · ${esc(plural(tasks.reduce((n, task) => n + (task.submissions || []).filter((submission) => submission.state === "VALIDATED").length, 0), "validated submission"))}` : ""}.</p>
       ${evaluation ? `<p class="fine">Evaluation ${esc(evaluation.evaluation_id)} · ${esc(evaluation.status)} · calculation receipt ${esc(evaluation.calc_receipt_id || "—")}</p>` : ""}
       <dl class="dec__facts dec__facts--prov">
@@ -241,10 +244,8 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
         <div><dt>Intent expires</dt><dd>${esc(proposal.intent?.expires_at ? dateTime(proposal.intent.expires_at) : "—")}</dd></div>
         <div><dt>Proposed by</dt><dd>${mine ? "You" : "Another identity"} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
       </dl>
-      ${stale ? notice("This proposal is stale", `<p>It was written against v${esc(proposal.expected_version)}; the case is at v${esc(loan.version)}. The server will refuse a decision. Ask for a new proposal against the current version.</p>`, "warn")
-        : mine ? notice("You proposed this correction", "<p>An identity cannot approve its own proposal. The server refuses it; this page does not offer the operation.</p>", "warn")
-          : expired ? notice("The proposal intent has expired", "<p>It must be prepared again against the current case.</p>", "warn")
-            : notice("Eligible for your decision", `<p>Written against the current version, by a different identity, and still within its intent window.</p>`, "ok")}
+      ${eligible ? notice("Eligible for your decision", "<p>The server lists this proposal as eligible for your decision.</p>", "ok")
+        : notice("Decision unavailable", `<p>${esc(blockerMessage)}</p>`, "warn")}
     </section>`;
 
   const consequence = `<section class="dec__block dec__block--consequence">
@@ -279,8 +280,8 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
 
     <div class="dec__brief" aria-label="Current financial picture behind the proposal">
       <div><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong></div>
-      <div class="${shortfall ? "is-bad" : "is-ok"}"><span>Outstanding shortfall</span><strong class="num">${esc(plainMoney(shortfall))}</strong></div>
-      <div><span>Finance-charge understatement</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor ?? 0))}</strong></div>
+      <div class="${shortfall == null ? "" : shortfall ? "is-bad" : "is-ok"}"><span>Outstanding shortfall</span><strong class="num">${esc(plainMoney(shortfall))}</strong></div>
+      <div><span>Finance-charge understatement</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor))}</strong></div>
       <div><span>APR disclosed / computed</span><strong class="num">${esc(percent(apr.original_pct))} / ${esc(percent(apr.computed_pct))}</strong></div>
     </div>
     <p class="dec__brief-note">The proposal is reviewed against evaluation ${esc(evaluation?.evaluation_id || "—")} and version v${esc(loan.version)}. Only the server's figures are shown.</p>
