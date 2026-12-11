@@ -17,6 +17,8 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 
 | Current head | Date | Notes |
 | --- | --- |
+| `c4c0560` | 2026-12-11 | Session-authenticated relay for providers without browser CORS |
+| `51b810e` | 2026-12-11 | Deterministic cross-document contradiction intelligence |
 | `54e1c9d` | 2026-12-11 | UX-audit hardening: scoped provider keys, sign-out clearing, API-origin rejection, Verify recovery |
 | `3cc913d` | 2026-12-11 | Demo guide accessible-name fix |
 | `0e52ed3` | 2026-12-11 | Provider model suggestion + production-state record |
@@ -32,6 +34,9 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 | OpenAPI exports | `tools/export_openapi.py --check` passes |
 | Browser | landing + cinematic intro, sign-in, workspace, Verify 9 steps, Evidence Review structured report (persisted, hash, citations), mobile 390 px |
 | Evidence Review end-to-end | six read-only MCP preflight reads + one model tool call, validated report saved with SHA-256, audit chain verified, `release_allowed=false` |
+| Contradictions | 8 unit classification tests; integration test for endpoint + report embedding; live browser case with 1 confirmed + 3 ambiguous findings |
+| Model relay | 4 integration tests: session/key required, forwarding without cookies, provider error pass-through, unlisted origin rejected |
+| Free-Pi transport (real provider) | `GET /v1/models` 200 through the relay; chat with an invalid key returned the provider's 403; no key in logs, database or report |
 
 Environment: Python 3.13.17 with SQLAlchemy 2.1.9 pure-Python (Windows Application Control
 blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
@@ -98,3 +103,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 3 | Workspace accessibility | Demo guide name matches visible text; Lighthouse zero findings |
 | 4 | Provider-key scope and Verify recovery from the UX audit | Scoped storage, sign-out clearing, API-origin rejection, route guard, retry wiring, mobile input fix; tests + live browser checks |
 | 5 | Deterministic cross-document contradiction intelligence | Read-only endpoint, report embedding, model context; unit + integration tests; browser-verified on a synthetic conflict case |
+| 6 | Real-provider transport | Session-auth relay for CORS-less providers; real Free-Pi models call and 403 auth path verified without exposing the key; actual inference awaits the user's key |
