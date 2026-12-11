@@ -13,6 +13,7 @@ const READ_ONLY_TOOLS = [
 const READ_ONLY_SET = new Set(READ_ONLY_TOOLS);
 const STORE_KEY = "verdict.evidence-review.setup.v1";
 const DEFAULT_ROUTER = "https://openrouter.ai/api/v1";
+const FREE_PI_ROUTER = "https://inference.freepi.ai/v1";
 const MAX_MODEL_TURNS = 9;
 const MAX_TOOL_CALLS = 60;
 const PROVIDER_TIMEOUT_MS = 45000;
@@ -145,7 +146,7 @@ export function evidenceAgent(data) {
     '  <div class="ea__grid">',
     '    <section class="panel ea__setup">',
     '      <div class="panel__head"><h2>Model connection</h2><span>Bring your own key</span></div>',
-    '      <label class="field"><span>OpenAI-compatible router base URL</span><input type="url" data-ea-router autocomplete="off" spellcheck="false" value="' + esc(setup.router) + '" placeholder="https://openrouter.ai/api/v1"></label>',
+    '      <label class="field"><span>OpenAI-compatible router base URL</span><input type="url" data-ea-router list="ea-provider-routers" autocomplete="off" spellcheck="false" value="' + esc(setup.router) + '" placeholder="' + DEFAULT_ROUTER + '"><datalist id="ea-provider-routers"><option value="' + DEFAULT_ROUTER + '">OpenRouter</option><option value="' + FREE_PI_ROUTER + '">Free-Pi</option></datalist></label>',
     '      <div class="ea__fields">',
     '        <label class="field"><span>Model identifier</span><input type="text" data-ea-model list="ea-provider-models" autocomplete="off" spellcheck="false" value="' + esc(setup.model) + '" placeholder="provider/model-name"><datalist id="ea-provider-models"></datalist></label>',
     '        <label class="field"><span>API key</span><input type="password" data-ea-key autocomplete="off" spellcheck="false" value="" placeholder="Paste provider key"></label>',
@@ -298,7 +299,7 @@ async function testConnection(button, host) {
       const text = await response.text();
       let body = null;
       try { body = text ? JSON.parse(text) : null; } catch {}
-      if (!response.ok) throw new Error("Provider returned HTTP " + response.status + ".");
+      if (!response.ok) throw new Error(providerHttpError(response.status));
       const models = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
       const modelIds = models.map((item) => item?.id || item?.name).filter((id) => typeof id === "string");
       host.querySelector("#ea-provider-models").replaceChildren(...modelIds.slice(0, 2000).map((id) => new Option(id)));
@@ -311,7 +312,7 @@ async function testConnection(button, host) {
         setSetupStatus(host, "Provider reachable", models.length ? "The router answered and listed the selected model." : "The router answered. It did not publish a model list, so tool calling still needs to be tested.", "ok");
       }
     } catch (error) {
-      setSetupStatus(host, "Provider connection failed", error.message || "The browser could not reach the provider. Check CORS, CSP, and MODEL_ROUTER_ORIGINS.", "bad");
+      setSetupStatus(host, "Provider connection failed", providerErrorMessage(error), "bad");
     }
   });
 }
@@ -351,7 +352,7 @@ async function testToolCalling(button, host) {
         setSetupStatus(host, "Tool calling not verified", "The provider returned a response without the required function call. Choose a model with tool-calling support.", "bad");
       }
     } catch (error) {
-      setSetupStatus(host, "Tool test failed", error.message || "The provider did not complete the tool test.", "bad");
+      setSetupStatus(host, "Tool test failed", providerErrorMessage(error), "bad");
     }
   });
 }
@@ -368,6 +369,21 @@ async function runBusy(button, work) {
     button.removeAttribute("aria-busy");
     button.textContent = label;
   }
+}
+
+function providerHttpError(status) {
+  const code = "HTTP " + status;
+  if (status === 401 || status === 403) return "Model provider rejected authorization (" + code + "). Check the key and model access.";
+  if (status === 404) return "Model provider could not find the route or model (" + code + "). Check the base URL and model identifier.";
+  if (status === 429) return "Model provider rate limit reached (" + code + "). Check your quota before retrying.";
+  if (status >= 500) return "Model provider unavailable (" + code + "). Try again when the provider is reachable.";
+  return "Model provider returned " + code + ".";
+}
+
+function providerErrorMessage(error) {
+  if (error?.name === "TimeoutError") return "The model provider did not respond within 45 seconds.";
+  if (error instanceof TypeError) return "The browser could not reach the model provider. Check the URL, browser access, and allowed origins.";
+  return error?.message || "The model provider request failed.";
 }
 
 async function requestModel(setup, messages, tools, signal, maxTokens) {
@@ -400,7 +416,7 @@ async function requestModel(setup, messages, tools, signal, maxTokens) {
   const text = await response.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch {}
-  if (!response.ok) throw new Error("Model provider returned HTTP " + response.status + ".");
+  if (!response.ok) throw new Error(providerHttpError(response.status));
   if (!body?.choices?.length) throw new Error("Provider response did not contain a chat completion.");
   return body;
 }
@@ -936,7 +952,8 @@ async function startReview(button, data, host) {
       if (activeRun && activeRun.runId === run?.run_id && activeRun.cancelled) return;
       if (activeRun && activeRun.runId === run?.run_id) {
         const runState = activeRun;
-        runState.message = error?.name === "AbortError" ? "The model request was interrupted." : (error?.message || "The evidence review failed.");
+        runState.message = error?.name === "AbortError" ? "The model request was interrupted."
+          : error?.name === "TimeoutError" ? providerErrorMessage(error) : (error?.message || "The evidence review failed.");
         runState.status = await finishRun(runState, "FAILED", "Evidence review failed");
         if (runState.status === "COMPLETED") {
           runState.report = await api.reviewReport(runState.runId).catch(() => null);

@@ -26,7 +26,7 @@ LOCAL_TRUSTED_HOSTS = ("127.0.0.1", "localhost", "[::1]", "testserver")
 # The routers the workspace's model panel offers. A browser key goes only to the router the visitor picks.
 DEFAULT_MODEL_ROUTERS = ("https://api.otari.ai", "https://eu.api.otari.ai", "https://otari.ai", "https://openrouter.ai",
                          "https://api.openai.com", "https://api.anthropic.com", "https://generativelanguage.googleapis.com",
-                         "https://api.groq.com")
+                         "https://api.groq.com", "https://inference.freepi.ai")
 HOST_RE = re.compile(r"^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)$")
 
 

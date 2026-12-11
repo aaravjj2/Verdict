@@ -37,7 +37,7 @@ test("review reads the required MCP evidence and calls a provider without forwar
     assert.equal(init.headers.Authorization, "Bearer " + setup.key);
     assert.equal(init.redirect, "error");
     assert.ok(body.messages.some((message) => message.content?.includes("field-1")));
-    if (providerFailure === "unavailable") return Response.json({ error: { message: setup.key } }, { status: 503 });
+    if (typeof providerFailure === "number") return Response.json({ error: { message: setup.key } }, { status: providerFailure });
     if (providerFailure === "malformed") return Response.json({ choices: [{ message: { content: "Incomplete report" } }] });
     const message = ++providerTurns === 1
       ? { tool_calls: [{ id: "call-1", type: "function", function: {
@@ -51,8 +51,12 @@ test("review reads the required MCP evidence and calls a provider without forwar
     assert.deepEqual(await runModel(setup, run, mcp, data, host), modelDraft);
     assert.deepEqual(calls, [...Object.keys(responses), "get_evidence_field"]);
     assert.equal(run.usage.total_tokens, 50);
-    providerFailure = "unavailable";
-    await assert.rejects(runModel(setup, run, mcp, data, host), { message: "Model provider returned HTTP 503." });
+    for (const [status, message] of [[401, /rejected authorization/], [404, /find the route or model/],
+      [429, /rate limit/], [503, /unavailable/]]) {
+      providerFailure = status;
+      await assert.rejects(runModel(setup, run, mcp, data, host), (error) =>
+        message.test(error.message) && !error.message.includes(setup.key));
+    }
     providerFailure = "malformed";
     await assert.rejects(runModel(setup, run, mcp, data, host), /invalid structured report/);
   } finally {

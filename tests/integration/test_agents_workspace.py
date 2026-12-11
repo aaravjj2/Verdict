@@ -293,10 +293,12 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
         kind="external_mcp",
         caps=capabilities,
         network_name="verdict-evidence-review",
-        inference={"mode": "evidence_review", "provider": "test-router", "model": "test-model"},
+        inference={"mode": "evidence_review", "provider": "inference.freepi.ai", "model": "test-model"},
         expected_version=version,
         max_steps=16,
     )
+    assert run["inference"]["provider"] == "inference.freepi.ai"
+    assert set(run["approved_capabilities"]) == set(capabilities)
 
     async def main():
         transport = httpx2.ASGITransport(app=env.client.app)
