@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tests.conftest import APPROVER, AUDITOR, CLOSER, INSURER, OTHER, TITLE, auth
 
 CONSENT = {"granted": True, "statement": "test consent", "origins": []}
@@ -361,6 +363,48 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
     assert env.client.get(report_url, headers=CLOSER).json() == report
     assert env.client.get(report_url, headers=OTHER).status_code in (403, 404)
     assert env.client.get(f"/v1/agent-runs/{run['run_id']}", headers=CLOSER).json()["state"] == "COMPLETED"
+
+
+@pytest.mark.parametrize("change", ["field", "task"])
+def test_evidence_review_rejects_same_version_input_changes(env, change):
+    loan_id = "loan-demo-001"
+    loan_args = {"loan_id": loan_id}
+    load_cd(env)
+    version = env.loan(loan_id)["version"]
+    run = start_run(env, kind="external_mcp", network_name="verdict-evidence-review", expected_version=version)
+
+    for tool in ("get_loan_summary", "list_open_findings"):
+        assert call(env, run, tool, loan_args)["status"] == "SUCCEEDED"
+    inventory = call(env, run, "list_evidence", loan_args)["result"]["artifacts"]
+    artifact_id = inventory[0]["artifact_id"]
+    artifact_args = {"artifact_id": artifact_id}
+    evidence = call(env, run, "get_evidence_field", artifact_args)["result"]
+    field = next(item for item in evidence["fields"]
+                 if item["source_region"]["json_pointer"].endswith("/amount_financed_minor"))
+    field_id = field["field_id"]
+    tasks = call(env, run, "list_loan_tasks", loan_args)["result"]["items"]
+    if change == "field":
+        new_value = field["normalized_value"] + 1
+        changed = env.client.patch(f"/v1/artifacts/{artifact_id}/fields/{field_id}", headers=CLOSER,
+                                   json={"normalized_value": new_value})
+        assert changed.status_code == 200, changed.text
+        updated = call(env, run, "get_evidence_field", artifact_args)["result"]["fields"]
+        assert next(item["normalized_value"] for item in updated if item["field_id"] == field_id) == new_value
+    else:
+        changed = env.client.post(f"/v1/loans/{loan_id}/tasks", headers=CLOSER,
+                                  json={"kind": "INSURANCE_BINDER", "assignee_principal_id": "insurer-ivy"})
+        assert changed.status_code == 201, changed.text
+        updated = call(env, run, "list_loan_tasks", loan_args)["result"]["items"]
+        assert len(updated) == len(tasks) + 1
+    assert env.loan(loan_id)["version"] == version
+    assert call(env, run, "verify_audit_receipt", loan_args)["result"]["valid"] is True
+
+    report_url = f"/v1/agent-runs/{run['run_id']}/report"
+    draft = {"assessment": "The file needs a closing specialist.",
+             "observations": [{"interpretation": "Inspect this field.", "field_ids": [field_id]}],
+             "missing": [], "conflicts": [], "actions": ["Review the case."], "limitations": []}
+    assert env.client.post(report_url, headers=CLOSER, json=draft).status_code == 409
+    assert env.client.get(report_url, headers=CLOSER).status_code == 404
 
 
 def test_evidence_review_requires_approved_revision_and_server_scope(env):

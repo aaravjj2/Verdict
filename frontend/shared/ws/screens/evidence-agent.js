@@ -985,6 +985,7 @@ async function startReview(button, data, host) {
       if (activeRun && activeRun.runId === run?.run_id && activeRun.cancelled) return;
       if (activeRun && activeRun.runId === run?.run_id) {
         const runState = activeRun;
+        runState.statusMessage = "";
         runState.message = error?.name === "AbortError" ? "The model request was interrupted."
           : error?.name === "TimeoutError" ? providerErrorMessage(error) : (error?.message || "The evidence review failed.");
         runState.status = await finishRun(runState, "FAILED", "Evidence review failed");

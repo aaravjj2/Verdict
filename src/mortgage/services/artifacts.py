@@ -443,15 +443,13 @@ def view_token(secret: bytes, principal_id: str, artifact_id: str, exp: int) -> 
     return hmac.new(secret, msg, sha256).hexdigest()
 
 
-def evidence(ctx: Ctx, artifact_id: str) -> dict[str, Any]:
-    with ctx.db.read() as conn:
-        art = one(conn, "SELECT * FROM artifact WHERE tenant_id = :t AND artifact_id = :a", t=ctx.tenant_id, a=artifact_id)
-        if art is None:
-            raise NotFound("artifact not found")
-        authorize_loan(ctx.principal, "artifact.read", art["loan_id"])
-        proc = one(conn, "SELECT state, reason FROM artifact_processing WHERE tenant_id = :t AND artifact_id = :a", t=ctx.tenant_id, a=artifact_id)
-        rows = all_rows(conn, "SELECT * FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a ORDER BY json_pointer", t=ctx.tenant_id, a=artifact_id)
-    exp = int(clock.now().timestamp()) + VIEW_TTL_SECONDS
+def read_evidence(conn: Connection, ctx: Ctx, artifact_id: str) -> dict[str, Any]:
+    art = one(conn, "SELECT * FROM artifact WHERE tenant_id = :t AND artifact_id = :a", t=ctx.tenant_id, a=artifact_id)
+    if art is None:
+        raise NotFound("artifact not found")
+    authorize_loan(ctx.principal, "artifact.read", art["loan_id"])
+    proc = one(conn, "SELECT state, reason FROM artifact_processing WHERE tenant_id = :t AND artifact_id = :a", t=ctx.tenant_id, a=artifact_id)
+    rows = all_rows(conn, "SELECT * FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a ORDER BY json_pointer", t=ctx.tenant_id, a=artifact_id)
     fields = []
     for r in rows:
         restricted = r["sensitivity"] in ("restricted", "npi")
@@ -470,6 +468,15 @@ def evidence(ctx: Ctx, artifact_id: str) -> dict[str, Any]:
     return {
         "artifact_id": artifact_id, "loan_id": art["loan_id"], "kind": art["kind"], "mime": art["mime"], "sha256": art["sha256"],
         "size_bytes": art["size_bytes"], "received_at": art["received_at"], "processing": proc, "fields": fields,
+    }
+
+
+def evidence(ctx: Ctx, artifact_id: str) -> dict[str, Any]:
+    with ctx.db.read() as conn:
+        record = read_evidence(conn, ctx, artifact_id)
+    exp = int(clock.now().timestamp()) + VIEW_TTL_SECONDS
+    return {
+        **record,
         "view_url": f"/v1/artifacts/{artifact_id}/content?exp={exp}&sig={view_token(ctx.settings.view_url_secret, ctx.principal.principal_id, artifact_id, exp)}",
         "view_url_expires_in_seconds": VIEW_TTL_SECONDS,
     }

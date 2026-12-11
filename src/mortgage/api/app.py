@@ -72,7 +72,7 @@ from ..policy.firewall import Principal, authorize, authorize_loan
 from ..seed import bootstrap, seed_run
 from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks, transaction
 from ..services.evaluations import get_evaluation, run_evaluation
-from ..services.loans import Ctx, get_loan_row
+from ..services.loans import Ctx, get_loan_row, lock_loan
 from . import accounts as account_routes
 from .accounts import ShowcaseEntry, cookie_identity
 from . import agents as agent_routes
@@ -438,6 +438,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             if art is None:
                 raise NotFound("artifact not found")
             authorize_loan(c.principal, "artifact.upload", art["loan_id"])
+            loan = lock_loan(conn, c.db, c.tenant_id, art["loan_id"])
             row = one(conn, "SELECT * FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a AND field_id = :f",
                       t=c.tenant_id, a=artifact_id, f=field_id)
             if row is None:
@@ -456,10 +457,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             env = audit.append(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
                                actor_ref=c.principal.ref(), correlation_id=c.correlation_id,
                                input_hashes=[art["sha256"]], details={"artifact_id": artifact_id, "field_id": field_id, "updates": list(updates)})
-            loan_version = one(conn, "SELECT current_version FROM loan WHERE tenant_id = :t AND loan_id = :l",
-                               t=c.tenant_id, l=art["loan_id"])["current_version"]
             events.emit(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
-                        loan_version=loan_version,
+                        loan_version=loan["current_version"],
                         actor_ref=c.principal.ref(), correlation_id=c.correlation_id, causation_id=env["event_id"],
                         payload={"artifact_id": artifact_id, "field_id": field_id})
         return {"ok": True}
