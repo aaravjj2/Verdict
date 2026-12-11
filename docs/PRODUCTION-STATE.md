@@ -17,6 +17,7 @@ Update the **Current head** row below on every checkpoint; the table is not a ch
 
 | Current head | Date | Notes |
 | --- | --- | --- |
+| `0e52ed3` | 2026-12-11 | Provider model suggestion + production-state record |
 | `b630791` | 2026-12-11 | Free-Pi HTTP 400 `model_not_supported` classification restored |
 
 ## Verification baseline (unified tree)
@@ -67,3 +68,4 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | Cycle | Objective | Result |
 | --- | --- | --- |
 | 1 | Restore Free-Pi HTTP 400 `model_not_supported` guidance | Implemented, JS + Python tests, live browser check |
+| 2 | One-click Free-Pi model selection | Router selection prefills `deepseek-v4.1-flash`; JS test + live browser check |
