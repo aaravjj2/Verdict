@@ -301,6 +301,13 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }) {
   </article>`;
 }
 
+function decisionReceipt(receipt, loanId) {
+  if (!receipt?.event_id) return "";
+  return `<p class="fine">Audit receipt <b class="mono" data-decision-receipt>${esc(receipt.event_id)}</b> ·
+    <a href="#/loans/${esc(loanId)}/history">Open case history</a></p>
+    <p class="fine mono" data-decision-hash>${esc(receipt.event_hash)}</p>`;
+}
+
 function wireDecision(proposal, { loan }) {
   const status = document.getElementById("decision-status");
 
@@ -342,7 +349,8 @@ function wireDecision(proposal, { loan }) {
             : `The server applied it as v${esc(version)}. Its re-examination has not finished; the case shows the result when it does.`;
         state.flash = notice("Decision recorded by the server", `<p>${esc(titleCase(result.proposal_status || result.disposition || "APPROVED"))} on ${esc(loan.external_ref || "the case")}. ${outcome}</p>
           ${changesTable(proposal.preview?.changes || [], { caption: "Approved and applied values", before: "Before approval", after: "Approved" })}
-          <p class="fine">The receipt is in the audit chain. Release stays outside Verdict; this page does not release funds.</p>
+          ${decisionReceipt(result.audit_receipt, proposal.loan_id)}
+          <p class="fine">Release stays outside Verdict.</p>
           ${version ? `<p><a href="#/loans/${esc(proposal.loan_id)}/examine">Open ${esc(loan.external_ref || "the case")} at v${esc(version)} →</a></p>` : ""}`, "ok");
         toast("Decision recorded on the server", "ok");
         state.selected = null;
@@ -375,6 +383,7 @@ function wireDecision(proposal, { loan }) {
           reason_code,
         });
         state.flash = notice("Proposal rejected by the server", `<p>The decision is recorded as ${esc(titleCase(result.proposal_status || result.disposition || "REJECTED"))} with reason ${esc(result.reason_code || reason_code)}. No figure changed.</p>
+          ${decisionReceipt(result.audit_receipt, proposal.loan_id)}
           <p class="fine">The proposer must prepare a new proposal against the current version.</p>`, "warn");
         toast("Rejection recorded on the server", "warn");
         state.selected = null;

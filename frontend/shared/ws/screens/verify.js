@@ -20,12 +20,12 @@
  *   9. Upload revised document
  */
 
-import { api, esc, money, paint, toast, errorNotice } from "../core.js";
+import { api, esc, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64 } from "../core.js";
 
 const STEPS = [
   { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
   { id: "2", label: "Review extracted terms", title: "Step 2 · Review the extracted terms" },
-  { id: "3", label: "Confirm fields", title: "Step 3 · Confirm or confirm fields" },
+  { id: "3", label: "Confirm fields", title: "Step 3 · Confirm or correct fields" },
   { id: "4", label: "Upload second document", title: "Step 4 · Upload a document to compare" },
   { id: "5", label: "Compare documents", title: "Step 5 · Compare the two documents" },
   { id: "6", label: "Review differences", title: "Step 6 · Review financial differences" },
@@ -60,11 +60,17 @@ const progressPct = () => Math.round(((stepIndex(state.step) + 1) / STEPS.length
 
 const pointerOf = (f) => f.source_region?.json_pointer || "";
 
-const displayValue = (v) => {
-  if (v === null || v === undefined) return '<span class="quiet">&mdash;</span>';
-  if (typeof v === "number") return money(v);
+const displayValue = (v, pointer) => {
+  if (v == null) return '<span class="quiet">Missing</span>';
+  if (pointer.endsWith("_minor") && Number.isSafeInteger(v)) return money(v);
+  if (pointer.endsWith("_pct")) return esc(percent(v));
   return esc(String(v));
 };
+
+const fieldLabel = (pointer) => pointer.split("/").filter(Boolean)
+  .map((part) => titleCase(part.replace(/_(minor|pct)$/, ""))).join(" · ");
+
+const extracted = (artifact) => artifact.state === "APPLIED" || artifact.state === "EVIDENCE_ONLY";
 
 const paintPage = (bodyHtml) => {
   const pct = progressPct();
@@ -140,7 +146,7 @@ async function renderStep1() {
     <section class="panel verify__panel">
       <div class="panel__head"><h2>1. Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
       <div class="panel__body">
-        <p class="quiet">Verdict creates a private case for your document comparison. Nothing is shared with your lender unless you choose to.</p>
+        <p class="quiet">Use synthetic documents in this workspace. Create a case to compare what the documents say and prepare questions for your lender.</p>
         <form class="form-grid" id="verify-step1-form" novalidate>
           ${fieldRow("loan-ref", "Case reference", "SYN-VERIFY-" + Math.floor(Math.random() * 90000) + 1000, "A reference for your case. Must begin with SYN-.")}
           <div class="form-actions">
@@ -200,13 +206,11 @@ async function renderStep1() {
     state.uploadInProgress = true;
     render();
     try {
-      const bytes = await file.arrayBuffer();
-      const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
       const result = await api.uploadArtifact(state.loanId, {
         kind: "loan_estimate",
         mime: "application/pdf",
         filename: file.name,
-        content_base64: b64,
+        content_base64: toBase64(await file.arrayBuffer()),
       });
       state.uploadInProgress = false;
 
@@ -220,14 +224,14 @@ async function renderStep1() {
         const art = arts.items.find((a) => a.artifact_id === artifactId);
         if (art && art.state !== "QUARANTINED") {
           state.doc1ArtifactId = artifactId;
-          if (art.state === "APPLIED" || art.state === "EVIDENCE_ONLY") {
+          if (extracted(art) && art.field_count) {
             state.step = "2";
             toast("Document processed", "ok");
             render();
             return;
           }
-          if (art.state === "REJECTED") {
-            toast("Document was refused: " + (art.reason || "unknown reason"), "bad");
+          if (art.state === "REJECTED" || extracted(art)) {
+            toast("No fields could be reviewed. " + (art.reason || "Check the document format and try again."), "bad");
             render();
             return;
           }
@@ -280,8 +284,8 @@ async function renderStep2() {
           <caption>Loan terms</caption>
           ${scalarFields.map((f) => `
             <tr>
-              <td class="verify__label">${esc(pointerOf(f).replace("/", "").replace("/", " &middot; "))}</td>
-              <td class="verify__value">${displayValue(f.normalized_value)}</td>
+              <td class="verify__label" title="${esc(pointerOf(f))}">${esc(fieldLabel(pointerOf(f)))}</td>
+              <td class="verify__value">${displayValue(f.normalized_value, pointerOf(f))}</td>
               <td class="verify__status"><span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></td>
             </tr>
           `).join("")}
@@ -300,7 +304,7 @@ async function renderStep2() {
               <tr>
                 <td>${esc(labelField?.normalized_value || pointer.split("/").pop())}</td>
                 <td class="quiet">${esc(state.doc1Fields.find((x) => pointerOf(x) === `/loan_estimate/fees/${idx}/section`)?.normalized_value || "&mdash;")}</td>
-                <td>${displayValue(amountField?.normalized_value)}</td>
+                <td>${displayValue(amountField?.normalized_value, pointer)}</td>
                 <td><span class="pill pill--${amountField?.extraction_status}">${esc(amountField?.extraction_status || "&mdash;")}</span></td>
               </tr>
             `;
@@ -352,9 +356,9 @@ async function renderStep3() {
             return `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
-                  <p class="verify__field-label">${esc(pointerOf(f).replace("/", "").replace("/", " &middot; "))}</p>
+                  <p class="verify__field-label" title="${esc(pointerOf(f))}">${esc(fieldLabel(pointerOf(f)))}</p>
                   <p class="quiet quiet--small">Raw text: ${f.display_text_escaped || "&mdash;"}</p>
-                  <p class="quiet quiet--small">Current value: <strong>${displayValue(currentValue)}</strong> <span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></p>
+                  <p class="quiet quiet--small">Current value: <strong>${displayValue(currentValue, pointerOf(f))}</strong> <span class="pill pill--${f.extraction_status}">${esc(f.extraction_status)}</span></p>
                   <label class="field">
                     <span>Corrected value (optional)</span>
                     <input type="text" id="verify-field-${esc(f.field_id)}" value="${esc(confirmed ? confirmed.normalized_value : "")}" placeholder="Leave blank to keep current value">
@@ -461,13 +465,11 @@ async function renderStep4() {
     state.uploadInProgress = true;
     render();
     try {
-      const bytes = await file.arrayBuffer();
-      const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
       const result = await api.uploadArtifact(state.loanId, {
         kind,
         mime: "application/pdf",
         filename: file.name,
-        content_base64: b64,
+        content_base64: toBase64(await file.arrayBuffer()),
       });
       state.uploadInProgress = false;
 
@@ -481,14 +483,14 @@ async function renderStep4() {
         const art = arts.items.find((a) => a.artifact_id === artifactId);
         if (art && art.state !== "QUARANTINED") {
           state.doc2ArtifactId = artifactId;
-          if (art.state === "APPLIED" || art.state === "EVIDENCE_ONLY") {
+          if (extracted(art) && art.field_count) {
             state.step = "5";
             toast("Document processed", "ok");
             render();
             return;
           }
-          if (art.state === "REJECTED") {
-            toast("Document was refused: " + (art.reason || "unknown reason"), "bad");
+          if (art.state === "REJECTED" || extracted(art)) {
+            toast("No fields could be reviewed. " + (art.reason || "Check the document format and try again."), "bad");
             render();
             return;
           }
@@ -539,9 +541,9 @@ async function renderStep5() {
           <tbody>
           ${changed.map((c) => `
             <tr>
-              <td>${esc(c.json_pointer.replace("/", "").replace("/", " &middot; "))}</td>
-              <td>${displayValue(c.before)}</td>
-              <td>${displayValue(c.after)}</td>
+              <td title="${esc(c.json_pointer)}">${esc(fieldLabel(c.json_pointer))}</td>
+              <td>${displayValue(c.before, c.json_pointer)}</td>
+              <td>${displayValue(c.after, c.json_pointer)}</td>
             </tr>
           `).join("")}
           </tbody>
@@ -552,7 +554,7 @@ async function renderStep5() {
           <caption>Fields only in document 2</caption>
           <tbody>
           ${added.map((a) => `
-            <tr><td>${esc(a.json_pointer)}</td><td>${displayValue(a.value)}</td></tr>
+            <tr><td title="${esc(a.json_pointer)}">${esc(fieldLabel(a.json_pointer))}</td><td>${displayValue(a.value, a.json_pointer)}</td></tr>
           `).join("")}
           </tbody>
         </table>
@@ -562,7 +564,7 @@ async function renderStep5() {
           <caption>Fields only in document 1</caption>
           <tbody>
           ${removed.map((r) => `
-            <tr><td>${esc(r.json_pointer)}</td><td>${displayValue(r.value)}</td></tr>
+            <tr><td title="${esc(r.json_pointer)}">${esc(fieldLabel(r.json_pointer))}</td><td>${displayValue(r.value, r.json_pointer)}</td></tr>
           `).join("")}
           </tbody>
         </table>
@@ -598,21 +600,18 @@ async function renderStep6() {
         ${changed.length ? `
         <form class="form-grid" id="verify-differences-form" novalidate>
           ${changed.map((c) => {
-            const isMoney = c.json_pointer.endsWith("_minor");
-            const beforeNum = isMoney && typeof c.before === "number" ? c.before / 100 : c.before;
-            const afterNum = isMoney && typeof c.after === "number" ? c.after / 100 : c.after;
-            const diff = isMoney && typeof beforeNum === "number" && typeof afterNum === "number" ? afterNum - beforeNum : null;
-            const show = (v) => (isMoney ? money(v) : esc(v == null ? "&mdash;" : String(v)));
+            const diff = c.json_pointer.endsWith("_minor") && Number.isSafeInteger(c.before) && Number.isSafeInteger(c.after)
+              ? c.after - c.before : null;
             const diffAmountHtml = diff !== null
-              ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${diff > 0 ? "+" : ""}${money(diff)}</span>`
+              ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${signedMoney(diff)}</span>`
               : "";
             return `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
-                  <p class="verify__field-label">${esc(c.json_pointer.replace("/", "").replace("/", " &middot; "))}</p>
+                  <p class="verify__field-label" title="${esc(c.json_pointer)}">${esc(fieldLabel(c.json_pointer))}</p>
                   <div class="verify__diff">
-                    <span class="verify__before">Before: ${show(beforeNum)}</span>
-                    <span class="verify__after">After: ${show(afterNum)}</span>
+                    <span class="verify__before">Before: ${displayValue(c.before, c.json_pointer)}</span>
+                    <span class="verify__after">After: ${displayValue(c.after, c.json_pointer)}</span>
                     ${diffAmountHtml}
                   </div>
                   <label class="field">
@@ -620,7 +619,7 @@ async function renderStep6() {
                     <select id="verify-diff-${esc(c.field_id || c.json_pointer)}">
                       <option value="yes">Yes, expected</option>
                       <option value="no">No, needs clarification</option>
-                      <option value="unsure">Not sure</option>
+                      <option value="unsure" selected>Not sure</option>
                     </select>
                   </label>
                 </div>
@@ -637,6 +636,10 @@ async function renderStep6() {
   `);
 
   document.getElementById("verify-continue-step6")?.addEventListener("click", () => {
+    const choices = [...document.querySelectorAll("#verify-differences-form select")];
+    const prompts = changed.flatMap((item, index) => choices[index]?.value === "no"
+      ? [`Can you explain the change in ${fieldLabel(item.json_pointer)}?`] : []);
+    if (!state.questions) state.questions = prompts.join("\n");
     state.step = "7";
     render();
   });
@@ -799,13 +802,11 @@ async function renderStep9() {
     state.uploadInProgress = true;
     render();
     try {
-      const bytes = await file.arrayBuffer();
-      const b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
       const result = await api.uploadArtifact(state.loanId, {
         kind,
         mime: "application/pdf",
         filename: file.name,
-        content_base64: b64,
+        content_base64: toBase64(await file.arrayBuffer()),
       });
       state.uploadInProgress = false;
 
@@ -819,7 +820,7 @@ async function renderStep9() {
         const art = arts.items.find((a) => a.artifact_id === artifactId);
         if (art && art.state !== "QUARANTINED") {
           state.revisedArtifactId = artifactId;
-          if (art.state === "APPLIED" || art.state === "EVIDENCE_ONLY") {
+          if (extracted(art) && art.field_count) {
             try {
               state.revisedComparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, artifactId);
             } catch (e) {
@@ -830,8 +831,8 @@ async function renderStep9() {
             render();
             return;
           }
-          if (art.state === "REJECTED") {
-            toast("Document was refused: " + (art.reason || "unknown reason"), "bad");
+          if (art.state === "REJECTED" || extracted(art)) {
+            toast("No fields could be reviewed. " + (art.reason || "Check the document format and try again."), "bad");
             render();
             return;
           }

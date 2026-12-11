@@ -446,6 +446,7 @@ table { border-collapse: collapse; width: 100%; }
 .ea__report { display: grid; gap: 12px; margin: 0; padding: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--body); font-family: var(--sans); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .ea__report section { border-top: 1px solid var(--line); padding-top: 12px; }
 .ea__report h2, .ea__report h3 { margin: 0 0 4px; font-family: var(--display); }
+.ea__report h2 { scroll-margin-block-start: 72px; }
 .ea__report h3 small { font: 10px var(--mono); color: var(--muted); text-transform: uppercase; }
 .ea__report ul, .ea__preflight ul { padding-inline-start: 20px; }
 .ea__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px 16px; margin: 8px 0; }
@@ -454,6 +455,8 @@ table { border-collapse: collapse; width: 100%; }
 .ea__timeline { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; padding-inline-start: 22px; font-size: 12px; }
 .ea__report .field { margin: 0; min-width: min(100%, 220px); }
 .ea__report .btn { white-space: normal; text-align: start; }
+.ea__report .ea__findings { list-style: none; padding: 0; margin: 0 0 10px; }
+.ea__findings li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 6px 0; }
 .ea__trail { border-top: 1px solid var(--line); padding-top: 10px; }
 .ea__trail summary { cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .ea__trail ol { margin: 10px 0 0; padding-left: 22px; display: grid; gap: 7px; }

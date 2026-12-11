@@ -22,7 +22,7 @@ export async function viewPortfolio() {
   paint(skeleton(5));
   try {
     const [page, dashboard] = await Promise.all([
-      api.loans({ limit: 12 }),
+      api.loans({ ...query, limit: 12 }),
       api.dashboard().catch(() => ({ required_cures: [] })),
     ]);
     const cure = new Map((dashboard.required_cures || []).map((row) => [row.loan_id, row]));

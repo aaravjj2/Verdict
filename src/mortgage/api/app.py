@@ -437,7 +437,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             art = one(conn, "SELECT * FROM artifact WHERE tenant_id = :t AND artifact_id = :a", t=c.tenant_id, a=artifact_id)
             if art is None:
                 raise NotFound("artifact not found")
-            authorize_loan(c.principal, "artifact.read", art["loan_id"])
+            authorize_loan(c.principal, "artifact.upload", art["loan_id"])
             row = one(conn, "SELECT * FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a AND field_id = :f",
                       t=c.tenant_id, a=artifact_id, f=field_id)
             if row is None:
@@ -468,11 +468,19 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def compare_documents(loan_id: str, artifact1: str, artifact2: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Compare two extracted documents field-by-field. Returns added, changed, and removed fields."""
         with c.db.read() as conn:
-            authorize_loan(c.principal, "loan.read", loan_id)
-            rows1 = all_rows(conn, "SELECT json_pointer, normalized_value_json, extraction_status FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a ORDER BY json_pointer",
-                             t=c.tenant_id, a=artifact1)
-            rows2 = all_rows(conn, "SELECT json_pointer, normalized_value_json, extraction_status FROM field_evidence WHERE tenant_id = :t AND artifact_id = :a ORDER BY json_pointer",
-                             t=c.tenant_id, a=artifact2)
+            authorize_loan(c.principal, "artifact.read", loan_id)
+            bound = all_rows(conn, """SELECT artifact_id FROM artifact
+                                    WHERE tenant_id = :t AND loan_id = :l AND artifact_id IN (:a, :b)""",
+                             t=c.tenant_id, l=loan_id, a=artifact1, b=artifact2)
+            if {item["artifact_id"] for item in bound} != {artifact1, artifact2}:
+                raise NotFound("one or both documents were not found for this case")
+            rows = all_rows(conn, """SELECT artifact_id, json_pointer, normalized_value_json, extraction_status
+                                   FROM field_evidence
+                                   WHERE tenant_id = :t AND artifact_id IN (:a, :b)
+                                     AND sensitivity NOT IN ('restricted', 'npi')""",
+                            t=c.tenant_id, a=artifact1, b=artifact2)
+        rows1 = [row for row in rows if row["artifact_id"] == artifact1]
+        rows2 = [row for row in rows if row["artifact_id"] == artifact2]
         map1 = {r["json_pointer"]: loads(r["normalized_value_json"]) for r in rows1}
         map2 = {r["json_pointer"]: loads(r["normalized_value_json"]) for r in rows2}
         status1 = {r["json_pointer"]: r["extraction_status"] for r in rows1}

@@ -16,7 +16,7 @@ import {
   api, esc, loanBundle, plainMoney, titleCase,
   paint, loading, errorNotice,
   wireRetry, sheet, toast, notice, plural,
-  busy,
+  busy, toBase64,
 } from "../core.js";
 import { nextActionView } from "../guidance.js";
 import { changesTable, taskName } from "../presentation.js";
@@ -374,12 +374,19 @@ async function reconcile(button) {
 }
 
 async function prepareCorrection(button) {
+  const { loanId, data, selected, tab } = state;
+  const origin = button.closest(".inspect__actions") ? selectedFinding(data, selected) : null;
   let preview;
   try {
-    preview = await api.correctionPreview(state.loanId);
+    preview = await api.correctionPreview(loanId);
   } catch (error) {
     const status = document.getElementById("action-status") || document.getElementById("corr-status");
     if (status) status.innerHTML = errorNotice(error);
+    return;
+  }
+  if (state.loanId !== loanId || state.tab !== tab) return;
+  if (state.data.loan.version !== data.loan.version || (preview.expected_version ?? data.loan.version) !== data.loan.version) {
+    toast("The case revision changed. Reopen the correction from the current case.", "warn");
     return;
   }
   const changes = preview.policy_preview?.changes || [];
@@ -405,6 +412,7 @@ async function prepareCorrection(button) {
     body: `<p>The server computed ${esc(plural(ops.length, "operation"))} for version ${esc(preview.expected_version ?? state.data.loan.version)}.
       Nothing has been stored yet. This is a review of the exact proposal an independent approver will receive.</p>
       <dl class="corr-review">
+        ${origin ? `<div class="corr-review__row"><dt>Opened from finding</dt><dd>${esc(ruleTitle(origin.rule_id))} · <span class="mono">${esc(origin.finding_id)}</span></dd></div>` : ""}
         <div class="corr-review__row"><dt>Existing discrepancy</dt><dd>${blocking.length ? `${esc(plural(blocking.length, "blocking finding"))} on the current evaluation. Required cure <b class="num">${esc(plainMoney(amounts.trid_cure_minor))}</b>; recorded credit <b class="num">${esc(plainMoney(state.data.loan.snapshot?.cure_credit_minor))}</b>; outstanding shortfall <b class="num">${esc(plainMoney(amounts.trid_cure_shortfall_minor ?? 0))}</b>.` : "No blocking finding remains on this evaluation."}</dd></div>
         <div class="corr-review__row"><dt>Proposed correction</dt><dd>${changed.length ? "The server's operations change the following values. Nothing is applied until approval." : "No fee value changes in this proposal."}
           ${changed.length ? changesTable(changed, { after: "After approval" }) : ""}</dd></div>
@@ -421,15 +429,15 @@ async function prepareCorrection(button) {
     onConfirm: async ({ dialog }) => {
       const reason = dialog.querySelector('[name="reason"]').value.trim();
       if (reason.length < 4) throw new Error("Give the approver a reason of at least four characters.");
-      const result = await api.createProposal(state.loanId, {
+      const result = await api.createProposal(loanId, {
         action_type: "CORRECTION",
-        expected_version: preview.expected_version ?? state.data.loan.version,
-        evaluation_id: preview.evaluation_id ?? state.data.loan.evaluation_id ?? null,
+        expected_version: preview.expected_version ?? data.loan.version,
+        evaluation_id: preview.evaluation_id ?? data.loan.evaluation_id ?? null,
         ops,
         reason,
       });
       toast(`Proposal ${result.proposal_id || ""} submitted for independent approval`, "ok");
-      await reload("correction");
+      if (state.loanId === loanId) await reload("correction");
     },
   });
 }
@@ -522,16 +530,6 @@ async function verify(button) {
 }
 
 /* ── upload ─────────────────────────────────────────────────────────────── */
-
-function toBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
-  }
-  return btoa(binary);
-}
 
 const INTAKE_RESULT = {
   APPLIED: ["Disclosure applied", "ok"],

@@ -4,6 +4,12 @@ import test from "node:test";
 globalThis.location = new URL("https://verdict.example/app.html");
 globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
 const { runModel } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+const { toBase64 } = await import("../../frontend/shared/ws/core.js");
+
+test("document upload encoding preserves every byte across chunks", () => {
+  const bytes = Uint8Array.from({ length: 300_000 }, (_, index) => index % 256);
+  assert.equal(toBase64(bytes.buffer), Buffer.from(bytes).toString("base64"));
+});
 
 test("review reads the required MCP evidence and calls a provider without forwarding its key to Verdict", async () => {
   const setup = { router: "https://provider.example/v1", model: "test-model", key: "synthetic-canary" };
@@ -40,10 +46,13 @@ test("review reads the required MCP evidence and calls a provider without forwar
     if (typeof providerFailure === "number") return Response.json({ error: { message: setup.key } }, { status: providerFailure });
     if (providerFailure === "malformed") return Response.json({ choices: [{ message: { content: "Incomplete report" } }] });
     const message = ++providerTurns === 1
-      ? { tool_calls: [{ id: "call-1", type: "function", function: {
+      ? { reasoning_content: "Check the source before drafting.", tool_calls: [{ id: "call-1", type: "function", function: {
         name: "get_evidence_field", arguments: '{"artifact_id":"art-1"}',
       } }] }
       : { content: JSON.stringify(modelDraft) };
+    if (providerTurns === 2) {
+      assert.equal(body.messages.find((item) => item.role === "assistant").reasoning_content, "Check the source before drafting.");
+    }
     return Response.json({ choices: [{ message }], usage: { total_tokens: 25 } });
   };
   try {

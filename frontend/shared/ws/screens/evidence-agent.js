@@ -1,6 +1,7 @@
 import {
-  api, apiUrl, badge, can, esc, me, notice, plainMoney, plural, sheet, toast,
+  api, apiUrl, badge, can, esc, me, notice, plainMoney, plural, sheet, titleCase, toast,
 } from "../core.js";
+import { ruleTitle } from "./investigation-exam.js";
 
 const READ_ONLY_TOOLS = [
   "get_loan_summary",
@@ -140,7 +141,7 @@ export function evidenceAgent(data) {
     '  <header class="ea__head">',
     '    <div><p class="kicker">Governed model execution · read-only</p><h2>Evidence Review Agent</h2>',
     '      <p>Inspect the source documents, extracted fields, deterministic findings, outstanding evidence requests, and audit integrity. The agent cannot change the case.</p></div>',
-    '    <div class="ea__meta"><span>' + esc(loan.external_ref) + '</span><span>Version ' + esc(loan.version) + '</span>' + badge("Read-only scope", "ok") + '</div>',
+    '    <div class="ea__meta"><span>' + esc(loan.external_ref) + '</span><span>Version ' + esc(loan.version) + '</span>' + badge("Read-only scope", "ok") + '<button class="btn" type="button" data-ea-jump hidden>View saved report</button></div>',
     '  </header>',
     preflight(data),
     '  <div class="ea__grid">',
@@ -247,10 +248,11 @@ function wireAgent(host, data) {
     if (event.target.matches("[data-ea-compare]")) compareReports(host, event.target);
   });
   host.addEventListener("click", (event) => {
+    if (event.target.closest("[data-ea-jump]")) focusReport(host);
     const button = event.target.closest("[data-ea-history-cancel]");
     if (button) cancelHistoryRun(button, host, data);
     const report = event.target.closest("[data-ea-open-report]");
-    if (report) runBusy(report, () => openReport(host, report.dataset.eaOpenReport));
+    if (report) runBusy(report, () => openReport(host, report.dataset.eaOpenReport, true));
     const source = event.target.closest("[data-ea-source]");
     if (source) runBusy(source, () => viewSource(source, host));
     const finding = event.target.closest("[data-ea-finding]");
@@ -582,7 +584,10 @@ export async function runModel(setup, run, mcp, data, host) {
         throw new Error("The model returned an invalid structured report. Try a compatible model.");
       }
     }
-    messages.push({ role: "assistant", content: typeof message.content === "string" ? message.content : "", tool_calls: calls });
+    messages.push({
+      role: "assistant", content: typeof message.content === "string" ? message.content : "", tool_calls: calls,
+      ...(typeof message.reasoning_content === "string" ? { reasoning_content: message.reasoning_content } : {}),
+    });
     for (const call of calls) {
       const name = call?.function?.name;
       if (typeof call?.id !== "string" || typeof name !== "string") throw new Error("The provider returned a malformed tool call.");
@@ -634,6 +639,7 @@ function paintActive(host, run) {
     '<p class="fine">Release remains disabled. This agent has no write, approval, or funding capability.</p>',
     '</div>',
   ].join("");
+  host.querySelector("[data-ea-jump]").hidden = !run.report;
   syncControls(host, run.loanId);
 }
 
@@ -655,6 +661,17 @@ function renderHistory(target, detail) {
   ].join("");
 }
 
+function focusReport(host) {
+  const heading = host.querySelector("[data-ea-report-heading]");
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "start" });
+}
+
+function sourceLabel(region) {
+  const key = region?.json_pointer?.split("/").at(-1);
+  return key && /[A-Za-z]/.test(key) ? titleCase(key.replace(/_minor$/, "").replaceAll("_", " ")) : "";
+}
+
 function renderReport(report, currentVersion, runs = []) {
   const financial = report.financial;
   const narrative = report.model_review;
@@ -665,7 +682,8 @@ function renderReport(report, currentVersion, runs = []) {
     const source = sourceMap.get(fieldId);
     if (!source) return "";
     const page = source.source_region?.page;
-    return `<button class="btn btn--quiet" type="button" data-ea-source="${esc(source.artifact_id)}" data-ea-field="${esc(fieldId)}">${esc(source.kind.replaceAll("_", " "))}${page != null ? " · p. " + esc(page) : ""} · ${esc(fieldId)}</button>`;
+    const label = sourceLabel(source.source_region);
+    return `<button class="btn btn--quiet" type="button" data-ea-source="${esc(source.artifact_id)}" data-ea-field="${esc(fieldId)}">${esc(label || fieldId)} · ${esc(titleCase(source.kind.replaceAll("_", " ")))}${page != null ? " · p. " + esc(page) : ""}</button>`;
   };
   const list = (items, empty) => items.length
     ? `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`
@@ -675,7 +693,7 @@ function renderReport(report, currentVersion, runs = []) {
     : `<p>${esc(empty)}</p>`;
   const alternatives = runs.filter((run) => run.state === "COMPLETED" && run.run_id !== report.run_id);
   return `<article class="ea__report" aria-label="Evidence review report">
-    <header class="ea__result-head"><div><p class="kicker">Saved evidence review</p><h2>${esc(report.loan_reference)} · revision ${esc(report.loan_version)}</h2></div>
+    <header class="ea__result-head"><div><p class="kicker">Saved evidence review</p><h2 tabindex="-1" data-ea-report-heading>${esc(report.loan_reference)} · revision ${esc(report.loan_version)}</h2></div>
       ${badge(prior ? "Historical revision" : report.status.replaceAll("_", " "), prior || report.status !== "HUMAN_REVIEW" ? "warn" : "ok")}</header>
     <p class="fine">${esc(report.created_at)} · ${esc([report.provider, report.model].filter(Boolean).join(" · "))}${Number.isSafeInteger(usage.total_tokens) ? " · " + esc(usage.total_tokens) + " provider tokens" : ""}</p>
     <div class="ea__actions">
@@ -688,7 +706,13 @@ function renderReport(report, currentVersion, runs = []) {
       <dl class="ea__facts"><div><dt>Required tolerance cure</dt><dd>${esc(plainMoney(financial.amounts?.trid_cure_minor))}</dd></div>
       <div><dt>Finance-charge understatement</dt><dd>${esc(plainMoney(financial.amounts?.finance_charge_understatement_minor))}</dd></div>
       <div><dt>Computed APR</dt><dd>${financial.apr?.computed_pct == null ? "—" : esc(financial.apr.computed_pct) + "%"}</dd></div></dl>
-      ${financial.evaluation_id ? `<ul>${(financial.findings || []).map((finding) => `<li><strong>${esc(finding.status)}</strong> · ${esc(finding.summary)}${!prior ? ` <button type="button" class="btn btn--quiet" data-ea-finding="${esc(finding.finding_id)}">Open finding</button>` : ""}</li>`).join("")}</ul>` : "<p>No evaluation was available for this revision.</p>"}
+      ${financial.evaluation_id ? `<ul class="ea__findings">${(financial.findings || []).map((finding) => {
+        const title = ruleTitle(finding.rule_id);
+        const amount = finding.amount_minor ? ` · ${esc(plainMoney(finding.amount_minor))}` : "";
+        return `<li><p><strong>${esc(title)}</strong> · ${esc(titleCase(finding.status.replaceAll("_", " ")))}${amount}</p>
+          ${!prior ? `<button type="button" class="btn btn--quiet" aria-label="Open finding: ${esc(title)}" data-ea-finding="${esc(finding.finding_id)}">Open finding</button>` : ""}</li>`;
+      }).join("")}</ul>
+      <details class="ea__trail"><summary>Server finding details</summary><ul>${(financial.findings || []).map((finding) => `<li>${esc(finding.summary)}</li>`).join("")}</ul></details>` : "<p>No evaluation was available for this revision.</p>"}
     </section>
     <section><h3>Evidence examined</h3><p>${esc(plural(report.artifacts.length, "artifact"))} in inventory · ${esc(plural(report.evidence.length, "field"))} inspected</p>
       ${observations(narrative.observations, "The model recorded no cited observations.")}
@@ -716,10 +740,11 @@ async function viewSource(button, host) {
     if (!field || evidence.loan_id !== host.dataset.loanId) throw new Error("Source field unavailable.");
     const region = field.source_region || {};
     const sourceUrl = evidence.view_url ? apiUrl(evidence.view_url) : "";
-    sheet({ title: "Cited source field", closeOnly: true, body: `
+    sheet({ title: "Cited source field", closeOnly: true, cancel: "Close", body: `
       <dl class="ea__facts">
         <div><dt>Artifact</dt><dd>${esc(evidence.artifact_id)}</dd></div>
         <div><dt>Page</dt><dd>${esc(region.page ?? "Not recorded")}</dd></div>
+        <div><dt>Field</dt><dd>${esc(sourceLabel(region) || field.field_id)}</dd></div>
         <div><dt>Field path</dt><dd>${esc(region.json_pointer || "Not recorded")}</dd></div>
         <div><dt>Review</dt><dd>${esc(field.review_status)}</dd></div>
       </dl>
@@ -760,7 +785,7 @@ async function compareReports(host, select) {
   }
 }
 
-async function openReport(host, runId) {
+async function openReport(host, runId, moveFocus = false) {
   const output = host.querySelector("[data-ea-output]");
   const request = (host.reportRequest || 0) + 1;
   host.reportRequest = request;
@@ -782,17 +807,23 @@ async function openReport(host, runId) {
           : "The server confirmed this run has ended.";
       }
       paintActive(host, activeRun);
+      if (report && moveFocus) focusReport(host);
       return;
     }
+    host.querySelector("[data-ea-jump]").hidden = !report;
     if (report) {
       output.innerHTML = renderReport(report, Number(host.dataset.loanVersion), host.reviewRuns);
+      if (moveFocus) focusReport(host);
     } else {
       output.innerHTML = `<div class="ea__empty">${esc(TERMINAL.has(detail.state)
         ? "This run ended without a saved report."
         : "This tab cannot resume the provider session. Cancel the server run or let its credential expire.")}</div>`;
     }
   } catch (error) {
-    if (host.isConnected && host.reportRequest === request) output.innerHTML = errorNoticeMarkup(error);
+    if (host.isConnected && host.reportRequest === request) {
+      host.querySelector("[data-ea-jump]").hidden = true;
+      output.innerHTML = errorNoticeMarkup(error);
+    }
   }
 }
 
@@ -816,7 +847,9 @@ async function loadLatest(host, data) {
     }
     history.innerHTML = runs.map((run) => `<div class="ea__history-row"><span class="mono">v${esc(run.loan_version_at_start)} · ${esc(run.state)} · ${esc(run.created_at)}</span>
       <button class="btn" type="button" data-ea-open-report="${esc(run.run_id)}">Open record</button></div>`).join("") + '<div data-ea-history-detail></div>';
-    const selection = runs.find((run) => run.run_id === host.selectedRun) || runs[0];
+    const selection = runs.find((run) => run.run_id === host.selectedRun)
+      || runs.find((run) => run.state === "COMPLETED" && run.loan_version_at_start === data.loan.version)
+      || runs.find((run) => run.state === "COMPLETED") || runs[0];
     if (activeRun?.loanId !== data.loan.loan_id || activeRun.status !== "RUNNING") {
       await openReport(host, selection.run_id);
     }

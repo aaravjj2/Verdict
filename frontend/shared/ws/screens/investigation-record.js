@@ -613,6 +613,7 @@ export function history(data) {
         ${decisions.length ? decisions.map((proposal) => `<div class="decision">
           <p><strong>${esc(titleCase(proposal.status))}</strong> · ${esc(titleCase(proposal.action_type))}</p>
           <p class="fine">${esc(proposal.status_reason || "No reason code")} · v${esc(proposal.expected_version)}</p>
+          ${proposal.decision?.audit_event_id ? `<p class="fine">Audit receipt <span class="mono" data-recorded-receipt>${esc(proposal.decision.audit_event_id)}</span></p>` : ""}
         </div>`).join("") : `<p class="quiet">No decision has been recorded on this case.</p>`}
       </section>
       <section class="panel">

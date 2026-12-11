@@ -6,7 +6,8 @@ from hashlib import sha256
 import pytest
 from pypdf import PdfWriter
 
-from tests.conftest import CLOSER, FIX
+from mortgage.db import execute
+from tests.conftest import AUDITOR, CLOSER, FIX
 
 
 FIXTURE = FIX / "scenario_a"
@@ -103,3 +104,32 @@ def test_marked_pdf_without_required_term_is_rejected(env):
     assert result["processing"]["state"] == "REJECTED"
     assert "missing or invalid fields" in result["processing"]["reason"]
     assert env.loan(LOAN)["version"] == 1
+
+
+def test_document_comparison_is_case_bound_and_omits_restricted_fields(env):
+    original = (FIXTURE / "closing_disclosure.json").read_bytes()
+    doc = json.loads(original)
+    doc["closing_disclosure"]["fees"][2]["amount_minor"] += 49500
+    left = upload(env, original, "application/json")["artifact_id"]
+    right = upload(env, json.dumps(doc).encode(), "application/json")["artifact_id"]
+    foreign = upload(env, original, "application/json", loan="loan-demo-002")["artifact_id"]
+    env.worker.run_until_idle()
+    endpoint = f"/v1/loans/{LOAN}/documents/compare"
+    params = {"artifact1": left, "artifact2": right}
+    pointer = "/closing_disclosure/fees/2/amount_minor"
+
+    response = env.client.get(endpoint, headers=CLOSER, params=params)
+    assert response.status_code == 200
+    change = next(row for row in response.json()["changed"] if row["json_pointer"] == pointer)
+    assert (change["before"], change["after"]) == (49500, 99000)
+    assert env.client.get(endpoint, headers=CLOSER, params={**params, "artifact2": foreign}).status_code == 404
+
+    with env.db.tx() as conn:
+        execute(conn, """UPDATE field_evidence SET sensitivity = 'restricted'
+                        WHERE artifact_id IN (:a, :b) AND json_pointer = :p""", a=left, b=right, p=pointer)
+    visible = env.client.get(endpoint, headers=CLOSER, params=params)
+    assert visible.status_code == 200 and pointer not in visible.text
+    field = next(item for item in evidence(env, {"artifact_id": right})["fields"]
+                 if item["source_region"]["json_pointer"] == pointer)
+    target = f"/v1/artifacts/{right}/fields/{field['field_id']}"
+    assert env.client.patch(target, headers=AUDITOR, json={"review_status": "confirmed"}).status_code == 403

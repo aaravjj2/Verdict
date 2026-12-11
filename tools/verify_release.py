@@ -411,33 +411,19 @@ def run(r: Run, org: str, admin_code: str) -> dict:
     r.step("receipt_shared_with_lender", submission=submission["submission_id"], visible_on_case=True)
 
     # ── 9 · correction, then independent approval ───────────────────────────────────────
-    r.go(closer, f"loans/{loan_id}/correction", ".corr")
-    prepared_via = "ui"
-    if closer.locator('[data-action="prepare"]').count():
-        closer.click('[data-action="prepare"]')
-        closer.wait_for_selector(".sheet [name=reason]")
-        closer.fill(".sheet [name=reason]", "Zero-tolerance cure credit per reconciliation")
-        r.shot(closer, "11-correction-preparation")
-        closer.click(".sheet [data-confirm]")
-    else:
-        # The screen renders "Prepare correction" only when the evaluation does not also recommend
-        # requesting evidence. This case has both, so the same preview the sheet calls is used with
-        # this browser's session, and the approver's decision stays on the product's own screen.
-        prepared_via = "POST /v1/loans/{id}/proposals from /v1/loans/{id}/correction-preview"
-        preview = jget(closer, f"/v1/loans/{loan_id}/correction-preview")
-        assert preview["suggested_ops"], preview
-        made = jcall(closer, f"/v1/loans/{loan_id}/proposals", "POST",
-                     {"action_type": "CORRECTION", "expected_version": preview["expected_version"],
-                      "evaluation_id": preview["evaluation_id"], "ops": preview["suggested_ops"],
-                      "reason": "Zero-tolerance cure credit per reconciliation"}, key="correction-1")
-        assert made["status"] == 201, made
-        r.go(closer, f"loans/{loan_id}/correction", ".prop")
-        r.shot(closer, "11-correction-preparation")
+    r.go(closer, f"loans/{loan_id}/examine", ".inspect")
+    finding_heading = closer.locator(".inspect__head h2").inner_text()
+    closer.click('.inspect [data-action="prepare"]')
+    closer.wait_for_selector(".sheet [name=reason]")
+    assert finding_heading in closer.inner_text(".sheet .corr-review")
+    closer.fill(".sheet [name=reason]", "Zero-tolerance cure credit per reconciliation")
+    r.shot(closer, "11-correction-preparation")
+    closer.click(".sheet [data-confirm]")
     closer.wait_for_selector(".prop", timeout=60000)
     proposal = jget(closer, f"/v1/loans/{loan_id}/proposals")["items"][0]
     assert proposal["status"].startswith("PENDING"), proposal
     r.step("correction_proposed", proposal_id=proposal["proposal_id"], status=proposal["status"],
-           expected_version=proposal["expected_version"], prepared_via=prepared_via,
+           expected_version=proposal["expected_version"], prepared_via="finding UI",
            operations=len(proposal.get("intent", {}).get("ops", [])))
 
     # the proposer cannot decide their own proposal; the server refuses it
@@ -457,18 +443,29 @@ def run(r: Run, org: str, admin_code: str) -> dict:
     r.shot(approver, "12-independent-approval")
     approver.click("[data-approve]")
     approver.wait_for_selector(".sheet [data-confirm]", timeout=30000)
-    approver.click(".sheet [data-confirm]")
-    approver.wait_for_function("() => /Decision recorded|No proposal is waiting/.test(document.body.innerText)", timeout=60000)
+    with approver.expect_response(lambda res: res.url.endswith(f"/v1/proposals/{proposal['proposal_id']}/decisions")
+                                  and res.request.method == "POST") as response:
+        approver.click(".sheet [data-confirm]")
+    assert response.value.ok
+    receipt = response.value.json()["audit_receipt"]
+    approver.wait_for_selector("[data-decision-receipt]", timeout=60000)
+    assert approver.inner_text("[data-decision-receipt]") == receipt["event_id"]
+    assert approver.inner_text("[data-decision-hash]") == receipt["event_hash"]
     approved = jget(closer, f"/v1/loans/{loan_id}")
     assert approved["version"] == version_before + 1, (version_before, approved["version"])
     decision = jget(approver, f"/v1/proposals/{proposal['proposal_id']}")
     assert decision["status"] == "APPROVED", decision["status"]
+    assert decision["decision"]["audit_event_id"] == receipt["event_id"]
+    assert approved["release_allowed"] is False
     r.shot(approver, "13-approval-recorded")
     r.step("independent_approval", resulting_version=approved["version"], proposal_status=decision["status"],
-           decided_by=decision.get("decision", {}).get("decided_by") if isinstance(decision.get("decision"), dict) else None)
+           decided_by=decision["decision"].get("actor_principal_id"), audit_event_id=receipt["event_id"])
 
     # ── 10 · audit history ──────────────────────────────────────────────────────────────
     r.go(closer, f"loans/{loan_id}/history", "[data-action='verify']")
+    assert receipt["event_id"] in closer.locator("[data-recorded-receipt]").all_inner_texts()
+    recorded = jget(closer, f"/v1/loans/{loan_id}/audit")["items"]
+    assert any(event["event_id"] == receipt["event_id"] and event["event_hash"] == receipt["event_hash"] for event in recorded)
     closer.click('[data-action="verify"]')
     closer.wait_for_function("() => /Chain verified|does not verify/.test(document.querySelector('#verify-output')?.textContent || '')", timeout=60000)
     verify_text = closer.inner_text("#verify-output")
