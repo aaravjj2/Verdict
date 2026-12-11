@@ -44,6 +44,9 @@ test("review reads the required MCP evidence and calls a provider without forwar
     assert.equal(init.redirect, "error");
     assert.ok(body.messages.some((message) => message.content?.includes("field-1")));
     if (typeof providerFailure === "number") return Response.json({ error: { message: setup.key } }, { status: providerFailure });
+    if (providerFailure && typeof providerFailure === "object") {
+      return Response.json({ error: { message: "the provider said " + setup.key, code: providerFailure.code } }, { status: providerFailure.status });
+    }
     if (providerFailure === "malformed") return Response.json({ choices: [{ message: { content: "Incomplete report" } }] });
     const message = ++providerTurns === 1
       ? { reasoning_content: "Check the source before drafting.", tool_calls: [{ id: "call-1", type: "function", function: {
@@ -66,6 +69,13 @@ test("review reads the required MCP evidence and calls a provider without forwar
       await assert.rejects(runModel(setup, run, mcp, data, host), (error) =>
         message.test(error.message) && !error.message.includes(setup.key));
     }
+    providerFailure = { status: 400, code: "model_not_supported" };
+    await assert.rejects(runModel(setup, run, mcp, data, host), (error) =>
+      /does not support the selected model/.test(error.message) && /model_not_supported/.test(error.message)
+      && !error.message.includes(setup.key));
+    providerFailure = { status: 400, code: "invalid_request" };
+    await assert.rejects(runModel(setup, run, mcp, data, host), (error) =>
+      /rejected the request/.test(error.message) && !error.message.includes(setup.key));
     providerFailure = "malformed";
     await assert.rejects(runModel(setup, run, mcp, data, host), /invalid structured report/);
   } finally {

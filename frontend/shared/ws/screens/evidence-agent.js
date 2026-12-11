@@ -373,9 +373,17 @@ async function runBusy(button, work) {
   }
 }
 
-function providerHttpError(status) {
+function providerHttpError(status, detail) {
   const code = "HTTP " + status;
+  // Only the provider's machine code is surfaced; free-form provider text may echo the key.
+  const providerCode = String(detail?.code || detail?.type || "").toLowerCase().replace(/[^a-z0-9_.-]/g, "").slice(0, 60);
   if (status === 401 || status === 403) return "Model provider rejected authorization (" + code + "). Check the key and model access.";
+  if (status === 400 && /model[_ -]?not[_ -]?(supported|found)|unsupported[_ -]?model|invalid[_ -]?model/.test(providerCode)) {
+    return "The provider does not support the selected model (HTTP 400" + (providerCode ? " " + providerCode : "") +
+      "). Choose a model the provider publishes for this endpoint.";
+  }
+  if (status === 400) return "The provider rejected the request (HTTP 400" + (providerCode ? " " + providerCode : "") +
+    "). Check the model identifier, endpoint and request settings.";
   if (status === 404) return "Model provider could not find the route or model (" + code + "). Check the base URL and model identifier.";
   if (status === 429) return "Model provider rate limit reached (" + code + "). Check your quota before retrying.";
   if (status >= 500) return "Model provider unavailable (" + code + "). Try again when the provider is reachable.";
@@ -418,7 +426,10 @@ async function requestModel(setup, messages, tools, signal, maxTokens) {
   const text = await response.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch {}
-  if (!response.ok) throw new Error(providerHttpError(response.status));
+  if (!response.ok) {
+    const detail = body?.error && typeof body.error === "object" ? body.error : (body?.message ? { message: body.message } : null);
+    throw new Error(providerHttpError(response.status, detail));
+  }
   if (!body?.choices?.length) throw new Error("Provider response did not contain a chat completion.");
   return body;
 }
