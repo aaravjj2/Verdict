@@ -29,6 +29,14 @@ The Documents register now opens a side-by-side comparison for two accepted PDFs
 
 Actual Chrome and independent browser QA verified the benchmark LE and CD, an earlier and revised CD, a $1,906.74 cash-to-close decrease, field search, keyboard source navigation, inspector heading focus and mobile fit at 390 px. Both native PDF panes rendered. JavaScript **46 passed**. This follow-up changed frontend and JavaScript tests only. Screenshots are in `verdict-v3-studio` and `verdict-v3-studio-independent`.
 
+The studio milestone reached GitHub as `dc6f683`. [GitHub CI](https://github.com/aaravjj2/Verdict/actions/runs/48874285787) passed all five jobs.
+
+### Investigation reassessment follow-up
+
+Saved reports compare in chronological order from either entry point. Findings that passed, remained open, first appeared, or lacked a comparable later check are distinct. Conflicts preserve same-ID changes, and evidence comparisons identify changed captured metadata without assuming field values were archived.
+
+In Chrome, `SYN-DEMO-0002` progressed from a recorded evidence request and accepted binder to a v3 report, separately approved correction and v4 reassessment. The earlier and later report hashes stayed intact, the shortfall changed from $615.00 to $0.00, the 20-event audit verified after approval, and release stayed disabled. Reports used the deterministic local provider against the real MCP server. JavaScript **47 passed**. Artifacts are in `verdict-v3-closed-loop` and the local `verdict-v3-demo.md` guide.
+
 Next batch: carry the selected investigation observation and its real citation through a human-confirmed request, receipt and reassessment. Evaluate the linked reports with an authorized external provider. Start from verified main history and keep a recoverable checkpoint.
 
 ## Authoritative branch and publication

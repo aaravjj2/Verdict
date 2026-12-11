@@ -3,7 +3,7 @@ import test from "node:test";
 
 globalThis.location = new URL("https://verdict.example/app.html");
 globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
-const { runModel, knownModels, normalizeDraft } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+const { runModel, knownModels, normalizeDraft, reportChanges } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
 const { toBase64 } = await import("../../frontend/shared/ws/core.js");
 
 test("normalizeDraft keeps only cited observations and records uncited notes as limitations", () => {
@@ -22,6 +22,28 @@ test("Free-Pi publishes its model identifier without a network call", () => {
   assert.deepEqual(knownModels("https://inference.freepi.ai/v1"), ["deepseek-v4.1-flash"]);
   assert.deepEqual(knownModels("https://inference.freepi.ai/v1/"), ["deepseek-v4.1-flash"]);
   assert.deepEqual(knownModels("https://example.com/v1"), []);
+});
+
+test("saved reviews compare in chronological order and require PASS to resolve a finding", () => {
+  const prior = { loan_version: 3, financial: { findings: [
+    { rule_id: "CLEARED", status: "FAIL" }, { rule_id: "MISSING", status: "FAIL" }, { rule_id: "OPEN", status: "UNKNOWN" },
+  ] }, evidence: [{ field_id: "fld-1", review_status: "pending" }, { field_id: "fld-2" }],
+  contradictions: { items: [{ conflict_id: "cf-1", classification: "AMBIGUOUS_EXTRACTION" }] } };
+  const current = { loan_version: 4, financial: { findings: [
+    { rule_id: "CLEARED", status: "PASS" }, { rule_id: "OPEN", status: "FAIL" }, { rule_id: "NEW", status: "UNKNOWN" },
+  ] }, evidence: [{ field_id: "fld-1", review_status: "validated" }, { field_id: "fld-3" }],
+  contradictions: { items: [{ conflict_id: "cf-1", classification: "CONFIRMED_CONFLICT" }] } };
+  const comparison = reportChanges(current, prior);
+  assert.equal(comparison.before, prior);
+  assert.deepEqual(comparison.resolved, ["CLEARED"]);
+  assert.deepEqual(comparison.unverified, ["MISSING"]);
+  assert.deepEqual(comparison.persisting, ["OPEN"]);
+  assert.deepEqual(comparison.opened, ["NEW"]);
+  assert.deepEqual(comparison.changedFields.map((field) => field.field_id), ["fld-1"]);
+  assert.deepEqual(comparison.earlierFields.map((field) => field.field_id), ["fld-2"]);
+  assert.deepEqual(comparison.laterFields.map((field) => field.field_id), ["fld-3"]);
+  assert.equal(comparison.changedConflicts.length, 1);
+  assert.equal(comparison.changedConflicts[0][1].classification, "CONFIRMED_CONFLICT");
 });
 
 test("document upload encoding preserves every byte across chunks", () => {
