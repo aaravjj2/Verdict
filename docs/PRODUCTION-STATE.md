@@ -102,7 +102,7 @@ approval, release, funding, a wrong revision or another case's data.
 ### V3.1 release verification (final tree)
 
 * Python: full `tests/unit` + `tests/integration` suite exit 0, one Windows symlink skip.
-* JavaScript: **47 passed**.
+* JavaScript: **48 passed** on the V3.2 tree (47 at V3.1).
 * OpenAPI: `tools/export_openapi.py --check` reports the exports match the application.
 * Browser: the saved report renders claim badges, the support summary and resolved receipts; the
   evidence-request sheet still shows the carried observation/run/report context; release stays
@@ -158,6 +158,8 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 
 | Current head | Date | Notes |
 | --- | --- |
+| `dd14d13` | 2026-12-11 | V3.2 inline claim inspector, resolved references and advisory support reviews |
+| `1152abd` | 2026-12-11 | V3.1 typed claims validated against their own receipts; request provenance |
 | `c4c0560` | 2026-12-11 | Session-authenticated relay for providers without browser CORS |
 | `51b810e` | 2026-12-11 | Deterministic cross-document contradiction intelligence |
 | `54e1c9d` | 2026-12-11 | UX-audit hardening: scoped provider keys, sign-out clearing, API-origin rejection, Verify recovery |
