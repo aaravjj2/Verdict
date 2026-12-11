@@ -189,6 +189,7 @@ async function paintDecision(scroll = false) {
     if (!current()) return;
     host.innerHTML = decisionSheet(proposal, bundle, item);
     wireDecision(proposal, bundle);
+    fillDecisionReview(host, bundle.loan);
     if (scroll) host.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       block: "start",
@@ -215,6 +216,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
   const amounts = evaluation?.amounts || {};
   const apr = evaluation?.apr || {};
   const shortfall = amounts.trid_cure_shortfall_minor;
+  const submitted = tasks.flatMap((task) => (task.submissions || []).map((submission) => ({ task, submission })));
 
   const evidence = `
     <section class="dec__block">
@@ -225,6 +227,12 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
         <b class="num">${esc(finding.amount_minor ? plainMoney(finding.amount_minor) : "—")}</b></li>`).join("")}</ul>`
         : `<p class="quiet">${evaluation ? "No fee finding remains open on this version." : "A current evaluation is unavailable for this version."}</p>`}
       <p class="fine">${esc(plural(tasks.length, "counterparty request"))} on the case${tasks.length ? ` · ${esc(plural(tasks.reduce((n, task) => n + (task.submissions || []).filter((submission) => submission.state === "VALIDATED").length, 0), "validated submission"))}` : ""}.</p>
+      ${submitted.length ? `<details class="dec__subs"><summary>Counterparty submission values · ${esc(plural(submitted.length, "submission"))}</summary>
+        ${submitted.map(({ task, submission }) => `<div class="dec__sub">
+          <p class="fine">${esc(titleCase(String(task.kind).replaceAll("_", " ")))} · ${esc(submission.state)} · <span class="mono">${esc(submission.submission_id || "—")}</span></p>
+          <dl class="dec__facts">${Object.entries(submission.fields || {}).map(([key, value]) => `<div><dt>${esc(titleCase(key.replaceAll("_", " ")))}</dt><dd>${esc(value == null ? "—" : String(value))}</dd></div>`).join("") || "<div><dt>Fields</dt><dd>None recorded</dd></div>"}</dl>
+        </div>`).join("")}</details>` : ""}
+      <div data-dec-review><p class="fine">Checking the evidence review…</p></div>
       ${evaluation ? `<p class="fine">Evaluation ${esc(evaluation.evaluation_id)} · ${esc(evaluation.status)} · calculation receipt ${esc(evaluation.calc_receipt_id || "—")}</p>` : ""}
       <dl class="dec__facts dec__facts--prov">
         <div><dt>Closing Disclosure</dt><dd>rev ${esc(loan.snapshot?.disclosures?.cd?.revision ?? "—")} · <span class="mono">${esc(loan.snapshot?.disclosures?.cd?.source_artifact_id || "no upload recorded")}</span>
@@ -316,6 +324,26 @@ function decisionReceipt(receipt, loanId) {
   return `<p class="fine">Audit receipt <b class="mono" data-decision-receipt>${esc(receipt.event_id)}</b> ·
     <a href="#/loans/${esc(loanId)}/history">Open case history</a></p>
     <p class="fine mono" data-decision-hash>${esc(receipt.event_hash)}</p>`;
+}
+
+async function fillDecisionReview(host, loan) {
+  const target = host.querySelector("[data-dec-review]");
+  if (!target) return;
+  try {
+    const page = await api.agentRuns(loan.loan_id);
+    const runs = (page.items || []).filter((run) => run.state === "COMPLETED"
+      && (run.inference?.mode === "evidence_review" || run.network_name === "verdict-evidence-review"));
+    if (!runs.length) {
+      target.innerHTML = '<p class="fine">No saved Evidence Review on this case. The decision rests on the deterministic evaluation and counterparty evidence.</p>';
+      return;
+    }
+    runs.sort((left, right) => String(right.created_at).localeCompare(String(left.created_at)));
+    const latest = runs[0];
+    const current = Number(latest.loan_version_at_start) === Number(loan.version);
+    target.innerHTML = `<p class="fine">Evidence review: v${esc(latest.loan_version_at_start)} · ${current ? "current with this version" : "historical — the case has advanced"} · <a class="linkish" href="#/loans/${esc(loan.loan_id)}/agent">Open in the case →</a></p>`;
+  } catch {
+    target.innerHTML = '<p class="fine">Evidence review status is unavailable.</p>';
+  }
 }
 
 function wireDecision(proposal, { loan }) {

@@ -470,6 +470,18 @@ table { border-collapse: collapse; width: 100%; }
 .ea__compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 18px; }
 .ea__compare-grid h4 { margin: 0 0 4px; font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .ea__compare-grid ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 3px; font-size: 12px; }
+.ea__report { counter-reset: ea-sec; }
+.ea__report > section { counter-increment: ea-sec; }
+.ea__report h2 { font-size: clamp(26px, 2.4vw, 34px); font-weight: 500; letter-spacing: -.03em; line-height: 1; }
+.ea__report > section > h3 { font-size: 20px; font-weight: 500; letter-spacing: -.015em; line-height: 1.1; }
+.ea__report > section > h3::before { content: counter(ea-sec, decimal-leading-zero); margin-right: 9px; font: 400 9px/1 var(--mono); letter-spacing: .08em; color: var(--signal); }
+.ea__report ul:not(.ea__findings) { padding-inline-start: 0; }
+.ea__report ul:not(.ea__findings) > li, .ea__preflight ul > li, .ea__scope ul > li, .ea__compare-grid ul > li { position: relative; padding-left: 14px; margin-top: 6px; }
+.ea__report ul:not(.ea__findings) > li::before, .ea__preflight ul > li::before, .ea__scope ul > li::before, .ea__compare-grid ul > li::before { content: "—"; position: absolute; left: 0; color: var(--signal); font-family: var(--mono); }
+.ea__report [data-ea-source] { appearance: none; display: inline; min-height: 0; padding: 0 0 1px; border: 0; background: none; color: #c7b18a; font: 400 10px/1.5 var(--mono); text-align: left; white-space: normal; cursor: pointer; border-bottom: 1px solid rgba(199, 165, 106, .4); }
+.ea__report [data-ea-source]::before { content: "↗"; margin-right: 4px; color: var(--muted); }
+.ea__report [data-ea-source]:hover { color: #efd7af; border-bottom-color: var(--signal); }
+.ea__report .ea__trail .ea__actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 14px; }
 @media (max-width: 900px) {
   .ea__head { flex-direction: column; }
   .ea__meta { justify-content: flex-start; }

@@ -192,8 +192,9 @@ function unresolvedEvidence(data) {
       task ? (task.submissions || []).length ? "Received · re-run reconciliation" : "Requested" : "Not requested",
       task ? `${taskName(task)} · ${titleCase(task.state)} · expires ${shortDate(task.expires_at)}` : `${finding.blocking ? "Blocking" : "Open"}: the server cannot decide this check without it.`]);
   }
+  const OPEN_TASK_STATES = new Set(["CREATED", "INVITED"]);
   for (const task of data.tasks || []) {
-    if (task.state !== "OPEN" || (task.submissions || []).length || items.some((item) => item[2].startsWith(taskName(task)))) continue;
+    if (!OPEN_TASK_STATES.has(task.state) || (task.submissions || []).length || items.some((item) => item[2].startsWith(taskName(task)))) continue;
     items.push([taskName(task), "Requested", `Waiting on ${task.assignee_principal_id || "the counterparty"} · expires ${shortDate(task.expires_at)}`]);
   }
   return `<section class="unres" aria-label="Evidence still required">
@@ -250,8 +251,10 @@ export function correction(data, actions) {
   const pending = proposals.filter((proposal) => String(proposal.status).startsWith("PENDING"));
   const settled = loan.readiness === "READY_FOR_EXTERNAL_REVIEW";
   const blocking = data.findings.filter((finding) => finding.blocking);
+  const failing = data.findings.filter((finding) => finding.status === "FAIL");
+  const feeFailure = failing.some((finding) => /^(TRID_|FINANCE_CHARGE|APR_|FEE_|PREPAID_|ESCROW_)/.test(finding.rule_id));
   const shortfall = Number(evaluation?.amounts?.trid_cure_shortfall_minor || 0);
-  const noCure = !pending.length && Boolean(evaluation?.evaluation_id) && shortfall === 0;
+  const noCure = !pending.length && Boolean(evaluation?.evaluation_id) && shortfall === 0 && !feeFailure;
   const evidenceOnly = noCure && blocking.length > 0;
   const amounts = evaluation?.amounts || {};
   const apr = evaluation?.apr || {};
@@ -542,6 +545,25 @@ export async function fillEvaluations(data) {
     if (!document.body.contains(host)) return;
     if (!rows.length) { host.innerHTML = `<p class="panel__k">Reconciliations</p><p class="fine">No reconciliation has been recorded on this case.</p>`; return; }
     const cell = (value, previous, render) => `<td class="num${previous !== undefined && String(previous) !== String(value) ? " is-diff" : ""}">${esc(render(value))}</td>`;
+    const trail = (() => {
+      if (rows.length < 2) return "";
+      const bad = (finding) => finding && (finding.status === "FAIL" || finding.status === "UNKNOWN");
+      const byRule = (evaluation) => new Map((evaluation.findings || []).map((finding) => [finding.rule_id, finding]));
+      const latestFindings = byRule(rows[0]);
+      const priorFindings = byRule(rows[1]);
+      const rules = [...new Set([...latestFindings.keys(), ...priorFindings.keys()])];
+      const resolved = rules.filter((rule) => bad(priorFindings.get(rule)) && !bad(latestFindings.get(rule)));
+      const opened = rules.filter((rule) => !bad(priorFindings.get(rule)) && bad(latestFindings.get(rule)));
+      const persisting = rules.filter((rule) => bad(priorFindings.get(rule)) && bad(latestFindings.get(rule)));
+      const block = (title, list, empty) => `<section><h4>${esc(title)}</h4>${list.length ? `<ul>${list.map((rule) => `<li>${esc(titleCase(rule.replaceAll("_", " ")))}</li>`).join("")}</ul>` : `<p class="fine">${esc(empty)}</p>`}</section>`;
+      return `<div class="ea__compare" aria-label="Finding changes since the previous reconciliation">
+        <p class="panel__k">Findings since v${esc(rows[1].loan_version)}</p>
+        <div class="ea__compare-grid">
+          ${block("Resolved", resolved, "No check was cleared.")}
+          ${block("Still open", persisting, "No check remains open.")}
+          ${block("Newly failing", opened, "No new failure appeared.")}
+        </div></div>`;
+    })();
     host.innerHTML = `<p class="panel__k">Reconciliations</p>
       <table class="dt dt--evals"><caption class="sr-only">Reconciliations recorded on this case</caption>
         <thead><tr><th>Evaluation</th><th>Result</th><th class="num">Required cure</th><th class="num">Shortfall</th><th class="num">Finance-charge gap</th><th class="num">Computed APR</th><th class="num">Failing</th></tr></thead>
@@ -562,6 +584,7 @@ export async function fillEvaluations(data) {
           </tr>`;
         }).join("")}</tbody>
       </table>
+      ${trail}
       <p class="fine">Each row is that evaluation's own server result. A highlighted figure differs from the run below it; the interface does not compute the difference.</p>`;
   } catch (error) {
     host.innerHTML = `<p class="panel__k">Reconciliations</p>${errorNotice(error)}`;

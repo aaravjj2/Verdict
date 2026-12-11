@@ -42,7 +42,9 @@ export function frame(data, tab) {
       ? heldReason
       : `${plural(blockingCount, "fee difference")} ${heldVerb} on version ${loan.version}.`;
   const why = !evaluation?.evaluation_id
-    ? "No reconciliation exists yet. Upload the Closing Disclosure to evaluate this version."
+    ? loan.readiness_reason === "NO_EVALUATION_FOR_CURRENT_VERSION"
+      ? "New evidence created this version; the server is reassessing it. Run reconciliation again when it is ready."
+      : "No reconciliation exists yet. Upload the Closing Disclosure to evaluate this version."
     : held
       ? heldCopy
       : `${loan.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "All blocking findings are cleared. External review is the next step." : "No blocking finding remains on this version."}`;

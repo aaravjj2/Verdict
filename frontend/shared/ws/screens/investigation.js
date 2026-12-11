@@ -499,6 +499,9 @@ function requestEvidence() {
       const key = dialog.querySelector('[name="fee_key"]').value.trim();
       if (!display_name) throw new Error("Name the counterparty organisation.");
       const body = { kind, display_name };
+      if (finding?.finding_id && (kind === "TITLE_FEE_REVISION" || finding.rule_id === "HAZARD_INSURANCE")) {
+        body.finding_id = finding.finding_id;
+      }
       if (kind === "TITLE_FEE_REVISION") {
         if (!key) throw new Error("A title revision needs a fee key.");
         body.fee_key = key;

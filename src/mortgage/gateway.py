@@ -248,7 +248,8 @@ def preview_financial_correction(c: Ctx, a: LoanArgs) -> dict[str, Any]:
         if comp.get("required_cure_minor"):
             ops.append({"op": "set_cure_credit", "amount_minor": comp["required_cure_minor"]})
         fc = next((f for f in ev["findings"] if f["rule_id"] == "FINANCE_CHARGE"), None)
-        if comp and fc and fc["status"] == "FAIL":
+        apr = next((f for f in ev["findings"] if f["rule_id"] == "APR_REGULAR"), None)
+        if comp and ((fc and fc["status"] == "FAIL") or (apr and apr["status"] == "FAIL")):
             ops.append({"op": "set_disclosed_terms", "apr_pct": comp["apr_pct"], "finance_charge_minor": comp["finance_charge_minor"],
                         "amount_financed_minor": comp["amount_financed_minor"]})
         for key, rev in ((ver["snapshot"].get("evidence") or {}).get("fee_revisions") or {}).items():

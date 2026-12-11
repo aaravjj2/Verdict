@@ -392,7 +392,9 @@ export function examine(data, selected, actions) {
   if (!data.findings.length) {
     return `<section class="panel quiet quiet--box">
       <p>No findings on version ${esc(data.loan.version)}.</p>
-      <p class="fine">${data.loan.readiness === "COLLECTING" ? "Upload the Closing Disclosure to reconcile this case." : "Reconciliation has not produced findings for the current documents."}</p>
+      <p class="fine">${data.loan.readiness_reason === "NO_EVALUATION_FOR_CURRENT_VERSION"
+        ? "New evidence created this version; the server is reassessing it. Run reconciliation again when it is ready."
+        : data.loan.readiness === "COLLECTING" ? "Upload the Closing Disclosure to reconcile this case." : "Reconciliation has not produced findings for the current documents."}</p>
       ${actions.reconcile ? `<button class="btn btn--primary" data-action="reconcile">Run reconciliation</button>` : ""}
     </section>`;
   }

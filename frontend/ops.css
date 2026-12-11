@@ -604,3 +604,10 @@
     margin-bottom: 1px;
   }
 }
+
+@media (max-width: 620px) {
+  .ops-figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
+  .ops-figure { flex: none; border-bottom: 1px solid var(--line); }
+  .ops-figure:nth-child(2n) { border-right: 0; }
+  .ops-figure:last-child { grid-column: 1 / -1; border-bottom: 0; }
+}
