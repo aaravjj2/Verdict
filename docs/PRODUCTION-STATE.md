@@ -67,6 +67,15 @@ observations 1, 3 and 5 include loan-summary facts inside `FINANCIAL` claims. Th
 that the LE/CD settlement-fee comparison was not verified at field level. No claim asserted
 approval, release, funding, a wrong revision or another case's data.
 
+### V3.1 release verification (final tree)
+
+* Python: full `tests/unit` + `tests/integration` suite exit 0, one Windows symlink skip.
+* JavaScript: **47 passed**.
+* OpenAPI: `tools/export_openapi.py --check` reports the exports match the application.
+* Browser: the saved report renders claim badges, the support summary and resolved receipts; the
+  evidence-request sheet still shows the carried observation/run/report context; release stays
+  disabled.
+
 ## V3 transaction intelligence checkpoint · 2026-12-11
 
 | Item | State |
@@ -128,8 +137,8 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 
 | Gate | Result |
 | --- | --- |
-| Python (`uv run pytest tests/unit tests/integration`) | 437 collected, 436 passed, 1 skipped (Windows symlink privilege), exit 0 |
-| JavaScript (`node --test tests/js/*.test.mjs`) | 42 passed |
+| Python (`uv run pytest tests/unit tests/integration`) | exit 0, one Windows symlink skip (V3.1 final tree) |
+| JavaScript (`node --test tests/js/*.test.mjs`) | 47 passed |
 | Migration 0020 upgrade | applies to a pre-0020 database, correct columns, re-open no-op |
 | OpenAPI exports | `tools/export_openapi.py --check` passes |
 | Browser | landing + cinematic intro, sign-in, workspace, Verify 9 steps, Evidence Review structured report (persisted, hash, citations), mobile 390 px |
