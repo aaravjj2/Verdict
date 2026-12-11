@@ -9,6 +9,7 @@ import {
 import { taskFields } from "../../../lib/contracts.js";
 import { actionLabel, changesTable, receiptMarkup, taskName } from "../presentation.js";
 import { disclosureGate } from "../guidance.js";
+import { revisionComparison } from "./revision-comparison.js";
 
 /* The screen owns routing; a record action that changes the case asks it to
  * re-read rather than maintaining a second copy of the case here. */
@@ -217,13 +218,28 @@ function submissionReceipt(task) {
 }
 
 export function requests(data, actions) {
+  const { loan, evaluation } = data;
+  const applied = (task) => Math.max(0, ...(task.submissions || []).map((submission) => submission.applied_version || 0));
+  const needsReassessment = (task) => applied(task) > (evaluation?.loan_version ?? 0);
+  const pending = data.tasks.filter(needsReassessment);
+  const ordered = [...pending, ...data.tasks.filter((task) => !needsReassessment(task))];
   return `<section class="reqs">
     <header class="reqs__head">
-      <div><p class="kicker">Counterparty evidence</p><h2>Requests scoped to one organisation</h2>
-        <p>A counterparty receives one request and the fields the server permits. The code is shown once and is never delivered by Verdict.</p></div>
+      <div><p class="kicker">Counterparty evidence</p><h2>Evidence requests and reassessment</h2>
+        <p>Track submissions, review their receipts, and return to the findings they support.</p></div>
       ${actions.request ? `<button class="btn btn--primary" type="button" data-action="request">${esc(actionLabel("REQUEST_EVIDENCE"))}</button>` : ""}
     </header>
-    ${data.tasks.length ? data.tasks.map((task) => `<article class="req${task.access_revoked ? " req--revoked" : ""}">
+    ${pending.length ? `<div class="notice notice--warn">
+      <p><strong>${esc(plural(pending.length, "request"))} with evidence awaiting reassessment</strong></p>
+      <p class="fine">The accepted submissions are recorded on this case. Reconciliation evaluates their effect on the current revision.</p>
+      ${actions.reconcile ? '<button class="btn" type="button" data-action="reconcile">Reconcile current revision</button>' : ""}
+    </div><div id="requests-status" role="status"></div>` : ""}
+    ${ordered.length ? ordered.map((task) => {
+      const finding = data.findings.find((record) => record.finding_id === task.finding_id);
+      const evaluationText = !applied(task) ? "" : needsReassessment(task)
+        ? `Evidence applied at v${applied(task)} · reassessment pending`
+        : `Evidence applied at v${applied(task)} · reconciliation recorded at v${evaluation.loan_version}`;
+      return `<article class="req${task.access_revoked ? " req--revoked" : ""}">
       <div class="req__head">
         <div><h3>${esc(taskName(task))}</h3><p class="fine">${esc(task.task_id)} · assigned to ${esc(task.assignee_principal_id || "—")}</p></div>
         <div class="req__state">${task.access_revoked ? badge("Access revoked", "bad") : badge(titleCase(task.state), toneFor(task.state))}<span class="fine">${task.access_revoked ? `revoked ${esc(shortDate(task.access_revoked_at))}` : `expires ${esc(shortDate(task.expires_at))}`}</span></div>
@@ -232,11 +248,14 @@ export function requests(data, actions) {
       <div class="req__fields">
         <p class="panel__k">Permitted fields</p>
         <p class="mono fine">${esc((task.permitted_fields || Object.keys(taskFields(task.kind))).join(" · "))}</p>
-        <p class="fine">Finding: ${esc(task.finding_id || "not linked to one finding")} · expected version ${esc(task.expected_version ?? "—")}</p>
+        ${finding ? `<p><a class="linkish" href="#/loans/${esc(loan.loan_id)}/examine/${esc(finding.finding_id)}">Open finding · ${esc(titleCase(finding.rule_id.replaceAll("_", " ")))}</a></p>`
+          : task.finding_id ? `<p class="fine">Linked historical finding <code>${esc(task.finding_id)}</code></p>` : ""}
+        ${evaluationText ? `<p class="fine">${esc(evaluationText)}</p>` : ""}
       </div>
       ${submissionReceipt(task)}
       ${revokeControl(task, data.loan)}
-    </article>`).join("")
+    </article>`;
+    }).join("")
       : `<div class="quiet quiet--box"><p>No evidence requested on this case.</p>
         <p class="fine">Use a request when a finding needs independent confirmation. It does not change the lender's figures; that needs a separate correction and approval.</p></div>`}
   </section>`;
@@ -552,7 +571,8 @@ export async function fillEvaluations(data) {
       const latestFindings = byRule(rows[0]);
       const priorFindings = byRule(rows[1]);
       const rules = [...new Set([...latestFindings.keys(), ...priorFindings.keys()])];
-      const resolved = rules.filter((rule) => bad(priorFindings.get(rule)) && !bad(latestFindings.get(rule)));
+      const resolved = rules.filter((rule) => bad(priorFindings.get(rule)) && latestFindings.get(rule)?.status === "PASS");
+      const unverified = rules.filter((rule) => bad(priorFindings.get(rule)) && (!latestFindings.has(rule) || latestFindings.get(rule).status === "NOT_APPLICABLE"));
       const opened = rules.filter((rule) => !bad(priorFindings.get(rule)) && bad(latestFindings.get(rule)));
       const persisting = rules.filter((rule) => bad(priorFindings.get(rule)) && bad(latestFindings.get(rule)));
       const block = (title, list, empty) => `<section><h4>${esc(title)}</h4>${list.length ? `<ul>${list.map((rule) => `<li>${esc(titleCase(rule.replaceAll("_", " ")))}</li>`).join("")}</ul>` : `<p class="fine">${esc(empty)}</p>`}</section>`;
@@ -562,6 +582,7 @@ export async function fillEvaluations(data) {
           ${block("Resolved", resolved, "No check was cleared.")}
           ${block("Still open", persisting, "No check remains open.")}
           ${block("Newly failing", opened, "No new failure appeared.")}
+          ${unverified.length ? block("No comparable result", unverified, "") : ""}
         </div></div>`;
     })();
     host.innerHTML = `<p class="panel__k">Reconciliations</p>
@@ -624,7 +645,7 @@ function timelineEvent(event, loanId) {
     case "loan.created":
       return { kind: "case", title: "Case opened", body: `Loan Estimate baseline recorded${d.version ? ` at v${d.version}` : ""}.` };
     case "loan.draft_updated":
-      return { kind: "financial", title: "Draft terms updated", body: "A draft version was recorded before a disclosure governed the case.", scroll: "evals" };
+      return { kind: "financial", title: "Draft terms updated", body: "A draft version was recorded before a disclosure governed the case.", revision: d.version };
     case "artifact.quarantined":
       return { kind: "document", title: "Document received", body: `${titleCase(String(d.kind || "document").replaceAll("_", " "))} queued for extraction${d.size_bytes ? ` · ${Math.round(d.size_bytes / 1024)} KB` : ""}.`, doc };
     case "artifact.applied":
@@ -636,7 +657,7 @@ function timelineEvent(event, loanId) {
     case "evaluation.completed": {
       const failing = d.failing_rules || [];
       const action = failing.length ? ` · failing ${failing.join(", ")}` : " · no failing rule";
-      return { kind: "financial", title: "Deterministic reconciliation", body: `${d.status || "Evaluated"}${action}.`, scroll: "evals" };
+      return { kind: "financial", title: "Deterministic reconciliation", body: `${d.status || "Evaluated"}${d.loan_version ? ` at v${d.loan_version}` : ""}${action}.`, scroll: "evals", revision: d.loan_version };
     }
     case "proposal.created":
       return { kind: "resolution", title: "Correction proposed", body: `${titleCase(String(d.action_type || "Proposal").replaceAll("_", " "))} awaiting an independent decision.`, link: `#/loans/${loanId}/correction` };
@@ -667,6 +688,7 @@ function timelineEvent(event, loanId) {
 
 function transactionTimeline(data) {
   const events = [...data.audit].sort((a, b) => Number(b.seq) - Number(a.seq));
+  const versions = data.loan.versions || [];
   const orders = {};
   const items = events.map((event) => {
     const entry = timelineEvent(event, data.loan.loan_id);
@@ -676,6 +698,9 @@ function transactionTimeline(data) {
     if (entry.doc) actions.push(`<button class="btn btn--quiet" type="button" data-txn-doc="${esc(entry.doc)}">Inspect document</button>`);
     if (entry.link) actions.push(`<a class="btn btn--quiet" href="${esc(entry.link)}">Open ${esc(entry.kind === "evidence" ? "requests" : entry.kind === "investigation" ? "investigation" : "correction")}</a>`);
     if (entry.scroll) actions.push(`<button class="btn btn--quiet" type="button" data-txn-scroll="${esc(entry.scroll)}">Financial detail</button>`);
+    if (versions.some((record) => record.version === entry.revision) && versions.some((record) => record.version < entry.revision)) {
+      actions.push(`<button class="btn btn--quiet" type="button" data-txn-revision="${esc(entry.revision)}">Compare v${esc(entry.revision)}</button>`);
+    }
     return `<li class="txn__item" data-txn-kind="${esc(entry.kind)}">
       <div class="txn__when"><time datetime="${esc(event.occurred_at_utc || event.occurred_at || "")}">${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time>
         <span class="txn__kind">${esc(TIMELINE_KIND[entry.kind] || "Record")}</span><span class="mono fine">#${esc(event.seq)}</span></div>
@@ -709,6 +734,7 @@ export function history(data) {
         <button class="btn" type="button" data-action="verify">Verify chain</button>
       </header>
       <div id="verify-output" role="status" aria-live="polite"></div>
+      ${revisionComparison(data)}
       ${versionsTable(data)}
       <section class="evals" data-evals aria-live="polite"><p class="panel__k">Reconciliations</p><p class="fine">Reading the evaluations recorded on this case…</p></section>
       ${transactionTimeline(data)}

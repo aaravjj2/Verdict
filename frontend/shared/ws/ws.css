@@ -510,6 +510,20 @@ table { border-collapse: collapse; width: 100%; }
 .txn { display: grid; gap: 12px; margin-top: 18px; }
 .txn__head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
 .txn__head h2 { margin: 0; font-family: var(--display); font-size: clamp(24px, 2.2vw, 30px); font-weight: 500; letter-spacing: -.02em; }
+.revisions { border-top: 1px solid var(--line-strong); padding-block: 20px; }
+.revision-controls, .revision-receipts { display: flex; flex-wrap: wrap; gap: 12px 18px; }
+.revision-controls > *, .revision-receipts > * { flex: 1 1 160px; min-width: 0; }
+.revision-controls { margin: 12px 0; }
+.dt--revision tbody th { text-align: left; white-space: normal; padding: 8px 8px 8px 0; }
+.dt--revision tbody th[scope="row"] { text-transform: none; letter-spacing: 0; font-family: inherit; font-size: inherit; color: inherit; }
+.dt--revision .revision-group th { border-bottom: 1px solid var(--line-strong); padding-top: 18px; }
+.revision-hash { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .dt--revision tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
+  .dt--revision tbody th { grid-column: 1 / -1; padding: 0; width: auto; }
+  .dt--revision tbody .num { display: grid; grid-template-columns: 1fr; gap: 0; text-align: left; overflow-wrap: anywhere; }
+  .dt--revision .revision-group th { padding-top: 8px; border: 0; }
+}
 .txn__filter { min-width: 190px; }
 .txn__list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .txn__item { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--line); }

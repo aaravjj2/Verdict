@@ -26,12 +26,14 @@ import { evidenceAgent, fillEvidenceAgent } from "./evidence-agent.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
 import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
+import { wireRevisionComparison } from "./revision-comparison.js";
 
 /* A record action that changes the case asks this screen to re-read it, so the
  * record module never keeps a second copy of the case. */
 setCaseReload((tab) => reload(tab));
 
 const state = { loanId: null, tab: "examine", selected: null, data: null, fee: null };
+const revisionSelection = {};
 let stream = null;
 let live = { state: "connecting", cursor: null };
 let refreshContext = { inFlight: false, queued: false };
@@ -292,6 +294,14 @@ function markScrollable() {
 /* ── interaction ────────────────────────────────────────────────────────── */
 
 function wireBody() {
+  const compareRevision = wireRevisionComparison(state.data, revisionSelection);
+  document.querySelectorAll("[data-txn-revision]").forEach((button) => {
+    button.addEventListener("click", () => compareRevision?.(Number(button.dataset.txnRevision)));
+  });
+  const inspectSource = (event) => openEvidenceInspector({
+    artifactId: event.currentTarget.dataset.inspectSource, loanId: state.loanId,
+  });
+  document.querySelectorAll("#inv-body [data-inspect-source]").forEach((button) => button.addEventListener("click", inspectSource));
   document.querySelectorAll("[data-exam-view]").forEach((button) => {
     button.addEventListener("click", () => { setExamView(button.dataset.examView); renderBody(); });
   });
@@ -341,11 +351,7 @@ function wireBody() {
       cancel: "Close",
       closeOnly: true,
     });
-    document.querySelectorAll("[data-inspect-source]").forEach((button) => {
-      button.addEventListener("click", () => openEvidenceInspector({
-        artifactId: button.dataset.inspectSource, loanId: state.loanId,
-      }));
-    });
+    document.querySelectorAll(".evidence-sheet [data-inspect-source]").forEach((button) => button.addEventListener("click", inspectSource));
     document.querySelectorAll(".evidence-sheet [data-doc-artifact]").forEach((link) => {
       link.addEventListener("click", () => sessionStorage.setItem("verdict-focus-artifact", link.dataset.docArtifact));
     });
@@ -396,7 +402,7 @@ async function act(action, button) {
 }
 
 async function reconcile(button) {
-  const status = document.getElementById("action-status") || document.getElementById("corr-status");
+  const status = document.getElementById("action-status") || document.getElementById("corr-status") || document.getElementById("requests-status");
   await busy(button, async () => {
     if (status) status.innerHTML = loading("Running reconciliation on this version");
     try {
@@ -503,15 +509,18 @@ async function proposeReady(button) {
 }
 
 function requestEvidence() {
-  const finding = selectedFinding(state.data, state.selected);
+  const { loanId, data, selected } = state;
+  const { version } = data.loan;
+  const finding = selectedFinding(data, selected);
   const feeKey = (finding?.intermediates?.lines || [])[0]?.fee_key || "";
   sheet({
     title: "Request counterparty evidence",
     body: `<p>The counterparty receives one request and only the fields the server permits. The invitation code is shown once; Verdict does not deliver it.</p>
+      <p class="fine">${esc(data.loan.external_ref || loanId)} · v${esc(version)}${finding ? ` · ${esc(ruleTitle(finding.rule_id))}` : ""}</p>
       <label class="field"><span>Evidence kind</span>
         <select name="kind">
           <option value="INSURANCE_BINDER">Insurance binder</option>
-          <option value="TITLE_FEE_REVISION">Title fee revision</option>
+          <option value="TITLE_FEE_REVISION"${feeKey ? " selected" : ""}>Title fee revision</option>
         </select></label>
       <label class="field"><span>Counterparty display name</span>
         <input name="display" value="Synthetic Counterparty" maxlength="80"></label>
@@ -520,6 +529,9 @@ function requestEvidence() {
       <p class="fine">A title revision requires one authorised disclosure fee key. The server validates it against the current case.</p>`,
     confirm: "Create request",
     onConfirm: async ({ dialog }) => {
+      if (state.loanId !== loanId || state.data.loan.version !== version || !dialog.isConnected) {
+        throw new Error("The case changed. Close this request and reopen it on the current revision.");
+      }
       const kind = dialog.querySelector('[name="kind"]').value;
       const display_name = dialog.querySelector('[name="display"]').value.trim();
       const key = dialog.querySelector('[name="fee_key"]').value.trim();
@@ -532,7 +544,7 @@ function requestEvidence() {
         if (!key) throw new Error("A title revision needs a fee key.");
         body.fee_key = key;
       }
-      const result = await api.requestTask(state.loanId, body);
+      const result = await api.requestTask(loanId, body);
       sheet({
         title: "Request created — record the code now",
         body: `<p>Give this single-use code to ${esc(display_name)} through a trusted channel. It is not delivered by the system and will not be shown again in this interface.</p>
@@ -544,7 +556,9 @@ function requestEvidence() {
           <p class="fine">The request grants access to permitted submission fields for this case only.</p>`,
         confirm: "I have recorded the code",
         cancel: "Close",
-        onConfirm: async () => { await reload("requests"); },
+        onConfirm: async () => {
+          if (state.loanId === loanId && location.hash.startsWith(`#/loans/${loanId}/`)) await reload("requests");
+        },
       });
       /* The code sheet now sits above this one; closing this dialog releases
        * its listener and focus trap so it cannot be left covering the page. */

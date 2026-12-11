@@ -493,23 +493,32 @@ def create_discrepancy_link(
 # --------------------------------------------------------------------------- financial outcome tracking
 
 
-def _get_cash_to_close(conn: Connection, tenant_id: str, artifact_id: str) -> int | None:
-    """Get the cash_to_close_minor value from an artifact's field evidence.
-
-    Checks both Loan Estimate and Closing Disclosure field pointers.
-    """
+def _cash_to_close_evidence(conn: Connection, tenant_id: str, loan_id: str, *, estimate: bool) -> tuple[int | None, dict | None]:
+    kind = "loan_estimate" if estimate else "closing_disclosure"
+    pointer = "/estimated_cash_to_close_minor" if estimate else "/cash_to_close_minor"
+    order = "ASC" if estimate else "DESC"
+    # Choose the document before reading its fields so an unavailable amount cannot fall back to another revision.
+    artifact = one(conn, f"""
+        SELECT a.artifact_id, a.received_at FROM artifact a
+        JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id
+        WHERE a.tenant_id = :t AND a.loan_id = :l AND a.kind = :k AND p.state IN ('APPLIED', 'EVIDENCE_ONLY')
+        ORDER BY a.received_at {order}, a.artifact_id {order} LIMIT 1
+    """, t=tenant_id, l=loan_id, k=kind)
+    if artifact is None:
+        return None, None
     rows = all_rows(conn, """
-        SELECT normalized_value_json FROM field_evidence
+        SELECT field_id, json_pointer, page, extraction_status, review_status, normalized_value_json
+        FROM field_evidence
         WHERE tenant_id = :t AND artifact_id = :a
-        AND json_pointer IN (:p1, :p2)
-    """, t=tenant_id, a=artifact_id,
-       p1="/closing_disclosure/cash_to_close_minor",
-       p2="/loan_estimate/cash_to_close_minor")
-    for r in rows:
-        val = loads(r["normalized_value_json"])
-        if val is not None:
-            return val
-    return None
+        AND sensitivity IN ('public', 'internal') AND json_pointer IN (:flat, :legacy)
+    """, t=tenant_id, a=artifact["artifact_id"], flat=pointer, legacy=f"/{kind}/cash_to_close_minor")
+    if len(rows) != 1 or rows[0]["extraction_status"] not in {"extracted", "confirmed"}:
+        return None, None
+    field = rows[0]
+    value = loads(field.pop("normalized_value_json"))
+    if type(value) is not int or abs(value) >= 2**53:
+        return None, None
+    return value, {**artifact, **field}
 
 
 def _fee_section_category(section: str | None) -> str | None:
@@ -523,7 +532,7 @@ def _fee_section_category(section: str | None) -> str | None:
     return None
 
 
-def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dict[str, Any]:
+def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str, *, can_read_evidence: bool) -> dict[str, Any]:
     """Compute the financial outcome summary for a transaction.
 
     Combines data from the selected offer, document history, and discrepancy
@@ -543,26 +552,11 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dic
     questions = list_questions(conn, tenant_id, loan_id)
     discrepancies = list_discrepancies(conn, tenant_id, loan_id)
 
-    # Sort documents chronologically (received_at ascending)
-    docs_sorted = sorted(docs, key=lambda d: d["received_at"])
-
-    # Initial cash to close: from the FIRST Loan Estimate or Revised Loan Estimate
-    initial_cash = None
-    for doc in docs_sorted:
-        if doc["document_kind"] not in ("loan_estimate", "revised_loan_estimate"):
-            continue
-        initial_cash = _get_cash_to_close(conn, tenant_id, doc["artifact_id"])
-        if initial_cash is not None:
-            break
-
-    # Latest cash to close: from the LAST Closing Disclosure or Corrected CD
-    latest_cash = None
-    for doc in reversed(docs_sorted):
-        if doc["document_kind"] not in ("closing_disclosure", "corrected_closing_disclosure"):
-            continue
-        latest_cash = _get_cash_to_close(conn, tenant_id, doc["artifact_id"])
-        if latest_cash is not None:
-            break
+    initial_cash, initial_source = latest_cash, latest_source = None, None
+    if can_read_evidence:
+        initial_cash, initial_source = _cash_to_close_evidence(conn, tenant_id, loan_id, estimate=True)
+        latest_cash, latest_source = _cash_to_close_evidence(conn, tenant_id, loan_id, estimate=False)
+    cash_change = latest_cash - initial_cash if latest_cash is not None and initial_cash is not None else None
 
     # Deduplicate discrepancies by fee_key and classify
     seen_fee_keys = set()
@@ -615,10 +609,8 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str) -> dic
         "discrepancies": discrepancies,
         "initial_cash_to_close_minor": initial_cash,
         "latest_cash_to_close_minor": latest_cash,
-        "cash_to_close_change_minor": (
-            (latest_cash or 0) - (initial_cash or 0)
-            if initial_cash is not None and latest_cash is not None else None
-        ),
+        "cash_to_close_change_minor": cash_change if cash_change is not None and abs(cash_change) < 2**53 else None,
+        "cash_to_close_sources": {"initial": initial_source, "latest": latest_source},
         "lender_charge_change_minor": lender_charge_change,
         "third_party_charge_change_minor": third_party_change,
         "credit_change_minor": credit_change,

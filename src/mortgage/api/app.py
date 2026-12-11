@@ -68,7 +68,7 @@ from ..errors import (
 from ..logs import configure_logging, log
 from ..metrics import metrics
 from ..policy import rule_pack
-from ..policy.firewall import Principal, authorize, authorize_loan
+from ..policy.firewall import Principal, authorize, authorize_loan, role_allows
 from ..seed import bootstrap, seed_run
 from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks, transaction
 from ..services.evaluations import get_evaluation, run_evaluation
@@ -686,7 +686,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """Get the financial outcome summary for a transaction."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
-            return transaction.get_financial_outcome(conn, c.tenant_id, loan_id)
+            return transaction.get_financial_outcome(conn, c.tenant_id, loan_id, can_read_evidence=role_allows(c.principal, "artifact.read"))
 
     @app.get("/v1/loans/{loan_id}/lender-question-report", tags=["transaction"])
     def generate_lender_question_report_endpoint(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:

@@ -21,6 +21,7 @@
  */
 
 import { api, esc, me, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { openEvidenceInspector } from "../evidence-inspector.js";
 
 const STEPS = [
   { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
@@ -63,7 +64,7 @@ function savedComparison(key) {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key));
     if (/^loan-[a-z0-9-]+$/i.test(saved?.loanId) && /^art-[a-z0-9-]+$/i.test(saved?.doc1ArtifactId)
-        && /^art-[a-z0-9-]+$/i.test(saved?.doc2ArtifactId)) {
+        && /^art-[a-z0-9-]+$/i.test(saved?.doc2ArtifactId) && saved.doc1ArtifactId !== saved.doc2ArtifactId) {
       return saved;
     }
   } catch {}
@@ -76,6 +77,7 @@ function rememberComparison(comparison) {
   try {
     if (comparison) {
       const { loanId, doc1ArtifactId, doc2ArtifactId } = comparison;
+      if (doc1ArtifactId === doc2ArtifactId) return;
       sessionStorage.setItem(key, JSON.stringify({ loanId, doc1ArtifactId, doc2ArtifactId }));
     } else {
       sessionStorage.removeItem(key);
@@ -115,6 +117,8 @@ function correctionValue(value, pointer) {
 }
 
 const extracted = (artifact) => artifact.state === "APPLIED" || artifact.state === "EVIDENCE_ONLY";
+const sameComparison = (comparison, loanId, firstId, secondId) => comparison.loan_id === loanId
+  && comparison.artifact1 === firstId && comparison.artifact2 === secondId;
 
 async function resumeComparison(saved, key, button) {
   const previous = state;
@@ -137,8 +141,8 @@ async function resumeComparison(saved, key, button) {
       api.evidence(doc2ArtifactId),
     ]);
     if (!button.isConnected || previous !== state || resumeKey() !== key) return;
-    const documentsMatch = comparison.loan_id === loanId && comparison.artifact1 === doc1ArtifactId
-      && comparison.artifact2 === doc2ArtifactId && source.loan_id === loanId && source.artifact_id === doc2ArtifactId;
+    const documentsMatch = sameComparison(comparison, loanId, doc1ArtifactId, doc2ArtifactId)
+      && source.loan_id === loanId && source.artifact_id === doc2ArtifactId;
     if (!documentsMatch) throw new Error("Comparison does not match the selected case");
     const fields = new Map(source.fields
       .filter((field) => !["restricted", "npi"].includes(field.taint?.sensitivity))
@@ -619,10 +623,19 @@ async function renderStep5() {
   }
 
   if (!state.comparison) {
+    const verification = state;
+    const { loanId, doc1ArtifactId, doc2ArtifactId } = verification;
+    const key = resumeKey();
+    const current = () => state === verification && state.step === "5" && state.doc1ArtifactId === doc1ArtifactId
+      && state.doc2ArtifactId === doc2ArtifactId && resumeKey() === key && location.hash.split("/")[1] === "verify";
     try {
-      state.comparison = await api.compareDocuments(state.loanId, state.doc1ArtifactId, state.doc2ArtifactId);
-      rememberComparison(state);
+      const comparison = await api.compareDocuments(loanId, doc1ArtifactId, doc2ArtifactId);
+      if (!current()) return;
+      if (!sameComparison(comparison, loanId, doc1ArtifactId, doc2ArtifactId)) throw new Error("Comparison does not match the selected case");
+      verification.comparison = comparison;
+      rememberComparison(verification);
     } catch (error) {
+      if (!current()) return;
       paint(retryNotice(error));
       return;
     }
@@ -689,6 +702,45 @@ async function renderStep5() {
 
 /* ── Step 6: Review differences ─────────────────────────────────────────── */
 
+async function showCashToClose(host, loanId, firstId, secondId) {
+  try {
+    const [estimate, disclosure] = await Promise.all([api.evidence(firstId), api.evidence(secondId)]);
+    if (!host.isConnected) return;
+    const amountField = (evidence, artifactId, kind, pointer) => {
+      if (evidence.loan_id !== loanId || evidence.artifact_id !== artifactId || evidence.kind !== kind) return null;
+      const fields = evidence.fields.filter((field) => [pointer, `/${kind}/cash_to_close_minor`].includes(pointerOf(field))
+        && ["public", "internal"].includes(field.taint?.sensitivity));
+      const [field] = fields;
+      return fields.length === 1 && ["extracted", "confirmed"].includes(field.extraction_status)
+        && Number.isSafeInteger(field.normalized_value) ? field : null;
+    };
+    const initial = amountField(estimate, firstId, "loan_estimate", "/estimated_cash_to_close_minor");
+    const latest = amountField(disclosure, secondId, "closing_disclosure", "/cash_to_close_minor");
+    const change = initial && latest ? latest.normalized_value - initial.normalized_value : null;
+    if (!Number.isSafeInteger(change)) {
+      host.textContent = "A comparable cash-to-close amount was not verified for both selected documents.";
+      return;
+    }
+    host.innerHTML = `<h3>Cash to close</h3>
+      <div class="verify__diff">
+        <span>Loan Estimate: <strong>${esc(money(initial.normalized_value))}</strong></span>
+        <span>Closing Disclosure: <strong>${esc(money(latest.normalized_value))}</strong></span>
+        <span>Change: <strong>${esc(signedMoney(change))}</strong></span>
+      </div>
+      <p class="fine">These are the recorded evidence values for your selected documents. ${[initial, latest].some((field) => field.review_status?.toLowerCase() === "corrected")
+        ? "At least one value was corrected during review. Inspect the source to see the original extraction. " : ""}Ask your lender to confirm what you’ll need at closing.</p>
+      ${[initial, latest].map((source, index) => `<button class="btn btn--quiet" type="button" data-cash-source="${index}">Inspect ${index ? "Closing Disclosure" : "Loan Estimate"}</button>`).join("")}`;
+    host.querySelectorAll("[data-cash-source]").forEach((button, index) => {
+      const source = [initial, latest][index];
+      button.addEventListener("click", () => openEvidenceInspector({
+        artifactId: [firstId, secondId][index], fieldId: source.field_id, loanId,
+      }));
+    });
+  } catch {
+    if (host.isConnected) host.textContent = "Cash-to-close evidence is temporarily unavailable. Reopen this step to try again.";
+  }
+}
+
 async function renderStep6() {
   if (!state.comparison) {
     state.step = "5";
@@ -702,8 +754,8 @@ async function renderStep6() {
   const financial = changed.filter((item) => isFinancial(item.json_pointer));
   const metadata = changed.filter((item) => !isFinancial(item.json_pointer));
   const monetary = financial.filter((item) => item.json_pointer.endsWith("_minor")
-    && Number.isSafeInteger(item.before) && Number.isSafeInteger(item.after));
-  const totalDelta = monetary.reduce((sum, item) => sum + (item.after - item.before), 0);
+    && Number.isSafeInteger(item.before) && Number.isSafeInteger(item.after)
+    && Number.isSafeInteger(item.after - item.before));
   const largest = [...monetary].sort((left, right) =>
     Math.abs(right.after - right.before) - Math.abs(left.after - left.before))[0];
   const meaning = (pointer) => {
@@ -720,18 +772,17 @@ async function renderStep6() {
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Financial differences</h2><span>These are the fields where the two documents differ. Review which differences matter to you.</span></div>
       <div class="panel__body">
+        ${state.doc2Kind === "closing_disclosure" ? '<div class="panel verify__panel--small"><div class="panel__body" id="verify-cash" role="status">Checking cash-to-close evidence…</div></div>' : ""}
         ${changed.length ? `
         <div class="panel verify__panel--small"><div class="panel__body">
           <p class="quiet"><strong>${esc(financial.length)} financial ${financial.length === 1 ? "field differs" : "fields differ"}.</strong>
-          Across ${esc(monetary.length)} monetary ${monetary.length === 1 ? "field" : "fields"}, the revised document is
-          <strong>${esc(signedMoney(Math.abs(totalDelta)))} ${totalDelta > 0 ? "higher" : totalDelta < 0 ? "lower" : "unchanged"}</strong>${largest
-            ? `; the largest single change is ${esc(fieldLabel(largest.json_pointer))} (${esc(signedMoney(largest.after - largest.before))}).` : "."}</p>
-          <p class="fine">Every value is read directly from the two documents; nothing is estimated. A difference is not automatically an error.</p>
+          ${largest ? `The largest individual amount change is ${esc(fieldLabel(largest.json_pointer))} (${esc(signedMoney(largest.after - largest.before))}).` : ""}</p>
+          <p class="fine">Amounts can overlap. For example, a fee may already be included in a total.</p>
           ${metadata.length ? `<details class="ea__trail"><summary>${esc(metadata.length)} document ${metadata.length === 1 ? "detail" : "details"} also changed</summary><ul>${metadata.map((item) => `<li>${esc(fieldLabel(item.json_pointer))}: ${esc(displayValue(item.before, item.json_pointer))} → ${esc(displayValue(item.after, item.json_pointer))}</li>`).join("")}</ul></details>` : ""}
         </div></div>
         ${financial.length ? `<form class="form-grid" id="verify-differences-form" novalidate>
           ${financial.map((c) => {
-            const diff = c.json_pointer.endsWith("_minor") && Number.isSafeInteger(c.before) && Number.isSafeInteger(c.after)
+            const diff = monetary.includes(c)
               ? c.after - c.before : null;
             const diffAmountHtml = diff !== null
               ? `<span class="verify__diff-amount ${diff > 0 ? "verify__diff--up" : "verify__diff--down"}">${signedMoney(diff)}</span>`
@@ -766,6 +817,9 @@ async function renderStep6() {
       <button class="btn btn-primary" id="verify-continue-step6" type="button">Prepare questions for lender</button>
     </div>
   `);
+
+  const cash = document.getElementById("verify-cash");
+  if (cash) showCashToClose(cash, state.loanId, state.doc1ArtifactId, state.doc2ArtifactId);
 
   document.getElementById("verify-continue-step6")?.addEventListener("click", () => {
     const choices = [...document.querySelectorAll("#verify-differences-form select")];

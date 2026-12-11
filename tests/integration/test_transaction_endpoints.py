@@ -9,8 +9,8 @@ import base64
 from fastapi.testclient import TestClient
 
 from mortgage.api.app import create_app
-from mortgage.db import Database, Settings
-from tests.conftest import AUDITOR, CLOSER, FIX
+from mortgage.db import ROOT, Database, Settings
+from tests.conftest import AUDITOR, CLOSER, FIX, auth
 
 
 def _closer(session):
@@ -98,3 +98,51 @@ def test_question_and_selected_field_are_linked_atomically(env):
     assert discrepancy["question_id"] == result["question_id"]
     assert {key: discrepancy[key] for key in link} == link
     assert env.client.get(loan + "/discrepancies", headers=CLOSER).json()["items"] == [discrepancy]
+
+
+def test_cash_to_close_uses_accepted_standard_pdfs_and_keeps_exact_source(env):
+    loan_id = "loan-demo-001"
+    loan = f"/v1/loans/{loan_id}"
+    outcome_url = loan + "/financial-outcome"
+    original_version = env.loan(loan_id)["version"]
+
+    def upload(filename, kind, pointer):
+        source = ROOT / "benchmark" / filename
+        response = env.client.post(loan + "/artifacts", headers=CLOSER, json={
+            "kind": kind, "mime": "application/pdf", "filename": source.name,
+            "content_base64": base64.b64encode(source.read_bytes()).decode(),
+        })
+        assert response.status_code == 202, response.text
+        env.worker.run_until_idle()
+        artifact_id = response.json()["artifact_id"]
+        evidence = env.client.get(f"/v1/artifacts/{artifact_id}/evidence", headers=CLOSER).json()
+        field = next(item for item in evidence["fields"] if item["source_region"]["json_pointer"] == pointer)
+        return artifact_id, field["field_id"]
+
+    le = upload("source-documents/cfpb/le_fixed_rate_sample.pdf", "loan_estimate", "/estimated_cash_to_close_minor")
+    cd = upload("source-documents/cfpb/cd_fixed_rate_sample.pdf", "closing_disclosure", "/cash_to_close_minor")
+    outcome = env.client.get(outcome_url, headers=CLOSER).json()
+    assert outcome["document_history"] == []
+    assert (outcome["initial_cash_to_close_minor"], outcome["latest_cash_to_close_minor"],
+            outcome["cash_to_close_change_minor"]) == (1605400, 1414726, -190674)
+    assert env.loan(loan_id)["version"] == original_version
+    for key, expected in (("initial", le), ("latest", cd)):
+        source = outcome["cash_to_close_sources"][key]
+        assert (source["artifact_id"], source["field_id"]) == expected
+
+    protected = env.client.get(outcome_url, headers=auth("specialist-sam"))
+    assert protected.status_code == 200
+    assert protected.json()["cash_to_close_sources"] == {"initial": None, "latest": None}
+    assert protected.json()["initial_cash_to_close_minor"] is None
+    assert protected.json()["latest_cash_to_close_minor"] is None
+
+    revised_id, field_id = upload("variants/cd_fixed_rate_corrected_01.pdf", "closing_disclosure", "/cash_to_close_minor")
+    latest = env.client.get(outcome_url, headers=CLOSER).json()["cash_to_close_sources"]["latest"]
+    assert (latest["artifact_id"], latest["field_id"]) == (revised_id, field_id)
+    response = env.client.patch(f"/v1/artifacts/{revised_id}/fields/{field_id}", headers=CLOSER,
+                                json={"extraction_status": "ambiguous"})
+    assert response.status_code == 200, response.text
+    unavailable = env.client.get(outcome_url, headers=CLOSER).json()
+    assert unavailable["latest_cash_to_close_minor"] is None
+    assert unavailable["cash_to_close_change_minor"] is None
+    assert unavailable["cash_to_close_sources"]["latest"] is None
