@@ -6,6 +6,7 @@
 import { api, apiUrl, badge, esc, plainMoney, plural, sheet, titleCase } from "./core.js";
 
 const sensitive = (field) => ["restricted", "npi"].includes(field?.taint?.sensitivity);
+let inspectorRequest = 0;
 
 function fieldLabel(field) {
   const pointer = field?.source_region?.json_pointer || "";
@@ -32,14 +33,10 @@ function rawDocument(evidence, targetFieldId) {
 function sourcePane(evidence, page, targetFieldId) {
   if (evidence.mime === "application/pdf" && evidence.view_url) {
     const source = apiUrl(evidence.view_url);
-    const at = `#page=${page || 1}`;
+    const at = `#page=${page || 1}&navpanes=0`;
     return `<div class="inspector__doc">
-      <object class="inspector__frame" type="application/pdf" data="${esc(source)}${esc(at)}" aria-label="Original document">
-        <div class="inspector__fallback">
-          <p>This browser does not render PDFs inline. The extracted fields and provenance remain available here, and the original document opens in a new tab.</p>
-          <a class="btn" target="_blank" rel="noopener" href="${esc(source)}${esc(at)}">Open the original document ↗</a>
-        </div>
-      </object>
+      ${new URL(source, location.href).origin === location.origin
+        ? `<iframe class="inspector__frame" src="${esc(source)}${esc(at)}" title="Original document"></iframe>` : ""}
       <p class="inspector__docbar">
         <span class="fine mono">Page ${esc(page || 1)}${page == null ? " (not recorded; opening at page 1)" : ""}</span>
         <a class="btn btn--quiet" target="_blank" rel="noopener" href="${esc(source)}${esc(at)}">Open original document ↗</a>
@@ -50,6 +47,8 @@ function sourcePane(evidence, page, targetFieldId) {
 }
 
 export async function openEvidenceInspector({ artifactId, fieldId = "", loanId = "", findingId = "" }) {
+  const request = ++inspectorRequest;
+  const route = location.hash;
   let evidence;
   try {
     evidence = await api.evidence(artifactId);
@@ -72,6 +71,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
       <p class="fine">${esc(plural(preview.length, "financial field"))} among ${esc(plural((evidence.fields || []).length, "extracted field"))}. Choose a field to read its provenance.</p>
     </section>` : "";
   const related = await api.contradictions(loanId || evidence.loan_id).catch(() => null);
+  if (request !== inspectorRequest || location.hash !== route) return null;
   const conflicts = (related?.items || []).filter((item) =>
     (item.sources || []).some((source) => source.field_id === (fieldId || field?.field_id)));
   const facts = field ? `
@@ -101,6 +101,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
     width: "min(1100px, 96vw)",
     cancel: "Close",
     closeOnly: true,
+    focusHeading: true,
     body: `<div class="inspector" data-field-id="${esc(fieldId)}">
       <section class="inspector__source">
         <p class="panel__k">Source document · ${esc(titleCase(String(evidence.kind || "").replaceAll("_", " ")))}

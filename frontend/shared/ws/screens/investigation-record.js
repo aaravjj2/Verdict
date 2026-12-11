@@ -10,6 +10,7 @@ import { taskFields } from "../../../lib/contracts.js";
 import { actionLabel, changesTable, receiptMarkup, taskName } from "../presentation.js";
 import { disclosureGate } from "../guidance.js";
 import { revisionComparison } from "./revision-comparison.js";
+import { disclosureStudio } from "./disclosure-studio.js";
 
 /* The screen owns routing; a record action that changes the case asks it to
  * re-read rather than maintaining a second copy of the case here. */
@@ -60,6 +61,7 @@ export function documents(data) {
   const canUpload = Boolean(docs.le) && can("artifact.upload") && !next?.peer;
   return `<div class="docs${comp === "ledger" ? " docs--l" : ""}">
     ${intakePanel(data)}
+    ${disclosureStudio(data)}
     ${unresolvedEvidence(data)}
     ${mayEnterEstimate ? `<p><a class="btn btn--primary" href="#/loans/${esc(data.loan.loan_id)}/estimate">Enter Loan Estimate</a></p>` : ""}
     <div class="docs__pair">

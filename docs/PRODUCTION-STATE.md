@@ -21,6 +21,13 @@ Delivered immutable snapshot comparison in History with exact cents and percenta
 - Browser Evidence Review used a deterministic local provider against the real API and run-scoped MCP server. Run `run-2d6f258c640185a7` completed with seven calls, a valid audit, a cited original field and the same report hash after reload. No new external inference was exercised.
 - Local evidence in the chat visualization root: `verdict-v3-before`, `verdict-v3-after`, `verdict-v3-borrower`, `verdict-v3-requests-qa` and `verdict-v3-python.xml`.
 - Creative packet: `verdict-v3-frms`, including desktop and portrait concepts, film contact sheets and provenance. The shipped Dossier film remains in use while approval is pending.
+- The transaction milestone reached GitHub as `783ddca`. [GitHub CI](https://github.com/aaravjj2/Verdict/actions/runs/48873033726) passed SQLite, PostgreSQL, JavaScript, Docker and the isolated showcase rehearsal.
+
+### Document studio follow-up
+
+The Documents register now opens a side-by-side comparison for two accepted PDFs from the same case. It aligns supported financial fields by verified schema paths, exposes exact amount and rate changes, and links each value to its review and extraction record. Inspection uses the same-origin browser PDF viewer under the existing content policy. Both originals remain available in separate tabs. Unrecorded source pages remain unrecorded.
+
+Actual Chrome and independent browser QA verified the benchmark LE and CD, an earlier and revised CD, a $1,906.74 cash-to-close decrease, field search, keyboard source navigation, inspector heading focus and mobile fit at 390 px. Both native PDF panes rendered. JavaScript **46 passed**. This follow-up changed frontend and JavaScript tests only. Screenshots are in `verdict-v3-studio` and `verdict-v3-studio-independent`.
 
 Next batch: carry the selected investigation observation and its real citation through a human-confirmed request, receipt and reassessment. Evaluate the linked reports with an authorized external provider. Start from verified main history and keep a recoverable checkpoint.
 

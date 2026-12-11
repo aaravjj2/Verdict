@@ -4,6 +4,7 @@ import test from "node:test";
 globalThis.document = { querySelector: () => null, documentElement: { dataset: {} } };
 const { revisionMovement } = await import("../../frontend/shared/ws/screens/revision-comparison.js");
 const { requests } = await import("../../frontend/shared/ws/screens/investigation-record.js");
+const { disclosureRows } = await import("../../frontend/shared/ws/screens/disclosure-studio.js");
 
 test("revision movement preserves signed cents, percentage points and unavailable values", () => {
   assert.equal(revisionMovement(1605400, 1414726), "−$1,906.74");
@@ -12,6 +13,28 @@ test("revision movement preserves signed cents, percentage points and unavailabl
   assert.equal(revisionMovement("7.12", "7.10", "rate"), "−0.02 pp");
   assert.equal(revisionMovement(null, 0), "—");
   assert.equal(revisionMovement(undefined, "7.00", "rate"), "—");
+});
+
+test("disclosure comparison aligns known scalar aliases and leaves uncertain or sensitive values unavailable", () => {
+  const field = (json_pointer, normalized_value, extra = {}) => ({
+    source_region: { json_pointer }, normalized_value, extraction_status: "extracted",
+    taint: { sensitivity: "internal" }, ...extra,
+  });
+  const left = { kind: "loan_estimate", fields: [
+    field("/estimated_cash_to_close_minor", 1605400), field("/apr_pct", "7.10"),
+    field("/estimated_closing_costs_minor", 1), field("/estimated_closing_costs_minor", 2),
+    field("/loan_amount_minor", 40000000, { taint: { sensitivity: "restricted" } }),
+  ] };
+  const right = { kind: "closing_disclosure", fields: [
+    field("/cash_to_close_minor", 1414726), field("/closing_disclosure/disclosed/apr_pct", "7.1"),
+    field("/closing_costs_minor", 0), field("/loan_amount_minor", 40000000),
+  ] };
+  const rows = new Map(disclosureRows(left, right).map((row) => [row.name, row]));
+  assert.equal(rows.get("Cash to close").changed, true);
+  assert.equal(rows.get("APR").changed, false);
+  assert.equal(rows.get("Closing costs").before, null);
+  assert.equal(rows.get("Closing costs").after, 0);
+  assert.equal(rows.get("Loan amount").earlier, null);
 });
 
 test("submission receipt and reassessment stay distinct from a resolved finding", () => {

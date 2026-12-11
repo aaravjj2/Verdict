@@ -421,13 +421,13 @@ export function skeleton(rows = 4) {
 
 /* A small modal that awaits the confirm handler and reports failures inline.
  * Core's dialog closes optimistically; approval and submission must not. */
-export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false }) {
+export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false }) {
   const previous = document.activeElement;
   const wrapper = document.createElement("div");
   wrapper.className = "sheet-backdrop";
   wrapper.innerHTML = `
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"${width ? ` style="--sheet-w:${esc(width)}"` : ""}>
-      <div class="sheet__head"><p class="kicker">Verdict</p><h2 id="sheet-title">${esc(title)}</h2></div>
+      <div class="sheet__head"><p class="kicker">Verdict</p><h2 id="sheet-title"${focusHeading ? ' tabindex="-1"' : ""}>${esc(title)}</h2></div>
       <div class="sheet__body">${body}</div>
       <div class="sheet__foot">
         ${closeOnly
@@ -452,7 +452,9 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    if (event.shiftKey && (document.activeElement === first || focusHeading && document.activeElement === dialog.querySelector("#sheet-title"))) {
+      event.preventDefault(); last.focus();
+    }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
   document.addEventListener("keydown", onKey);
@@ -481,7 +483,7 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
     }
   }
   requestAnimationFrame(() => {
-    const first = wrapper.querySelector("input, select, textarea, [data-confirm], [data-close]");
+    const first = wrapper.querySelector(focusHeading ? "#sheet-title" : "input, select, textarea, [data-confirm], [data-close]");
     first?.focus();
   });
   return { close, dialog };

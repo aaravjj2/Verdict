@@ -518,7 +518,19 @@ table { border-collapse: collapse; width: 100%; }
 .dt--revision tbody th[scope="row"] { text-transform: none; letter-spacing: 0; font-family: inherit; font-size: inherit; color: inherit; }
 .dt--revision .revision-group th { border-bottom: 1px solid var(--line-strong); padding-top: 18px; }
 .revision-hash { overflow-wrap: anywhere; }
+.studio-controls { align-items: end; }
+.studio-controls select { width: 100%; }
+.studio-controls button { flex: 0 0 auto; }
+.studio-pdfs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }
+.studio-pdf h3 { margin: 0 0 8px; }
+.studio-pdf iframe { display: block; width: 100%; height: clamp(260px, 45vh, 540px); border: 1px solid var(--line); background: var(--surface); }
+.studio-search { max-width: 290px; margin-block: 14px; }
+.studio-fields .linkish { display: block; }
+.studio-fields tr[hidden], [data-studio-empty][hidden] { display: none; }
 @media (max-width: 720px) {
+  .studio-pdfs { grid-template-columns: minmax(0, 1fr); }
+  .studio-fields tbody td { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; overflow-wrap: anywhere; }
+  .studio-fields tbody td .fine { margin-top: 0; }
   .dt--revision tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
   .dt--revision tbody th { grid-column: 1 / -1; padding: 0; width: auto; }
   .dt--revision tbody .num { display: grid; grid-template-columns: 1fr; gap: 0; text-align: left; overflow-wrap: anywhere; }

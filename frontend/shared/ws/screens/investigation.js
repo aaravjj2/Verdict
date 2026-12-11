@@ -27,6 +27,7 @@ import { openEvidenceInspector } from "../evidence-inspector.js";
 import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 import { wireRevisionComparison } from "./revision-comparison.js";
+import { wireDisclosureStudio } from "./disclosure-studio.js";
 
 /* A record action that changes the case asks this screen to re-read it, so the
  * record module never keeps a second copy of the case. */
@@ -34,6 +35,7 @@ setCaseReload((tab) => reload(tab));
 
 const state = { loanId: null, tab: "examine", selected: null, data: null, fee: null };
 const revisionSelection = {};
+const documentSelection = {};
 let stream = null;
 let live = { state: "connecting", cursor: null };
 let refreshContext = { inFlight: false, queued: false };
@@ -295,6 +297,7 @@ function markScrollable() {
 
 function wireBody() {
   const compareRevision = wireRevisionComparison(state.data, revisionSelection);
+  wireDisclosureStudio(state.data, documentSelection);
   document.querySelectorAll("[data-txn-revision]").forEach((button) => {
     button.addEventListener("click", () => compareRevision?.(Number(button.dataset.txnRevision)));
   });
