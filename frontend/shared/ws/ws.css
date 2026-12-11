@@ -466,6 +466,10 @@ table { border-collapse: collapse; width: 100%; }
 .ea__history-row strong { font-size: 12px; }
 .ea__history-row .fine { margin-top: 3px; }
 .ea__empty { padding: 16px; border: 1px dashed var(--line-strong); color: var(--muted); font-size: 12px; line-height: 1.55; }
+.ea__compare { display: grid; gap: 10px; padding: 10px 0; }
+.ea__compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 18px; }
+.ea__compare-grid h4 { margin: 0 0 4px; font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ea__compare-grid ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 3px; font-size: 12px; }
 @media (max-width: 900px) {
   .ea__head { flex-direction: column; }
   .ea__meta { justify-content: flex-start; }

@@ -697,14 +697,40 @@ async function renderStep6() {
   }
 
   const { changed } = state.comparison;
+  // A financial review lists money and rate fields; document metadata is still shown, collapsed.
+  const isFinancial = (pointer) => /(_minor|_pct)$/.test(pointer);
+  const financial = changed.filter((item) => isFinancial(item.json_pointer));
+  const metadata = changed.filter((item) => !isFinancial(item.json_pointer));
+  const monetary = financial.filter((item) => item.json_pointer.endsWith("_minor")
+    && Number.isSafeInteger(item.before) && Number.isSafeInteger(item.after));
+  const totalDelta = monetary.reduce((sum, item) => sum + (item.after - item.before), 0);
+  const largest = [...monetary].sort((left, right) =>
+    Math.abs(right.after - right.before) - Math.abs(left.after - left.before))[0];
+  const meaning = (pointer) => {
+    if (pointer === "/cash_to_close_minor") return "This changes what you bring to closing.";
+    if (/monthly_payment|principal_interest_payment/.test(pointer)) return "This changes your monthly payment.";
+    if (pointer === "/apr_pct") return "This changes the annual cost of the loan, shown as a rate.";
+    if (pointer === "/finance_charge_minor") return "This changes the total finance charge over the loan.";
+    if (pointer === "/loan_amount_minor") return "This changes the amount you borrow.";
+    if (/\/fees\//.test(pointer)) return "This is a closing cost charged for the loan.";
+    return "Confirm whether this change was expected.";
+  };
 
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Financial differences</h2><span>These are the fields where the two documents differ. Review which differences matter to you.</span></div>
       <div class="panel__body">
         ${changed.length ? `
-        <form class="form-grid" id="verify-differences-form" novalidate>
-          ${changed.map((c) => {
+        <div class="panel verify__panel--small"><div class="panel__body">
+          <p class="quiet"><strong>${esc(financial.length)} financial ${financial.length === 1 ? "field differs" : "fields differ"}.</strong>
+          Across ${esc(monetary.length)} monetary ${monetary.length === 1 ? "field" : "fields"}, the revised document is
+          <strong>${esc(signedMoney(Math.abs(totalDelta)))} ${totalDelta > 0 ? "higher" : totalDelta < 0 ? "lower" : "unchanged"}</strong>${largest
+            ? `; the largest single change is ${esc(fieldLabel(largest.json_pointer))} (${esc(signedMoney(largest.after - largest.before))}).` : "."}</p>
+          <p class="fine">Every value is read directly from the two documents; nothing is estimated. A difference is not automatically an error.</p>
+          ${metadata.length ? `<details class="ea__trail"><summary>${esc(metadata.length)} document ${metadata.length === 1 ? "detail" : "details"} also changed</summary><ul>${metadata.map((item) => `<li>${esc(fieldLabel(item.json_pointer))}: ${esc(displayValue(item.before, item.json_pointer))} → ${esc(displayValue(item.after, item.json_pointer))}</li>`).join("")}</ul></details>` : ""}
+        </div></div>
+        ${financial.length ? `<form class="form-grid" id="verify-differences-form" novalidate>
+          ${financial.map((c) => {
             const diff = c.json_pointer.endsWith("_minor") && Number.isSafeInteger(c.before) && Number.isSafeInteger(c.after)
               ? c.after - c.before : null;
             const diffAmountHtml = diff !== null
@@ -719,6 +745,7 @@ async function renderStep6() {
                     <span class="verify__after">After: ${displayValue(c.after, c.json_pointer)}</span>
                     ${diffAmountHtml}
                   </div>
+                  <p class="fine">${esc(meaning(c.json_pointer))}</p>
                   <label class="field">
                     <span>Is this difference expected?</span>
                     <select id="verify-diff-${esc(c.field_id || c.json_pointer)}">
@@ -731,7 +758,7 @@ async function renderStep6() {
               </div>
             `;
           }).join("")}
-        </form>
+        </form>` : '<p class="quiet">No financial amount or rate differs between the documents.</p>'}
         ` : '<p class="quiet">No differences between the two documents.</p>'}
       </div>
     </section>
@@ -742,7 +769,7 @@ async function renderStep6() {
 
   document.getElementById("verify-continue-step6")?.addEventListener("click", () => {
     const choices = [...document.querySelectorAll("#verify-differences-form select")];
-    const prompts = changed.flatMap((item, index) => choices[index]?.value === "no"
+    const prompts = financial.flatMap((item, index) => choices[index]?.value === "no"
       ? [`Can you explain the change in ${fieldLabel(item.json_pointer)}?`] : []);
     if (!state.questions) state.questions = prompts.join("\n");
     state.step = "7";

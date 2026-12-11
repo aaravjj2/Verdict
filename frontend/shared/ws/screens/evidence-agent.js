@@ -248,6 +248,7 @@ function preflight({ loan, evaluation, findings, artifacts, tasks }) {
       <div><dt>Provider and model</dt><dd data-ea-selected-model>Choose a provider and model below</dd></div>
     </dl>
     ${gaps.length ? `<ul>${gaps.map((gap) => `<li>${esc(gap)}</li>`).join("")}</ul>` : ""}
+    <div data-ea-stale></div>
     ${findings.length ? `<details class="ea__trail"><summary>Current deterministic findings</summary><ul>${findings.map((finding) => `<li>${esc(finding.status)} · ${esc(finding.summary)}</li>`).join("")}</ul></details>` : ""}
   </section>`;
 }
@@ -973,10 +974,39 @@ async function compareReports(host, select) {
   output.replaceChildren();
   if (!id) return;
   try {
-    const reports = await Promise.all([api.reviewReport(select.dataset.eaCompare), api.reviewReport(id)]);
+    const [before, after] = await Promise.all([api.reviewReport(select.dataset.eaCompare), api.reviewReport(id)]);
     if (!output.isConnected || select.value !== id) return;
-    output.innerHTML = `<table class="dt"><thead><tr><th>Saved revision</th><th>Status</th><th>Required cure</th><th>Findings</th></tr></thead><tbody>
-      ${reports.map((report) => `<tr><td data-label="Revision">v${esc(report.loan_version)}</td><td data-label="Status">${esc(report.status.replaceAll("_", " "))}</td><td data-label="Required cure">${esc(plainMoney(report.financial.amounts?.trid_cure_minor))}</td><td data-label="Findings">${esc((report.financial.findings || []).length)}</td></tr>`).join("")}</tbody></table>`;
+    const bad = (finding) => finding && (finding.status === "FAIL" || finding.status === "UNKNOWN");
+    const findingMap = (report) => new Map((report.financial?.findings || []).map((finding) => [finding.rule_id, finding]));
+    const oldFindings = findingMap(before);
+    const newFindings = findingMap(after);
+    const rules = [...new Set([...oldFindings.keys(), ...newFindings.keys()])];
+    const resolved = rules.filter((rule) => bad(oldFindings.get(rule)) && !bad(newFindings.get(rule)));
+    const opened = rules.filter((rule) => !bad(oldFindings.get(rule)) && bad(newFindings.get(rule)));
+    const persisting = rules.filter((rule) => bad(oldFindings.get(rule)) && bad(newFindings.get(rule)));
+    const conflictMap = (report) => new Map((report.contradictions?.items || []).map((item) => [item.canonical_field, item]));
+    const oldConflicts = conflictMap(before);
+    const newConflicts = conflictMap(after);
+    const conflictsResolved = [...oldConflicts.keys()].filter((key) => !newConflicts.has(key));
+    const conflictsNew = [...newConflicts.keys()].filter((key) => !oldConflicts.has(key));
+    const conflictsPersist = [...newConflicts.keys()].filter((key) => oldConflicts.has(key));
+    const findingRow = (rule) => `<li>${esc(ruleTitle(rule))}</li>`;
+    const conflictRow = (key) => `<li>${esc(newConflicts.get(key)?.label || oldConflicts.get(key)?.label || key)}</li>`;
+    const block = (title, rows, empty) => `<section><h4>${esc(title)}</h4>${rows.length ? `<ul>${rows.join("")}</ul>` : `<p class="fine">${esc(empty)}</p>`}</section>`;
+    const shortfall = (report) => report.financial?.amounts?.trid_cure_shortfall_minor;
+    output.innerHTML = `<div class="ea__compare">
+      <p class="fine">v${esc(before.loan_version)} ${esc(before.status.replaceAll("_", " "))} → v${esc(after.loan_version)} ${esc(after.status.replaceAll("_", " "))}
+        · shortfall ${esc(plainMoney(shortfall(before)))} → ${esc(plainMoney(shortfall(after)))}</p>
+      <div class="ea__compare-grid">
+        ${block("Resolved findings", resolved.map(findingRow), "No finding was cleared between these reviews.")}
+        ${block("Still open", persisting.map(findingRow), "No finding remains open in both reviews.")}
+        ${block("Newly introduced", opened.map(findingRow), "No new failing finding appeared.")}
+        ${block("Conflicts resolved", conflictsResolved.map(conflictRow), "No conflict was removed.")}
+        ${block("Conflicts persisting", conflictsPersist.map(conflictRow), "No conflict persists between reviews.")}
+        ${block("New conflicts", conflictsNew.map(conflictRow), "No new cross-document conflict appeared.")}
+      </div>
+      <p class="fine">Resolved means the deterministic status stopped failing; it does not by itself clear the case. Release remains disabled.</p>
+    </div>`;
   } catch {
     if (output.isConnected && select.value === id) output.textContent = "The comparison is unavailable.";
   }
@@ -1047,6 +1077,17 @@ async function loadLatest(host, data) {
     const selection = runs.find((run) => run.run_id === host.selectedRun)
       || runs.find((run) => run.state === "COMPLETED" && run.loan_version_at_start === data.loan.version)
       || runs.find((run) => run.state === "COMPLETED") || runs[0];
+    const stale = host.querySelector("[data-ea-stale]");
+    const latestCompleted = runs.find((run) => run.state === "COMPLETED");
+    if (stale) {
+      if (latestCompleted && Number(latestCompleted.loan_version_at_start) !== Number(data.loan.version)) {
+        stale.innerHTML = notice("Investigation is historical",
+          `<p>The latest saved review covers version ${esc(latestCompleted.loan_version_at_start)}; the case is now version ${esc(data.loan.version)}. New evidence may resolve, change or add observations.</p>
+           <p><button class="btn" type="button" data-ea-rerun="${esc(latestCompleted.run_id)}">Start a review on the current revision</button></p>`, "warn");
+      } else {
+        stale.replaceChildren();
+      }
+    }
     if (activeRun?.loanId !== data.loan.loan_id || activeRun.status !== "RUNNING") {
       await openReport(host, selection.run_id);
     }
