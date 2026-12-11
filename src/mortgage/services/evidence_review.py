@@ -9,7 +9,7 @@ from ..canonical import sha256_bytes
 from ..contracts import EvidenceReviewDraft
 from ..db import all_rows, clock, dumps, insert, loads, one
 from ..errors import Conflict, Invalid, NotFound
-from . import agents, artifacts, queries
+from . import agents, artifacts, contradictions, queries
 from .loans import Ctx, loan_view
 from .sessions import verify_workspace_credential
 
@@ -140,6 +140,7 @@ def complete(ctx: Ctx, run_id: str, draft: EvidenceReviewDraft) -> dict:
             "outstanding_tasks": [{"task_id": task["task_id"], "kind": task["kind"], "state": task["state"]}
                                   for task in tasks["items"] if task["state"] in {"CREATED", "INVITED", "SUBMITTED"}],
             "audit": audit_result, "server_gaps": gaps, "model_review": narrative,
+            "contradictions": contradictions.analyze(conn, ctx, run["loan_id"]),
             "invocation_ids": [row["invocation_id"] for row in rows], "release_allowed": False,
         }
         serialized = dumps(report)

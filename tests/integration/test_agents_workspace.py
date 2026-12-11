@@ -10,6 +10,15 @@ from tests.conftest import APPROVER, AUDITOR, CLOSER, INSURER, OTHER, TITLE, aut
 
 CONSENT = {"granted": True, "statement": "test consent", "origins": []}
 
+EVIDENCE_READ_ONLY = [
+    "get_loan_summary",
+    "list_open_findings",
+    "list_evidence",
+    "get_evidence_field",
+    "list_loan_tasks",
+    "verify_audit_receipt",
+]
+
 
 def start_run(env, kind="closing_coordinator", loan="loan-demo-001", who=CLOSER, caps=None, **extra) -> dict:
     body = {"agent_kind": kind, "loan_id": loan, "objective": "test", "network_name": "closing_coordinator", "consent": CONSENT, **extra}
@@ -423,6 +432,44 @@ def test_evidence_review_requires_approved_revision_and_server_scope(env):
     assert env.client.post(f"/v1/agent-runs/{run.json()['run_id']}/report", headers=CLOSER, json=draft).status_code == 409
     load_cd(env)
     call(env, run.json(), "get_loan_summary", {"loan_id": loan_id}, expect=409)
+
+
+def test_contradictions_endpoint_and_report_embedding(env):
+    """Deterministic conflict analysis is read-only, embedded in the saved report, and hashed."""
+    load_cd(env)
+    analysis = env.client.get("/v1/loans/loan-demo-001/contradictions", headers=CLOSER)
+    assert analysis.status_code == 200, analysis.text
+    body = analysis.json()
+    assert body["release_allowed"] is False
+    assert body["method"].startswith("deterministic")
+    assert body["summary"]["total"] == len(body["items"])
+
+    run = start_run(env, kind="external_mcp", caps=EVIDENCE_READ_ONLY, network_name="verdict-evidence-review",
+                    inference={"mode": "evidence_review", "provider": "test", "model": "test-model"}, max_steps=16,
+                    expected_version=env.loan("loan-demo-001")["version"])
+    call(env, run, "get_loan_summary", {"loan_id": "loan-demo-001"})
+    call(env, run, "list_open_findings", {"loan_id": "loan-demo-001"})
+    evidence = call(env, run, "list_evidence", {"loan_id": "loan-demo-001"})["result"]
+    inspected = None
+    for artifact in evidence["artifacts"]:
+        if artifact["field_count"] and artifact["state"] in ("APPLIED", "EVIDENCE_ONLY"):
+            inspected = call(env, run, "get_evidence_field", {"artifact_id": artifact["artifact_id"]})["result"]
+            break
+    assert inspected and inspected["fields"], "the seeded CD must expose extracted fields"
+    call(env, run, "list_loan_tasks", {"loan_id": "loan-demo-001"})
+    call(env, run, "verify_audit_receipt", {"loan_id": "loan-demo-001"})
+    draft = {"assessment": "Synthetic review.", "actions": ["Review the deterministic findings."],
+             "observations": [{"interpretation": "Inspected an extracted field.",
+                               "field_ids": [inspected["fields"][0]["field_id"]]}],
+             "missing": [], "conflicts": [], "limitations": []}
+    saved = env.client.post(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER, json=draft)
+    assert saved.status_code == 200, saved.text
+    report = saved.json()
+    assert report["release_allowed"] is False
+    assert report["contradictions"]["release_allowed"] is False
+    assert report["contradictions"]["summary"]["total"] == len(report["contradictions"]["items"])
+    got = env.client.get(f"/v1/agent-runs/{run['run_id']}/report", headers=CLOSER).json()
+    assert got["report_hash"] == report["report_hash"]
 
 
 def test_mcp_rejects_non_run_tokens(env):

@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 
 from ..contracts import LoanCreate, LoanDetail, LoanDraftUpdate, LoanPage, LoanReadiness
 from ..policy.firewall import authorize, authorize_loan
-from ..services import drafts
+from ..services import contradictions, drafts
 from ..services.loans import (Ctx, decode_loan_cursor, get_loan_row, loan_filters, loan_page_data, loan_view,
                               next_loan_cursor, query_loan_page, run_loan_query)
 
@@ -47,6 +47,13 @@ def router(context, *, workspace: bool):
         """Write a new draft version before a Closing Disclosure has been received."""
         status, result = drafts.update(c, loan_id, body, key)
         return JSONResponse(result, status_code=status)
+
+    @routes.get("/{loan_id}/contradictions", tags=["loans"])
+    def loan_contradictions(loan_id: str, c: Ctx = Depends(context)) -> dict:
+        """Deterministic cross-document conflict analysis over extracted evidence. Read-only."""
+        authorize_loan(c.principal, "loan.read", loan_id)
+        with c.db.read() as conn:
+            return contradictions.analyze(conn, c, loan_id)
 
     return routes
 

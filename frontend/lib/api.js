@@ -92,6 +92,7 @@ export const api = {
     return call("GET", `/loans?${query.toString()}`);
   },
   loan: (id) => call("GET", `/loans/${id}`),
+  contradictions: (id) => call("GET", `/loans/${encodeURIComponent(id)}/contradictions`),
   createLoan: (body) => call("POST", "/loans", { body, idempotency: key("loan") }),
   saveLoanEstimate: (id, body) => call("PATCH", "/loans/" + encodeURIComponent(id), { body, idempotency: key("loan-estimate") }),
   evaluations: (id) => call("GET", `/loans/${id}/evaluations`),

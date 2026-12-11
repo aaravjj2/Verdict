@@ -17,6 +17,7 @@ Recent checkpoints (git is authoritative; run `git log -1 main` for the head):
 
 | Current head | Date | Notes |
 | --- | --- |
+| `54e1c9d` | 2026-12-11 | UX-audit hardening: scoped provider keys, sign-out clearing, API-origin rejection, Verify recovery |
 | `3cc913d` | 2026-12-11 | Demo guide accessible-name fix |
 | `0e52ed3` | 2026-12-11 | Provider model suggestion + production-state record |
 | `b630791` | 2026-12-11 | Free-Pi HTTP 400 `model_not_supported` classification restored |
@@ -55,6 +56,19 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
   The demo server must be started with `MODEL_ROUTER_ORIGINS` including both
   `https://inference.freepi.ai` and `http://127.0.0.1:8141` for the mock to pass CSP.
 
+## Contradiction intelligence
+
+* `GET /v1/loans/{loan_id}/contradictions` returns a deterministic, read-only analysis of
+  extracted disclosure fields: same-kind revision disagreements and cross-document equality
+  for loan amount, note rate and term.
+* Each item carries a classification (`CONFIRMED_CONFLICT`, `POTENTIAL_DISCREPANCY`,
+  `LEGITIMATE_REVISION`, `AMBIGUOUS_EXTRACTION`, `MISSING_EVIDENCE`), severity, exact cents
+  impact where monetary, and the source artifact, applied version, page, JSON pointer and
+  field id for every value. Values the extractor never emitted are not invented.
+* The Evidence Review preflight and the model prompt include the analysis; saved reports
+  embed it under `contradictions` and hash it with the report. The model explains a
+  conflict but cannot change the deterministic values or resolve it.
+
 ## Invariants
 
 * Deterministic arbiter values are authoritative; the model narrates, never computes.
@@ -71,3 +85,5 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 1 | Restore Free-Pi HTTP 400 `model_not_supported` guidance | Implemented, JS + Python tests, live browser check |
 | 2 | One-click Free-Pi model selection | Router selection prefills `deepseek-v4.1-flash`; JS test + live browser check |
 | 3 | Workspace accessibility | Demo guide name matches visible text; Lighthouse zero findings |
+| 4 | Provider-key scope and Verify recovery from the UX audit | Scoped storage, sign-out clearing, API-origin rejection, route guard, retry wiring, mobile input fix; tests + live browser checks |
+| 5 | Deterministic cross-document contradiction intelligence | Read-only endpoint, report embedding, model context; unit + integration tests; browser-verified on a synthetic conflict case |

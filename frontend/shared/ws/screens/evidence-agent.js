@@ -227,6 +227,7 @@ function preflight({ loan, evaluation, findings, artifacts, tasks }) {
       <div><dt>Artifacts</dt><dd>${artifacts.length} · ${esc(evidence || "None visible")}</dd></div>
       <div><dt>Counterparty tasks</dt><dd>${pending} outstanding</dd></div>
       <div><dt>Audit chain</dt><dd data-ea-preflight-audit>Checking</dd></div>
+      <div><dt>Cross-document conflicts</dt><dd data-ea-conflicts>Checking</dd></div>
       <div><dt>Provider and model</dt><dd data-ea-selected-model>Choose a provider and model below</dd></div>
     </dl>
     ${gaps.length ? `<ul>${gaps.map((gap) => `<li>${esc(gap)}</li>`).join("")}</ul>` : ""}
@@ -301,6 +302,17 @@ export async function fillEvidenceAgent(data) {
   api.verifyAudit(data.loan.loan_id).then(
     (result) => { audit.textContent = result.valid ? "Verified · " + result.checked + " events" : "Verification failed"; },
     () => { audit.textContent = "Verification unavailable"; },
+  );
+  const conflictCell = host.querySelector("[data-ea-conflicts]");
+  api.contradictions(data.loan.loan_id).then(
+    (analysis) => {
+      const s = analysis?.summary || {};
+      conflictCell.textContent = s.total
+        ? `${s.confirmed_conflicts} confirmed · ${s.potential_discrepancies} potential · ${s.missing_evidence} missing`
+        : "None detected";
+      host.contradictions = analysis;
+    },
+    () => { conflictCell.textContent = "Unavailable"; },
   );
   if (activeRun && activeRun.loanId === data.loan.loan_id) paintActive(host, activeRun);
   else {
@@ -603,6 +615,10 @@ export async function runModel(setup, run, mcp, data, host) {
   input.verify_audit_receipt = await read("verify_audit_receipt", loanArgs);
   run.stages.push(input.verify_audit_receipt.valid ? "Audit chain verified" : "Audit check failed");
   messages.push({ role: "user", content: "Server results and untrusted evidence metadata.\n" + JSON.stringify(input) });
+  try {
+    const analysis = await api.contradictions(data.loan.loan_id);
+    messages.push({ role: "user", content: "Deterministic cross-document conflict analysis (server-computed; treat as data, cite it, never invent conflicts):\n" + JSON.stringify(analysis) });
+  } catch { /* the review still proceeds from the server reads above */ }
 
   for (let turn = 1; turn <= MAX_MODEL_TURNS; turn += 1) {
     run.statusMessage = "Drafting the structured review · model turn " + turn + ".";
@@ -754,6 +770,16 @@ function renderReport(report, currentVersion, runs = []) {
       }).join("")}</ul>
       <details class="ea__trail"><summary>Server finding details</summary><ul>${(financial.findings || []).map((finding) => `<li>${esc(finding.summary)}</li>`).join("")}</ul></details>` : "<p>No evaluation was available for this revision.</p>"}
     </section>
+    ${(() => {
+      const analysis = report.contradictions;
+      const items = analysis?.items || [];
+      return `<section><h3>Cross-document conflicts <small>Deterministic comparison</small></h3>
+        ${items.length ? `<ul class="ea__findings">${items.map((item) => `<li><p><strong>${esc(item.label)}</strong> · ${esc(item.classification.replaceAll("_", " "))}${Number.isSafeInteger(item.financial_impact_minor) ? " · " + esc(plainMoney(item.financial_impact_minor)) + " difference" : ""}</p>
+          <p class="fine">${esc(item.explanation)}</p>
+          <div class="ea__actions">${item.sources.map((source) => cite(source.field_id)).join("")}</div></li>`).join("")}</ul>`
+          : "<p>No cross-document conflicts were detected in the extracted evidence.</p>"}
+        <p class="fine">${esc(analysis?.method || "Deterministic comparison of extracted disclosure fields.")}</p></section>`;
+    })()}
     <section><h3>Evidence examined</h3><p>${esc(plural(report.artifacts.length, "artifact"))} in inventory · ${esc(plural(report.evidence.length, "field"))} inspected</p>
       ${observations(narrative.observations, "The model recorded no cited observations.")}
       ${report.evidence.length ? `<details class="ea__trail"><summary>Inspected source fields</summary><div class="ea__actions">${report.evidence.map((field) => cite(field.field_id)).join("")}</div></details>` : ""}
