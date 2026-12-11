@@ -12,7 +12,8 @@ const READ_ONLY_TOOLS = [
 ];
 const READ_ONLY_SET = new Set(READ_ONLY_TOOLS);
 const STORE_KEY = "verdict.evidence-review.setup.v1";
-const DEFAULT_ROUTER = "https://openrouter.ai/api/v1";
+const DEFAULT_ROUTER = "https://inference.freepi.ai/v1";
+const DEFAULT_MODEL = "deepseek-v4.1-flash";
 const MAX_MODEL_TURNS = 9;
 const MAX_TOOL_CALLS = 16;
 const MAX_REPORT_CHARS = 16000;
@@ -135,9 +136,9 @@ export function evidenceAgent(data) {
     '  <div class="ea__grid">',
     '    <section class="panel ea__setup">',
     '      <div class="panel__head"><h2>Model connection</h2><span>Bring your own key</span></div>',
-    '      <label class="field"><span>OpenAI-compatible router base URL</span><input type="url" data-ea-router autocomplete="off" spellcheck="false" value="' + esc(setup.router) + '" placeholder="https://openrouter.ai/api/v1"></label>',
+    '      <label class="field"><span>OpenAI-compatible router base URL</span><input type="url" data-ea-router autocomplete="off" spellcheck="false" value="' + esc(setup.router) + '" placeholder="https://inference.freepi.ai/v1"></label>',
     '      <div class="ea__fields">',
-    '        <label class="field"><span>Model identifier</span><input type="text" data-ea-model autocomplete="off" spellcheck="false" value="' + esc(setup.model) + '" placeholder="provider/model-name"></label>',
+    '        <label class="field"><span>Model identifier</span><input type="text" data-ea-model autocomplete="off" spellcheck="false" value="' + esc(setup.model || DEFAULT_MODEL) + '" placeholder="deepseek-v4.1-flash"></label>',
     '        <label class="field"><span>API key</span><input type="password" data-ea-key autocomplete="off" spellcheck="false" value="" placeholder="Paste provider key"></label>',
     '      </div>',
     '      <div class="ea__actions">',
@@ -171,7 +172,7 @@ export function evidenceAgent(data) {
     '  <section class="panel ea__history">',
     '    <div class="panel__head"><h2>Server run record</h2><span>Gateway receipts · not model narrative</span></div>',
     '    <div data-ea-history><p class="fine">Reading the latest evidence-review run…</p></div>',
-    '    <p class="fine">Verdict retains the run state and capability invocation receipts. The model's narrative report remains in this tab and is not written into the loan record.</p>',
+    '    <p class="fine">Verdict retains the run state and capability invocation receipts. The model\u2019s narrative report remains in this tab and is not written into the loan record.</p>',
     '  </section>',
     '</div>',
   ].join("");
@@ -311,30 +312,56 @@ async function requestModel(setup, messages, tools, signal, maxTokens) {
     headers["HTTP-Referer"] = location.origin;
     headers["X-Title"] = "Verdict Evidence Review";
   }
-  const response = await fetch(setup.router.replace(/\/+$/, "") + "/chat/completions", {
-    method: "POST",
-    headers,
-    credentials: "omit",
-    cache: "no-store",
-    signal: signal || undefined,
-    body: JSON.stringify({
-      model: setup.model,
-      messages,
-      tools,
-      tool_choice: "auto",
-      temperature: 0,
-      max_tokens: maxTokens || 2200,
-      stream: false,
-    }),
-  });
-  const text = await response.text();
-  let body = null;
-  try { body = text ? JSON.parse(text) : null; } catch {}
-  if (!response.ok) {
-    const detail = body?.error?.message || body?.message || text;
-    throw new Error("Model provider returned HTTP " + response.status + (detail ? ": " + String(detail).slice(0, 240) : "."));
+  const controller = new AbortController();
+  const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const response = await fetch(setup.router.replace(/\/+$/, "") + "/chat/completions", {
+      method: "POST",
+      headers,
+      credentials: "omit",
+      cache: "no-store",
+      signal: combined,
+      body: JSON.stringify({
+        model: setup.model || DEFAULT_MODEL,
+        messages,
+        tools,
+        tool_choice: "auto",
+        temperature: 0,
+        max_tokens: maxTokens || 2200,
+        stream: false,
+      }),
+    });
+    const text = await response.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch {}
+    if (!response.ok) {
+      const detail = body?.error?.message || body?.message || text;
+      const classified = classifyProviderError(response.status, detail, setup);
+      throw new Error(classified);
+    }
+    return body;
+  } finally {
+    clearTimeout(timer);
   }
-  return body;
+}
+
+function classifyProviderError(status, detail, setup) {
+  const host = new URL(setup.router).host;
+  const message = detail ? ": " + String(detail).slice(0, 240) : ".";
+  if (status === 401 || status === 403) {
+    return "Model provider rejected the API key (HTTP " + status + "): check the key for " + host + message;
+  }
+  if (status === 404) {
+    return "Model provider does not accept the model or route (HTTP 404) for " + host + ". Confirm the model identifier \"" + (setup.model || DEFAULT_MODEL) + "\"." + message;
+  }
+  if (status === 429) {
+    return "Model provider rate-limited the request (HTTP 429): " + String(detail).slice(0, 200) + ".";
+  }
+  if (status >= 500) {
+    return "Model provider failed (HTTP " + status + "): " + String(detail).slice(0, 200) + ".";
+  }
+  return "Model provider returned HTTP " + status + message;
 }
 
 async function mcpRequest(runToken, method, params, meta, signal, notification) {
@@ -659,7 +686,7 @@ async function startReview(button, data, host) {
           mode: "evidence_review",
           provider: new URL(setup.router).host,
           router: new URL(setup.router).origin,
-          model: setup.model,
+          model: setup.model || DEFAULT_MODEL,
         },
         capabilities: READ_ONLY_TOOLS,
         consent: {

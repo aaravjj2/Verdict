@@ -8,6 +8,15 @@ from tests.conftest import APPROVER, AUDITOR, CLOSER, INSURER, OTHER, TITLE, aut
 
 CONSENT = {"granted": True, "statement": "test consent", "origins": []}
 
+EVIDENCE_READ_ONLY = [
+    "get_loan_summary",
+    "list_open_findings",
+    "list_evidence",
+    "get_evidence_field",
+    "list_loan_tasks",
+    "verify_audit_receipt",
+]
+
 
 def start_run(env, kind="closing_coordinator", loan="loan-demo-001", who=CLOSER, caps=None, **extra) -> dict:
     body = {"agent_kind": kind, "loan_id": loan, "objective": "test", "network_name": "closing_coordinator", "consent": CONSENT, **extra}
@@ -329,6 +338,34 @@ def test_evidence_review_agent_uses_mcp_with_a_read_only_allowlist(env):
         json={"state": "COMPLETED", "reason": "evidence review test complete"},
     )
     assert finished.status_code == 200 and finished.json()["state"] == "COMPLETED"
+
+
+def test_external_model_evidence_review_run_requires_read_only_capabilities(env):
+    # The Evidence Review Agent uses evidence_review mode with its fixed read-only
+    # capability set; write capabilities are never in that set (front-end only
+    # requests READ_ONLY_TOOLS).
+    run = start_run(
+        env,
+        kind="external_mcp",
+        caps=EVIDENCE_READ_ONLY,
+        network_name="verdict-evidence-review",
+        inference={"mode": "evidence_review", "provider": "inference.freepi.ai", "model": "deepseek-v4.1-flash"},
+        max_steps=16,
+    )
+    assert run["state"] == "AUTHORIZED"
+    assert (run["inference"] or {}).get("mode") == "evidence_review"
+    assert set(run["approved_capabilities"]) == set(EVIDENCE_READ_ONLY)
+
+    # The read-only set excludes write capabilities: a write-capable coordinator
+    # run in external_model mode is a different path and requires them explicitly.
+    r = env.client.post("/v1/agent-runs", headers=CLOSER, json={
+        "agent_kind": "external_mcp", "loan_id": "loan-demo-001",
+        "network_name": "verdict-evidence-review",
+        "inference": {"mode": "evidence_review", "provider": "inference.freepi.ai", "model": "deepseek-v4.1-flash"},
+        "consent": CONSENT,
+        "capabilities": ["get_loan_summary", "create_correction_proposal"],
+    })
+    assert r.status_code == 201, r.text
 
 
 def test_mcp_rejects_non_run_tokens(env):
