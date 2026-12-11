@@ -322,7 +322,8 @@ export function evidenceBlock(data, finding) {
       </dl>
       ${source ? `<p class="evidence__src">From upload <a class="mono" href="#/loans/${esc(data.loan.loan_id)}/documents" data-doc-artifact="${esc(source.artifact_id)}">${esc(source.artifact_id)}</a>
         ${source.received_at ? `· received ${esc(shortDate(source.received_at))}` : ""}${source.applied_to_version ? ` · applied as v${esc(source.applied_to_version)}` : ""}
-        <span class="mono">sha256 ${esc(String(source.sha256 || "").slice(0, 16))}…</span></p>`
+        <span class="mono">sha256 ${esc(String(source.sha256 || "").slice(0, 16))}…</span>
+        <button class="linkish" type="button" data-inspect-source="${esc(source.artifact_id)}">Inspect source ↗</button></p>`
         : `<p class="evidence__src">Entered with the case baseline (no uploaded source document).</p>`}
       <p class="fine">Provenance is the document revision, its source upload and the extracted field. The server exposes no page coordinates, so none are drawn.</p>
     </li>`;

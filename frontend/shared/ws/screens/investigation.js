@@ -341,6 +341,14 @@ function wireBody() {
       cancel: "Close",
       closeOnly: true,
     });
+    document.querySelectorAll("[data-inspect-source]").forEach((button) => {
+      button.addEventListener("click", () => openEvidenceInspector({
+        artifactId: button.dataset.inspectSource, loanId: state.loanId,
+      }));
+    });
+    document.querySelectorAll(".evidence-sheet [data-doc-artifact]").forEach((link) => {
+      link.addEventListener("click", () => sessionStorage.setItem("verdict-focus-artifact", link.dataset.docArtifact));
+    });
   });
 
   document.querySelectorAll("[data-action]").forEach((button) => {
