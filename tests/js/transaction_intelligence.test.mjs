@@ -78,3 +78,11 @@ test("input movements preserve eight-place rates, missing credits and a single c
   assert.deepEqual(inputRows(fields, {note_rate_pct:"6.00000002", cure_credit_minor:2000, lender_credit_minor:0})
     .map(row => row.change), ["+0.00000001 pp", "+$0.01", "—"]);
 });
+
+test("borrower comparisons exclude uncertain and missing amounts but keep zero", async () => {
+  const { comparableChange } = await import("../../frontend/shared/ws/screens/verify.js");
+  const item = {before:0, after:1, before_status:"confirmed", after_status:"extracted"};
+  assert.ok(comparableChange(item));
+  assert.ok(!comparableChange({...item, after_status:"ambiguous"}));
+  assert.ok(!comparableChange({...item, before:null}));
+});

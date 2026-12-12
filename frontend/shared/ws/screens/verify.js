@@ -102,7 +102,7 @@ const displayValue = (v, pointer) => {
   return esc(String(v));
 };
 
-const fieldLabel = (pointer) => pointer.split("/").filter(Boolean)
+const fieldLabel = (pointer) => pointer === "/apr_pct" ? "APR" : pointer.split("/").filter(Boolean)
   .map((part) => titleCase(part.replace(/_(minor|pct)$/, ""))).join(" · ");
 
 function correctionValue(value, pointer) {
@@ -591,6 +591,14 @@ async function renderStep4() {
 
 /* ── Step 5: Compare documents ────────────────────────────────────────── */
 
+export function comparableChange(row) {
+  return row.before != null && row.after != null && [row.before_status, row.after_status]
+    .every(status => ["extracted", "confirmed"].includes(status));
+}
+
+const extractedCell = (value, pointer, status) => value == null ? "Missing" : `${displayValue(value, pointer)}
+  <small class="verify-status">${esc(status || "Unverified")}</small>`;
+
 async function renderStep5() {
   if (!state.doc1ArtifactId || !state.doc2ArtifactId) {
     state.step = "4";
@@ -621,13 +629,14 @@ async function renderStep5() {
 
   paintPage(`
     <section class="panel verify__panel">
-      <div class="panel__head"><h2>Document comparison</h2><span>Field-by-field comparison between your two documents.</span></div>
+      <div class="panel__head"><h2>Document comparison</h2><span>Loan Estimate compared with ${state.doc2Kind === "closing_disclosure" ? "Closing Disclosure" : "second Loan Estimate"}.</span></div>
       <div class="panel__body">
         <div class="verify__stats">
-          <div class="stat"><span class="stat__num">${summary.added}</span><span class="stat__lbl">Added</span></div>
-          <div class="stat"><span class="stat__num">${summary.removed}</span><span class="stat__lbl">Removed</span></div>
-          <div class="stat"><span class="stat__num">${summary.changed}</span><span class="stat__lbl">Changed</span></div>
+          <div class="verify__stat"><span class="stat__num">${summary.added}</span><span class="stat__lbl">Only in second</span></div>
+          <div class="verify__stat"><span class="stat__num">${summary.removed}</span><span class="stat__lbl">Only in first</span></div>
+          <div class="verify__stat"><span class="stat__num">${summary.changed}</span><span class="stat__lbl">Value or status changed</span></div>
         </div>
+        <p class="fine">The forms can use different names for the same amount. A field listed on only one form does not necessarily mean a fee was added or removed. The next step pairs comparable financial figures.</p>
         ${changed.length ? `
         <table class="verify__table">
           <caption>Changed fields</caption>
@@ -636,32 +645,34 @@ async function renderStep5() {
           ${changed.map((c) => `
             <tr>
               <td title="${esc(c.json_pointer)}">${esc(fieldLabel(c.json_pointer))}</td>
-              <td>${displayValue(c.before, c.json_pointer)}</td>
-              <td>${displayValue(c.after, c.json_pointer)}</td>
+              <td>${extractedCell(c.before, c.json_pointer, c.before_status)}</td>
+              <td>${extractedCell(c.after, c.json_pointer, c.after_status)}</td>
             </tr>
           `).join("")}
           </tbody>
         </table>
         ` : `<p class="quiet">No fields changed between the two documents.</p>`}
         ${added.length ? `
+        <details class="verify-only"><summary>Show ${added.length} fields unique to document 2</summary>
         <table class="verify__table">
           <caption>Fields only in document 2</caption>
           <tbody>
           ${added.map((a) => `
-            <tr><td title="${esc(a.json_pointer)}">${esc(fieldLabel(a.json_pointer))}</td><td>${displayValue(a.value, a.json_pointer)}</td></tr>
+            <tr><td title="${esc(a.json_pointer)}">${esc(fieldLabel(a.json_pointer))}</td><td>${extractedCell(a.value, a.json_pointer, a.extraction_status)}</td></tr>
           `).join("")}
           </tbody>
-        </table>
+        </table></details>
         ` : ""}
         ${removed.length ? `
+        <details class="verify-only"><summary>Show ${removed.length} fields unique to document 1</summary>
         <table class="verify__table">
           <caption>Fields only in document 1</caption>
           <tbody>
           ${removed.map((r) => `
-            <tr><td title="${esc(r.json_pointer)}">${esc(fieldLabel(r.json_pointer))}</td><td>${displayValue(r.value, r.json_pointer)}</td></tr>
+            <tr><td title="${esc(r.json_pointer)}">${esc(fieldLabel(r.json_pointer))}</td><td>${extractedCell(r.value, r.json_pointer, r.extraction_status)}</td></tr>
           `).join("")}
           </tbody>
-        </table>
+        </table></details>
         ` : ""}
       </div>
     </section>
@@ -736,7 +747,9 @@ async function renderStep6() {
   const { changed } = state.comparison;
   // A financial review lists money and rate fields; document metadata is still shown, collapsed.
   const isFinancial = (pointer) => /(_minor|_pct)$/.test(pointer);
-  const financial = changed.filter((item) => isFinancial(item.json_pointer));
+  const candidates = changed.filter(item => isFinancial(item.json_pointer));
+  const financial = candidates.filter(item => comparableChange(item) && item.before !== item.after);
+  const uncertain = candidates.filter(item => !comparableChange(item));
   const metadata = changed.filter((item) => !isFinancial(item.json_pointer));
   const monetary = financial.filter((item) => item.json_pointer.endsWith("_minor")
     && Number.isSafeInteger(item.before) && Number.isSafeInteger(item.after)
@@ -763,6 +776,7 @@ async function renderStep6() {
           <p class="quiet"><strong>${esc(financial.length)} financial ${financial.length === 1 ? "field differs" : "fields differ"}.</strong>
           ${largest ? `The largest individual amount change is ${esc(fieldLabel(largest.json_pointer))} (${esc(signedMoney(largest.after - largest.before))}).` : ""}</p>
           <p class="fine">Amounts can overlap. For example, a fee may already be included in a total.</p>
+          ${uncertain.length ? `<p>Check the originals for ${esc(uncertain.map(c => fieldLabel(c.json_pointer)).join(", "))}. At least one value is missing or uncertain.</p>` : ""}
           ${metadata.length ? `<details class="ea__trail"><summary>${esc(metadata.length)} document ${metadata.length === 1 ? "detail" : "details"} also changed</summary><ul>${metadata.map((item) => `<li>${esc(fieldLabel(item.json_pointer))}: ${esc(displayValue(item.before, item.json_pointer))} → ${esc(displayValue(item.after, item.json_pointer))}</li>`).join("")}</ul></details>` : ""}
         </div></div>
         ${financial.length ? `<form class="form-grid" id="verify-differences-form" novalidate>
@@ -794,8 +808,8 @@ async function renderStep6() {
               </div>
             `;
           }).join("")}
-        </form>` : '<p class="quiet">No financial amount or rate differs between the documents.</p>'}
-        ` : '<p class="quiet">No differences between the two documents.</p>'}
+        </form>` : '<p class="quiet">No other directly comparable changes in amount or rate.</p>'}
+        ` : '<p class="quiet">No changes in fields with the same name. Check the paired figures above.</p>'}
       </div>
     </section>
     <div class="form-actions">
@@ -950,7 +964,7 @@ async function renderStep8(draft = "", message = "") {
         return;
       }
       const amount = change.json_pointer.endsWith("_minor");
-      const difference = amount && Number.isSafeInteger(change.before) && Number.isSafeInteger(change.after)
+      const difference = comparableChange(change) && amount && Number.isSafeInteger(change.before) && Number.isSafeInteger(change.after)
         ? change.after - change.before : null;
       const question = await api.createQuestion(loanId, {
         explanation: "Unresolved discrepancy recorded by the consumer.",
@@ -1062,17 +1076,17 @@ async function renderStep9(comparePending = false) {
         <div class="panel__head"><h2>Revised document comparison results</h2><span>Earlier ${documentLabel} compared with the revised ${documentLabel}.</span></div>
         <div class="panel__body">
           <div class="verify__stats">
-            <div class="stat"><span class="stat__num">${summary.changed}</span> <span class="stat__lbl">Changed fields</span></div>
-            <div class="stat"><span class="stat__num">${summary.added}</span> <span class="stat__lbl">Added fields</span></div>
-            <div class="stat"><span class="stat__num">${summary.removed}</span> <span class="stat__lbl">Removed fields</span></div>
+            <div class="verify__stat"><span class="stat__num">${summary.changed}</span> <span class="stat__lbl">Changed fields</span></div>
+            <div class="verify__stat"><span class="stat__num">${summary.added}</span> <span class="stat__lbl">Added fields</span></div>
+            <div class="verify__stat"><span class="stat__num">${summary.removed}</span> <span class="stat__lbl">Removed fields</span></div>
           </div>
           ${changed.length ? `<table class="verify__table">
             <caption>Changes in the revised ${documentLabel}</caption>
             <thead><tr><th>Changed field</th><th>Earlier</th><th>Revised</th></tr></thead>
             <tbody>${changed.map((change) => `<tr><td>${esc(fieldLabel(change.json_pointer))}</td>
-              <td>${displayValue(change.before, change.json_pointer)}</td><td>${displayValue(change.after, change.json_pointer)}</td></tr>`).join("")}</tbody>
+              <td>${extractedCell(change.before, change.json_pointer, change.before_status)}</td><td>${extractedCell(change.after, change.json_pointer, change.after_status)}</td></tr>`).join("")}</tbody>
           </table>` : "<p>No comparable fields changed.</p>"}
-          <p class="quiet">Review the changes to see whether your previously recorded discrepancies were resolved.</p>
+          <p class="quiet">Missing values are not zero. Ask for confirmation before treating a discrepancy as resolved.</p>
         </div>
       </section>
       <div class="form-actions">

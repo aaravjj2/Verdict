@@ -3,6 +3,54 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## V4 · closing operations and financial review · 2026-12-11
+
+Canonical checkout is `~/.local/share/opencode/worktree/98fd90/gentle-engine` on `main`.
+The original project directory is an older feature branch. Other worktrees, including an
+uncommitted Verify edit, were left alone. GitHub advanced from `7e1b995` to
+[`e14f363`](https://github.com/aaravjj2/Verdict/commit/e14f363795a0882be2b802f0c514a72db15c6ec2)
+by fast-forward. Tested product tree `d3f0b72cb1461327522c69cab5005c58e41ae5b3`.
+[Linux regression run](https://github.com/aaravjj2/Verdict/actions/runs/48931830726) passed SQLite, PostgreSQL, JavaScript, Docker and the isolated showcase.
+
+| Checkpoint | Result |
+| --- | --- |
+| `deb59f7`, `5280b0f` | Recovered OpenCode portfolio and scenario commits intact. The preview file had three tests. |
+| `40f474e` | Bound the arbiter to the current evaluation, version, date and pack. Strict rates and cents, exact APR movements, disclosed terms, recalculated amounts and blockers. Ten focused tests. Removing $3,500 from $563,181.28 produces $559,681.28, below the $562,686.28 disclosure. Understatement is zero. |
+| `2411bc2` | Explicit preview and correction review. Only an exact server-authorized operation set against the same case, version and evaluation enters the existing human confirmation dialog. |
+| `792faf3` | Fixed the broken portfolio pager and switched to scoped portfolio records. Added hash-checked review counts, current and historical work filters, prioritized claim context, source navigation, printable Verify summary and retry for processing without duplicate uploads. |
+| `e14f363` | Pinned alternatives remain local to the panel. The $614.99 alternative leaves $0.01 versus zero with $615.00. Mobile values stack. Approvers deep-link to the selected case. |
+| This follow-up | Verify separates schema-only fields and uncertain extractions. The approver receipt reads actual case readiness after confirmation. No backend or migration changes since the full run. |
+
+### Verification and demonstration
+
+* Windows SQLite suite completed with 463 passes and one symlink-privilege skip (WinError 1314).
+  Python sources were fixed throughout the run. Browser refinements continued during it.
+  Both OpenAPI exports matched, SQLite integrity was OK with all 22 migrations, and 50 JS
+  tests passed at publication. The frontend follow-up passes 51 JS tests and both schema checks.
+* Local evidence directory under `~/.codex/visualizations/2026/12/12/01a2686d-abaa-7e01-a36b-60edb9e67869`.
+  Open `walkthrough.html` for 22 linked Chrome captures and `summary.pdf` for the one-page print result.
+  Fixtures supplied deterministic provider responses. MCP, authentication, reports, annotations,
+  submissions, approvals and receipts used the real services. No paid or new external inference.
+* Isolated `var/astra-journey` on loopback 8177, SYN-DEMO-0001. Revision 2 had five blockers.
+  A reviewed claim led to an insurance request. A separate counterparty submitted a binder through
+  the API. Revision 3 resolved insurance and retained four financial blockers. The reviewed scenario
+  cleared the $615 shortfall and $495 understatement. They are separate measures. The snapshot
+  stayed unchanged through submission. Independent approval produced revision 4, REVIEW_READY.
+  The chain verified at 17 events. A separate readiness decision produced READY_FOR_EXTERNAL_REVIEW
+  with the same terms and version, 19 verified events and release disabled. SYN-DEMO-0003 independently
+  verified the receipt fix. In `var/astra-v4` on 8176 the no-binder control remained HELD.
+* Verify used the repository CFPB fixed-rate sample PDFs and revised LE variant on separate synthetic
+  cases. Four matched values changed, including $1,906.74 less cash to close and $1,658.10 more
+  closing costs. Saved an APR discrepancy, compared the revision and recovered the original pair.
+  Three-document preflight found one issue-date conflict and four ambiguous extractions.
+* The prior `verdict-v3-frms` review remains pending. The local `review.html` packet includes two
+  Cycles compositions and `instrument.mp4` (42 frames, 3.5 seconds) from the existing Closing Engine
+  master. The shipped Dossier and motion preferences remain in place. No public deployment.
+* The follow-up is the commit titled "Distinguish disclosure extraction gaps and read back confirmed readiness".
+  Its exact SHA is available with `git log -1 --format=%H -- docs/PRODUCTION-STATE.md` at this checkpoint.
+  Next, obtain the owner's local FRMS decision before integrating any proposed creative material.
+  Cash to close and closing costs are paired disclosure values only. The arbiter does not project them.
+
 ## V3.2 follow-up: structured evidence-request provenance · 2026-12-11
 
 V3.1 carried the originating observation, run, report hash and cited fields as free text in the
@@ -281,15 +329,3 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 | 13 | V3.1 claim-to-receipt provenance | Typed claims (SOURCE/FINANCIAL/EXECUTION/AUDIT/TASK/HYPOTHESIS) validated against their own receipts; authority assertions rejected; evidence requests carry finding, run, report hash and cited fields; adversarial tests and a fresh Free-Pi run covering every claim type |
 | 14 | V3.2 claim and evidence review | Inline claim inspector with resolved field values, findings, execution receipts, audit reads and tasks; citation-to-source, finding, request, activity and run navigation; five explicit support classifications with append-only advisory annotations bound to the report hash; desktop and 390 px captures |
 | 15 | Structured request provenance | Evidence requests store a validated origin claim (run, report hash, claim coordinates, cited fields); Requests links back to the exact claim in the report run, and the counterparty never sees internal origin data |
-
-### V4 · 2026-12-11
-Canonical main at ~/.local/share/opencode/worktree/98fd90/gentle-engine. Published 7e1b995. Recovered deb59f7 and 5280b0f intact. Scenario checkpoint (this commit) pins the evaluation date, rule pack and revision, adds disclosed terms, precise deltas and blocker details. 10 preview tests passed, both schemas regenerated. $563,181.28 less $3,500 gives $559,681.28, below the $562,686.28 disclosure. Zero understatement and no remaining blockers with the tested credit. Next wire the matching correction and browser-check isolation. FRMS still pending. New unshipped Cycles studies in the session visualization directory (proof.png, detail.png).
-
-### V4 · 2026-12-11
-Backend 40f474e. Scenario UI checkpoint (this commit) adds exact matching and a fresh policy check before the independent-review dialog. Chrome on isolated synthetic SYN-DEMO-0001 confirmed the snapshot stayed equal, $615 and $495 gaps both cleared and missing insurance still held the file. Local captures scenario.png and review.png in ~/.codex/visualizations/2026/12/12/01a2686d-abaa-7e01-a36b-60edb9e67869. Four transaction JS checks passed. Next finish portfolio query and review signals, then verify approval. Remote still 7e1b995.
-
-### V4 · 2026-12-11
-Scenario UI 2411bc2. Operations, investigation, Verify and studio checkpoint (this commit). The prior portfolio used summaries without work counts and its pager threw on nonempty lists. Portfolio now uses scoped records, latest hash-checked review progress and actionable filters. Chrome fixture (no inference) on 8177 showed v2 with five blockers, advisory review, contextual binder request, authenticated submission, v3 reassessment with four blockers, matching scenario and proposal, separate account approval, v4 REVIEW_READY with zero shortfall and understatement, audit valid and release false. Separate control on 8176 without binder stayed HELD. Browser captures in the directory above include claims, annotation, request, receipt, reassessed, ready, final-approval, borrower-mobile, revised, source and summary.pdf. CFPB example LE/CD comparison, discrepancy, revision and recovery exercised. JS 49 passed, schemas match, SQLite 22 migrations and integrity ok. Full pytest running. Next verify the original pair after a third PDF and complete release gates. GitHub still 7e1b995. FRMS candidate remains local only.
-
-### V4 · 2026-12-11
-After 792faf3 the scenario comparison retains one temporary alternative per open panel, shows input and output movements and carries the selected finding into the proposal reason. At 390 px all columns stack. A $614.99 alternative left $0.01 versus $0.00 for $615.00. Approvers land on the selected loan, verified on SYN-DEMO-0003. Tested Python sources unchanged since the suite started, with JS/browser refinements during the run. Full SQLite pytest 463 passed, one symlink-privilege skip (WinError 1314), JS 50 passed, OpenAPI matched and SQLite integrity ok with 22 migrations. No new external inference. Local walkthrough.html, summary.pdf, review.html and instrument.mp4 (42 Cycles frames, 3.5 s) in the session evidence directory above. The 17 captures include the v2/v3 report comparison, v4 audit (17 events), a distinct three-PDF preflight (one confirmed conflict, four ambiguous extractions) and mobile borrower review. FRMS pending. Next check the release range and publish a normal fast-forward from 7e1b995.

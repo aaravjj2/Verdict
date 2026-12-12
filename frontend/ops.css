@@ -699,3 +699,18 @@
  .sim-result td:nth-child(5)::before { content:"Pinned"; }
  .sim-result .btn { max-width:100%; white-space:normal; }
 }
+
+.verify__stats { justify-content:space-around; padding:14px 0; border-block:1px solid var(--line); }
+.verify__stat { flex:1; }
+.verify__stat + .verify__stat { border-left:1px solid var(--line); }
+.verify__table { width:100%; table-layout:fixed; border-collapse:collapse; }
+.verify__table td { overflow-wrap:anywhere; vertical-align:top; }
+.verify-status { display:block; color:var(--muted); font:11px/1.6 var(--mono); }
+.verify-only { margin:12px 0; border-top:1px solid var(--line); padding-top:12px; }
+.verify-only summary { cursor:pointer; font-size:14px; }
+@media(max-width:640px) {
+ .verify .verify__panel .panel__body { padding:10px; }
+ .verify .verify__stats { gap:4px; }
+ .verify .verify__diff { flex-wrap:wrap; }
+ .verify__table td { font-size:12px; }
+}

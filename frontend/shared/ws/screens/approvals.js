@@ -379,16 +379,21 @@ function wireDecision(proposal, { loan }) {
         // Say what the server did next by reading it back. Verdict's worker re-examines each committed version, so
         // wait (bounded) for that server evaluation rather than predicting its result here.
         const version = result.loan_version;
+        const readinessDecision = proposal.action_type === "READY_FOR_EXTERNAL_REVIEW";
         let current = null;
-        for (let attempt = 0; version && attempt < 10 && !current; attempt += 1) {
+        for (let attempt = 0; version && !readinessDecision && attempt < 10 && !current; attempt += 1) {
           const evaluations = await api.evaluations(proposal.loan_id).catch(() => null);
           current = (evaluations?.items || evaluations || []).find((item) => item.loan_version === version) || null;
           if (!current) await new Promise((resolve) => setTimeout(resolve, 600));
         }
         // What still holds the case is the server's own blocking reasons on the new version, never inferred here.
-        const reread = current && current.status !== "REVIEW_READY" ? await api.loan(proposal.loan_id).catch(() => null) : null;
+        const reread = readinessDecision || (current && current.status !== "REVIEW_READY") ? await api.loan(proposal.loan_id).catch(() => null) : null;
         const held = reread?.version === version ? (reread.blocking_reasons || []).map((entry) => entry.message).filter(Boolean) : [];
-        const outcome = !version
+        const outcome = readinessDecision
+          ? reread?.version === version
+            ? `Case v${esc(version)} · ${esc(readinessLabel(reread.readiness))}. No financial terms changed.`
+            : "Open the current case to check readiness."
+          : !version
           ? "Open the case to see its current version and findings."
           : current
             ? `The server applied it as v${esc(version)} and re-examined that version: ${esc(readinessLabel(current.status))}.${held.length ? ` Still held by: ${held.map(esc).join("; ")}.` : ""}`
