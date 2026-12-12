@@ -560,6 +560,13 @@ def test_claim_reviews_are_advisory_and_bound_to_the_stored_report(env):
     body = {"report_hash": report["report_hash"], "claim_group": "observations", "claim_index": 0,
             "classification": "DIRECTLY_SUPPORTED", "note": "Checked the quoted amount against the source line."}
 
+    def remaining():
+        page = env.client.get("/v1/portfolio", headers=CLOSER).json()
+        item = next(row for row in page["items"] if row["loan_id"] == "loan-demo-001")
+        assert item["review_version"] == version
+        return item["unreviewed_claims"]
+
+    assert remaining() == 2
     empty = env.client.get(url, headers=CLOSER).json()
     assert empty["report_hash"] == report["report_hash"] and empty["items"] == [] and empty["summary"]["reviewed"] == 0
     assert empty["summary"]["claims"] == 2 and empty["summary"]["DIRECTLY_SUPPORTED"] == 0
@@ -576,12 +583,14 @@ def test_claim_reviews_are_advisory_and_bound_to_the_stored_report(env):
     annotation = first.json()
     assert annotation["claim_type"] == "SOURCE" and annotation["classification"] == "DIRECTLY_SUPPORTED"
     assert annotation["audit_event_id"].startswith("aud-")
+    assert remaining() == 1
     second = env.client.post(url, headers=APPROVER, json={
         **body, "claim_index": 1, "classification": "UNABLE_TO_VERIFY", "note": "No second binder is in the inventory."})
     assert second.status_code == 201 and second.json()["claim_type"] == "HYPOTHESIS"
 
     listing = env.client.get(url, headers=CLOSER).json()
     assert [item["claim_index"] for item in listing["items"]] == [0, 1]
+    assert remaining() == 0
     assert listing["summary"]["reviewed"] == 2 and listing["summary"]["claims"] == 2
     assert listing["summary"]["DIRECTLY_SUPPORTED"] == 1 and listing["summary"]["UNABLE_TO_VERIFY"] == 1
 

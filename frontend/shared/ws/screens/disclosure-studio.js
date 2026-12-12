@@ -141,19 +141,42 @@ function renderComparison(host, evidence, rows, loanId, status) {
         <a class="btn btn--quiet" href="${esc(url)}" target="_blank" rel="noopener">Open original PDF ↗</a>
       </section>`;
     }).join("")}</div>
-    ${rows.length ? `<label class="field studio-search"><span>Find a financial field</span><input type="search"></label>
+    ${rows.length ? `<div class="studio-tools"><label class="field studio-search"><span>Find a financial field</span><input type="search"></label>
+    <label class="field"><span>Show</span><select data-studio-mode><option value="">All fields</option>
+      <option value="changed">Differences</option><option value="missing">Unavailable pairs</option></select></label>
+    <button type="button" class="btn" data-studio-next>Next difference</button>
+    <a class="btn" href="#/loans/${esc(loanId)}/correction/scenario">Explore current terms</a></div>
+    <p class="fine" role="status" data-studio-summary></p>
     <table class="dt dt--revision studio-fields"><caption class="sr-only">Selected disclosure values</caption>
       <thead><tr><th scope="col">Financial field</th><th scope="col">First document</th><th scope="col">Second document</th><th scope="col">Comparison</th></tr></thead>
-      <tbody>${rows.map((row) => `<tr data-studio-row="${esc(row.name.toLowerCase())}"><th scope="row">${esc(row.name)}</th>
+      <tbody>${rows.map((row) => `<tr tabindex="-1" data-pair="${row.changed ? "changed" : row.comparable ? "match" : "missing"}" data-studio-row="${esc(row.name.toLowerCase())}"><th scope="row">${esc(row.name)}</th>
         ${cell(row.earlier, row.before, row.format, 0)}${cell(row.later, row.after, row.format, 1)}
         <td data-label="Comparison">${row.changed ? esc(revisionMovement(row.before, row.after, row.format)) : row.comparable ? "Matches" : "Unavailable"}</td></tr>`).join("")}</tbody>
     </table><p class="fine" data-studio-empty hidden>No financial fields match this search.</p>` : ""}`;
-  host.querySelector("input")?.addEventListener("input", (event) => {
-    const query = event.currentTarget.value.toLowerCase().trim();
-    const entries = [...host.querySelectorAll("[data-studio-row]")];
-    entries.forEach((entry) => { entry.hidden = !entry.dataset.studioRow.includes(query); });
-    host.querySelector("[data-studio-empty]").hidden = entries.some((entry) => !entry.hidden);
-  });
+  if (!rows.length) return;
+  const search = host.querySelector("input"), mode = host.querySelector("[data-studio-mode]");
+  const next = host.querySelector("[data-studio-next]");
+  const entries = [...host.querySelectorAll("[data-studio-row]")];
+  let differences, position;
+  function filter() {
+    const query = search.value.toLowerCase().trim();
+    entries.forEach(entry => {
+      entry.hidden = !entry.dataset.studioRow.includes(query) || Boolean(mode.value && mode.value !== entry.dataset.pair);
+    });
+    const visible = entries.filter(entry => !entry.hidden);
+    differences = visible.filter(entry => entry.dataset.pair === "changed");
+    position = 0;
+    next.disabled = !differences.length;
+    host.querySelector("[data-studio-empty]").hidden = Boolean(visible.length);
+    host.querySelector("[data-studio-summary]").textContent = `${visible.length} shown · ${differences.length} changed. Source links open the recorded field. Page numbers appear only when recorded.`;
+  }
+  search.oninput = mode.onchange = filter;
+  next.onclick = () => {
+    const entry = differences[position++ % differences.length];
+    entry.focus();
+    entry.scrollIntoView({block:"center"});
+  };
+  filter();
   host.querySelectorAll("[data-studio-field]").forEach((button) => {
     button.addEventListener("click", async () => {
       const opened = await openEvidenceInspector({

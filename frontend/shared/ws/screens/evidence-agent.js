@@ -978,9 +978,20 @@ function renderReport(report, currentVersion, runs = []) {
     if (type === "HYPOTHESIS") return '<span class="fine">Hypothesis · not verified</span>';
     return `${(item.field_ids || []).map(cite).join("")}${item.finding_id ? `<span class="mono fine">${esc(item.finding_id)}</span>` : ""}`;
   };
+  const implications = item => {
+    const finding = financial.findings?.find(f => f.finding_id && f.finding_id === item.finding_id);
+    if (!finding) return "";
+    const amount = finding.amount_minor == null ? "" : " · " + plainMoney(finding.amount_minor);
+    return `<p class="ea-implication"><strong>${esc(ruleTitle(finding.rule_id))}</strong>
+      · ${esc(finding.status)}${esc(amount)}${finding.blocking ? " · Blocking at review" : ""}
+      ${prior ? "" : `<a href="#/loans/${esc(report.loan_id)}/examine/${esc(finding.finding_id)}">Examine finding</a>
+      <a href="#/loans/${esc(report.loan_id)}/correction/${esc(finding.finding_id)}">Explore scenario</a>`}</p>`;
+  };
   const observations = (items, empty, group) => items.length
-    ? `<ul>${items.map((item, index) => `<li class="ea__claim">
-        <div class="ea__claim-head"><p>${badge(titleCase(String(claimTypeOf(item)).toLowerCase()), claimTone(claimTypeOf(item)))} <span data-ea-claim-support="${group}:${index}">${supportBadge(latest(group, index))}</span> ${esc(item.interpretation)}</p>
+    ? `<ul>${items.map((item, index) => ({item, index,
+        rank: (latest(group,index) ? 2 : 0) + (financial.findings?.some(f => f.blocking && f.finding_id === item.finding_id) ? 0 : 1)
+      })).sort((a,b) => a.rank - b.rank).map(({item,index}) => `<li class="ea__claim">
+        <div class="ea__claim-head"><p>${badge(titleCase(String(claimTypeOf(item)).toLowerCase()), claimTone(claimTypeOf(item)))} <span data-ea-claim-support="${group}:${index}">${supportBadge(latest(group, index))}</span> ${esc(item.interpretation)}</p>${implications(item)}
         <div class="ea__actions">${claimRefs(item)}${item.finding_id && !prior ? `<button class="btn btn--quiet" type="button" data-ea-request="${esc(item.finding_id)}" data-ea-request-run="${esc(report.run_id)}" data-ea-request-hash="${esc(report.report_hash || "")}" data-ea-request-group="${group}" data-ea-request-index="${index}" data-ea-request-note="${esc(String(item.interpretation || "").slice(0, 240))}" data-ea-request-fields="${esc((item.field_ids || []).slice(0, 5).join(","))}">Request evidence for this finding</button>` : ""}
           <button class="btn btn--quiet" type="button" data-ea-claim="${group}:${index}" aria-expanded="false" aria-controls="${esc(panelId(report.run_id, group, index))}">Inspect claim</button></div></div>
         <div class="ea__claim-panel" id="${esc(panelId(report.run_id, group, index))}" data-ea-claim-panel="${group}:${index}" data-ea-claim-run="${esc(report.run_id)}" hidden></div>
@@ -995,6 +1006,7 @@ function renderReport(report, currentVersion, runs = []) {
     ${report.claim_support ? `<p class="fine">Claim support · ${["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"].map((kind) => `${kind.toLowerCase()} ${esc(report.claim_support[kind] || 0)}`).join(" · ")} · each claim is validated against its own receipt type</p>` : ""}
     <p class="fine" data-ea-claim-summary>${esc(listing ? claimSummaryText(listing) : "No claim has been reviewed yet. Open a claim to inspect its evidence.")}</p>
     <div class="ea__actions">
+      <a class="btn" href="#/loans/${esc(report.loan_id)}/documents">Compare source documents</a>
       <button class="btn" type="button" data-ea-export="${esc(report.run_id)}">Export JSON</button>
       ${alternatives.length ? `<label class="field"><span>Compare with a saved review</span><select data-ea-compare="${esc(report.run_id)}"><option value="">Select report</option>${alternatives.map((run) => `<option value="${esc(run.run_id)}">v${esc(run.loan_version_at_start)} · ${esc(dateTime(run.created_at))} · ${esc(run.run_id.slice(-6))}</option>`).join("")}</select></label>` : ""}
     </div>

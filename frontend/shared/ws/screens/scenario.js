@@ -44,7 +44,7 @@ export function consequences(result) {
       `<p class="fine ${f.blocking ? "sim-blocking" : ""}"><b>${esc(ruleTitle(f.rule_id))}</b> · ${esc(f.status)} · ${f.blocking ? "Still blocking" : "Nonblocking"}${result.affected_findings.includes(f.rule_id) ? " · changed" : ""}</p>`).join("")}`;
 }
 
-export function wireScenario({ loan, evaluation }, canPrepare, prepare) {
+export function wireScenario({ loan, evaluation, selected }, canPrepare, prepare) {
   const host = document.querySelector("[data-scenario]");
   if (!host || !evaluation?.is_current) return;
   const s = loan.snapshot, cd = s.disclosures?.cd, d = cd?.disclosed || {};
@@ -60,7 +60,7 @@ export function wireScenario({ loan, evaluation }, canPrepare, prepare) {
     ["lender_credit_minor", "Lender credit · reference only", d.lender_credit_minor],
   ].filter(([key]) => key !== "origination_fee_minor" || fee);
   host.innerHTML = `<details class="sim"><summary>Explore a financial scenario <span>Hypothetical · v${esc(loan.version)}</span></summary>
-    <form><p>Enter only the figures you want to replace. Blank fields keep the current terms. No changes are saved.</p>
+    <form><p class="fine">Selected finding · ${esc(ruleTitle(evaluation.findings.find(f => f.finding_id === selected)?.rule_id))}</p><p>Enter only the figures you want to replace. Blank fields keep the current terms. No changes are saved.</p>
     <p class="fine">Payments stay fixed. Changing the note rate alone won’t change computed APR. Lender credit is for reference. Closing costs and cash to close are not projected.</p>
     <div class="sim-fields">${fields.map(([key,label,value]) => `<label>${esc(label)}
       <span>Current · ${esc(key.endsWith("_pct") ? value == null ? "—" : value+"%" : plainMoney(value))}</span>

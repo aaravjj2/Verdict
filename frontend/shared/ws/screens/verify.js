@@ -21,6 +21,8 @@
  */
 
 import { api, esc, me, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { disclosureRows } from "./disclosure-studio.js";
+import { revisionMovement } from "./revision-comparison.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
 
 const STEPS = [
@@ -49,7 +51,6 @@ const newVerification = () => ({
   revisedComparison: null,
   questions: null,
   discrepancies: [],
-  uploadInProgress: false,
 });
 
 let state = newVerification();
@@ -246,6 +247,52 @@ async function render() {
 
 /* ── Step 1: Create case + upload Loan Estimate ─────────────────────────── */
 
+async function uploadDisclosure(button, file, kind, complete) {
+  const active = state;
+  const current = () => state === active && button.isConnected && location.hash.startsWith("#/verify");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  button.after(status);
+  button.disabled = true;
+  status.textContent = `Uploading ${file.name}…`;
+  let artifact;
+  try {
+    artifact = await api.uploadArtifact(active.loanId, {
+      kind, mime:"application/pdf", filename:file.name, content_base64:toBase64(await file.arrayBuffer()),
+    });
+  } catch (error) {
+    if (current()) paint(retryNotice(error));
+    return;
+  }
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "btn";
+  retry.textContent = "Check uploaded PDF again";
+  status.after(retry);
+  retry.onclick = check;
+  async function check() {
+    retry.hidden = true;
+    status.textContent = "Upload received. Reading disclosure fields…";
+    for (let i = 0; i < 30 && current(); i++) {
+      await new Promise(resolve => setTimeout(resolve, 600));
+      if (!current()) return;
+      const arts = await api.artifacts(active.loanId).catch(() => null);
+      if (!current()) return;
+      if (!arts) break;
+      const art = arts.items.find(row => row.artifact_id === artifact.artifact_id);
+      if (!art || (!extracted(art) && art.state !== "REJECTED")) continue;
+      if (!extracted(art) || !art.field_count || art.kind !== kind) {
+        toast(art.reason || "Check the document type and use a readable disclosure PDF.", "bad");
+        return render();
+      }
+      return complete(art);
+    }
+    status.textContent = "Processing has not been confirmed. Check again without uploading another copy.";
+    retry.hidden = false;
+  }
+  await check();
+}
+
 async function renderStep1() {
   const key = resumeKey();
   const resume = savedComparison(key);
@@ -257,7 +304,7 @@ async function renderStep1() {
         ${resume ? `<p><button class="btn" id="verify-resume" type="button">Resume previous comparison</button></p>
           <p id="verify-resume-error" role="alert"></p>` : ""}
         <form class="form-grid" id="verify-step1-form" novalidate>
-          ${fieldRow("loan-ref", "Case reference", "SYN-VERIFY-" + Math.floor(Math.random() * 90000) + 1000, "A reference for your case. Must begin with SYN-.")}
+          ${fieldRow("loan-ref", "Case reference", "SYN-VERIFY-" + Math.floor(Math.random() * 90000) + 1000, "Use synthetic documents only. Case setup uses example terms. The comparison below uses the uploaded documents.")}
           <div class="form-actions">
             <button class="btn btn-primary" id="verify-create-loan" type="button">Create case</button>
           </div>
@@ -318,49 +365,13 @@ async function renderStep1() {
     if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
     if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
 
-    state.uploadInProgress = true;
-    render();
-    try {
-      const result = await api.uploadArtifact(state.loanId, {
-        kind: "loan_estimate",
-        mime: "application/pdf",
-        filename: file.name,
-        content_base64: toBase64(await file.arrayBuffer()),
-      });
-      state.uploadInProgress = false;
-
-      const artifactId = result.artifact_id;
-      state.doc1ArtifactId = artifactId;
+    await uploadDisclosure(event.currentTarget, file, "loan_estimate", art => {
+      state.doc1ArtifactId = art.artifact_id;
       state.doc1Fields = null;
       state.doc1ViewUrl = null;
-      toast("Uploaded. Processing…", "info");
-
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        if (!location.hash.startsWith("#/verify")) return;
-        const arts = await api.artifacts(state.loanId);
-        const art = arts.items.find((a) => a.artifact_id === artifactId);
-        if (art && art.state !== "QUARANTINED") {
-          state.doc1ArtifactId = artifactId;
-          if (extracted(art) && art.field_count) {
-            state.step = "2";
-            toast("Document processed", "ok");
-            render();
-            return;
-          }
-          if (art.state === "REJECTED" || extracted(art)) {
-            toast("No fields could be reviewed. " + (art.reason || "Check the document format and try again."), "bad");
-            render();
-            return;
-          }
-        }
-      }
-      toast("Processing is taking longer than expected. Check the Loans page for status.", "warn");
-      render();
-    } catch (error) {
-      state.uploadInProgress = false;
-      paint(retryNotice(error));
-    }
+      state.step = "2";
+      return render();
+    });
   });
 }
 
@@ -567,49 +578,14 @@ async function renderStep4() {
     if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
     if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
 
-    // Read the choice before render() replaces the form and resets the select.
     const kind = document.getElementById("doc2-kind").value;
-    state.uploadInProgress = true;
-    render();
-    try {
-      const result = await api.uploadArtifact(state.loanId, {
-        kind,
-        mime: "application/pdf",
-        filename: file.name,
-        content_base64: toBase64(await file.arrayBuffer()),
-      });
-      state.uploadInProgress = false;
-
-      const artifactId = result.artifact_id;
-      toast("Uploaded. Processing…", "info");
-
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        const arts = await api.artifacts(state.loanId);
-        const art = arts.items.find((a) => a.artifact_id === artifactId);
-        if (art && art.state !== "QUARANTINED") {
-          if (extracted(art) && art.field_count) {
-            state.doc2ArtifactId = artifactId;
-            state.doc2Kind = art.kind;
-            state.comparison = null;
-            state.step = "5";
-            toast("Document processed", "ok");
-            render();
-            return;
-          }
-          if (art.state === "REJECTED" || extracted(art)) {
-            toast("No fields could be reviewed. " + (art.reason || "Check the document format and try again."), "bad");
-            render();
-            return;
-          }
-        }
-      }
-      toast("Processing is taking longer than expected.", "warn");
-      render();
-    } catch (error) {
-      state.uploadInProgress = false;
-      paint(retryNotice(error));
-    }
+    await uploadDisclosure(event.currentTarget, file, kind, art => {
+      state.doc2ArtifactId = art.artifact_id;
+      state.doc2Kind = art.kind;
+      state.comparison = null;
+      state.step = "5";
+      return render();
+    });
   });
 }
 
@@ -706,35 +682,44 @@ async function showCashToClose(host, loanId, firstId, secondId) {
   try {
     const [estimate, disclosure] = await Promise.all([api.evidence(firstId), api.evidence(secondId)]);
     if (!host.isConnected) return;
-    const amountField = (evidence, artifactId, kind, pointer) => {
-      if (evidence.loan_id !== loanId || evidence.artifact_id !== artifactId || evidence.kind !== kind) return null;
-      const fields = evidence.fields.filter((field) => [pointer, `/${kind}/cash_to_close_minor`].includes(pointerOf(field))
-        && ["public", "internal"].includes(field.taint?.sensitivity));
-      const [field] = fields;
-      return fields.length === 1 && ["extracted", "confirmed"].includes(field.extraction_status)
-        && Number.isSafeInteger(field.normalized_value) ? field : null;
-    };
-    const initial = amountField(estimate, firstId, "loan_estimate", "/estimated_cash_to_close_minor");
-    const latest = amountField(disclosure, secondId, "closing_disclosure", "/cash_to_close_minor");
-    const change = initial && latest ? latest.normalized_value - initial.normalized_value : null;
-    if (!Number.isSafeInteger(change)) {
-      host.textContent = "A comparable cash-to-close amount was not verified for both selected documents.";
-      return;
+    if (estimate.loan_id !== loanId || disclosure.loan_id !== loanId || estimate.artifact_id !== firstId
+      || disclosure.artifact_id !== secondId || estimate.kind !== "loan_estimate" || disclosure.kind !== state.doc2Kind) {
+      throw new Error("Source mismatch");
     }
-    host.innerHTML = `<h3>Cash to close</h3>
-      <div class="verify__diff">
-        <span>Loan Estimate: <strong>${esc(money(initial.normalized_value))}</strong></span>
-        <span>Closing Disclosure: <strong>${esc(money(latest.normalized_value))}</strong></span>
-        <span>Change: <strong>${esc(signedMoney(change))}</strong></span>
-      </div>
-      <p class="fine">These are the recorded evidence values for your selected documents. ${[initial, latest].some((field) => field.review_status?.toLowerCase() === "corrected")
-        ? "At least one value was corrected during review. Inspect the source to see the original extraction. " : ""}Ask your lender to confirm what you’ll need at closing.</p>
-      ${[initial, latest].map((source, index) => `<button class="btn btn--quiet" type="button" data-cash-source="${index}">Inspect ${index ? "Closing Disclosure" : "Loan Estimate"}</button>`).join("")}`;
-    host.querySelectorAll("[data-cash-source]").forEach((button, index) => {
-      const source = [initial, latest][index];
-      button.addEventListener("click", () => openEvidenceInspector({
-        artifactId: [firstId, secondId][index], fieldId: source.field_id, loanId,
-      }));
+    const rows = disclosureRows(estimate, disclosure);
+    const label = disclosure.kind === "loan_estimate" ? "Second Loan Estimate" : "Closing Disclosure";
+    const value = (v, format) => v == null ? "Not verified" : format === "money" ? money(v) : format === "rate" ? percent(v) : `${v} months`;
+    const cash = rows.find(row => row.name === "Cash to close");
+    const delta = cash?.comparable ? cash.after - cash.before : null;
+    const questions = rows.filter(row => row.changed || !row.comparable).map(row =>
+      row.comparable ? `Why did ${(row.name === "APR" ? "APR" : row.name.toLowerCase())} change from ${value(row.before,row.format)} to ${value(row.after,row.format)}?`
+      : `Can you confirm ${(row.name === "APR" ? "APR" : row.name.toLowerCase())} on both documents?`);
+    host.innerHTML = `<p class="kicker">Verdict Verify · ${esc(loanId)}</p>
+      <h2>${Number.isSafeInteger(delta) ? delta === 0 ? "Cash to close is unchanged" :
+        `${esc(money(Math.abs(delta)))} ${delta > 0 ? "more" : "less"} cash to close` : "Cash to close needs confirmation"}</h2>
+      <p>Cash to close is what you bring to closing. Pending entries still need human review. Ask your lender for the final figure. Fees and credits can already be included in totals.</p>
+      <div class="sim-scroll" role="region" aria-label="Paired disclosure values" tabindex="0"><table>
+      <thead><tr><th>Field</th><th>Loan Estimate</th><th>${label}</th><th>Change</th></tr></thead>
+      <tbody>${rows.map((row,i) => `<tr><th>${esc(row.name)}</th>${[row.earlier,row.later].map((field,j) => {
+        const text = esc(value(j ? row.after : row.before,row.format));
+        return `<td data-label="${j ? label : "Loan Estimate"}">${field ? `<button class="linkish" data-cash-source="${i}-${j}" aria-label="Inspect ${esc(row.name)}, document ${j+1}, ${text}">${text}</button>
+          <small>${esc(field.review_status || field.extraction_status)}${field.source_region.page ? " · p. " + esc(field.source_region.page) : ""}</small>` : text}</td>`;
+      }).join("")}<td data-label="Change">${row.comparable ? esc(revisionMovement(row.before,row.after,row.format)) : "—"}</td></tr>`).join("")}</tbody></table></div>
+      <p class="fine">Select a value to inspect its source. Missing or uncertain pairs have no calculated change. Rates change in percentage points (pp). These document figures are not a legal determination.</p>
+      <h3>Questions for your lender</h3><ul>${questions.map(q => `<li>${esc(q)}</li>`).join("")}<li>What is my final cash to close, and which credits are included?</li></ul>
+      <p class="fine">Sources · ${esc(firstId)} / ${esc(secondId)}</p>
+      <div class="sim-buttons"><button class="btn" data-print>Print or save summary</button><button class="btn" data-draft>Use questions in my draft</button></div>
+      <p class="fine" data-draft-status>Nothing is sent to your lender.</p>`;
+    host.querySelector("[data-print]").onclick = () => window.print();
+    host.querySelector("[data-draft]").onclick = () => {
+      const prompts = [...host.querySelectorAll("li")].map(li => li.textContent);
+      state.questions = [...new Set([...(state.questions || "").split("\n").filter(Boolean), ...prompts])].join("\n");
+      host.querySelector("[data-draft-status]").textContent = "Added to your draft for the next step. Nothing was sent.";
+    };
+    host.querySelectorAll("[data-cash-source]").forEach(button => {
+      const [i,j] = button.dataset.cashSource.split("-").map(Number);
+      button.onclick = () => openEvidenceInspector({artifactId: [firstId,secondId][j],
+        fieldId: (j ? rows[i].later : rows[i].earlier).field_id, loanId});
     });
   } catch {
     if (host.isConnected) host.textContent = "Cash-to-close evidence is temporarily unavailable. Reopen this step to try again.";
@@ -772,7 +757,7 @@ async function renderStep6() {
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Financial differences</h2><span>These are the fields where the two documents differ. Review which differences matter to you.</span></div>
       <div class="panel__body">
-        ${state.doc2Kind === "closing_disclosure" ? '<div class="panel verify__panel--small"><div class="panel__body" id="verify-cash" role="status">Checking cash-to-close evidence…</div></div>' : ""}
+        <section id="verify-cash" class="borrower-brief" role="status">Checking paired evidence…</section>
         ${changed.length ? `
         <div class="panel verify__panel--small"><div class="panel__body">
           <p class="quiet"><strong>${esc(financial.length)} financial ${financial.length === 1 ? "field differs" : "fields differ"}.</strong>
@@ -825,7 +810,7 @@ async function renderStep6() {
     const choices = [...document.querySelectorAll("#verify-differences-form select")];
     const prompts = financial.flatMap((item, index) => choices[index]?.value === "no"
       ? [`Can you explain the change in ${fieldLabel(item.json_pointer)}?`] : []);
-    if (!state.questions) state.questions = prompts.join("\n");
+    state.questions = [...new Set([...(state.questions || "").split("\n").filter(Boolean), ...prompts])].join("\n");
     state.step = "7";
     render();
   });
@@ -1056,51 +1041,17 @@ async function renderStep9(comparePending = false) {
     if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
     if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
 
-    // Read the choice before render() replaces the form and resets the select.
     const kind = document.getElementById("revised-kind").value;
     const baseline = kind === state.doc2Kind ? state.doc2ArtifactId : kind === "loan_estimate" ? state.doc1ArtifactId : null;
     if (!baseline) {
       toast("Upload the earlier document of this type before comparing a revision.", "warn");
       return;
     }
-    state.uploadInProgress = true;
-    render();
-    try {
-      const result = await api.uploadArtifact(state.loanId, {
-        kind,
-        mime: "application/pdf",
-        filename: file.name,
-        content_base64: toBase64(await file.arrayBuffer()),
-      });
-      state.uploadInProgress = false;
-
-      const artifactId = result.artifact_id;
-      toast("Uploaded. Processing…", "info");
-
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        const arts = await api.artifacts(state.loanId);
-        const art = arts.items.find((a) => a.artifact_id === artifactId);
-        if (art && art.state !== "QUARANTINED") {
-          if (extracted(art) && art.field_count) {
-            verification.revisedDocument = { baseline, artifactId, kind };
-            verification.revisedComparison = null;
-            await renderStep9(true);
-            return;
-          }
-          if (art.state === "REJECTED" || extracted(art)) {
-            toast("No fields could be reviewed. " + (art.reason || "Check the document format and try again."), "bad");
-            render();
-            return;
-          }
-        }
-      }
-      toast("Processing is taking longer than expected.", "warn");
-      render();
-    } catch (error) {
-      state.uploadInProgress = false;
-      paint(retryNotice(error));
-    }
+    await uploadDisclosure(event.currentTarget, file, kind, art => {
+      verification.revisedDocument = {baseline, artifactId:art.artifact_id, kind};
+      verification.revisedComparison = null;
+      return renderStep9(true);
+    });
   });
 
   if (state.revisedComparison) {

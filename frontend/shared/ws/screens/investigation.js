@@ -86,6 +86,14 @@ export async function viewInvestigation(loanId, tab = "examine", selectedFinding
       ? selectedFindingId : firstFail(data.findings);
     paint(frame(data, state.tab));
     renderBody();
+    if (state.tab === "correction" && selectedFindingId) {
+      const panel = document.querySelector(".sim");
+      if (panel && (selectedFindingId === "scenario" || selectedFindingId === state.selected)) {
+        panel.open = true;
+        panel.querySelector("summary").focus();
+        panel.scrollIntoView({block:"center"});
+      }
+    }
     startLive();
   } catch (error) {
     if (context !== refreshContext) return;
@@ -248,7 +256,7 @@ function renderBody() {
     history: history,
   }[state.tab]?.(state.data) || examine(state.data, state.selected, actions);
   wireBody();
-  wireScenario(state.data, actions.prepare && !actions.pending, prepareCorrection);
+  wireScenario({...state.data, selected: state.selected}, actions.prepare && !actions.pending, prepareCorrection);
   focusFee();
   afterRender();
   requestAnimationFrame(markScrollable);

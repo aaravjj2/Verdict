@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import Connection, bindparam, text
 
+from ..canonical import sha256_bytes
 from ..db import all_rows, clock, loads, one
 from ..errors import NotFound
 from ..policy.firewall import TASK_KIND_ROLE, Principal, authorize, authorize_loan, role_allows
@@ -96,6 +97,28 @@ def portfolio(conn: Connection, p: Principal, *, limit: int = MAX_PORTFOLIO, cur
     authorize(p, "loan.read")
     rows = scoped_loans(conn, p, limit=limit + 1, cursor=cursor, readiness=readiness, search=search)
     items = [item for _, item, _, _, _ in portfolio_items(conn, p, rows[:limit], clock.iso())]
+    if not p.run_id and p.role not in PEER_ROLES and role_allows(p, "agent.read"):
+        visible = {item["loan_id"]: item for item in items if p.can_see_loan(item["loan_id"])}
+        latest = page_rows(conn, """
+            SELECT ranked.*, (SELECT count(*) FROM (
+                SELECT DISTINCT tenant_id, run_id, report_hash, claim_group, claim_index
+                FROM claim_review WHERE tenant_id = :t AND loan_id IN :ids
+            ) c WHERE c.run_id = ranked.run_id AND c.report_hash = ranked.report_hash) AS reviewed
+            FROM (
+                SELECT a.loan_id, a.run_id, r.report_hash, r.report_json,
+                       row_number() OVER (PARTITION BY a.loan_id ORDER BY a.created_at DESC, a.run_id DESC) AS position
+                FROM agent_run a JOIN evidence_review_report r ON r.tenant_id = a.tenant_id AND r.run_id = a.run_id
+                WHERE a.tenant_id = :t AND a.loan_id IN :ids AND a.state = 'COMPLETED'
+            ) ranked WHERE ranked.position = 1""", p.tenant_id, list(visible))
+        for row in latest:
+            item = visible[row["loan_id"]]
+            if sha256_bytes(row["report_json"].encode()) != row["report_hash"]:
+                item["review_error"] = True
+                continue
+            report = loads(row["report_json"])
+            claims = sum(len(report["model_review"].get(group, [])) for group in ("observations", "conflicts"))
+            item["review_version"] = report["loan_version"]
+            item["unreviewed_claims"] = claims - row["reviewed"]
     nxt = next_loan_cursor(rows, limit)
     return {"items": items, "has_more_loans": nxt is not None, "next_cursor": nxt, "release_allowed": False}
 
