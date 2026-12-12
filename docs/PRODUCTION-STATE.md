@@ -3,6 +3,18 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## Canonical checkout consolidation · 2026-12-12
+
+* **Permanent canonical checkout**: `C:\Users\Aarav\DevOS\projects\Verdict` on `main` (released from `gentle-engine` without deleting any worktree).
+* **Published baseline**: `76ea74b3714abc413379d7cff52f04b994b5f6e0`. [GitHub CI run `48988107201`](https://github.com/aaravjj2/Verdict/actions/runs/48988107201) passed all 5 jobs (`python-sqlite`, `python-postgres`, `javascript`, `docker`, `showcase`).
+* **Environment & runtime**: existing `.venv` at `C:\Users\Aarav\DevOS\projects\Verdict\.venv` resolves `mortgage` directly from this checkout (SQLAlchemy `2.1.9`). Ignored `keys.env` and `var/` (`astra-integrated`, `astra-journey`, `astra-v4`, `demo`, `journey`, `mobile`, `v5-release`) were copied from `gentle-engine` without overwriting destination config or displaying secrets. `http://127.0.0.1:8179` (`var/v5-release`) is running from the canonical directory; `/dossier/` → `/signin.html` → `/app.html` verified `SYN-DEMO-0001` at `v4` (`READY_FOR_EXTERNAL_REVIEW`, `$615.00` cured, `$0.00` shortfall, `$0.00` understatement, `7.1288%` APR, 25 audit events, 0 console errors, 0 overflow).
+* **Legacy `/workspace/` interface**: `/app.html` is the primary operational workspace. Do **not** redirect `/workspace/` blindly yet — it is still referenced by `frontend/dossier/src/main.js`, 3 integration tests (`test_agent_security.py`, `test_m6_remediation.py`, `test_operations.py`), and 9 scripts in `tools/`.
+* **Preserved worktrees (none removed)**:
+  * `gentle-engine` (detached at `76ea74b`, 0 active processes): eligible for retirement after owner sign-off.
+  * `verdict-v3` (`codex/verdict-v3`, clean, 0 ahead): eligible for retirement after owner sign-off.
+  * `evidence-review-product` (`work/evidence-review-product`, uncommitted `verify.js` already superseded on `main` via `bff57df`; patch backed up): eligible for retirement after owner review.
+  * `happy-island` (detached `8656b39`, untracked `.agents/showcase.secret`, `.agents/tunnel.url`, and `var/showcase`; `.agents/` backed up): preserve until owner reviews showcase data.
+
 ## V5 completion and UX simplification · 2026-12-12
 
 * **Engineering defects closed** — `standard_disclosure.py` requires `$` on captured monetary values so blank-form row numbers (`03`, `09`) never parse as money; `tasks.py` redacts legacy internal `origin_run_id` notes on peer reads while keeping lender provenance and `requested_fee_key`; `tasks.js` prevents resubmission on terminal `REJECTED` requests, requires positive coverage for `BOUND` binders, locks `requested_fee_key`, and guides reissue; `disclosure-studio.js` aligns fees by `fee_key` (or unique `section:label` on standard PDFs) and distinguishes one-sided fees from `$0.00`; `investigation.js` keeps claim provenance in structured `origin` (never copied into `instructions`), supports replacement requests, and exports the self-contained CSP-restricted closing review HTML package.
