@@ -430,12 +430,14 @@ class TaskRequest(Strict):
 
 class ScenarioChange(Strict):
     """Hypothetical changes applied to a deep copy of the committed snapshot for preview only."""
-    loan_amount_minor: int | None = Field(default=None, ge=0)
-    note_rate_pct: str | None = Field(default=None, max_length=20)
-    finance_charge_minor: int | None = Field(default=None, ge=0)
-    origination_fee_minor: int | None = Field(default=None, ge=0)
-    lender_credit_minor: int | None = Field(default=None, ge=0)
-    cure_credit_minor: int | None = Field(default=None, ge=0)
+    loan_amount_minor: MinorAmount | None = Field(default=None, gt=0)
+    note_rate_pct: DecimalRate | None = None
+    disclosed_apr_pct: DecimalRate | None = None
+    amount_financed_minor: MinorAmount | None = None
+    finance_charge_minor: MinorAmount | None = None
+    origination_fee_minor: MinorAmount | None = None
+    lender_credit_minor: MinorAmount | None = None
+    cure_credit_minor: MinorAmount | None = None
 
 
 class ScenarioRequest(Strict):

@@ -12,10 +12,10 @@ competing calculation.
 from __future__ import annotations
 
 import copy
+from decimal import Decimal
 from typing import Any
 
 from ..arbiter.engine import evaluate
-from ..db import clock
 from ..errors import Invalid, NotFound
 from ..policy import rule_pack as packs
 from ..policy.firewall import authorize_loan
@@ -29,12 +29,6 @@ SCENARIO_ENGINE_NOTE = (
     "payment or amount financed also changes; lender credits are not part of the "
     "current arbiter cash-flow model and are recorded for reference only."
 )
-
-
-def _money_label(minor: int | None) -> str:
-    if minor is None:
-        return "—"
-    return f"{minor / 100:,.2f}"
 
 
 def _apply_change(snapshot: dict[str, Any], change: dict[str, Any]) -> list[str]:
@@ -52,6 +46,12 @@ def _apply_change(snapshot: dict[str, Any], change: dict[str, Any]) -> list[str]
     if change.get("note_rate_pct") is not None:
         loan["note_rate_pct"] = str(change["note_rate_pct"])
         applied.append("loan.note_rate_pct")
+    if change.get("disclosed_apr_pct") is not None:
+        cd_disclosed["apr_pct"] = change["disclosed_apr_pct"]
+        applied.append("cd.disclosed.apr_pct")
+    if change.get("amount_financed_minor") is not None:
+        cd_disclosed["amount_financed_minor"] = change["amount_financed_minor"]
+        applied.append("cd.disclosed.amount_financed_minor")
     if change.get("finance_charge_minor") is not None:
         cd_disclosed["finance_charge_minor"] = int(change["finance_charge_minor"])
         applied.append("cd.disclosed.finance_charge_minor")
@@ -90,7 +90,11 @@ def compute_scenario(ctx: Ctx, loan_id: str, body: dict[str, Any]) -> dict[str, 
             raise NotFound("No evaluation exists for this loan. Run closing compliance first.",
                            code="SCENARIO_NO_EVALUATION")
         current = evaluations.get_evaluation(conn, ctx.tenant_id, evaluation_id)
+        if not current["is_current"]:
+            raise Invalid("Reassess the current revision before previewing.", code="EVALUATION_STALE")
         rule_pack_id = current.get("rule_pack_id")
+        if not rule_pack_id:
+            raise Invalid("Evaluation has no rule pack.", code="SCENARIO_NO_PACK")
         ver = get_version(conn, ctx.tenant_id, loan_id, current["loan_version"])
         snapshot = copy.deepcopy(ver["snapshot"])
         applied = _apply_change(snapshot, change)
@@ -99,7 +103,7 @@ def compute_scenario(ctx: Ctx, loan_id: str, body: dict[str, Any]) -> dict[str, 
         pack = packs.select_pack(conn, product_type, closing_date, rule_pack_id)
         if pack is None:
             raise Invalid("No rule pack is available for this loan.", code="SCENARIO_NO_PACK")
-        as_of = clock.now().date().isoformat()
+        as_of = current["as_of"]
         out = evaluate(snapshot, pack, as_of)
 
     proposed = out["result"]
@@ -114,9 +118,9 @@ def compute_scenario(ctx: Ctx, loan_id: str, body: dict[str, Any]) -> dict[str, 
     affected: list[str] = []
     unchanged: list[str] = []
     for rule_id in sorted(set(current_findings) | set(proposed_findings)):
-        before = current_findings.get(rule_id, {}).get("status")
-        after = proposed_findings.get(rule_id, {}).get("status")
-        if before != after:
+        before = current_findings.get(rule_id, {})
+        after = proposed_findings.get(rule_id, {})
+        if any(before.get(k) != after.get(k) for k in ("status", "blocking", "amount_minor", "intermediates", "inputs")):
             affected.append(rule_id)
         else:
             unchanged.append(rule_id)
@@ -131,6 +135,10 @@ def compute_scenario(ctx: Ctx, loan_id: str, body: dict[str, Any]) -> dict[str, 
             "change": change_v,
         })
 
+    for key, label in (("finance_charge_minor", "Computed finance charge"), ("amount_financed_minor", "Amount financed")):
+        before_value = (current["computed"] or {}).get(key)
+        after_value = (proposed["computed"] or {}).get(key)
+        line(label, before_value, after_value, _delta(before_value, after_value))
     line("Required tolerance cure (cents)",
          current_amounts.get("trid_cure_minor"), proposed_amounts.get("trid_cure_minor"),
          _delta(current_amounts.get("trid_cure_minor"), proposed_amounts.get("trid_cure_minor")))
@@ -151,6 +159,9 @@ def compute_scenario(ctx: Ctx, loan_id: str, body: dict[str, Any]) -> dict[str, 
 
     return {
         "loan_id": loan_id,
+        "evaluation_id": evaluation_id,
+        "proposed_findings": proposed["findings"],
+        "held_reason": proposed.get("held_reason"),
         "loan_version": current["loan_version"],
         "engine_version": proposed.get("engine_version"),
         "status": proposed.get("status"),
@@ -178,7 +189,4 @@ def _delta(a: int | None, b: int | None) -> int | None:
 def _delta_pp(a: str | None, b: str | None) -> str | None:
     if a is None or b is None:
         return None
-    try:
-        return f"{(float(b) - float(a)):+.4f}"
-    except (TypeError, ValueError):
-        return None
+    return f"{Decimal(b) - Decimal(a):+.4f}"

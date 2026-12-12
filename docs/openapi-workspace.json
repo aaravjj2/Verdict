@@ -3391,6 +3391,130 @@
         "title": "RunTransitionRequest",
         "type": "object"
       },
+      "ScenarioChange": {
+        "additionalProperties": false,
+        "description": "Hypothetical changes applied to a deep copy of the committed snapshot for preview only.",
+        "properties": {
+          "amount_financed_minor": {
+            "anyOf": [
+              {
+                "maximum": 999999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Financed Minor"
+          },
+          "cure_credit_minor": {
+            "anyOf": [
+              {
+                "maximum": 999999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cure Credit Minor"
+          },
+          "disclosed_apr_pct": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,8})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disclosed Apr Pct"
+          },
+          "finance_charge_minor": {
+            "anyOf": [
+              {
+                "maximum": 999999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finance Charge Minor"
+          },
+          "lender_credit_minor": {
+            "anyOf": [
+              {
+                "maximum": 999999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lender Credit Minor"
+          },
+          "loan_amount_minor": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 999999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loan Amount Minor"
+          },
+          "note_rate_pct": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,8})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note Rate Pct"
+          },
+          "origination_fee_minor": {
+            "anyOf": [
+              {
+                "maximum": 999999999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origination Fee Minor"
+          }
+        },
+        "title": "ScenarioChange",
+        "type": "object"
+      },
+      "ScenarioRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "$ref": "#/components/schemas/ScenarioChange"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "ScenarioRequest",
+        "type": "object"
+      },
       "ServicingTerms": {
         "additionalProperties": false,
         "properties": {
@@ -8260,6 +8384,79 @@
         "summary": "Update Question Status",
         "tags": [
           "transaction"
+        ]
+      }
+    },
+    "/v1/loans/{loan_id}/scenarios": {
+      "post": {
+        "description": "Read-only hypothetical correction preview. Commits nothing.",
+        "operationId": "preview_scenario_v1_loans__loan_id__scenarios_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "loan_id",
+            "required": true,
+            "schema": {
+              "title": "Loan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Scenario V1 Loans  Loan Id  Scenarios Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "security": [
+          {
+            "VerdictBearer": []
+          },
+          {
+            "VerdictWorkspaceCookie": []
+          }
+        ],
+        "summary": "Preview Scenario",
+        "tags": [
+          "tasks"
         ]
       }
     },

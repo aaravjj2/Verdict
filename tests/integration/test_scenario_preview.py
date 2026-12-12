@@ -7,6 +7,8 @@ Nothing is committed.
 
 from __future__ import annotations
 
+import pytest
+
 from tests.conftest import CLOSER
 
 
@@ -37,7 +39,7 @@ def test_scenario_preview_is_read_only_and_recalculates(env):
             # Full tolerance cure removes the shortfall; TRID_CURE flips to PASS.
             "cure_credit_minor": 61500,
             # Zeroing the origination fee shrinks prepaid finance charges, raising
-            # amount financed and the finance charge.
+            # amount financed and lowering the finance charge.
             "origination_fee_minor": 0,
         },
     })
@@ -57,21 +59,22 @@ def test_scenario_preview_is_read_only_and_recalculates(env):
 
     # Proposed values are recomputed by the arbiter against the modified snapshot.
     assert scen["proposed_amounts"]["trid_cure_shortfall_minor"] == 0
-    # Zeroing a borrower-paid finance-charge fee lowers computed finance charge, so the
-    # understatement decreases (it cannot increase from a fee removal).
-    assert 0 <= scen["proposed_amounts"]["finance_charge_understatement_minor"] < 49500
-    # The two targeted findings flip status; the scenario may resolve all blocking findings.
-    assert "TRID_CURE" in scen["affected_findings"]
+    assert scen["proposed_amounts"]["finance_charge_understatement_minor"] == 0
+    charge = next(row for row in scen["line_items"] if row["label"] == "Computed finance charge")
+    assert charge["current"] == 56318128
+    assert charge["proposed"] == 55968128
+    assert charge["change"] == -350000
+    assert scen["status"] == "REVIEW_READY"
+    assert scen["proposed_findings"] and not any(f["blocking"] for f in scen["proposed_findings"])
+    assert scen["evaluation_id"] == ev["evaluation_id"]
     assert "FINANCE_CHARGE" in scen["affected_findings"]
-    assert scen["status"] in ("HELD", "REVIEW_READY")
-
     # Affected findings reflect the status changes.
     assert "TRID_CURE" in scen["affected_findings"]
     assert "TRID_CURE" not in scen["unchanged_findings"]
 
     # Committed snapshot is unchanged.
     still = env.loan("loan-demo-001")
-    assert still["snapshot"]["cure_credit_minor"] == 0
+    assert still == committed
     assert still["readiness"] == "HELD"
     assert env.evaluate("loan-demo-001")["amounts"]["trid_cure_shortfall_minor"] == 61500
 
@@ -98,3 +101,22 @@ def test_scenario_rejects_unknown_change_field(env):
         "changes": {"cure_credit_minor": 100, "not_a_real_field": 5},
     })
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("changes", [
+    {"note_rate_pct": "NaN"}, {"note_rate_pct": "1.123456789"}, {"loan_amount_minor": 0},
+    {"finance_charge_minor": 1.1}, {"cure_credit_minor": -1}, {"origination_fee_minor": True},
+])
+def test_invalid_scenario_inputs(env, changes):
+    assert env.client.post("/v1/loans/loan-demo-001/scenarios", headers=CLOSER, json={"changes": changes}).status_code == 422
+
+
+def test_correction_scenario(env):
+    ev = load_cd(env)
+    changes = {"cure_credit_minor": 61500, "disclosed_apr_pct": ev["computed"]["apr_pct"],
+               "amount_financed_minor": ev["computed"]["amount_financed_minor"],
+               "finance_charge_minor": ev["computed"]["finance_charge_minor"]}
+    preview = env.client.post("/v1/loans/loan-demo-001/scenarios", headers=CLOSER, json={"changes": changes}).json()
+    assert preview["status"] == "REVIEW_READY"
+    assert preview["proposed_apr"]["delta_pp"] == "0.0000"
+    assert not any(f["blocking"] for f in preview["proposed_findings"])
