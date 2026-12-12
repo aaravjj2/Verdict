@@ -57,3 +57,18 @@ test("submission receipt and reassessment stay distinct from a resolved finding"
   assert.match(unavailable, /reassessment status unavailable/);
   assert.doesNotMatch(unavailable, /awaiting reassessment/);
 });
+
+const { readAmount, matchesCorrection } = await import("../../frontend/shared/ws/screens/scenario.js");
+
+test("scenario handoff requires the exact authorized operation set and evaluation", () => {
+  assert.equal(readAmount("100.01"), 10001);
+  assert.equal(readAmount("0.1"), 10);
+  for (const text of ["1e2", "1.001", "-2", "", "1,00"]) assert.throws(() => readAmount(text));
+  const preview = { loan_id: "a", evaluation_id: "e", expected_version: 2, policy_preview: { allowed: true },
+    suggested_ops: [{ op: "set_cure_credit", amount_minor: 61500 }] };
+  const scenario = { loan_id: "a", evaluation_id: "e", loan_version: 2, inputs: { cure_credit_minor: 61500 } };
+  assert.ok(matchesCorrection(preview, scenario));
+  assert.ok(!matchesCorrection(preview, { ...scenario, evaluation_id: "other" }));
+  assert.ok(!matchesCorrection(preview, { ...scenario, inputs: { ...scenario.inputs, lender_credit_minor: 1 } }));
+  assert.ok(!matchesCorrection({ ...preview, policy_preview: { allowed: false } }, scenario));
+});

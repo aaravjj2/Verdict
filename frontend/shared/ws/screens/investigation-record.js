@@ -299,6 +299,7 @@ export function correction(data, actions) {
           ${canPrepare && !noCure ? `<button class="btn btn--primary" type="button" data-action="prepare">${esc(actionLabel("PROPOSE_CORRECTION"))}</button>` : ""}
         </div>` : pending.length ? `<p class="fine">A second proposal cannot be prepared against this version while an independent decision is pending.</p>` : ""}
       </header>
+      <div data-scenario></div>
       <div class="corr__brief" aria-label="Current financial picture">
         <div><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong><small>Server calculation</small></div>
         <div><span>Credit recorded</span><strong class="num">${esc(plainMoney(loan.snapshot?.cure_credit_minor))}</strong><small>On version v${esc(loan.version)}</small></div>

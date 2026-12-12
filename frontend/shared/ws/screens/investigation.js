@@ -27,6 +27,7 @@ import { openEvidenceInspector } from "../evidence-inspector.js";
 import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 import { wireRevisionComparison } from "./revision-comparison.js";
+import { wireScenario, matchesCorrection, consequences } from "./scenario.js";
 import { wireDisclosureStudio } from "./disclosure-studio.js";
 
 /* A record action that changes the case asks this screen to re-read it, so the
@@ -247,6 +248,7 @@ function renderBody() {
     history: history,
   }[state.tab]?.(state.data) || examine(state.data, state.selected, actions);
   wireBody();
+  wireScenario(state.data, actions.prepare && !actions.pending, prepareCorrection);
   focusFee();
   afterRender();
   requestAnimationFrame(markScrollable);
@@ -431,9 +433,9 @@ async function reconcile(button) {
   });
 }
 
-async function prepareCorrection(button) {
+async function prepareCorrection(button, scenario) {
   const { loanId, data, selected, tab } = state;
-  const origin = button.closest(".inspect__actions") ? selectedFinding(data, selected) : null;
+  const origin = (scenario || button.closest(".inspect__actions")) ? selectedFinding(data, selected) : null;
   let preview;
   try {
     preview = await api.correctionPreview(loanId);
@@ -445,6 +447,10 @@ async function prepareCorrection(button) {
   if (state.loanId !== loanId || state.tab !== tab) return;
   if (state.data.loan.version !== data.loan.version || (preview.expected_version ?? data.loan.version) !== data.loan.version) {
     toast("The case revision changed. Reopen the correction from the current case.", "warn");
+    return;
+  }
+  if (scenario && (!button.isConnected || !matchesCorrection(preview, scenario))) {
+    toast("The correction changed. Preview the current terms again.", "warn");
     return;
   }
   const changes = preview.policy_preview?.changes || [];
@@ -469,6 +475,7 @@ async function prepareCorrection(button) {
     width: "760px",
     body: `<p>The server computed ${esc(plural(ops.length, "operation"))} for version ${esc(preview.expected_version ?? state.data.loan.version)}.
       Nothing has been stored yet. This is a review of the exact proposal an independent approver will receive.</p>
+      ${scenario ? `<div class="sim-result">${consequences(scenario)}</div>` : ""}
       <dl class="corr-review">
         ${origin ? `<div class="corr-review__row"><dt>Opened from finding</dt><dd>${esc(ruleTitle(origin.rule_id))} · <span class="mono">${esc(origin.finding_id)}</span></dd></div>` : ""}
         <div class="corr-review__row"><dt>Existing discrepancy</dt><dd>${blocking.length ? `${esc(plural(blocking.length, "blocking finding"))} on the current evaluation. Required cure <b class="num">${esc(plainMoney(amounts.trid_cure_minor))}</b>; recorded credit <b class="num">${esc(plainMoney(state.data.loan.snapshot?.cure_credit_minor))}</b>; outstanding shortfall <b class="num">${esc(plainMoney(amounts.trid_cure_shortfall_minor ?? 0))}</b>.` : "No blocking finding remains on this evaluation."}</dd></div>

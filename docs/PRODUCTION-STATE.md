@@ -284,3 +284,6 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 
 ### V4 · 2026-12-11
 Canonical main at ~/.local/share/opencode/worktree/98fd90/gentle-engine. Published 7e1b995. Recovered deb59f7 and 5280b0f intact. Scenario checkpoint (this commit) pins the evaluation date, rule pack and revision, adds disclosed terms, precise deltas and blocker details. 10 preview tests passed, both schemas regenerated. $563,181.28 less $3,500 gives $559,681.28, below the $562,686.28 disclosure. Zero understatement and no remaining blockers with the tested credit. Next wire the matching correction and browser-check isolation. FRMS still pending. New unshipped Cycles studies in the session visualization directory (proof.png, detail.png).
+
+### V4 · 2026-12-11
+Backend 40f474e. Scenario UI checkpoint (this commit) adds exact matching and a fresh policy check before the independent-review dialog. Chrome on isolated synthetic SYN-DEMO-0001 confirmed the snapshot stayed equal, $615 and $495 gaps both cleared and missing insurance still held the file. Local captures scenario.png and review.png in ~/.codex/visualizations/2026/12/12/01a2686d-abaa-7e01-a36b-60edb9e67869. Four transaction JS checks passed. Next finish portfolio query and review signals, then verify approval. Remote still 7e1b995.

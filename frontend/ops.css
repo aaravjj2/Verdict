@@ -611,3 +611,22 @@
   .ops-figure:nth-child(2n) { border-right: 0; }
   .ops-figure:last-child { grid-column: 1 / -1; border-bottom: 0; }
 }
+
+.sim { margin:16px 0; border-block:1px solid var(--line-strong); padding:14px 0; }
+.sim summary { cursor:pointer; font: 600 18px var(--display); }
+.sim summary span { display:inline-block; font:12px var(--mono); margin-left:12px; }
+.sim p,.sim-result p { margin:10px 0; line-height:1.5; }
+.sim-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:16px; margin:18px 0; }
+.sim-fields label { display:grid; align-content:end; gap:5px; font-weight:600; font-size:13px; }
+.sim-fields span { font:12px var(--mono); }
+.sim-fields input { width:100%; min-width:0; font:14px var(--mono); padding:10px; border:1px solid var(--line-strong); background:transparent; color:inherit; }
+.sim-buttons { display:flex; flex-wrap:wrap; gap:8px; }
+.sim-scroll { overflow:auto; }
+.sim-result table { border-collapse:collapse; width:100%; font:13px var(--mono); text-align:right; }
+.sim-result :is(th,td) { text-align:right; padding:9px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.sim-result th:first-child { text-align:left; font:500 14px var(--sans); white-space:normal; }
+.sim-result :is(th,td):nth-child(3) { background:rgba(190,147,62,.13); font-weight:bold; }
+.sim-result .fine { margin:5px 0; }
+.sim-result .btn { margin-top:12px; }
+
+.sim-result .sim-blocking { color:var(--bad); font-size:14px; }
