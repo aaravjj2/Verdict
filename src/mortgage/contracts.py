@@ -428,6 +428,20 @@ class TaskRequest(Strict):
     origin: EvidenceRequestOrigin | None = None
 
 
+class ScenarioChange(Strict):
+    """Hypothetical changes applied to a deep copy of the committed snapshot for preview only."""
+    loan_amount_minor: int | None = Field(default=None, ge=0)
+    note_rate_pct: str | None = Field(default=None, max_length=20)
+    finance_charge_minor: int | None = Field(default=None, ge=0)
+    origination_fee_minor: int | None = Field(default=None, ge=0)
+    lender_credit_minor: int | None = Field(default=None, ge=0)
+    cure_credit_minor: int | None = Field(default=None, ge=0)
+
+
+class ScenarioRequest(Strict):
+    changes: ScenarioChange
+
+
 class SubmissionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fields: dict[str, Any]

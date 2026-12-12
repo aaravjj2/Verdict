@@ -55,6 +55,7 @@ from ..contracts import (
     TaskAccessRevoke,
     TaskRequest,
     WorkspaceIdentity,
+    ScenarioRequest,
 )
 from ..db import ROOT, Database, Settings, all_rows, clock, dumps, execute, loads, new_id, one
 from ..errors import (
@@ -70,7 +71,7 @@ from ..metrics import metrics
 from ..policy import rule_pack
 from ..policy.firewall import Principal, authorize, authorize_loan, role_allows
 from ..seed import bootstrap, seed_run
-from ..services import artifacts, audit, boarding, events, proposals, queries, servicing, sessions, tasks, transaction
+from ..services import artifacts, audit, boarding, events, proposals, queries, scenarios, servicing, sessions, tasks, transaction
 from ..services.evaluations import get_evaluation, run_evaluation
 from ..services.loans import Ctx, get_loan_row, lock_loan
 from ..services.standard_disclosure import ExtractionStatus
@@ -748,6 +749,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def create_task(loan_id: str, body: TaskRequest, c: Ctx = Depends(ctx),
                     idempotency_key: str | None = Header(default=None)) -> JSONResponse:
         return json_response(201, tasks.create_task(c, loan_id, body.model_dump(), idempotency_key))
+
+    @app.post("/v1/loans/{loan_id}/scenarios", tags=["tasks"])
+    def preview_scenario(loan_id: str, body: ScenarioRequest, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+        """Read-only hypothetical correction preview. Commits nothing."""
+        return scenarios.compute_scenario(c, loan_id, body.model_dump())
 
     @app.get("/v1/tasks/{task_id}", tags=["tasks"])
     def read_task(task_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
