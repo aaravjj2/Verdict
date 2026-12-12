@@ -49,7 +49,7 @@ export function frame(data, tab) {
       ? heldCopy
       : `${loan.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "All blocking findings are cleared. External review is the next step." : "No blocking finding remains on this version."}`;
   const counts = {
-    examine: blockingCount || findings.filter((f) => f.status === "FAIL").length || null,
+    examine: blockingCount || null,
     requests: tasks.length || null,
     correction: proposals.length || null,
     history: audit.length || null,

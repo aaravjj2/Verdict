@@ -174,8 +174,14 @@ function artifactRole(artifact, data, newest) {
   const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
   const state = String(artifact.state || "").toUpperCase();
   const latest = artifact.artifact_id === newest && artifact.artifact_id !== source;
-  if (artifact.artifact_id === source) return { code: "record", label: "Document of record", note: `Governs version v${data.loan.version}`, latest };
-  if (state === "APPLIED") return { code: "superseded", label: "Superseded", note: `Applied to v${artifact.applied_to_version ?? "—"}; a later document now governs`, latest };
+  if (artifact.artifact_id === source) {
+    const applied = artifact.applied_to_version;
+    const note = applied != null && applied !== data.loan.version
+      ? `Created v${applied} · currently governs v${data.loan.version}`
+      : `Created and governs v${data.loan.version}`;
+    return { code: "record", label: "Document of record", note, latest };
+  }
+  if (state === "APPLIED") return { code: "superseded", label: "Superseded", note: `Created v${artifact.applied_to_version ?? "—"} · superseded by a later disclosure`, latest };
   if (state === "REJECTED" || state === "FAILED") return { code: "refused", label: "Refused", note: "Never governed the loan", latest };
   if (state === "EVIDENCE_ONLY") return { code: "evidence", label: "Evidence only", note: "Kept on the case; did not change figures", latest };
   return { code: "unresolved", label: "Unresolved", note: "Waiting on the server's intake worker", latest };
@@ -300,7 +306,7 @@ export function correction(data, actions) {
         ${(ready || canPrepare || actions.request) && !pending.length ? `<div class="corr__buttons">
           ${ready ? `<button class="btn" type="button" data-action="ready">${esc(actionLabel("PROPOSE_READY_FOR_EXTERNAL_REVIEW"))}</button>` : ""}
           ${actions.request && loan.workflow?.next_action_for_role !== "REQUEST_EVIDENCE" ? `<button class="btn" type="button" data-action="request">${esc(actionLabel("REQUEST_EVIDENCE"))}</button>` : ""}
-          ${canPrepare && !noCure ? `<button class="btn btn--primary" type="button" data-action="prepare">${esc(actionLabel("PROPOSE_CORRECTION"))}</button>` : ""}
+          ${canPrepare && !noCure && loan.workflow?.next_action_for_role !== "PROPOSE_CORRECTION" ? `<button class="btn btn--primary" type="button" data-action="prepare">${esc(actionLabel("PROPOSE_CORRECTION"))}</button>` : ""}
         </div>` : pending.length ? `<p class="fine">A second proposal cannot be prepared against this version while an independent decision is pending.</p>` : ""}
       </header>
       <div data-scenario></div>

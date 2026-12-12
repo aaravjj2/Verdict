@@ -715,6 +715,12 @@
  .verify__table td { font-size:12px; }
 }
 
+.ea__summary ul { margin: 8px 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; color: var(--ink); }
+.ea__advanced > summary { cursor: pointer; list-style: none; padding: 2px 0; font-size: 13px; color: var(--ink); }
+.ea__advanced > summary::before { content: "+ "; color: #d5b67d; font-family: var(--mono); }
+.ea__advanced[open] > summary::before { content: "− "; }
+.ea__advanced[open] > summary { margin-bottom: 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+
 .case-steps { display:grid; grid-template-columns:1.35fr 1.1fr .75fr; border-block:1px solid var(--line); flex:none; margin-bottom:12px }
 .case-steps div { display:flex; align-items:baseline; gap:6px 16px; padding:10px 8px; flex-wrap:wrap; border-top:2px solid transparent }
 .case-steps .current {border-color:#d5b67d}

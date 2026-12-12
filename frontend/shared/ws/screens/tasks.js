@@ -137,8 +137,8 @@ function fieldMarkup(name, field) {
         ${(field.options || []).map((option) => `<option value="${esc(option)}">${esc(titleCase(option))}</option>`).join("")}</select></label>`;
   }
   return `<label class="field" for="${id}"><span>${esc(field.label)}${field.required ? " *" : ""}</span>
-    <input id="${id}" name="${name}" ${field.type === "money" ? 'inputmode="decimal" placeholder="0.00"' : field.type === "date" ? 'placeholder="YYYY-MM-DD"' : ""} ${field.required ? 'aria-required="true"' : ""}>
-    ${field.type === "money" ? `<span class="hint">Dollars and cents, e.g. 1,450.00.</span>` : ""}</label>`;
+    <input id="${id}" name="${name}" ${field.type === "money" ? 'inputmode="decimal" placeholder="0.00"' : field.type === "date" ? 'placeholder="YYYY-MM-DD"' : name === "open_exception" ? 'placeholder="Optional: describe any unresolved policy exception"' : ""} ${field.required ? 'aria-required="true"' : ""}>
+    ${field.type === "money" ? `<span class="hint">Dollars and cents, e.g. 1,450.00.</span>` : name === "open_exception" ? `<span class="hint">Leave blank if no unresolved underwriting or coverage exception remains.</span>` : ""}</label>`;
 }
 
 export async function viewTask(taskId) {
@@ -259,7 +259,8 @@ function peer(task) {
           <p>${validated
             ? `The closing team requested ${esc(requestPhrase(task))} for this case. The server validated the submission; no lender figure was changed by it.`
             : `The closing team requested ${esc(requestPhrase(task))} for this case. The server permits only the fields below.`}</p>
-          <p class="fine">Requested by the closing team${task.expected_version != null ? ` · version ${esc(task.expected_version)}` : ""} · task ${esc(task.task_id)}</p>
+          <p class="fine">Requested by the closing team${task.loan_ref ? ` · case ${esc(task.loan_ref)}` : ""}${task.expected_version != null ? ` · version ${esc(task.expected_version)}` : ""}</p>
+          <details class="tech"><summary>Reference identifier</summary><p class="mono fine">${esc(task.task_id)}</p></details>
         </section>
         <section class="panel panel--quiet">
           <p class="panel__k">${validated ? "After the submission" : "Confirmation"}</p>
@@ -288,6 +289,16 @@ function wirePeer(task) {
     form.elements.fee_key.value = task.requested_fee_key;
     form.elements.fee_key.readOnly = true;
   }
+  const syncCoverageRequired = () => {
+    const bound = form.elements.binder_status?.value === "BOUND";
+    const cov = form.elements.coverage_amount_minor;
+    if (!cov) return;
+    cov.toggleAttribute("aria-required", bound);
+    const labelSpan = cov.closest("label")?.querySelector(":scope > span");
+    if (labelSpan) labelSpan.textContent = bound ? "Coverage amount *" : "Coverage amount";
+  };
+  form.elements.binder_status?.addEventListener("change", syncCoverageRequired);
+  syncCoverageRequired();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const errorBox = document.getElementById("task-error");

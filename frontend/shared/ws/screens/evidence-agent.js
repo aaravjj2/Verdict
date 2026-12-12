@@ -170,14 +170,36 @@ export function evidenceAgent(data) {
   const setup = readStoredSetup();
   const mayRun = can("agent.run");
   const loan = data.loan;
+  const findings = data.findings || [];
+  const blocking = findings.filter((f) => f.blocking);
+  const uncertain = findings.filter((f) => f.status === "UNKNOWN");
+  const pendingTasks = (data.tasks || []).filter((t) => ["CREATED", "INVITED", "SUBMITTED"].includes(t.state));
+  const summaryLines = [
+    blocking.length
+      ? `${plural(blocking.length, "active blocking finding")} already identified by the server.`
+      : "No active blocking findings remain on this version.",
+    uncertain.length
+      ? `${plural(uncertain.length, "check")} cannot be decided yet because supporting evidence is missing.`
+      : "No checks are currently marked uncertain for missing evidence.",
+    pendingTasks.length
+      ? `${plural(pendingTasks.length, "counterparty evidence request")} in progress.`
+      : "No counterparty evidence request is currently awaiting a response.",
+  ];
   return [
     '<div class="ea" data-evidence-agent data-loan-id="' + esc(loan.loan_id) + '" data-loan-version="' + esc(loan.version) + '">',
     '  <header class="ea__head">',
-    '    <div><p class="kicker">Governed model execution · read-only</p><h2>Evidence Review Agent</h2>',
-    '      <p>Inspect the source documents, extracted fields, deterministic findings, outstanding evidence requests, and audit integrity. The agent cannot change the case.</p></div>',
+    '    <div><p class="kicker">Case investigation · read-only</p><h2>Investigation summary</h2>',
+    '      <p>Review what the server already checked, what remains uncertain, and whether more evidence is needed. AI-assisted narration is optional and never changes committed figures.</p></div>',
     '    <div class="ea__meta"><span>' + esc(loan.external_ref) + '</span><span>Version ' + esc(loan.version) + '</span>' + badge("Read-only scope", "ok") + '<button class="btn" type="button" data-ea-jump hidden>View saved report</button></div>',
     '  </header>',
     preflight(data),
+    '  <section class="panel ea__summary">',
+    '    <div class="panel__head"><h2>What is known on v' + esc(loan.version) + '</h2><span>Deterministic checks · no AI required</span></div>',
+    '    <ul>' + summaryLines.map((line) => '<li>' + esc(line) + '</li>').join("") + '</ul>',
+    '    <p class="fine">Use <strong>Review → Findings</strong> for exact fee differences and <strong>Resolve → Evidence requests</strong> if supporting documents are missing. Optional AI-assisted review below can draft a read-only narrative citing these records.</p>',
+    '  </section>',
+    '  <details class="panel ea__advanced">',
+    '    <summary><span><strong>Advanced: optional AI-assisted review</strong> <span class="fine">· bring your own provider key (read-only)</span></span></summary>',
     '  <div class="ea__grid">',
     '    <section class="panel ea__setup">',
     '      <div class="panel__head"><h2>Model connection</h2><span>Bring your own key</span></div>',
@@ -216,7 +238,8 @@ export function evidenceAgent(data) {
     '    <p class="fine" data-ea-run-note></p>',
     '    ' + (mayRun ? "" : '<p class="fine">This account cannot authorize agent runs. The server remains the authority for permissions.</p>'),
     '  </section>',
-    '  <section class="panel ea__output" data-ea-output aria-live="polite"><div class="ea__empty">No evidence review has been run in this tab. Configure a model, test tool calling, then authorize a review.</div></section>',
+    '  </details>',
+    '  <section class="panel ea__output" data-ea-output aria-live="polite"><div class="ea__empty">No optional AI-assisted review has been run in this tab. Deterministic findings above are already complete.</div></section>',
     '  <section class="panel ea__history">',
     '    <div class="panel__head"><h2>Server run record</h2><span>Gateway receipts · not model narrative</span></div>',
     '    <div data-ea-history><p class="fine">Reading the latest evidence-review run…</p></div>',
