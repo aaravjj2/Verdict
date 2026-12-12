@@ -167,6 +167,13 @@ table { border-collapse: collapse; width: 100%; }
 
 /* ── notices, badges, chips ─────────────────────────────────────────────── */
 .notice { border: 1px solid var(--line-strong); border-left-width: 3px; padding: 14px 16px; margin: 12px 0; background: var(--surface); }
+
+/* ── portfolio action queue ─────────────────────────────────────────────── */
+.folio__queue-bar { margin: 10px 0 14px; }
+.folio__queue { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+@media (max-width: 720px) {
+  .folio__queue-bar { margin: 8px 0 10px; }
+}
 .notice--ok { border-left-color: var(--ok); }
 .notice--warn { border-left-color: var(--warn); }
 .notice--bad { border-left-color: var(--signal); }
