@@ -130,7 +130,9 @@ function liveFacts(item, state) {
   const persona = personaFor(role);
   const who = role === "system"
     ? "Verdict's worker (no person needs to act)"
-    : persona ? `${persona.display_name} · ${ROLE_LABEL[persona.role] || persona.role}` : ROLE_LABEL[role] || role || "No one";
+    : persona ? `${persona.display_name} · ${ROLE_LABEL[persona.role] || persona.role}`
+    : !role || role === "none" ? (state.loan.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "None — review complete" : "No action assigned")
+    : ROLE_LABEL[role] || role;
   // The seeded title describes where the case started; once the server moves it on, say where it is now.
   const awaiting = state.workflow.awaiting || [];
   const now = awaiting.length ? `Waiting on ${persona ? persona.display_name : ROLE_LABEL[role] || role}`
@@ -138,6 +140,7 @@ function liveFacts(item, state) {
     : stageCopy(state.workflow.stage, state.workflow);
   return {
     now,
+    ready: state.loan.readiness === "READY_FOR_EXTERNAL_REVIEW",
     head: `<span class="gcase__stage">${esc(stageCopy(state.workflow.stage, state.workflow))}</span>
       ${badge(readinessLabel(state.loan.readiness), toneFor(state.loan.readiness))}
       <span class="mono gcase__ver">v${esc(state.loan.version)}</span>`,
@@ -211,7 +214,10 @@ async function fillLive(root, close) {
       const view = liveFacts(item, await readCase(item));
       row.querySelector("[data-guide-head]").innerHTML = view.head;
       const title = row.querySelector("[data-guide-title]");
-      if (title && view.now) title.innerHTML = `${esc(view.now)} <span class="fine">Seeded as: ${esc(item.title)}</span>`;
+      if (title && view.now) {
+        const settled = view.ready;
+        title.innerHTML = settled ? esc(view.now) : `${esc(view.now)} <span class="fine">Seeded as: ${esc(item.title)}</span>`;
+      }
       row.querySelector("[data-guide-body]").innerHTML = view.facts;
       // The person who acts next is the server's responsible role, not the role the case was seeded for.
       if (view.persona) {
