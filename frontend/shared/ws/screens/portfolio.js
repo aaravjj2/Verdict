@@ -92,7 +92,7 @@ const priority = l => l.workflow?.actionable_by_me ? 0 : financial(l) ? 1 : need
 function work(loan) {
   const link = (tab, label) => `<a href="#/loans/${esc(loan.loan_id)}/${tab}">${esc(label)}</a>`;
   const links = [];
-  if (loan.pending_proposal_count) links.push(canDecide() ? '<a href="#/approvals">Decide proposal</a>' : link("correction","Awaiting approver"));
+  if (loan.pending_proposal_count) links.push(canDecide() ? `<a href="#/approvals/${esc(loan.loan_id)}">Decide proposal</a>` : link("correction","Awaiting approver"));
   if (loan.open_task_count) links.push(link("requests", (loan.workflow?.awaiting || []).map(t => titleCase(t.kind.replaceAll("_"," "))).join(", ") || "Evidence requests"));
   if (loan.review_error) links.push(link("agent","Report integrity error"));
   else if (stale(loan)) links.push(link("agent", `Reassess v${loan.review_version} review`));
@@ -255,8 +255,8 @@ function register(items, total) {
         <td data-label="Blockers" class="num">${loan.blocking_finding_count ? '<span class="badge badge--bad">' + esc(loan.blocking_finding_count) + '</span>' : '<span class="quiet">—</span>'}</td>
         <td data-label="Evidence" class="num">${loan.open_task_count ? '<span class="badge badge--warn">' + esc(loan.open_task_count) + '</span>' : '<span class="quiet">—</span>'}</td>
         <td data-label="Approvals" class="num">${loan.pending_proposal_count ? '<span class="badge badge--warn">' + esc(loan.pending_proposal_count) + '</span>' : '<span class="quiet">—</span>'}</td>
-        <td data-label="Next action">${nextActionCell(loan)}<div class="work-links">${work(loan)}</div></td>
-        <td data-label="Differences" class="num">${exposureCell(loan)}</td>
+        <td data-label="Next action"><div>${nextActionCell(loan)}<div class="work-links">${work(loan)}</div></div></td>
+        <td data-label="Differences" class="num"><div>${exposureCell(loan)}</div></td>
         <td data-label="Version" class="num">v${esc(loan.version)}</td>
         <td class="num"><a href="#/loans/${esc(loan.loan_id)}/examine" aria-label="Examine ${esc(loan.external_ref || "")}">→</a></td>
       </tr>`;

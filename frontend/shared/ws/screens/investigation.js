@@ -495,7 +495,7 @@ async function prepareCorrection(button, scenario) {
         <div class="corr-review__row"><dt>Resulting state</dt><dd>The proposal enters <b>PENDING_REVIEW</b>. The case does not advance and no figure changes until an independent approval is recorded.</dd></div>
       </dl>
       <label class="field"><span>Reason for the correction</span>
-        <input name="reason" value="Tolerance cure credit and corrected disclosed terms per reconciliation of v${esc(preview.expected_version ?? state.data.loan.version)}" maxlength="500"></label>
+        <input name="reason" value="${scenario && origin ? esc(`Scenario review · ${origin.rule_id} · ${origin.finding_id} · `) : ""}Server correction for v${esc(preview.expected_version ?? state.data.loan.version)}" maxlength="500"></label>
       <details class="tech"><summary>Server operations</summary><pre>${esc(JSON.stringify(ops, null, 2))}</pre></details>
       <p class="fine">${esc(preview.note || "Preview only; nothing was stored.")}</p>`,
     confirm: "Submit for independent approval",

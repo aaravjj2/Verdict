@@ -39,7 +39,7 @@ function valuesTable(proposal, loan) {
 const state = { selected: null, items: [], refs: new Map(), flash: "" };
 let decisionRequest = 0;
 
-export async function viewApprovals() {
+export async function viewApprovals(loanId) {
   if (!canDecide()) {
     paint(`<div class="page appr"><header class="i-head"><div><p class="kicker">Independent approval</p><h1>Approvals</h1></div></header>
       <div class="quiet quiet--box"><p>Approvals are not available to this account.</p>
@@ -63,11 +63,19 @@ export async function viewApprovals() {
       paint(emptyPage());
       return;
     }
+    if (loanId) {
+      const match = items.find(item => item.loan_id === loanId && item.status === "PENDING_REVIEW");
+      if (!match) {
+        paint('<div class="page appr"><h1>No current proposal in this queue for that case</h1><a class="btn" href="#/approvals">All decisions</a></div>');
+        return;
+      }
+      state.selected = match.proposal_id;
+    }
     if (!items.some((item) => item.proposal_id === state.selected)) state.selected = items[0].proposal_id;
     await render();
   } catch (error) {
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
-    wireRetry(() => viewApprovals());
+    wireRetry(() => viewApprovals(loanId));
   }
 }
 

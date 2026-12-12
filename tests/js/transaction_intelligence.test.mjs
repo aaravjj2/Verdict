@@ -58,7 +58,7 @@ test("submission receipt and reassessment stay distinct from a resolved finding"
   assert.doesNotMatch(unavailable, /awaiting reassessment/);
 });
 
-const { readAmount, matchesCorrection } = await import("../../frontend/shared/ws/screens/scenario.js");
+const { readAmount, matchesCorrection, inputRows } = await import("../../frontend/shared/ws/screens/scenario.js");
 
 test("scenario handoff requires the exact authorized operation set and evaluation", () => {
   assert.equal(readAmount("100.01"), 10001);
@@ -71,4 +71,10 @@ test("scenario handoff requires the exact authorized operation set and evaluatio
   assert.ok(!matchesCorrection(preview, { ...scenario, evaluation_id: "other" }));
   assert.ok(!matchesCorrection(preview, { ...scenario, inputs: { ...scenario.inputs, lender_credit_minor: 1 } }));
   assert.ok(!matchesCorrection({ ...preview, policy_preview: { allowed: false } }, scenario));
+});
+
+test("input movements preserve eight-place rates, missing credits and a single cent", () => {
+  const fields = [["note_rate_pct", "Rate", "6.00000001"], ["cure_credit_minor", "Credit", 1999], ["lender_credit_minor", "Lender", null]];
+  assert.deepEqual(inputRows(fields, {note_rate_pct:"6.00000002", cure_credit_minor:2000, lender_credit_minor:0})
+    .map(row => row.change), ["+0.00000001 pp", "+$0.01", "—"]);
 });

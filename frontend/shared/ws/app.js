@@ -48,7 +48,7 @@ async function route() {
       case "newloan": await viewNewLoan(current.id); break;
       case "tasks": await viewTasks(); break;
       case "task": await viewTask(current.id); break;
-      case "approvals": await viewApprovals(); break;
+      case "approvals": await viewApprovals(current.parts[1]); break;
       case "activity": await viewActivity(); break;
       case "settings": await viewSettings(); break;
       case "verify": await viewVerify(current.step); break;

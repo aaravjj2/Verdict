@@ -1,5 +1,6 @@
 import { api, esc, plainMoney, signedMoney, errorNotice } from "../core.js";
 import { fromMinor } from "../../../lib/format.js";
+import { revisionMovement } from "./revision-comparison.js";
 import { ruleTitle } from "./investigation-exam.js";
 
 export function scenarioInputs(preview) {
@@ -31,14 +32,29 @@ export function readAmount(text) {
   return Number(whole + fraction.padEnd(2, "0"));
 }
 
-export function consequences(result) {
+export function inputRows(fields, inputs) {
+  return fields.filter(([key]) => Object.hasOwn(inputs, key)).map(([key, label, current]) => {
+    const proposed = inputs[key];
+    const rate = key.endsWith("_pct");
+    const display = v => rate ? v == null ? "—" : v + "%" : plainMoney(v);
+    return {label, before: display(current), after: display(proposed), change: revisionMovement(current, proposed, rate ? "rate" : "money")};
+  });
+}
+
+export function consequences(result, pinned) {
   const blockers = result.proposed_findings.filter(f => f.blocking);
   return `<p><b>Hypothetical · ${esc(result.status.replaceAll("_"," "))}</b> · ${blockers.length} blocking</p>
-    <div class="sim-scroll" tabindex="0" role="region" aria-label="Scenario results"><table><thead><tr><th>Calculation</th><th>Current</th><th>Proposed</th><th>Change</th></tr></thead>
-    <tbody>${result.line_items.map(row => {
+    <div class="sim-scroll" tabindex="0" role="region" aria-label="Scenario results"><table>
+    <thead><tr><th>Proposed inputs</th><th>Current</th><th>Proposed</th><th>Change</th>${pinned ? "<th>Pinned</th>" : ""}</tr></thead>
+    <tbody>${result.inputRows.map(row => `<tr><th>${esc(row.label)}</th><td>${esc(row.before)}</td><td>${esc(row.after)}</td><td>${esc(row.change)}</td>
+      ${pinned ? `<td>${esc(pinned.inputRows.find(r => r.label === row.label)?.after ?? row.before)}</td>` : ""}</tr>`).join("")}
+    ${pinned ? pinned.inputRows.filter(row => !result.inputRows.some(r => r.label === row.label)).map(row => `<tr><th>${esc(row.label)}</th><td>${esc(row.before)}</td><td>${esc(row.before)}</td><td>Unchanged</td><td>${esc(row.after)}</td></tr>`).join("") : ""}
+    </tbody><tbody><tr><th colspan="${pinned ? 5 : 4}">Recalculated results</th></tr>
+    ${result.line_items.map(row => {
       const rate = row.label.includes("(%)") || row.label.includes("(pp)");
       const format = v => rate ? v ?? "—" : plainMoney(v);
-      return `<tr><th>${esc(row.label.replace(" (cents)", ""))}</th><td>${esc(format(row.current))}</td><td>${esc(format(row.proposed))}</td><td>${esc(rate ? format(row.change) : row.change == null ? "—" : signedMoney(row.change))}</td></tr>`;
+      return `<tr><th>${esc(row.label.replace(" (cents)", ""))}</th><td>${esc(format(row.current))}</td><td>${esc(format(row.proposed))}</td><td>${esc(rate ? format(row.change) : row.change == null ? "—" : signedMoney(row.change))}</td>
+        ${pinned ? `<td>${esc(format(pinned.line_items.find(r => r.label === row.label)?.proposed))}</td>` : ""}</tr>`;
     }).join("")}</tbody></table></div>
     ${result.proposed_findings.filter(f => f.blocking || result.affected_findings.includes(f.rule_id)).sort((a,b) => Number(b.blocking) - Number(a.blocking)).map(f =>
       `<p class="fine ${f.blocking ? "sim-blocking" : ""}"><b>${esc(ruleTitle(f.rule_id))}</b> · ${esc(f.status)} · ${f.blocking ? "Still blocking" : "Nonblocking"}${result.affected_findings.includes(f.rule_id) ? " · changed" : ""}</p>`).join("")}`;
@@ -70,7 +86,18 @@ export function wireScenario({ loan, evaluation, selected }, canPrepare, prepare
     <button type="reset" class="btn">Clear</button></div></form>
     <div role="status" class="sim-result"></div></details>`;
   const form = host.querySelector("form"), result = host.querySelector('[role="status"]');
-  let revision = 0;
+  let revision = 0, pinned;
+  const pin = document.createElement("button");
+  pin.type = "button";
+  pin.className = "btn";
+  pin.hidden = true;
+  pin.textContent = "Remove pinned comparison";
+  form.querySelector(".sim-buttons").append(pin);
+  pin.onclick = () => {
+    pinned = null;
+    pin.hidden = true;
+    form.oninput();
+  };
   form.oninput = form.onreset = () => { revision++; result.replaceChildren(); };
   const suggestion = host.querySelector("[data-suggest]");
   if (suggestion) suggestion.onclick = async () => {
@@ -101,11 +128,25 @@ export function wireScenario({ loan, evaluation, selected }, canPrepare, prepare
       if (token !== revision) return;
       if (scenario.evaluation_id !== evaluation.evaluation_id || scenario.loan_version !== loan.version) throw new Error("The case changed. Refresh before comparing.");
       scenario.inputs = inputs;
-      result.innerHTML = consequences(scenario) + (matchesCorrection(preview, scenario)
+      scenario.inputRows = inputRows(fields, inputs);
+      result.innerHTML = consequences(scenario, pinned) + (matchesCorrection(preview, scenario)
         ? '<button class="btn btn--primary" type="button">Review matching correction</button>'
         : '<p>Exploration only. Only an exact match to an authorized correction can enter review.</p>');
       const button = result.querySelector("button");
       if (button) button.onclick = () => prepare(button, scenario);
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "btn";
+      save.textContent = pinned ? "Replace pinned comparison" : "Pin for comparison";
+      save.onclick = () => {
+        pinned = scenario;
+        pin.hidden = false;
+        save.textContent = "Pinned for this view";
+        save.disabled = true;
+        form.querySelector("input").focus();
+        result.replaceChildren();
+      };
+      result.append(" ", save);
       result.scrollIntoView({block:"nearest"});
     } catch (e) { if (token === revision) result.innerHTML = errorNotice(e); }
   };
