@@ -113,3 +113,65 @@ def test_missing_required_value_is_reported_only_when_extractor_expects_it(monke
     labels = [i["label"] for i in out["items"] if i["classification"] == "MISSING_EVIDENCE"]
     assert labels == ["APR"]
     assert all(i["sources"] for i in out["items"])
+
+
+def test_ordinary_estimate_to_close_changes_are_not_same_kind_conflicts(monkeypatch):
+    def disclosure(kind, value):
+        return doc(kind, "art-" + kind, None, "EVIDENCE_ONLY", {
+            "/issue_date": field("/issue_date", f"2026-10-{value}"),
+            "/apr_pct": field("/apr_pct", f"7.{value}"),
+        }, fees={"fee": {"identity": "title", "label": "Title", "field": field("/amount_minor", value)}})
+
+    estimate = disclosure("loan_estimate", 10)
+    close = disclosure("closing_disclosure", 12)
+    assert analyze(monkeypatch, [estimate, close])["items"] == []
+    second = disclosure("loan_estimate", 13)
+    second["artifact"].update(artifact_id="revised", received_at="2026-02-01T00:00:00Z")
+    out = analyze(monkeypatch, [estimate, close, second])
+    assert out["summary"]["confirmed_conflicts"] == 3
+    for item in out["items"]:
+        assert [source["artifact_id"] for source in item["sources"]] == ["art-loan_estimate", "revised"]
+
+
+def test_term_change_compares_same_kind_and_latest_pair(monkeypatch):
+    out = analyze(monkeypatch, [
+        doc("loan_estimate", "estimate", None, "EVIDENCE_ONLY", {"/note_rate_pct": field("/note_rate_pct", "7")}),
+        doc("closing_disclosure", "closing-a", 2, "APPLIED", {"/note_rate_pct": field("/note_rate_pct", "7")}),
+        doc("closing_disclosure", "closing-b", 3, "APPLIED", {"/note_rate_pct": field("/note_rate_pct", "7.125")}),
+    ])
+    assert {i["classification"] for i in out["items"]} == {"LEGITIMATE_REVISION", "POTENTIAL_DISCREPANCY"}
+    assert all(i["sources"][-1]["artifact_id"] == "closing-b" for i in out["items"])
+
+
+def test_uncertain_terms_never_create_a_financial_impact(monkeypatch):
+    out = analyze(monkeypatch, [
+        doc("loan_estimate", "estimate", None, "EVIDENCE_ONLY", {
+            "/note_rate_pct": field("/note_rate_pct", None, status="missing"),
+            "/loan_amount_minor": field("/loan_amount_minor", 20000000, status="ambiguous"),
+            "/apr_pct": field("/apr_pct", None, status="missing"),
+        }),
+        doc("closing_disclosure", "closing", 2, "APPLIED", {
+            "/note_rate_pct": field("/note_rate_pct", "7.125"),
+            "/loan_amount_minor": field("/loan_amount_minor", 40000000, status="confirmed"),
+        }),
+    ])
+    assert out["summary"]["ambiguous_extractions"] == 2
+    assert out["summary"]["missing_evidence"] == 0
+    assert all(i["financial_impact_minor"] is None for i in out["items"])
+
+
+def test_unapplied_copy_is_not_superseded_by_unrelated_version(monkeypatch):
+    out = analyze(monkeypatch, [
+        doc("closing_disclosure", "copy", None, "EVIDENCE_ONLY", {"/apr_pct": field("/apr_pct", "7.21")}),
+        doc("closing_disclosure", "closing", 2, "APPLIED", {"/apr_pct": field("/apr_pct", "7.26")}),
+    ])
+    assert out["items"][0]["classification"] == "CONFIRMED_CONFLICT"
+
+
+def test_repeated_fee_label_in_one_document_never_conflicts_with_itself(monkeypatch):
+    out = analyze(monkeypatch, [
+        doc("loan_estimate", "estimate", None, "EVIDENCE_ONLY", {},
+            fees={str(i): {"identity": "Title", "label": "Title", "field": field("/amount_minor", i)}
+                  for i in (100, 200)}),
+    ])
+    assert out["items"] == []

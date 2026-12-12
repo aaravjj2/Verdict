@@ -16,6 +16,7 @@ from mortgage.services.standard_disclosure import (
     ExtractionStatus,
     _detect_document_type,
     _extract_closing_disclosure,
+    _extract_fees_generic,
     _extract_loan_estimate,
     _money,
     _rate,
@@ -262,3 +263,82 @@ def test_field_provenance_shape():
             ExtractionStatus.MISSING,
         }
         assert "raw_text" in f
+
+def test_malformed_money_never_truncates_or_combines_values():
+    for raw in ("$12.345", "$1,2.99", "$25 $10", "1200.5x", "1e4"):
+        assert _money(raw) is None
+
+
+def test_pdf_sources_match_the_actual_page_and_value(monkeypatch):
+    from mortgage.services import standard_disclosure as parser
+
+    pages = [
+        ["CLOSING DISCLOSURE  PAGE 1 OF 5", "LOAN ID # 123456789", "Loan Amount $200,007", "Interest Rate 4.625%"],
+        ["Closing Costs $3,410.86", "Cash to Close $21,010.01", "A. Origination Charges", "01 Application Fee $401.25"],
+        ["Annual Percentage Rate (APR). Your costs over the loan term. 4.780%",
+         "Finance Charge. The dollar amount the loan will cost you.", "$203,234.56", "Amount Financed."],
+        ["$199,999.99", "Total of Payments. $403,241.56"],
+    ]
+    monkeypatch.setattr(parser, "_read_pages", lambda data: pages)
+    result = parser.parse(b"sample")
+    by_key = {row["json_pointer"]: row for row in result["fields"]}
+    for key, page, raw in [
+        ("/loan_amount_minor", 1, "$200,007"), ("/note_rate_pct", 1, "4.625%"),
+        ("/closing_costs_minor", 2, "$3,410.86"), ("/cash_to_close_minor", 2, "$21,010.01"),
+        ("/apr_pct", 3, "4.780%"), ("/finance_charge_minor", 3, "$203,234.56"),
+        ("/closing_disclosure/fees/0/amount_minor", 2, "$401.25"),
+        ("/total_of_payments_minor", 4, "$403,241.56"),
+    ]:
+        assert result["regions"][key] == [page, raw]
+        assert by_key[key]["bbox"] is None
+    assert by_key["/amount_financed_minor"]["normalized_value"] is None
+    assert by_key["/amount_financed_minor"]["page"] is None
+    assert result["document"]["disclosed"]["finance_charge_minor"] == 20323456
+    assert by_key["/cash_to_close_minor"]["normalized_value"] == 2101001
+
+
+def test_rate_label_cannot_take_a_number_from_the_next_page():
+    result = _extract_loan_estimate([["Annual Percentage Rate (APR)"], ["4.274%"]])
+    assert result["apr_pct"] == (None, ExtractionStatus.MISSING)
+
+
+def test_fee_unit_prices_are_not_candidates_and_printed_total_is_preserved():
+    fees = _extract_fees_generic([[
+        "F. Prepaids",
+        "Prepaid Interest  ( $17.44  per day for 15 days @ 3.875%) $262",
+        "Homeowner’s Insurance $100.83 per month for 23 mo. $202",
+    ]], doc_type="loan_estimate")
+    assert [fee["amount_minor"] for fee in fees] == [26200, 20200]
+    assert [fee["amount_text"] for fee in fees] == ["$262", "$202"]
+    assert all(fee["extraction_status"] == "extracted" for fee in fees)
+
+
+def test_fee_with_true_multiple_amounts_stays_ambiguous():
+    fees = _extract_fees_generic([[
+        "E. Taxes and Other Government Fees",
+        "Recording Fees $40.00 Mortgage: $45.00 $85.00",
+    ]], doc_type="closing_disclosure")
+    assert len(fees) == 1
+    assert fees[0]["amount_minor"] is None
+    assert fees[0]["amount_text"] == "$40.00"
+    assert fees[0]["extraction_status"] == ExtractionStatus.AMBIGUOUS.value
+
+
+def test_calculation_label_does_not_take_an_adjacent_row_amount():
+    result = _extract_closing_disclosure([[
+        "Finance Charge.",
+        "Amount Financed. $162,000.00",
+        "Total of Payments. Total you will have paid after you make all payments. $285,803.36",
+    ]])
+    assert result["finance_charge_minor"] == (None, ExtractionStatus.MISSING)
+    assert result["amount_financed_minor"] == (16200000, ExtractionStatus.EXTRACTED)
+    assert result["total_of_payments_minor"] == (28580336, ExtractionStatus.EXTRACTED)
+
+
+def test_calculation_label_rejects_fractional_cents():
+    result = _extract_closing_disclosure([[
+        "Finance Charge. The dollar amount the loan will cost you. $118,830.275",
+        "Amount Financed. $162,000.00",
+    ]])
+    assert result["finance_charge_minor"] == (None, ExtractionStatus.MISSING)
+    assert result["amount_financed_minor"] == (16200000, ExtractionStatus.EXTRACTED)
