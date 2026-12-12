@@ -1,0 +1,80 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [ 4 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 792 612 ]
+/Parent 2 0 R
+/Contents 5 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 1145
+>>
+stream
+BT /F1 8 Tf 15 TL 32 564 Td
+/F1 15 Tf
+(VERDICT SYNTHETIC LOAN ESTIMATE 1) Tj T*
+/F1 8 Tf 20 TL T* 15 TL
+(Loan reference: SYN-DEMO-0001) Tj T*
+(Revision: 1) Tj T*
+(Issued on: 2026-10-20) Tj T*
+(APR \050%\051: 7.1163) Tj T*
+(Finance charge \050cents\051: 56268628) Tj T*
+(Amount financed \050cents\051: 39534932) Tj T*
+(Fee: origination_fee | Origination fee | A | 350000 | ZERO | BORROWER | NOT_SHOPPABLE | true) Tj T*
+(Fee: underwriting_fee | Underwriting fee | A | 115068 | ZERO | BORROWER | NOT_SHOPPABLE | true) Tj T*
+(Fee: appraisal_fee | Appraisal fee | B | 65000 | ZERO | BORROWER | NOT_SHOPPABLE | false) Tj T*
+(Fee: recording_fee | Recording fees | E | 20000 | TEN_PERCENT | BORROWER | NOT_SHOPPABLE | false) Tj T*
+(Fee: title_lenders_policy | Title \226 lender's title policy | C | 150000 | TEN_PERCENT | BORROWER | SHOPPED_FROM_LIST | false) Tj T*
+(Fee: title_settlement_fee | Title \226 settlement agent fee | C | 90000 | TEN_PERCENT | BORROWER | SHOPPED_FROM_LIST | false) Tj T*
+(Fee: homeowners_insurance_premium | Homeowner's insurance premium \05012 mo\051 | F | 150000 | UNLIMITED | BORROWER | BORROWER_SELECTED | false) Tj T*
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000113 00000 n 
+0000000162 00000 n 
+0000000370 00000 n 
+trailer
+<<
+/Size 6
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+1567
+%%EOF

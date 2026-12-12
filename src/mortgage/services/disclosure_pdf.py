@@ -10,6 +10,9 @@ from itertools import chain
 from pypdf import PdfReader, apply_configuration
 
 HEADER = "VERDICT SYNTHETIC CLOSING DISCLOSURE 1"
+LOAN_ESTIMATE_HEADER = "VERDICT SYNTHETIC LOAN ESTIMATE 1"
+HEADERS = {"closing_disclosure": HEADER, "loan_estimate": LOAN_ESTIMATE_HEADER}
+KINDS = {header: kind for kind, header in HEADERS.items()}
 MAX_BYTES = 1_000_000
 MAX_PAGES = 8
 MAX_TEXT = 32_000
@@ -65,8 +68,9 @@ def parse_pages(pages):
                      ("loan_external_ref", "revision", "issued_on", *TERMS)))
     pages = iter(pages)
     first = next(pages, [])
-    if not first or first[0] != HEADER:
+    if not first or first[0] not in KINDS:
         return {"reason": UNSUPPORTED}
+    kind = KINDS[first[0]]
     try:
         for page_number, lines in enumerate(chain([first[1:]], pages), 1):
             for line in lines:
@@ -85,14 +89,14 @@ def parse_pages(pages):
                     fee["finance_charge"] = parts[-1] == "true"
                     index = len(document["fees"])
                     for name, raw in zip(FEE_FIELDS, parts):
-                        regions[f"/closing_disclosure/fees/{index}/{name}"] = [page_number, raw]
+                        regions[f"/{kind}/fees/{index}/{name}"] = [page_number, raw]
                     document["fees"].append(fee)
                     continue
                 if key is None or key in values:
                     raise ValueError
                 values[key] = value
                 pointer = "/loan_external_ref" if key == "loan_external_ref" else (
-                    f"/closing_disclosure/disclosed/{key}" if key in TERMS else f"/closing_disclosure/{key}")
+                    f"/{kind}/disclosed/{key}" if key in TERMS else f"/{kind}/{key}")
                 regions[pointer] = [page_number, value]
         if set(values) != set(names.values()) or not document["fees"]:
             raise ValueError
@@ -107,8 +111,8 @@ def parse_pages(pages):
         document["disclosed"] = {key: values[key] if key == "apr_pct" else minor(values[key]) for key in TERMS}
     except ValueError:
         return {"reason": INVALID, "rejected": True}
-    return {"document": {"artifact_kind": "closing_disclosure", "synthetic": True,
-                         "loan_external_ref": values["loan_external_ref"], "closing_disclosure": document},
+    return {"document": {"artifact_kind": kind, "synthetic": True,
+                         "loan_external_ref": values["loan_external_ref"], kind: document},
             "regions": regions}
 
 

@@ -175,22 +175,48 @@ def _fixtures() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     return terms, baseline["disclosures"]["le"], sample
 
 
+def _upload(closer: Browser, loan: dict[str, Any], *, kind: str, mime: str, filename: str, data: bytes) -> dict[str, Any]:
+    return closer.call("POST", f"/v1/loans/{loan['loan_id']}/artifacts", {
+        "kind": kind, "mime": mime, "filename": filename,
+        "content_base64": base64.b64encode(data).decode()})
+
+
+def _wait_processed(closer: Browser, artifact_id: str, expected: str, *, min_fields: int = 0) -> None:
+    deadline = time.monotonic() + 90
+    while True:
+        evidence = closer.call("GET", f"/v1/artifacts/{artifact_id}/evidence")
+        state = (evidence.get("processing") or {}).get("state")
+        if state == expected and len(evidence.get("fields") or []) >= min_fields:
+            return
+        if state in ("REJECTED", "FAILED") or time.monotonic() > deadline:
+            raise SeedError(f"artifact {artifact_id} ended in {state}; is the worker running?")
+        time.sleep(0.4)
+
+
 def _apply_disclosure(closer: Browser, loan: dict[str, Any], sample: dict[str, Any]) -> dict[str, Any]:
     """Upload the documents screen's own sample disclosure, wait for the worker, then examine."""
     disclosure = {**sample, "loan_external_ref": loan["external_ref"]}
-    text = json.dumps(disclosure, indent=2)
-    receipt = closer.call("POST", f"/v1/loans/{loan['loan_id']}/artifacts", {
-        "kind": "closing_disclosure", "mime": "application/json", "filename": "sample-closing-disclosure.json",
-        "content_base64": base64.b64encode(text.encode()).decode()})
-    deadline = time.monotonic() + 90
-    while True:
-        evidence = closer.call("GET", f"/v1/artifacts/{receipt['artifact_id']}/evidence")
-        state = (evidence.get("processing") or {}).get("state")
-        if state == "APPLIED":
-            break
-        if state in ("REJECTED", "FAILED") or time.monotonic() > deadline:
-            raise SeedError(f"the sample disclosure for {loan['external_ref']} ended in {state}; is the worker running?")
-        time.sleep(0.4)
+    receipt = _upload(closer, loan, kind="closing_disclosure", mime="application/json",
+                      filename="sample-closing-disclosure.json", data=json.dumps(disclosure, indent=2).encode())
+    _wait_processed(closer, receipt["artifact_id"], "APPLIED", min_fields=1)
+    current = closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+    closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": current["version"]})
+    return closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+
+
+def _apply_disclosure_pdf(closer: Browser, loan: dict[str, Any]) -> dict[str, Any]:
+    """Seed the examine case with its committed Loan Estimate and Closing Disclosure PDFs.
+
+    The estimate lands as evidence only; the disclosure applies as version 2. Both go through the
+    ordinary upload endpoint and worker, so every field, receipt and evaluation is the real one.
+    """
+    directory = ROOT / "fixtures" / "synthetic" / "demonstration"
+    estimate = _upload(closer, loan, kind="loan_estimate", mime="application/pdf",
+                       filename="loan_estimate.pdf", data=(directory / "loan_estimate.pdf").read_bytes())
+    _wait_processed(closer, estimate["artifact_id"], "EVIDENCE_ONLY", min_fields=1)
+    disclosure = _upload(closer, loan, kind="closing_disclosure", mime="application/pdf",
+                         filename="closing_disclosure.pdf", data=(directory / "closing_disclosure.pdf").read_bytes())
+    _wait_processed(closer, disclosure["artifact_id"], "APPLIED", min_fields=1)
     current = closer.call("GET", f"/v1/loans/{loan['loan_id']}")
     closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": current["version"]})
     return closer.call("GET", f"/v1/loans/{loan['loan_id']}")
@@ -245,7 +271,8 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
         loans[case["stage"]] = closer.call("POST", "/v1/loans", {
             "external_ref": case["external_ref"], "terms": terms, "loan_estimate": estimate})
     for stage in ("examine", "evidence", "approval"):
-        loans[stage] = _apply_disclosure(closer, loans[stage], sample)
+        loans[stage] = (_apply_disclosure_pdf(closer, loans[stage]) if stage == "examine"
+                        else _apply_disclosure(closer, loans[stage], sample))
     log("demo: disclosures applied and examined")
 
     # The insurer is invited to one task; the persona's subject is the server-issued task login.

@@ -8,7 +8,7 @@ from pathlib import Path
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from mortgage.services.disclosure_pdf import FEE_FIELDS, HEADER, MAX_PAGES, parse
+from mortgage.services.disclosure_pdf import FEE_FIELDS, HEADERS, MAX_PAGES, parse
 
 
 def literal(text):
@@ -20,12 +20,13 @@ def literal(text):
 
 
 def build(document, output):
-    if document.get("synthetic") is not True or document.get("artifact_kind") != "closing_disclosure":
-        raise ValueError("A synthetic closing disclosure JSON is required.")
-    cd = document["closing_disclosure"]
+    if document.get("synthetic") is not True or document.get("artifact_kind") not in HEADERS:
+        raise ValueError("A synthetic closing disclosure or loan estimate JSON is required.")
+    kind = document["artifact_kind"]
+    cd = document[kind]
     terms = cd["disclosed"]
     lines = [
-        HEADER,
+        HEADERS[kind],
         f"Loan reference: {document['loan_external_ref']}",
         f"Revision: {cd['revision']}",
         f"Issued on: {cd['issued_on']}",

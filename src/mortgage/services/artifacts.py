@@ -315,12 +315,15 @@ def _extract_pdf(data: bytes) -> dict[str, Any]:
     synthetic = _run_parser("disclosure_pdf.py", data)
     if synthetic.get("document"):
         return synthetic
+    if synthetic.get("rejected"):
+        # A recognized synthetic header with invalid fields is a malformed structured document.
+        # Falling back to the standard parser would turn a refused document into silent evidence.
+        return synthetic
     standard = _run_parser("standard_disclosure.py", data)
     if standard.get("document"):
         return standard
-    # Both parsers failed. If the synthetic parser explicitly rejected the
-    # document (invalid format), propagate that rejection so the intake marks
-    # it REJECTED rather than EVIDENCE_ONLY.
+    # Neither parser accepted the document. Propagate a synthetic rejection so intake marks it REJECTED
+    # rather than EVIDENCE_ONLY.
     reason = synthetic.get("reason") or standard.get("reason") or "PDF extraction is unavailable."
     return {"reason": reason, "rejected": bool(synthetic.get("rejected"))}
 
@@ -393,6 +396,28 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
                 for f in fields:
                     f["review_status"] = "VALIDATED"
                 state = "APPLIED"
+        elif art["kind"] == "loan_estimate" and obj.get("loan_estimate") is not None:
+            # Structured Loan Estimate (PDF or JSON): normalized so schema errors are refused, but it is
+            # evidence only. It never creates a version and never replaces the typed estimate.
+            try:
+                estimate = normalize_disclosure(obj.get("loan_estimate"))
+                extracted = {"/loan_external_ref": obj["loan_external_ref"]}
+                for k in ("revision", "issued_on"):
+                    if k in estimate:
+                        extracted[f"/loan_estimate/{k}"] = estimate[k]
+                for i, fee in enumerate(estimate["fees"]):
+                    extracted.update({f"/loan_estimate/fees/{i}/{k}": v for k, v in fee.items() if v is not None})
+                for k, v in estimate["disclosed"].items():
+                    extracted[f"/loan_estimate/disclosed/{k}"] = v
+                fields.extend(_field(ctx.tenant_id, artifact_id, pointer, value, sensitivity="internal",
+                                     source_identity=f"lender-closer:{art['received_by']}", pdf_region=regions.get(pointer))
+                              for pointer, value in extracted.items())
+            except InputError:
+                reasons.append("loan estimate fields failed schema validation")
+                state = "REJECTED"
+            if state != "REJECTED":
+                reasons.append("loan estimate recorded as evidence only; no state applied")
+                state = "EVIDENCE_ONLY"
         elif art["kind"] in ("closing_disclosure", "loan_estimate") and std_fields:
             # Standard LE/CD PDF parser output: flat provenance fields, evidence only.
             if obj.get("loan_external_ref") != ver["snapshot"]["loan"]["external_ref"]:
