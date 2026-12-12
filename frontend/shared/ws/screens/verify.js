@@ -715,7 +715,7 @@ async function showCashToClose(host, loanId, firstId, secondId) {
         const text = esc(value(j ? row.after : row.before,row.format));
         return `<td data-label="${j ? label : "Loan Estimate"}">${field ? `<button class="linkish" data-cash-source="${i}-${j}" aria-label="Inspect ${esc(row.name)}, document ${j+1}, ${text}">${text}</button>
           <small>${esc(field.review_status || field.extraction_status)}${field.source_region.page ? " · p. " + esc(field.source_region.page) : ""}</small>` : text}</td>`;
-      }).join("")}<td data-label="Change">${row.comparable ? esc(revisionMovement(row.before,row.after,row.format)) : "—"}</td></tr>`).join("")}</tbody></table></div>
+      }).join("")}<td data-label="Change">${row.comparable ? esc(revisionMovement(row.before,row.after,row.format)) : row.oneSide || "—"}</td></tr>`).join("")}</tbody></table></div>
       <p class="fine">Select a value to inspect its source. Missing or uncertain pairs have no calculated change. Rates change in percentage points (pp). These document figures are not a legal determination.</p>
       <h3>Questions for your lender</h3><ul>${questions.map(q => `<li>${esc(q)}</li>`).join("")}<li>What is my final cash to close, and which credits are included?</li></ul>
       <p class="fine">Sources · ${esc(firstId)} / ${esc(secondId)}</p>

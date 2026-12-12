@@ -29,7 +29,7 @@ export function frame(data, tab) {
   const next = nextActionView(workflow);
   const journey = journeyMarkup(loan, evaluation, proposals);
   const held = loan.readiness === "HELD" || blocking.length > 0;
-  const blockingCount = blocking.length || findings.filter((f) => f.status === "FAIL").length;
+  const blockingCount = blocking.length;
   const heldReason = evaluation?.held_reason;
   const heldVerb = blockingCount === 1 ? "remains" : "remain";
   const others = Math.max(0, blocking.length - 1);
@@ -49,7 +49,7 @@ export function frame(data, tab) {
       ? heldCopy
       : `${loan.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "All blocking findings are cleared. External review is the next step." : "No blocking finding remains on this version."}`;
   const counts = {
-    examine: findings.filter((f) => f.status === "FAIL").length || null,
+    examine: blockingCount || findings.filter((f) => f.status === "FAIL").length || null,
     requests: tasks.length || null,
     correction: proposals.length || null,
     history: audit.length || null,
@@ -88,7 +88,16 @@ export function frame(data, tab) {
     </div>`;
   }
 
-  return opsFrame({ loan, evaluation, proposals, why, next, journey, tabs, tab });
+  const missingBinder = blocking.some(f => f.rule_id === "HAZARD_INSURANCE");
+  const requested = tasks.some(t => t.kind === "INSURANCE_BINDER" && t.state === "INVITED");
+  const parts = [];
+  if (amounts.trid_cure_shortfall_minor) parts.push(`${plainMoney(amounts.trid_cure_shortfall_minor)} credit still due`);
+  if (amounts.finance_charge_understatement_minor) parts.push(`${plainMoney(amounts.finance_charge_understatement_minor)} finance charge understated (separate)`);
+  if (missingBinder) parts.push(requested ? "waiting for insurance binder" : "insurance binder missing");
+  const reason = blocking.length
+    ? (parts.length ? `${plural(blockingCount, "blocking finding")}: ${parts.join(", ")}.` : blockingCopy)
+    : why;
+  return opsFrame({ loan, evaluation, proposals, why: reason, next, journey, tabs, tab });
 }
 
 function nextStep(next, loan) {

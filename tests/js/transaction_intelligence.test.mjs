@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-globalThis.document = { querySelector: () => null, documentElement: { dataset: {} } };
+globalThis.document = { addEventListener() {}, querySelector: () => null, documentElement: { dataset: {} } };
 const { revisionMovement } = await import("../../frontend/shared/ws/screens/revision-comparison.js");
 const { requests } = await import("../../frontend/shared/ws/screens/investigation-record.js");
 const { disclosureRows } = await import("../../frontend/shared/ws/screens/disclosure-studio.js");
@@ -85,4 +85,48 @@ test("borrower comparisons exclude uncertain and missing amounts but keep zero",
   assert.ok(comparableChange(item));
   assert.ok(!comparableChange({...item, after_status:"ambiguous"}));
   assert.ok(!comparableChange({...item, before:null}));
+});
+
+
+test("fee keys survive reordered rows and never impute amounts", () => {
+  const pdf = (kind, entries) => ({ kind, fields: entries.flatMap(([fee_key, amount_minor, status], i) =>
+    Object.entries({fee_key, amount_minor}).map(([part, normalized_value]) => ({
+      source_region:{json_pointer:`/${kind}/fees/${i}/${part}`}, normalized_value,
+      extraction_status: part === "amount_minor" && status || "extracted", taint:{sensitivity:"internal"}
+    }))) });
+  const rows = disclosureRows(pdf("loan_estimate", [["title",150000],["copy",1],["copy",2],["tax",21]]),
+    pdf("closing_disclosure", [["processing",49500],["tax",24,"ambiguous"],["title",170000],["copy",1]]));
+  const get = name => rows.find(row => row.name === name);
+  assert.equal(get("title").after - get("title").before, 20000);
+  assert.equal(get("processing").before, null);
+  assert.equal(get("processing").oneSide, "Second PDF only");
+  assert.equal(get("copy").comparable, false);
+  assert.equal(get("tax").after, null);
+});
+
+
+test("closing package escapes case text and omits private task notes", async () => {
+  const {closingReview} = await import("../../frontend/shared/ws/screens/investigation.js");
+  const html = closingReview({external_ref:"<script>bad</script>",version:2,readiness:"HELD",snapshot:{}},
+    {amounts:{trid_cure_shortfall_minor:321},findings:[],evaluation_id:"evaluation",result_hash:"result"},
+    [], [{kind:"INSURANCE_BINDER", state:"REJECTED", instructions:"do not copy"}], [], [],
+    {checked:4,head_hash:"head"});
+  assert.match(html, /\$3\.21/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>|do not copy/);
+  assert.match(html, /Funding is disabled/);
+});
+
+test("standard PDF fees require matching unambiguous sections and labels", () => {
+  const pdf = (kind, section, amount_minor) => ({kind,
+    fields:Object.entries({section, label:"Recording", amount_minor}).map(([key,normalized_value]) => ({
+      source_region:{json_pointer:`/${kind}/fees/0/${key}`}, normalized_value,
+      extraction_status:"extracted", taint:{sensitivity:"internal"}
+    }))});
+  const first = pdf("loan_estimate","E",4500);
+  const second = pdf("closing_disclosure","E",4600);
+  assert.equal(disclosureRows(first,second)[0].changed,true);
+  assert.deepEqual(disclosureRows(first,pdf("closing_disclosure","A",4600)),[]);
+  first.fields.push(...first.fields);
+  assert.deepEqual(disclosureRows(first,second),[]);
 });

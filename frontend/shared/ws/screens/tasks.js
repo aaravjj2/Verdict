@@ -214,7 +214,7 @@ function peer(task) {
   const spec = taskFields(task.kind);
   const permitted = task.permitted_fields?.length ? new Set(task.permitted_fields) : null;
   const fields = Object.entries(spec).filter(([name]) => !permitted || permitted.has(name));
-  const usable = ["INVITED", "REJECTED"].includes(task.state);
+  const usable = task.state === "INVITED";
   const latest = state.receipts[0] || (task.submissions || [])[0];
   const validated = task.state === "VALIDATED";
   const hasReceipt = Boolean(latest);
@@ -228,6 +228,7 @@ function peer(task) {
       <p class="lede">${validated ? (hasReceipt ? "Your submission was received and validated. This receipt is read from the server record, not from this browser."
         : "The server reports this request validated. Its receipt could not be read on this visit; try again below.")
         : usable ? "Provide only the fields below. The server refuses anything outside this request."
+          : task.state === "REJECTED" ? "Ask the closing team for a new invitation. This request is closed. Review the receipt below before resubmitting."
           : "This request is not open for submission."}</p>
       <div class="peer__meta">
         <span>${badge(titleCase(task.state), toneFor(task.state))}</span>
@@ -245,7 +246,7 @@ function peer(task) {
         ${task.instructions ? `<p>${esc(task.instructions)}</p>` : ""}
         ${usable ? `<form data-task-form novalidate>
           ${fields.map(([name, field]) => fieldMarkup(name, field)).join("")}
-          <p class="fine">Required fields are marked *. Amounts are entered in dollars; the server stores integer minor units.
+          <p class="fine">Fields marked * are required. Enter amounts in dollars. A bound binder also needs coverage.
             This submission is evidence only; it does not change the lender's disclosed figures.</p>
           <div id="task-error" role="alert"></div>
           <button class="btn btn--primary" type="submit">Submit evidence</button>
@@ -283,6 +284,10 @@ function wirePeer(task) {
   });
   const form = document.querySelector("[data-task-form]");
   if (!form) return;
+  if (task.requested_fee_key && form.elements.fee_key) {
+    form.elements.fee_key.value = task.requested_fee_key;
+    form.elements.fee_key.readOnly = true;
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const errorBox = document.getElementById("task-error");
@@ -296,7 +301,10 @@ function wirePeer(task) {
       const node = form.querySelector(`[name="${name}"]`);
       const raw = (node?.value || "").trim();
       node?.removeAttribute("aria-invalid");
-      if (field.required && !raw) {
+      const coverage = name === "coverage_amount_minor" && form.elements.binder_status?.value === "BOUND";
+      const invalidMoney = field.type === "money" && raw && (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)
+        || !Number.isSafeInteger(toMinor(raw)));
+      if ((field.required && !raw) || invalidMoney || (coverage && !(toMinor(raw) > 0))) {
         node?.setAttribute("aria-invalid", "true");
         invalid = true;
         continue;
@@ -305,7 +313,7 @@ function wirePeer(task) {
       fields[name] = field.type === "money" ? toMinor(raw) : raw;
     }
     if (invalid) {
-      errorBox.innerHTML = notice("Complete the required fields", "<p>The fields marked * are required by this request.</p>", "bad");
+      errorBox.innerHTML = notice("Complete the required fields", "<p>Check the highlighted fields. A bound binder requires positive coverage. Enter dollars with up to two decimal places.</p>", "bad");
       form.querySelector('[aria-invalid="true"]')?.focus();
       return;
     }

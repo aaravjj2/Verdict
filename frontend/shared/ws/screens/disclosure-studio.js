@@ -31,7 +31,7 @@ export function disclosureRows(left, right) {
       && ["public", "internal"].includes(field.taint?.sensitivity));
     return fields.length === 1 ? fields[0] : null;
   }
-  return metrics.map(([name, format, le, cd = le]) => {
+  const rows = metrics.map(([name, format, le, cd = le]) => {
     const earlier = fieldFor(left, le, cd);
     const later = fieldFor(right, le, cd);
     const before = valueOf(earlier, format), after = valueOf(later, format);
@@ -39,6 +39,49 @@ export function disclosureRows(left, right) {
     const changed = comparable && (format === "rate" ? canonicalRate(before) !== canonicalRate(after) : before !== after);
     return { name, format, earlier, later, before, after, comparable, changed };
   }).filter((row) => row.earlier || row.later);
+
+  const a = feeIndex(left), b = feeIndex(right);
+  const bothKeyed = [a,b].every(index => [...index.keys()].some(key => !key.startsWith("section:")));
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const first = a.get(key), second = b.get(key);
+    const byLabel = key.startsWith("section:");
+    if (byLabel && (!first || !second)) continue;
+    const earlier = first?.amount_minor, later = second?.amount_minor;
+    const before = valueOf(earlier, "money"), after = valueOf(later, "money");
+    const comparable = before !== null && after !== null;
+    const oneSide = bothKeyed && (!a.has(key) || !b.has(key)) && (before !== null || after !== null)
+      ? (a.has(key) ? "First PDF only" : "Second PDF only") : "";
+    const name = second?.label?.normalized_value || first?.label?.normalized_value || key.replaceAll("_", " ");
+    rows.push({name: byLabel ? `${name} · Section ${first.section.normalized_value}` : name, format:"money", earlier, later, before, after, comparable, oneSide,
+      changed: comparable && before !== after});
+  }
+  return rows.sort((x,y) => Number(y.changed || !!y.oneSide) - Number(x.changed || !!x.oneSide));
+}
+
+// Row numbers shift when a fee is added. Standard PDFs need a unique matching section and label.
+function feeIndex(record) {
+  const groups = new Map(), index = new Map();
+  for (const field of record.fields) {
+    const match = /^\/(loan_estimate|closing_disclosure)\/fees\/(\d+)\/(fee_key|amount_minor|label|section)$/.exec(field.source_region?.json_pointer);
+    if (!match || match[1] !== record.kind || !["internal","public"].includes(field.taint?.sensitivity)) continue;
+    const [, , id, part] = match;
+    const group = groups.get(id) || {};
+    group[part] = part in group ? null : field;
+    groups.set(id,group);
+  }
+  for (const group of groups.values()) {
+    const known = field => ["extracted","confirmed"].includes(field?.extraction_status);
+    if (!known(group.label)) delete group.label;
+    let key = group.fee_key?.normalized_value;
+    if ("fee_key" in group) {
+      if (typeof key !== "string" || !key || !known(group.fee_key)) continue;
+    } else {
+      if (!known(group.section) || !group.section.normalized_value || !group.label?.normalized_value) continue;
+      key = `section:${group.section.normalized_value}:${group.label.normalized_value}`;
+    }
+    index.set(key, index.has(key) ? null : group);
+  }
+  return index;
 }
 
 const canonicalRate = (value) => String(value).replace(/^(0+)(?=\d)/, "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
@@ -112,7 +155,7 @@ export function wireDisclosureStudio(data, selection) {
       renderComparison(result, evidence, rows, loanId, status);
       Object.assign(selection, { loanId, first: pair[0], second: pair[1], compared: true });
       status.textContent = rows.some((row) => row.comparable)
-        ? `${rows.filter((row) => row.changed).length} comparable financial fields changed.`
+        ? `${rows.filter((row) => row.changed).length} matched values changed · ${rows.filter(row => row.oneSide).length} fees listed on one PDF only.`
         : "The selected PDFs have no comparable financial values. You can still inspect the originals.";
     } catch (error) {
       if (!root.isConnected || request !== generation) return;
@@ -149,9 +192,9 @@ function renderComparison(host, evidence, rows, loanId, status) {
     <p class="fine" role="status" data-studio-summary></p>
     <table class="dt dt--revision studio-fields"><caption class="sr-only">Selected disclosure values</caption>
       <thead><tr><th scope="col">Financial field</th><th scope="col">First document</th><th scope="col">Second document</th><th scope="col">Comparison</th></tr></thead>
-      <tbody>${rows.map((row) => `<tr tabindex="-1" data-pair="${row.changed ? "changed" : row.comparable ? "match" : "missing"}" data-studio-row="${esc(row.name.toLowerCase())}"><th scope="row">${esc(row.name)}</th>
+      <tbody>${rows.map((row) => `<tr tabindex="-1" data-pair="${row.changed || row.oneSide ? "changed" : row.comparable ? "match" : "missing"}" data-studio-row="${esc(row.name.toLowerCase())}"><th scope="row">${esc(row.name)}</th>
         ${cell(row.earlier, row.before, row.format, 0)}${cell(row.later, row.after, row.format, 1)}
-        <td data-label="Comparison">${row.changed ? esc(revisionMovement(row.before, row.after, row.format)) : row.comparable ? "Matches" : "Unavailable"}</td></tr>`).join("")}</tbody>
+        <td data-label="Comparison">${row.changed ? esc(revisionMovement(row.before, row.after, row.format)) : row.oneSide || (row.comparable ? "Matches" : "Unavailable")}</td></tr>`).join("")}</tbody>
     </table><p class="fine" data-studio-empty hidden>No financial fields match this search.</p>` : ""}`;
   if (!rows.length) return;
   const search = host.querySelector("input"), mode = host.querySelector("[data-studio-mode]");
@@ -168,7 +211,7 @@ function renderComparison(host, evidence, rows, loanId, status) {
     position = 0;
     next.disabled = !differences.length;
     host.querySelector("[data-studio-empty]").hidden = Boolean(visible.length);
-    host.querySelector("[data-studio-summary]").textContent = `${visible.length} shown · ${differences.length} changed. Source links open the recorded field. Page numbers appear only when recorded.`;
+    host.querySelector("[data-studio-summary]").textContent = `${visible.length} shown · ${differences.length} differences. Fees match by key or by a unique section and exact label. Unpaired amounts have no calculated change. Source links open the recorded field. Page numbers appear only when recorded.`;
   }
   search.oninput = mode.onchange = filter;
   next.onclick = () => {

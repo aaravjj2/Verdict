@@ -108,7 +108,7 @@ def _money(value: str | None) -> int | None:
     return int(Decimal(sign + whole.replace(",", "") + (fraction or "")) * 100)
 
 
-_MONEY_VALUE = r"(?<![\d.,$])((?:[+\-]\s*)?\$?[0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9.,])"
+_MONEY_VALUE = r"(?<![\d.,$])((?:[+\-]\s*)?\$[0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9.,])"
 _RATE_VALUE = r"([0-9]+(?:\.[0-9]+)?%)(?![0-9])"
 # A different row label means the first number after it is not this row's value.
 _CALC_ROW_BREAK = re.compile(
@@ -181,7 +181,7 @@ def _financial_fields(lines_by_page: list[list[str]], *, estimate: bool) -> dict
         sources[key] = (page, raw)
         fields[key] = (value, ExtractionStatus.EXTRACTED if value is not None else ExtractionStatus.AMBIGUOUS)
 
-    money = r"(?<![\d.,$])(\$?[0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9.,])"
+    money = r"(?<![\d.,$])(\$[0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9.,])"
     rate = r"([0-9]+(?:\.[0-9]+)?%)"
     capture("loan_amount_minor", r"Loan\s+Amount\s*" + money)
     capture("note_rate_pct", r"Interest\s+Rate\s+" + rate, _rate)

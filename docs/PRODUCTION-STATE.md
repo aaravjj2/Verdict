@@ -3,6 +3,57 @@
 One authoritative development branch: `main`. This file records the verified state of the
 unified product so later sessions do not re-litigate consolidation or repeat verification.
 
+## V5 completion and UX simplification · 2026-12-12
+
+* **Engineering defects closed** — `standard_disclosure.py` requires `$` on captured monetary values so blank-form row numbers (`03`, `09`) never parse as money; `tasks.py` redacts legacy internal `origin_run_id` notes on peer reads while keeping lender provenance and `requested_fee_key`; `tasks.js` prevents resubmission on terminal `REJECTED` requests, requires positive coverage for `BOUND` binders, locks `requested_fee_key`, and guides reissue; `disclosure-studio.js` aligns fees by `fee_key` (or unique `section:label` on standard PDFs) and distinguishes one-sided fees from `$0.00`; `investigation.js` keeps claim provenance in structured `origin` (never copied into `instructions`), supports replacement requests, and exports the self-contained CSP-restricted closing review HTML package.
+* **UX simplification (`app.html`)** — organized navigation around **Review** (`Findings`, `Documents`, `Investigation`), **Resolve** (`Correction`, `Evidence requests`), and **Prove** (`Review package`) with matching blocker/event counts (`Findings 5`, `Review package 6`); replaced the generic case-header summary with the exact blocker list and non-additive amounts (`$615.00 credit still due, $495.00 finance charge understated (separate), insurance binder missing`); removed duplicate `Request evidence` buttons when it is already primary in the case header and removed out-of-context `New loan` from the case action stack; tightened mobile spacing so the first finding starts above the fold at `390×844`.
+* **Creative baseline** — `frontend/dossier/BUILD-NOTES.md` confirms the **loan dossier** hero replaced the rejected micrometer concept. No new mechanical or Blender studies were added.
+* **Benchmark & pilot** — five unseen holdout PDFs (`tests/integration/test_closing_holdouts.py`) passed 5/5 exact match (including 1¢ overage and `$100.00` / `$100.01` boundary) with `release_allowed=false`. Grounded results and the unrun 5-case human pilot protocol live in [`docs/BENCHMARK-AND-PILOT.md`](BENCHMARK-AND-PILOT.md).
+* **Verification gates** — Python `tests/unit tests/integration`: **488 passed, 1 skipped** (WinError 1314 symlink privilege skip); JavaScript: **54 passed**; `tools/export_openapi.py --check`: **matched**; SQLite copy: **22 migrations, `integrity: ok`**; `git diff --check`: clean; Chromium desktop (`1440×900`) and mobile (`390×844`): **0 console errors, 0 horizontal overflow** across all six case tabs.
+
+## V5 verification handoff · 2026-12-12
+
+* Canonical checkout `~/.local/share/opencode/worktree/98fd90/gentle-engine` on main.
+  OpenCode committed `de704f7` and `7cd93b15593c2526578d387cbba5ee8bc500059a` locally.
+  Product tree `2efdfaf8806bf2ae16c0eb873a006b62f9205b9d`. Fetched remote main `201c715`.
+  Both commits passed diff checks and Gitleaks. keys.env remains ignored and untracked.
+  No V5 push, cloud CI, deployment or FRMS approval.
+* OpenCode DeepSeek Flash free reached its usage limit before collaboration edits.
+  VT ARC required the campus VPN. No active implementation agents. Do not change models,
+  consume promotional credits or enable paid fallback. Resume with the existing OpenCode owner.
+* Local browser and art evidence under
+  `~/.codex/visualizations/2026/12/12/01a2686d-abaa-7e01-a36b-60edb9e67869/integrated/evidence/index.html`.
+  Authentic Chrome sessions with deterministic investigation wording, real service calculations
+  and claim review. No new live investigation. The local review PDFs are separate QA deliverables.
+  Four Cycles studies and a silent 49-frame gate.mp4 reuse Closing Engine. Interlock and
+  Threshold await FRMS. Playback and all 18 Chrome captures verified in the offline review.
+  Archive integrated/Verdict-V5-review.zip contains SHA256SUMS.txt and verification.json.
+* Loopback 8178, var/astra-integrated, SYN-DEMO-0001. Hash-matched source PDFs, 62 LE
+  and 70 CD fields. Revision 2 held with five blockers. Incomplete binder was rejected at v2.
+  Replacement invitation retained the claim via the authenticated API, with separate instructions.
+  Scoped account denied access to lender case. Completed binder through Chrome, v3, four blockers.
+  Scenario and proposal preserved the snapshot. Separate approver produced v4, REVIEW_READY,
+  credit $615, shortfall and understatement zero, APR 7.1288%. Independent readiness confirmation
+  preserved v4. READY_FOR_EXTERNAL_REVIEW with release disabled, 25 audit events verified.
+* Local Python regression passed 481 tests with one WinError 1314 symlink privilege skip.
+  All 51 JS tests passed, both OpenAPI exports matched. SQLite 22 migrations, integrity OK.
+  Repository benchmark 36/36 critical fields. Across 15 parsed inputs, 137 normalized financial
+  scalars had their printed token on the reported page. This checks location, not semantics.
+  Chrome checked documents and history at 390 and 1024 px and the offline packet from 320 to 1440 px.
+
+### Next implementation, before broader release
+
+1. Prevent standard_disclosure from consuming the next numbered row on blank forms.
+   In cd_blank_model.pdf page 6, "02 Loan Amount" followed by "03 Existing Loan(s)" yields $3,
+   and "08 Seller Credit" followed by "09" yields $9. Add negative tests alongside positive sample checks.
+2. In investigation.js keep claim provenance in the internal origin object. External instructions
+   currently copy the observation, run and report IDs. Redact previously generated instructions
+   from peer reads without deleting the lender record. In tasks.js require coverage for BOUND,
+   preview entered amounts and show reissue guidance for terminal REJECTED (retry returns 409).
+3. Add unique-key fee alignment in disclosureRows. Studio compares only three matching scalars
+   on the new pair. Missing changes include new processing $495, policy +$200 and settlement +$180.
+   Preserve evidence-only authority. Then integrate borrower and professional exports and rerun gates.
+
 ## RECOVERY · synthetic disclosure PDFs · 2026-12-12
 
 Recovered the interrupted follow-up on canonical `main`. The prior published checkpoint is `201c715`;

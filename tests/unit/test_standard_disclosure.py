@@ -342,3 +342,10 @@ def test_calculation_label_rejects_fractional_cents():
     ]])
     assert result["finance_charge_minor"] == (None, ExtractionStatus.MISSING)
     assert result["amount_financed_minor"] == (16200000, ExtractionStatus.EXTRACTED)
+
+
+def test_blank_disclosure_does_not_turn_row_numbers_into_money():
+    result = parse((CFPB_LE.parent / "cd_blank_model.pdf").read_bytes())
+    for key in ("/loan_amount_minor", "/seller_credits_minor"):
+        assert result["flat"][key] is None
+        assert key not in result["regions"]

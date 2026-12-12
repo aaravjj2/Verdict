@@ -114,9 +114,15 @@ def format_task(t: dict[str, Any], *, loan_ref: str | None, peer: bool, restrict
         "instructions": t["instructions"], "expires_at": t["expires_at"],
         "simulated_counterparty": True,
     }
+    # Older contextual invitations copied internal report text into the free-text instructions.
+    if peer and t.get("origin_run_id"):
+        view["instructions"] = (
+            "Confirm binder status, coverage, annual premium and effective date."
+            if t["kind"] == "INSURANCE_BINDER" else "Confirm the revised amount for the requested title fee."
+        )
     if loan_ref is not None:
         view["loan_ref"] = loan_ref
-    if restricted and t["invited_fee_key"] is not None:
+    if (restricted or not peer) and t["invited_fee_key"] is not None:
         view["requested_fee_key"] = t["invited_fee_key"]
     if not peer:
         view.update({"loan_id": t["loan_id"], "assignee_principal_id": t["assignee_principal_id"], "finding_id": t["finding_id"]})

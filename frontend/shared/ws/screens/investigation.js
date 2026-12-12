@@ -13,7 +13,7 @@
  * inspector, three simultaneous panes.
  */
 import {
-  api, esc, loanBundle, plainMoney, titleCase,
+  api, esc, loanBundle, plainMoney, titleCase, findingHeadline,
   paint, loading, errorNotice,
   wireRetry, sheet, toast, notice, plural,
   busy, toBase64,
@@ -421,7 +421,8 @@ async function act(action, button) {
   if (action === "reconcile") return reconcile(button);
   if (action === "prepare") return prepareCorrection(button);
   if (action === "ready") return proposeReady(button);
-  if (action === "request") return requestEvidence();
+  if (action === "request") return requestEvidence(button.dataset.reissue, button.closest(".ops-head") !== null);
+  if (action === "package") return downloadReview(button);
   if (action === "verify") return verify(button);
 }
 
@@ -537,19 +538,22 @@ async function proposeReady(button) {
   });
 }
 
-function requestEvidence() {
+function requestEvidence(reissue, recommended = false) {
   const { loanId, data, selected } = state;
   const { version } = data.loan;
-  const finding = selectedFinding(data, selected);
-  const feeKey = (finding?.intermediates?.lines || [])[0]?.fee_key || "";
-  const context = (() => {
+  const previous = data.tasks.find(t => reissue && t.task_id === reissue && t.state === "REJECTED");
+  const binder = recommended && data.findings.find(f => f.rule_id === "HAZARD_INSURANCE" && f.blocking);
+  const finding = previous ? data.findings.find(f => f.finding_id === previous.finding_id)
+    : binder || selectedFinding(data, selected);
+  const feeKey = previous ? previous.requested_fee_key || "" : (finding?.intermediates?.lines || [])[0]?.fee_key || "";
+  const context = previous ? previous.origin : (() => {
     try { return JSON.parse(sessionStorage.getItem("verdict-request-context") || "null"); } catch { return null; }
   })();
   // Consume the context once: a cancelled or failed sheet must not attach it to a later request.
   sessionStorage.removeItem("verdict-request-context");
   const carryContext = Boolean(context && (!context.finding_id || context.finding_id === finding?.finding_id));
   const contextNote = carryContext
-    ? `<p class="fine">This request carries the Evidence Review observation${context.run_id ? ` from run <span class="mono">${esc(context.run_id)}</span>` : ""} and its report reference. The server stores that context with the task.</p>`
+    ? "<p class=\"fine\">The recipient sees the evidence request. Your investigation notes and source references stay with the closing team.</p>"
     : "";
   sheet({
     title: "Request counterparty evidence",
@@ -559,7 +563,7 @@ function requestEvidence() {
       <label class="field"><span>Evidence kind</span>
         <select name="kind">
           <option value="INSURANCE_BINDER">Insurance binder</option>
-          <option value="TITLE_FEE_REVISION"${feeKey ? " selected" : ""}>Title fee revision</option>
+          <option value="TITLE_FEE_REVISION"${(feeKey || previous?.kind === "TITLE_FEE_REVISION") ? " selected" : ""}>Title fee revision</option>
         </select></label>
       <label class="field"><span>Counterparty display name</span>
         <input name="display" value="Synthetic Counterparty" maxlength="80"></label>
@@ -584,12 +588,6 @@ function requestEvidence() {
         body.fee_key = key;
       }
       if (carryContext) {
-        body.instructions = [
-          context.observation,
-          context.run_id ? `investigation ${context.run_id}` : "",
-          context.report_hash ? `report ${String(context.report_hash).slice(0, 16)}` : "",
-          (context.field_ids || []).length ? `cited fields ${context.field_ids.join(", ")}` : "",
-        ].filter(Boolean).join(" · ").slice(0, 1000);
         if (context.run_id && context.report_hash && context.claim_group != null && context.claim_index != null) {
           body.origin = { run_id: context.run_id, report_hash: context.report_hash,
             claim_group: context.claim_group, claim_index: context.claim_index,
@@ -618,6 +616,76 @@ function requestEvidence() {
        * its listener and focus trap so it cannot be left covering the page. */
     },
   });
+}
+
+async function downloadReview(button) {
+  const {loanId, data:{loan}} = state;
+  const output = document.getElementById("verify-output");
+  await busy(button, async () => {
+    try {
+      const [evaluation, docs, tasks, proposals, audit] = await Promise.all([
+        loan.latest_evaluation_id && api.evaluation(loan.latest_evaluation_id),
+        api.artifacts(loanId), api.tasks(loanId), api.proposals(loanId), api.audit(loanId)
+      ]);
+      const chain = await api.verifyAudit(loanId);
+      const current = await api.loan(loanId);
+      if (!button.isConnected || state.loanId !== loanId) return;
+      if (!evaluation?.is_current || evaluation.loan_version !== loan.version || current.version !== loan.version
+          || current.latest_evaluation_id !== evaluation.evaluation_id || current.event_cursor !== loan.event_cursor
+          || !chain.valid || !chain.head_hash || audit.items.length !== chain.checked
+          || !audit.items.some(e => e.event_hash === chain.head_hash)) {
+        throw new Error("The current evaluation and complete audit trail could not be verified together. Refresh the case and check for new evidence.");
+      }
+      const html = closingReview(current, evaluation, docs.items, tasks.items, proposals.items, audit.items, chain);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
+      link.download = `Verdict-${loanId}-v${current.version}.html`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      output.innerHTML = notice("Review downloaded", `<p>${chain.checked} verified events. Open the saved file to print or save as PDF.</p>`, "ok");
+    } catch (error) {
+      if (output.isConnected) output.innerHTML = errorNotice(error);
+    }
+  });
+}
+
+export function closingReview(loan, evaluation, docs, tasks, proposals, events, chain) {
+  const table = (title, columns, rows) => `<h2>${title}</h2>${rows.length ? `<table><thead><tr>
+    ${columns.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>
+    ${rows.map(row=>`<tr>${row.map((v,i)=>`<td data-label="${columns[i]}">${esc(String(v ?? "—"))}</td>`).join("")}</tr>`).join("")}
+    </tbody></table>` : "<p>None recorded.</p>"}`;
+  const {amounts, apr, findings} = evaluation;
+  const label = key => titleCase(String(key).replaceAll("_"," ").toLowerCase());
+  const money = n => Number.isSafeInteger(n) ? plainMoney(n) : "Unavailable";
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <title>Closing review · ${esc(loan.external_ref)}</title><style>
+    body{max-width:940px;margin:auto;padding:4%;font:15px/1.5 system-ui;color:#202820;overflow-wrap:anywhere}
+    h1,h2{font:normal 2.4em Georgia;margin:1em 0 .35em;break-after:avoid}h2{font-size:1.6em}
+    b,th{color:#77501d}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+    td,th{padding:.48em;border-bottom:1px solid #ccc;vertical-align:top}tr{break-inside:avoid}
+    code{font-size:12px}@media print{body{font-size:10pt;padding:0}}@media(max-width:600px){body{font-size:14px}thead{position:absolute;clip-path:inset(100%)}tr,td,tbody{display:block}tr{margin-bottom:12px}
+    td{display:grid;grid-template-columns:35% minmax(0,1fr);gap:10px}td::before{content:attr(data-label);color:#75552b}}
+    </style><body><b>VERDICT &nbsp; / &nbsp; CLOSING REVIEW &nbsp; / &nbsp; INTERNAL</b>
+    <h1>${esc(loan.external_ref)} · Revision ${esc(loan.version)}</h1>
+    <p>${esc(label(loan.readiness))} · ${findings.filter(f=>f.blocking).length} blocking findings. Funding is disabled.</p>
+    <p>Reviewed snapshot saved ${new Date().toISOString()}. Later changes require a new review.</p>
+    ${table("Current figures",["Measure","Recorded value"],[
+      ["Required cure",money(amounts.trid_cure_minor)],["Credit recorded",money(loan.snapshot.cure_credit_minor)],
+      ["Finance charge disclosed",money(loan.snapshot.disclosures?.cd?.disclosed?.finance_charge_minor)],
+      ["Amount financed",money(loan.snapshot.disclosures?.cd?.disclosed?.amount_financed_minor)],
+      ["Credit still due",money(amounts.trid_cure_shortfall_minor)],["Finance charge understated",money(amounts.finance_charge_understatement_minor)],
+      ["Disclosed APR",apr?.original_pct == null ? null : apr.original_pct+"%"],["Computed APR",apr?.computed_pct == null ? null : apr.computed_pct+"%"]])}
+    <p>Fee differences can affect multiple checks. Do not add these amounts together.</p>
+    ${table("Current findings",["Check","Result","Blocks closing","Explanation"],findings.map(f=>[ruleTitle(f.rule_id),label(f.status),f.blocking?"Yes":"No",
+      f.status === "UNKNOWN" ? "Needs supporting evidence" : findingHeadline(f,loan)]))}
+    ${table("Document record",["Document","State","Applied version","Fields","SHA-256"],docs.map(d=>[label(d.kind),label(d.state),d.applied_to_version,d.field_count,d.sha256]))}
+    ${table("Evidence requests",["Request","State","Receipts"],tasks.map(t=>[label(t.kind),label(t.state),(t.submissions||[]).map(s=>s.submission_id).join(", ")||"None"]))}
+    ${table("Proposal history",["Action","Based on","Decision","Record"],proposals.map(p=>[label(p.action_type),p.expected_version,label(p.status),p.proposal_id]))}
+    <h2>Verification</h2><p>${chain.checked} events verified. The audit chain covers recorded events. This copy is not a signed certificate.</p>
+    <code>Evaluation ${esc(evaluation.evaluation_id)}<br>Result ${esc(evaluation.result_hash)}<br>Audit head ${esc(chain.head_hash)}</code>
+    ${table("Recorded events",["Sequence","Time (UTC)","Event","Receipt"],events.map(e=>[e.seq,e.occurred_at_utc,label(e.event_type),e.event_id]))}
+    </body></html>`;
 }
 
 async function verify(button) {

@@ -192,7 +192,7 @@ function unresolvedEvidence(data) {
     if (finding.status !== "UNKNOWN") continue;
     const task = (data.tasks || []).find((item) => item.finding_id === finding.finding_id || (item.kind === "INSURANCE_BINDER" && finding.rule_id === "HAZARD_INSURANCE"));
     items.push([finding.rule_id === "HAZARD_INSURANCE" ? "Hazard-insurance binder" : titleCase(finding.rule_id.replace(/_/g, " ")),
-      task ? (task.submissions || []).length ? "Received · re-run reconciliation" : "Requested" : "Not requested",
+      task?.state === "REJECTED" ? "Rejected · request again" : task ? (task.submissions || []).length ? "Received · re-run reconciliation" : "Requested" : "Not requested",
       task ? `${taskName(task)} · ${titleCase(task.state)} · expires ${shortDate(task.expires_at)}` : `${finding.blocking ? "Blocking" : "Open"}: the server cannot decide this check without it.`]);
   }
   const OPEN_TASK_STATES = new Set(["CREATED", "INVITED"]);
@@ -229,11 +229,12 @@ export function requests(data, actions) {
     && (evaluation != null || !loan.latest_evaluation_id && applied(task) === loan.version);
   const pending = data.tasks.filter(needsReassessment);
   const ordered = [...pending, ...data.tasks.filter((task) => !needsReassessment(task))];
+  const headerHasRequest = loan.workflow?.next_action_for_role === "REQUEST_EVIDENCE";
   return `<section class="reqs">
     <header class="reqs__head">
       <div><p class="kicker">Counterparty evidence</p><h2>Evidence requests and reassessment</h2>
         <p>Track submissions, review their receipts, and return to the findings they support.</p></div>
-      ${actions.request ? `<button class="btn btn--primary" type="button" data-action="request">${esc(actionLabel("REQUEST_EVIDENCE"))}</button>` : ""}
+      ${actions.request && !headerHasRequest ? `<button class="btn btn--primary" type="button" data-action="request">${esc(actionLabel("REQUEST_EVIDENCE"))}</button>` : ""}
     </header>
     ${pending.length ? `<div class="notice notice--warn">
       <p><strong>${esc(plural(pending.length, "request"))} with evidence awaiting reassessment</strong></p>
@@ -252,7 +253,10 @@ export function requests(data, actions) {
         <div class="req__state">${task.access_revoked ? badge("Access revoked", "bad") : badge(titleCase(task.state), toneFor(task.state))}<span class="fine">${task.access_revoked ? `revoked ${esc(shortDate(task.access_revoked_at))}` : `expires ${esc(shortDate(task.expires_at))}`}</span></div>
       </div>
       ${task.access_revoked ? `<p class="req__revoked">The closing team ended this counterparty's access. Every submission below is preserved on the case and remains readable here.</p>` : ""}
-      <div class="req__fields">
+      ${task.state === "REJECTED" ? `<p>The submission was refused. Its receipt stays on file. The sender needs a new invitation to correct it.</p>
+        ${actions.request && !task.access_revoked && (!task.finding_id || finding) && !data.tasks.some(other => other.kind === task.kind && ["INVITED","VALIDATED"].includes(other.state) && other.created_at > task.created_at)
+          ? `<button type="button" class="btn" data-action="request" data-reissue="${esc(task.task_id)}">Review replacement request</button>` : ""}` : ""}
+      <details class="req__fields"><summary>Request details and review notes</summary>
         <p class="panel__k">Permitted fields</p>
         <p class="mono fine">${esc((task.permitted_fields || Object.keys(taskFields(task.kind))).join(" · "))}</p>
         ${finding ? `<p><a class="linkish" href="#/loans/${esc(loan.loan_id)}/examine/${esc(finding.finding_id)}">Open finding · ${esc(titleCase(finding.rule_id.replaceAll("_", " ")))}</a></p>`
@@ -261,7 +265,7 @@ export function requests(data, actions) {
         ${task.origin ? `<p class="fine">Originating claim · ${esc(titleCase(String(task.origin.claim_type || "").replaceAll("_", " ").toLowerCase()))} · ${esc(task.origin.claim_group)} ${esc(Number(task.origin.claim_index) + 1)} · report ${esc(String(task.origin.report_hash || "").slice(0, 16))}
           <button class="btn btn--quiet" type="button" data-open-origin-claim="${esc(task.task_id)}" data-origin-run="${esc(task.origin.run_id)}" data-origin-group="${esc(task.origin.claim_group)}" data-origin-index="${esc(task.origin.claim_index)}">Open the claim</button></p>` : ""}
         ${evaluationText ? `<p class="fine">${esc(evaluationText)}</p>` : ""}
-      </div>
+      </details>
       ${submissionReceipt(task)}
       ${revokeControl(task, data.loan)}
     </article>`;
@@ -295,7 +299,7 @@ export function correction(data, actions) {
           <p>${pending.length ? "The figures below are proposals, not applied values. A different account must decide." : settled ? "No further action is assigned. The record may move to external review; Verdict does not release funds." : evidenceOnly ? "The server's correction preview changes nothing: the recorded cure credit already equals the required cure. Request the missing evidence instead of proposing a no-op." : noCure ? "The recorded cure credit already equals the required cure. A readiness proposal is the next step; there is no fee operation to propose." : "The server computes the operations. You provide the reason; the approver sees both versions."}</p></div>
         ${(ready || canPrepare || actions.request) && !pending.length ? `<div class="corr__buttons">
           ${ready ? `<button class="btn" type="button" data-action="ready">${esc(actionLabel("PROPOSE_READY_FOR_EXTERNAL_REVIEW"))}</button>` : ""}
-          ${actions.request ? `<button class="btn" type="button" data-action="request">${esc(actionLabel("REQUEST_EVIDENCE"))}</button>` : ""}
+          ${actions.request && loan.workflow?.next_action_for_role !== "REQUEST_EVIDENCE" ? `<button class="btn" type="button" data-action="request">${esc(actionLabel("REQUEST_EVIDENCE"))}</button>` : ""}
           ${canPrepare && !noCure ? `<button class="btn btn--primary" type="button" data-action="prepare">${esc(actionLabel("PROPOSE_CORRECTION"))}</button>` : ""}
         </div>` : pending.length ? `<p class="fine">A second proposal cannot be prepared against this version while an independent decision is pending.</p>` : ""}
       </header>
@@ -740,9 +744,10 @@ export function history(data) {
   return `<div class="hist">
     <section class="hist__main">
       <header class="hist__head">
-        <div><p class="kicker">Transaction history</p><h2>The record of how this file evolved</h2>
-          <p>Documents, deterministic financial results, investigations, evidence requests, corrections and decisions in one authoritative sequence. Every entry carries a hash-chained receipt.</p></div>
+        <div><p class="kicker">Transaction history</p><h2>Closing review record</h2>
+          <p>Check the audit trail and save the current findings, supporting records and decisions together.</p></div>
         <button class="btn" type="button" data-action="verify">Verify chain</button>
+        <button class="btn btn--primary" type="button" data-action="package">Download review</button>
       </header>
       <div id="verify-output" role="status" aria-live="polite"></div>
       ${revisionComparison(data)}
