@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -226,6 +227,8 @@ def wait_until_healthy(base: str, timeout: float = 60.0, host: str | None = None
 def _fixtures() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     baseline = json.loads((ROOT / "fixtures" / "synthetic" / "scenario_a" / "loan.json").read_text(encoding="utf-8"))
     terms = {k: baseline["loan"][k] for k in ("closing_date", "principal_minor", "note_rate_pct", "payment_minor", "term_months")}
+    # A fixed date goes stale and every demo file then reads "Date passed".
+    terms["closing_date"] = max(terms["closing_date"], (date.today() + timedelta(days=10)).isoformat())
     sample = json.loads((ROOT / "frontend" / "samples" / "closing_disclosure.json").read_text(encoding="utf-8"))
     return terms, baseline["disclosures"]["le"], sample
 

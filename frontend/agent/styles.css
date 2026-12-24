@@ -244,3 +244,6 @@ h1 {
   .masthead { padding: 14px 16px; }
   main { width: min(1060px, 100% - 28px); }
 }
+.ns-agents h3 { color: #5f5f5f !important; } /* runtime default fails contrast */
+.ns-agents .ns-arole { color: #5f5f5f !important; }
+a[data-ns-provider] > small { color: #5f5f5f !important; }

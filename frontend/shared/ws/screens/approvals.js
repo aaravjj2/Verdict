@@ -142,7 +142,7 @@ function instrumentLayout() {
         ${queueList()}
         <p class="fine">A proposal written against an older version is shown as stale and cannot be decided.</p>
       </aside>
-      <main id="decision" class="appr-decision"></main>
+      <div id="decision" class="appr-decision"></div>
     </div>
   </div>`;
 }
@@ -163,7 +163,7 @@ function ledgerLayout() {
       <div class="l-col__head"><h2>Register of pending proposals</h2><span>Select one to examine</span></div>
       ${queueList(true)}
     </section>
-    <main id="decision" class="appr-decision appr-decision--l"></main>
+    <div id="decision" class="appr-decision appr-decision--l"></div>
   </div>`;
 }
 

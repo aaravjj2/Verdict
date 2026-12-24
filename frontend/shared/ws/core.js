@@ -101,7 +101,7 @@ export function mountShell() {
   const rail = `
     <aside class="rail" aria-label="Workspace">
       <a class="rail__brand" href="#/overview"><span>V</span><b>Verdict</b></a>
-      <nav class="rail__nav">${navMarkup({ rail: true })}</nav>
+      <nav class="rail__nav" aria-label="Workspace rail">${navMarkup({ rail: true })}</nav>
       <div class="rail__foot">
         <span class="rail__who">${esc(me().display_name || "Member")}</span>
         <span class="rail__role">${esc(roleLabel())}</span>

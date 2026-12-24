@@ -205,7 +205,7 @@ const paintPage = (bodyHtml) => {
           </button>`;
         }).join("")}
       </nav>
-      <main class="verify__body">${bodyHtml}</main>
+      <div class="verify__body">${bodyHtml}</div>
     </div>
   `);
   wireStepButtons();

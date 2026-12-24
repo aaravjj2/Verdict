@@ -214,7 +214,7 @@ async function adminOverview() {
             <td data-label="State">${badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td></tr>`).join("")
             || `<tr><td colspan="3">No members returned.</td></tr>`}</tbody></table>
       </section>
-      <aside class="panel i-focus">
+      <aside class="panel i-focus" aria-label="Your authority">
         <p class="panel__k">Your authority</p>
         <p class="i-focus__lead">${esc(roleLabelFor(role()))}</p>
         <p>The server grants this account ${actions().length} actions. It does not include a closing decision.
@@ -353,7 +353,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
       </div>
 
       <div class="i-stack">
-      <aside class="panel i-focus">
+      <aside class="panel i-focus" aria-label="Priority case">
         <div class="panel__head"><h2>${focusLoan?.readiness === "HELD" ? "Priority case" : "Case in focus"}</h2><span>${focusLoan ? `v${esc(focusLoan.version)}` : "—"}</span></div>
         ${focusLoan ? `
           <a class="i-focus__ref" href="#/loans/${esc(focusLoan.loan_id)}/examine">${esc(focusLoan.external_ref || "Case")}</a>

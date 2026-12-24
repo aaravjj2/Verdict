@@ -62,7 +62,7 @@ function instrument(loans, dashboard, detail) {
         ${caseList(loans)}
         <p class="fine">You see only the cases the server authorises for this account.</p>
       </aside>
-      <main class="audit-record">${detail ? record(detail) : overviewRecord(dashboard)}</main>
+      <div class="audit-record">${detail ? record(detail) : overviewRecord(dashboard)}</div>
     </div>
   </div>`;
 }
