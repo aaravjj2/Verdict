@@ -670,6 +670,8 @@ h1 {
 .free-chat[hidden] { display: none; }
 .free-chat { align-items: center; margin-bottom: 16px; }
 .free-chat p { flex: 1 1 280px; margin: 0; color: var(--muted); font-size: 14px; }
+.free-chat #free-chat-status { flex-basis: 100%; color: var(--ink); }
+.free-chat #free-chat-status:empty { position: absolute; }
 .partner-actions button.ghost { background: transparent; border-color: var(--hair-2); color: var(--ink); }
 .partner-actions button.ghost:hover { border-color: var(--brass); background: transparent; }
 .partner-actions button:disabled { background: var(--surface-2); border-color: var(--hair-2); color: var(--muted); cursor: not-allowed; }

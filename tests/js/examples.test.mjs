@@ -1,0 +1,66 @@
+// Unit tests for the sample question buttons on the public closing desk (/agent/).
+// Run: node --test tests/js/examples.test.mjs
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { offerExamples } from "../../frontend/agent/examples.js";
+
+const QUESTIONS = ["What is owed?", "Why is it held?"];
+const engine = { top: { manifest: { networks: [{ sample_queries: QUESTIONS }] } } };
+
+function el(extra = {}) {
+  return Object.assign(new EventTarget(), {
+    textContent: "", hidden: false, dataset: {}, children: [], type: "", clicked: 0,
+    append(...kids) { this.children.push(...kids); },
+    replaceChildren(...kids) { this.children = kids; },
+    click() { this.clicked += 1; this.dispatchEvent(new Event("click")); },
+    ...extra,
+  });
+}
+
+function page({ needsKey, turnActive = false }) {
+  const box = el();
+  const note = el();
+  const input = el();
+  const buttons = el();
+  const send = el();
+  const inputbar = el({ dataset: { turnActive: String(turnActive) } });
+  const bySelector = {
+    "#examples": box, "#examples-note": note, "#ns-input": input,
+    "#example-buttons": buttons, "#ns-send": send, ".ns-inputbar": inputbar, "#ns-msgs": el(),
+  };
+  globalThis.document = { querySelector: (s) => bySelector[s] || null, createElement: () => el() };
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  return { box, note, input, buttons, send };
+}
+
+test("a sample question never replaces other typed text", () => {
+  for (const opts of [{ needsKey: () => true }, { needsKey: () => false, turnActive: true }, { needsKey: () => false }]) {
+    const { note, input, buttons, send } = page(opts);
+    input.value = "my draft";
+    offerExamples(engine, opts.needsKey);
+    buttons.children[0].click();
+    assert.equal(input.value, "my draft");
+    assert.match(note.textContent, /text is still in the box/i);
+    assert.equal(send.clicked, 0);
+  }
+});
+
+test("an empty box or another sample still takes the sample; a ready chat still sends it", () => {
+  for (const typed of ["", "   ", ...QUESTIONS]) {
+    const { note, input, buttons } = page({ needsKey: () => true });
+    input.value = typed;
+    offerExamples(engine, () => true);
+    buttons.children[0].click();
+    assert.equal(input.value, QUESTIONS[0]);
+    assert.match(note.textContent, /question is in the box/i);
+  }
+
+  const ready = page({ needsKey: () => false });
+  ready.input.value = "";
+  offerExamples(engine, () => false);
+  ready.buttons.children[1].click();
+  assert.equal(ready.input.value, QUESTIONS[1]);
+  assert.equal(ready.send.clicked, 1);
+});

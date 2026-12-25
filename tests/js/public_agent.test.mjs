@@ -191,6 +191,51 @@ test("site-actions registers only the six read capabilities and executes scoped 
   }
 });
 
+test("SiteActions.request bounds its fetch to 20 seconds when a server never answers", async () => {
+  const { SiteActions } = await import(pathToFileURL(new URL("site-actions.js", SITE).pathname).href);
+  const previousSignal = globalThis.AbortSignal;
+  const previousFetch = globalThis.fetch;
+  const timeouts = [];
+  globalThis.AbortSignal = {
+    timeout: (ms) => {
+      timeouts.push(ms);
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(new DOMException("The operation timed out", "TimeoutError")), 0);
+      return ac.signal;
+    },
+  };
+  const never = (signal) => new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  const tooLong = (error) => error.code === "TIMEOUT" && /took too long/.test(error.message);
+  try {
+    globalThis.fetch = (url, init) => never(init.signal);
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"), tooLong);
+    // The headers arrive, then the body stalls.
+    globalThis.fetch = async (url, init) => ({ ok: true, status: 200, json: () => never(init.signal) });
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"), tooLong);
+    assert.deepEqual(timeouts, [20_000, 20_000]);
+  } finally {
+    globalThis.AbortSignal = previousSignal;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("SiteActions.request reports a non-JSON 200 answer as an error instead of done", async () => {
+  const { SiteActions } = await import(pathToFileURL(new URL("site-actions.js", SITE).pathname).href);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token <"); },
+  });
+  try {
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"),
+      (error) => error.code === "INVALID_JSON" && error.status === 200 && /did not return JSON/.test(error.message));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("partner sites can only be read, and every contact asks the visitor again", async () => {
   const removed = [];
   const button = { remove: () => removed.push("always") };

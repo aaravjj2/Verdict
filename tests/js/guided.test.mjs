@@ -139,6 +139,30 @@ test("the credit wording follows the recorded state, not just the amount", () =>
   assert.match(lead({ trid_cure_minor: 0, trid_cure_shortfall_minor: 0 }), /owes the borrower no fee credit/);
 });
 
+test("explain_tolerance_findings reports the shortfall and total when part of the credit is recorded", () => {
+  const ans = buildAnswer("explain_tolerance_findings", {
+    evaluation_id: "e",
+    amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: 25000 },
+    findings: [],
+  });
+  const primary = ans.metrics[0];
+  assert.equal(primary.value, "$250.00");
+  assert.match(primary.label, /still owed to borrower/i);
+  assert.match(ans.lead, /\$250\.00/);
+  assert.match(ans.lead, /\$615\.00/);
+  assert.doesNotMatch(ans.lead, /must credit the borrower \$615\.00/);
+
+  // A missing or non-integer shortfall must not invent a partial amount.
+  for (const shortfall of [undefined, null, "25000", 25000.5, -1, 61500]) {
+    const other = buildAnswer("explain_tolerance_findings", {
+      evaluation_id: "e",
+      amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: shortfall },
+      findings: [],
+    });
+    assert.equal(other.metrics[0].value, "$615.00");
+  }
+});
+
 test("after an approved correction nothing zero is described as a problem", () => {
   const ans = buildAnswer("explain_tolerance_findings", {
     evaluation_id: "e",

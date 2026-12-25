@@ -17,9 +17,16 @@ export function offerExamples(engine, needsKey) {
   if (!questions.length || !box || !input) return;
 
   const ask = (question) => {
-    input.value = question;
     const busy = document.querySelector(".ns-inputbar")?.dataset.turnActive === "true";
-    if (needsKey() || busy) {
+    const blocked = needsKey() || busy;
+    const typed = String(input.value || "").trim();
+    // Another sample may be replaced; the visitor's own words may not.
+    if (typed && !questions.some((sample) => sample.trim() === typed)) {
+      note.textContent = "Your text is still in the box, so this question was not added. Send or clear your text first.";
+      return;
+    }
+    input.value = question;
+    if (blocked) {
       note.textContent = busy
         ? "The agent is still answering. Your question is in the box; send it next."
         : "Your question is in the box. Connect an AI provider under AI model settings, then select Send.";

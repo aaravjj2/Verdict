@@ -170,6 +170,73 @@ test("fees that could not be checked are never called agreeing", () => {
   assert.equal(answer(...passed.slice(1)).state, "error", "a check that is missing did not pass");
 });
 
+test("checkSampleCase bounds its fetch to 20 seconds and restores the button on timeout", async () => {
+  const el = (extra = {}) => Object.assign(new EventTarget(), {
+    textContent: "", className: "", dataset: {}, hidden: false, attrs: new Map(), children: [],
+    setAttribute(k, v) { this.attrs.set(k, v); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    append(...kids) { this.children.push(...kids); },
+    replaceChildren(...kids) { this.children = kids; },
+    querySelectorAll() { return []; },
+    ...extra,
+  });
+  const film = el({ paused: true, ended: false, readyState: 0, play: async () => {}, pause() {}, load() {}, querySelector: () => el() });
+  const checkBtn = el();
+  const caseResult = el();
+  const bySelector = {
+    ".hero__film": el(), ".hero__controls": el(), '[data-film="open"]': el(),
+    '[data-film="toggle"]': el(), '[data-film="replay"]': el(), '[data-film="skip"]': el(),
+    "[data-check-case]": checkBtn,
+  };
+  globalThis.document = {
+    body: { dataset: {} }, documentElement: {},
+    getElementById: (id) => (id === "film" ? film : id === "case-result" ? caseResult : null),
+    querySelector: (s) => bySelector[s] || null,
+    createElement: () => el(),
+    addEventListener() {},
+  };
+  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} };
+  globalThis.matchMedia = window.matchMedia;
+  globalThis.location = { hash: "#film-seen", origin: "https://verdict.test", protocol: "https:" };
+  const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
+  globalThis.sessionStorage = store();
+  globalThis.localStorage = store();
+
+  const previousSignal = globalThis.AbortSignal;
+  const previousFetch = globalThis.fetch;
+  const timeouts = [];
+  globalThis.AbortSignal = {
+    timeout: (ms) => {
+      timeouts.push(ms);
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), 0);
+      return ac.signal;
+    },
+  };
+  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+    if (init.signal.aborted) return reject(init.signal.reason);
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  });
+  try {
+    await import("../../frontend/landing.js");
+    checkBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(timeouts, [20_000]);
+    assert.equal(checkBtn.textContent, "Check the final bill");
+    assert.equal(checkBtn.attrs.has("aria-disabled"), false);
+    const text = caseResult.children[0].children.map((c) => c.textContent).join(" ");
+    assert.match(text, /The check did not run\./);
+    // The visitor can try again after the timeout.
+    checkBtn.dispatchEvent(new Event("click"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(timeouts, [20_000, 20_000]);
+    assert.equal(checkBtn.textContent, "Check the final bill");
+  } finally {
+    globalThis.AbortSignal = previousSignal;
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("every film states its average bitrate, which WebKit needs to play it", async () => {
   for (const file of [
     "frontend/media/film/desktop.mp4", "frontend/media/film/mobile.mp4",

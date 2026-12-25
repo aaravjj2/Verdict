@@ -122,6 +122,7 @@ async function checkSampleCase() {
       headers: { Accept: "application/json" },
       credentials: "omit",
       cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();

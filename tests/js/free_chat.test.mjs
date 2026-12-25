@@ -13,13 +13,20 @@ const storage = () => {
 
 function page() {
   const button = new EventTarget();
-  const box = { hidden: true, querySelector: () => button };
+  button.textContent = "Chat free, no key";
+  const status = { textContent: "" };
+  const box = { hidden: true, querySelector: (s) => (s === "#free-chat-status" ? status : button) };
   globalThis.document = { querySelector: (s) => (s === "#free-chat" ? box : null), cookie: "" };
   globalThis.location = { hostname: "verdict.test", origin: "https://verdict.test", hash: "" };
   globalThis.localStorage = storage();
   globalThis.sessionStorage = storage();
-  return { box, button };
+  return { box, button, status };
 }
+
+const blockedStorage = () => {
+  const fail = () => { throw new DOMException("Storage is blocked", "SecurityError"); };
+  return { getItem: fail, setItem: fail, removeItem: fail };
+};
 
 test("the free chat is chosen only by a click, and only without another provider", async () => {
   globalThis.fetch = async () => Response.json({ data: [{ id: FAST_MODEL }] });
@@ -46,6 +53,22 @@ test("the page may contact the free provider and says where messages go", async 
   assert.ok(config.includes(`"${new URL(FREE_SETUP.router).origin}"`));
   const html = await readFile(new URL("../../frontend/agent/index.html", import.meta.url), "utf8");
   assert.match(html, /id="free-chat"[\s\S]{0,400}go to Kilo[\s\S]{0,200}nothing private/);
+  assert.match(html, /id="free-chat"(?:(?!<\/div>)[\s\S])*id="free-chat-status"[^>]*role="status"/);
+});
+
+test("blocked storage restores the free-chat button and says why instead of staying on Connecting…", async () => {
+  globalThis.fetch = async () => Response.json({ data: [{ id: FAST_MODEL }] });
+  const { button, status } = page();
+  globalThis.localStorage = blockedStorage();
+  globalThis.sessionStorage = blockedStorage();
+  let reloads = 0;
+  offerFreeChat(() => true, () => { reloads += 1; });
+  button.dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(button.textContent, "Chat free, no key");
+  assert.match(status.textContent, /blocks storage/i);
+  assert.equal(globalThis.location.hash, "");
+  assert.equal(reloads, 0);
 });
 
 test("when the fast model is gone or Kilo's list fails, Kilo chooses the model", async () => {

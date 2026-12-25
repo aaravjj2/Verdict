@@ -72,7 +72,7 @@ table { border-collapse: collapse; width: 100%; }
   transition: background .12s ease, border-color .12s ease, color .12s ease;
 }
 .btn:hover { border-color: var(--ink); }
-.btn:disabled { opacity: .42; cursor: not-allowed; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .42; cursor: not-allowed; }
 .btn--primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .btn--primary:hover { background: var(--signal); border-color: var(--signal); color: #fff; }
 .btn--danger { border-color: var(--signal); color: var(--signal); background: transparent; }
