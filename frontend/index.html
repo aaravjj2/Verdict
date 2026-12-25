@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="landing.css">
 </head>
 <body>
-<a class="skip" href="#instrument">Skip the film and read how it works</a>
+<a class="skip" href="#instrument">Skip to what it checks</a>
 
 <header class="site">
   <div class="site__inner">
@@ -37,10 +37,10 @@
 <main>
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero__film" aria-hidden="true">
-      <video id="film" poster="dossier/assets/film/desktop-start.jpg" muted playsinline preload="metadata"
+      <video id="film" muted playsinline preload="none"
              aria-label="The original Verdict production film: a closing dossier, its brass plate, and a held decision.">
-        <source media="(max-width: 700px)" src="media/film/mobile.mp4" type="video/mp4">
-        <source src="media/film/desktop.mp4" type="video/mp4">
+        <source media="(max-width: 700px)" data-src="media/film/mobile.mp4" type="video/mp4">
+        <source data-src="media/film/desktop.mp4" type="video/mp4">
       </video>
       <picture class="hero__still">
         <source media="(max-width: 700px)" srcset="media/film/mobile-settled.jpg">
@@ -53,28 +53,28 @@
         <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span> Home closings · a demonstration</p>
         <h1 id="hero-title">The figures either agree,<br>or they are <em>held.</em></h1>
         <p class="hero__lede">Days before a home closing, the final bill can change. Verdict compares it with the estimate the buyer was promised, to the cent. If a fee doesn't agree, the file is held until one person corrects it and another approves.</p>
+      </div>
+
+      <section class="hero__case" aria-labelledby="sample-case-title">
+        <p class="hero__case-k" id="sample-case-title">Sample case · SYN-DEMO-0001</p>
+        <p class="hero__case-desc">The final bill has a fee that was never on the estimate.</p>
+        <button class="button button--primary hero__case-btn" type="button" data-check-case>Check the final bill</button>
+        <div id="case-result" class="hero__case-result" role="status" aria-live="polite"></div>
+      </section>
+
+      <div class="hero__more">
         <div class="hero__actions">
-          <a class="button button--primary" data-enter href="app.html">Enter the workspace <span aria-hidden="true">↗</span></a>
+          <a class="button button--quiet" data-enter href="app.html">Enter the workspace <span aria-hidden="true">↗</span></a>
           <a class="button button--quiet" href="intro3d/">Watch the 3D introduction</a>
           <a class="button button--quiet" href="agent/">Try the public agent</a>
+          <button class="text-link hero__film-open" type="button" data-film="open">Watch the film · 9 seconds</button>
           <a class="button button--quiet" data-local-demo hidden>Try the synthetic demo</a>
         </div>
         <p class="hero__fine" data-session-note>The public agent needs no account · made-up people and loans · no money moves</p>
       </div>
-
-      <div class="hero__index" role="group" aria-label="A sample case">
-        <p class="hero__index-k">A sample case</p>
-        <dl>
-          <div><dt>New fee</dt><dd>$495.00</dd></div>
-          <div><dt>Raised</dt><dd>$120.00 over the limit</dd></div>
-          <div><dt>Owed</dt><dd>$615.00 to the buyer</dd></div>
-          <div><dt>Status</dt><dd class="is-held">Held</dd></div>
-        </dl>
-        <p class="hero__index-note">SYN-DEMO-0001, one of four sample cases</p>
-      </div>
     </div>
 
-    <div class="hero__controls" aria-label="Film controls">
+    <div class="hero__controls" hidden aria-label="Film controls">
       <span class="hero__film-label">Original film · 9.0s</span>
       <button type="button" data-film="toggle" aria-pressed="false">Pause</button>
       <span class="hero__rule" aria-hidden="true"></span>

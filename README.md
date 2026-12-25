@@ -31,7 +31,8 @@ The first three lines skip the test recordings and the first opening film: about
 
 Then, in about three minutes:
 
-1. **The story.** <http://127.0.0.1:8100/intro3d/> is a 90-second 3D film; you can pause or skip it.
+1. **The page and the story.** On <http://127.0.0.1:8100/>, select **Check the final bill** to see a live check of a
+   sample case. <http://127.0.0.1:8100/intro3d/> is a 90-second 3D film; you can pause or skip it.
 2. **The public agent, without a key.** At <http://127.0.0.1:8100/agent/>, choose `SYN-DEMO-0003` and select
    **Run guided check**. It calls the agent's six read-only tools in a fixed order, with no AI model. The
    case is `HELD` and the buyer is owed $615.00.
@@ -134,7 +135,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 | Path | Serves |
 | --- | --- |
-| `/` | Landing page with the original production introduction film (`media/film/`) |
+| `/` | Main page: a live check of one sample case, and the original film on request (`media/film/`) |
 | `/intro3d/` | The 90-second 3D introduction |
 | `/dossier/` | The production dossier page |
 | `/signin.html` | Sign in, or accept a single-use invitation |
