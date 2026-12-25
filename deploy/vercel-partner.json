@@ -10,7 +10,10 @@
       { "key": "X-Content-Type-Options", "value": "nosniff" },
       { "key": "Referrer-Policy", "value": "no-referrer" }
     ] },
-    { "source": "/(index.html)?", "headers": [
+    { "source": "/", "headers": [
+      { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
+    ] },
+    { "source": "/index.html", "headers": [
       { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
     ] },
     { "source": "/(.*)(agent-manifest\\.json|\\.network\\.json|links\\.json|agent-mcp\\.json|\\.well-known/nsdeploy\\.json|\\.well-known/nsdeploy-agent\\.json)", "headers": [
