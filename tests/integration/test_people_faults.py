@@ -169,3 +169,15 @@ def test_a_stale_page_changes_nothing_about_someone_who_has_joined(org):
     r = org.client.patch(f"/v1/organization/members/{invited['principal_id']}", headers=org.who["admin"],
                          json={"active": False, "expect_unregistered": True})
     assert r.status_code == 200, r.text
+
+
+def test_a_stale_page_issues_no_recovery_code_for_someone_who_has_joined(org):
+    reset = f"/v1/organization/members/{org.ids['auditor']}/reset"
+    r = org.client.post(reset, headers=org.who["admin"], json={"expect_unregistered": True})
+    assert (r.status_code, r.json().get("code")) == (409, "ALREADY_JOINED"), r.text
+    assert org.client.post(reset, headers=org.who["admin"], json={}).status_code == 201  # a true recovery
+    invited = org.client.post("/v1/organization/invitations", headers=org.who["admin"],
+                              json={"subject": "new.person", "display_name": "New", "role": "closer"}).json()
+    r = org.client.post(f"/v1/organization/members/{invited['principal_id']}/reset", headers=org.who["admin"],
+                        json={"expect_unregistered": True})
+    assert r.status_code == 201, r.text

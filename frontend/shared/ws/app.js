@@ -1,6 +1,7 @@
 /* Entry point for both candidates. The HTML sets data-composition and this
  * module mounts the same functional workspace with that composition. */
 import { loadSession, store, mountShell, setRoute, focusView, focusScreen, paint, loading, errorNotice, wireRetry, isPeer, sheet, esc } from "./core.js";
+import { openScreenReads, leaveScreenReads } from "../../lib/api.js";
 import { mountDemoGuide } from "./demo-guide.js";
 
 // Each screen is fetched when it is first needed; most visits use two or three of the nine.
@@ -25,6 +26,35 @@ function parse() {
 
 let routing = false;
 
+async function open(current, requestedHash) {
+  let view;
+  try {
+    view = await screen(isPeer() ? "task" : current.name);
+  } catch (error) { // the connection dropped; a browser may remember the failure until the page is loaded again
+    console.error(error);
+    paint(`<div class="page">${errorNotice({ status: 0 }, { retry: "Reload" })}</div>`);
+    wireRetry(() => location.reload());
+    return;
+  }
+  if (location.hash !== requestedHash) return; // the visitor moved on while it downloaded; the next pass opens that screen
+  if (isPeer()) {
+    await view.viewTask(current.id);
+    return;
+  }
+  switch (current.name) {
+    case "loans": await view.viewPortfolio(); break;
+    case "loan": leaveCase = view.leaveInvestigation; await view.viewInvestigation(current.id, current.tab, current.parts[3]); break;
+    case "newloan": await view.viewNewLoan(current.id); break;
+    case "tasks": await view.viewTasks(); break;
+    case "task": await view.viewTask(current.id); break;
+    case "approvals": await view.viewApprovals(current.parts[1]); break;
+    case "activity": await view.viewActivity(); break;
+    case "settings": await view.viewSettings(); break;
+    case "verify": await view.viewVerify(current.step); break;
+    default: await view.viewOverview();
+  }
+}
+
 async function route() {
   if (routing) return;
   routing = true;
@@ -35,38 +65,16 @@ async function route() {
   if (isPeer() && !/^#\/task(?:\/[^/]+)?$/.test(location.hash)) history.replaceState(null, "", "#/task");
   const current = parse();
   setRoute(current.name, current.tab);
+  const reads = openScreenReads();
   try {
-    let view;
-    try {
-      view = await screen(isPeer() ? "task" : current.name);
-    } catch (error) { // the connection dropped; a browser may remember the failure until the page is loaded again
-      console.error(error);
-      paint(`<div class="page">${errorNotice({ status: 0 }, { retry: "Reload" })}</div>`);
-      wireRetry(() => location.reload());
-      return;
-    }
-    if (location.hash !== requestedHash) return; // the visitor moved on while it downloaded; the next pass opens that screen
-    if (isPeer()) {
-      await view.viewTask(current.id);
-      return;
-    }
-    switch (current.name) {
-      case "loans": await view.viewPortfolio(); break;
-      case "loan": leaveCase = view.leaveInvestigation; await view.viewInvestigation(current.id, current.tab, current.parts[3]); break;
-      case "newloan": await view.viewNewLoan(current.id); break;
-      case "tasks": await view.viewTasks(); break;
-      case "task": await view.viewTask(current.id); break;
-      case "approvals": await view.viewApprovals(current.parts[1]); break;
-      case "activity": await view.viewActivity(); break;
-      case "settings": await view.viewSettings(); break;
-      case "verify": await view.viewVerify(current.step); break;
-      default: await view.viewOverview();
-    }
+    // The screen may never finish once the person has left it, so the next one does not wait for it.
+    await Promise.race([open(current, requestedHash), reads.left]);
   } catch (error) {
     console.error(error);
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => route());
   } finally {
+    reads.end();
     routing = false;
     if (location.hash === requestedHash) focusScreen(from);
     // A hash change during an in-flight render still needs its own render.
@@ -89,7 +97,7 @@ async function boot() {
   }
   mountShell();
   if (!location.hash) history.replaceState(null, "", "#/overview");
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => { leaveScreenReads(); route(); });
   await route();
   focusView();
   document.documentElement.dataset.wsReady = "1";

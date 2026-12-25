@@ -2,7 +2,7 @@
  * endpoints: invite, PATCH role/activation/revoke_sessions, and reset. */
 import {
   api, comp, esc, me, role, canManage, actions, titleCase, shortDate, dateTime,
-  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy, showing,
+  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy, showing, showTop,
 } from "../core.js";
 
 const ROLES = ["closer", "approver", "auditor", "org_admin"];
@@ -61,7 +61,7 @@ function controls(member, last) {
       : !joined ? button("active", "Cancel invitation", ` data-value="false" data-invited${peer}`)
       : button("active", member.active === false ? "Activate" : "Deactivate", ` data-value="${member.active === false}"${peer}`),
     joined && member.active !== false ? button("revoke", "Revoke sessions") : "",
-    !peer && (!joined || member.active !== false) ? button("reset", joined ? "Reset / recover" : "New invitation code") : "",
+    !peer && (!joined || member.active !== false) ? button("reset", joined ? "Reset / recover" : "New invitation code", joined ? "" : " data-invited") : "",
   ].join("\n      ");
 }
 
@@ -100,7 +100,7 @@ function instrument(items, organization, members) {
         <p class="lede">Closing specialists prepare; independent approvers decide; auditors read. Administrators manage access and never decide a correction.</p></div>
       ${canManage() ? `<div class="i-head__act"><button class="btn btn--primary" type="button" data-invite>Invite a person</button></div>` : ""}
     </header>
-    ${members?.error ? errorNotice(members.error) : ""}
+    ${members?.error ? errorNotice(members.error, { retry: "Try again" }) : ""}
     <div class="people-grid">
       <section class="panel people-main">
         <div class="panel__head"><h2>People</h2>${items.length ? `<span>${esc(plural(items.filter((m) => m.active !== false).length, "active account"))}</span>` : ""}</div>
@@ -140,7 +140,7 @@ function ledger(items, organization, members) {
         <p><span>Approvers</span><strong>${esc(items.filter((m) => m.role === "approver" && m.active !== false).length)}</strong></p>
         <p><span>Closers</span><strong>${esc(items.filter((m) => m.role === "closer" && m.active !== false).length)}</strong></p></aside>
     </div>
-    ${members?.error ? errorNotice(members.error) : ""}
+    ${members?.error ? errorNotice(members.error, { retry: "Try again" }) : ""}
     <section class="l-sheet">
       <div class="l-col__head"><h2>Staff register</h2><span>${canManage() ? "Editable by this administrator" : "Read only"}</span></div>
       ${items.length ? `<table class="dt dt--l"><thead><tr><th>Member</th><th>Role</th><th>State</th><th>Controls</th></tr></thead>
@@ -174,12 +174,15 @@ async function change(id, body, invited, name, done) {
     toast(done, "ok");
   } catch (error) {
     if (error.code !== "ALREADY_JOINED") throw error;
-    toast(`${name || "This person"} has joined since this page was read. Nothing was changed.`, "bad");
+    sayJoined(name);
   }
   await viewSettings();
 }
 
+const sayJoined = (name) => toast(`${name || "This person"} has joined since this page was read. Nothing was changed.`, "bad");
+
 function wire() {
+  wireRetry(() => viewSettings());
   document.querySelector("[data-invite]")?.addEventListener("click", inviteSheet);
   const form = document.querySelector("[data-invite-form]");
   form?.addEventListener("submit", async (event) => {
@@ -261,8 +264,18 @@ function wire() {
           <p class="fine">The invitation code is shown once; Verdict does not deliver it.</p>`,
         confirm: "Issue recovery invitation",
         tone: "primary",
-        onConfirm: async () => {
-          const result = await api.resetMember(button.dataset.reset);
+        onConfirm: async ({ close }) => {
+          let result;
+          try {
+            result = await api.resetMember(button.dataset.reset, button.dataset.invited != null);
+          } catch (error) {
+            if (error.code !== "ALREADY_JOINED") throw error;
+            sayJoined(button.dataset.name);
+            close(); // before the redraw, which removes the button the dialog would return the focus to
+            await viewSettings();
+            showTop("h1");
+            return false;
+          }
           showCode("Recovery invitation issued", result, button.dataset.name || "");
         },
       });

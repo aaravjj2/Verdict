@@ -64,6 +64,10 @@ class MemberChange(Strict):
     expect_unregistered: bool = False  # the page showed someone who has not joined; refuse if they have since
 
 
+class MemberReset(Strict):
+    expect_unregistered: bool = False  # as for MemberChange
+
+
 class CounterpartyInvite(Strict):
     display_name: str = Field(min_length=1, max_length=100)
     kind: Literal["INSURANCE_BINDER", "TITLE_FEE_REVISION"]
@@ -232,11 +236,12 @@ def router(db: Database, context):
         return accounts.invite_staff(c, body.subject, body.display_name, body.role)
 
     @routes.post("/organization/members/{principal_id}/reset", status_code=201, response_model=RecoveryInvitationView)
-    def reset(principal_id: str, response: Response, c: Ctx = Depends(context)):
+    def reset(principal_id: str, response: Response, body: MemberReset | None = None, c: Ctx = Depends(context)):
         response.headers["Cache-Control"] = "no-store"
         with c.db.tx() as conn:
             accounts.require_admin(conn, c)
-            return accounts.recover_member(conn, c.db, c.tenant_id, principal_id, c.principal.ref(), c.correlation_id)
+            return accounts.recover_member(conn, c.db, c.tenant_id, principal_id, c.principal.ref(), c.correlation_id,
+                                           bool(body and body.expect_unregistered))
 
     @routes.patch("/organization/members/{principal_id}")
     def change(principal_id: str, body: MemberChange, c: Ctx = Depends(context)):

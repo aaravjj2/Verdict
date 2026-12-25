@@ -1,6 +1,6 @@
 /* Record the draft terms and enter the Loan Estimate here or later. */
 import {
-  api, comp, esc, can, canCreateLoan, titleCase, plainMoney, paint, loading, errorNotice, sheet, toast, notice, working,
+  api, comp, esc, can, canCreateLoan, titleCase, plainMoney, paint, loading, errorNotice, wireRetry, sheet, toast, notice, working,
 } from "../core.js";
 import { LE_FEE_TEMPLATE, assertFee } from "../../../lib/contracts.js";
 import { toMinor } from "../../../lib/format.js";
@@ -44,7 +44,7 @@ export async function viewNewLoan(loanId) {
   let loan = null;
   if (loanId) {
     paint(loading("Reading the draft"));
-    try { loan = await api.loan(loanId); } catch (error) { paint(errorNotice(error)); return; }
+    try { loan = await api.loan(loanId); } catch (error) { paint(errorNotice(error, { retry: "Try again" })); wireRetry(() => viewNewLoan(loanId)); return; }
     if (loan.workflow?.next_action !== "ENTER_LOAN_ESTIMATE" || !loan.workflow.actionable_by_me) {
       paint(notice("Loan Estimate entry is unavailable", "<p>Open the case to see its current state.</p>", "bad"));
       return;
@@ -103,7 +103,8 @@ export async function viewNewLoan(loanId) {
               <td data-label="Fee">${esc(fee.label)}</td>
               <td data-label="Section" class="mono">${esc(fee.section)}</td>
               <td data-label="Tolerance">${esc(titleCase(fee.tolerance_category))}</td>
-              <td data-label="Estimate" class="num"><input aria-label="${esc(fee.label)} amount" data-fee="${index}" value="${esc(fee.amount)}" inputmode="decimal"></td></tr>`).join("")}</tbody>
+              <td data-label="Estimate" class="num"><input id="fee-${index}" aria-label="${esc(fee.label)} amount" aria-describedby="fee-${index}-error" data-fee="${index}" value="${esc(fee.amount)}" inputmode="decimal">
+                <span class="error" id="fee-${index}-error" data-error="fee-${index}" role="alert"></span></td></tr>`).join("")}</tbody>
           </table>
           <p class="fine">These five fees are the supported synthetic template. Their classification comes from the server's own
             accepted sets; the estimate is not inferred from a document.</p>
@@ -136,7 +137,17 @@ export async function viewNewLoan(loanId) {
   wire(loan);
 }
 
+const MAX_MINOR = 999_999_999_999; // the server's limit on a typed amount
+/** What is wrong with a money field, or "". `missing` is said for anything that is not an amount. */
+export function moneyProblem(text, missing, zeroAllowed = false) {
+  const minor = toMinor(text);
+  if (minor > MAX_MINOR) return "Enter $9,999,999,999.99 or less.";
+  return minor > 0 || (zeroAllowed && minor === 0) ? "" : missing;
+}
+
 export const toReference = (value) => value.toUpperCase();
+/** As the server reads a rate (contracts.py), up to the 30% this form takes. */
+export const validRate = (value) => /^\d{1,3}(\.\d{1,8})?$/.test(value) && Number(value) <= 30;
 export const validTerm = (value) => /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 600;
 
 function readValue(id) { return document.querySelector(`#${id}`)?.value.trim() || ""; }
@@ -168,24 +179,28 @@ function wire(existing) {
       amountFinanced: readValue("amountFinanced"),
     };
     let invalid = false;
+    const money = (id, missing) => {
+      const problem = moneyProblem(values[id], missing);
+      if (problem) { setError(id, problem); invalid = true; }
+    };
     if (!existing) {
       document.querySelector("#reference").value = values.reference;
       if (!/^SYN-[A-Z0-9-]{1,54}$/.test(values.reference)) { setError("reference", "Use a reference beginning SYN-."); invalid = true; }
-      if (!(toMinor(values.principal) > 0)) { setError("principal", "Enter the loan amount."); invalid = true; }
-      if (!Number(values.rate) || Number(values.rate) > 30) { setError("rate", "Enter a rate between 0 and 30."); invalid = true; }
-      if (!(toMinor(values.payment) > 0)) { setError("payment", "Enter the monthly payment."); invalid = true; }
+      money("principal", "Enter the loan amount.");
+      if (!validRate(values.rate)) { setError("rate", "Enter a rate from 0 to 30."); invalid = true; }
+      money("payment", "Enter the monthly payment.");
       if (!validTerm(values.term)) { setError("term", "Enter a whole number of months from 1 to 600."); invalid = true; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.closing)) { setError("closing", "Use YYYY-MM-DD."); invalid = true; }
     }
     if (!termsOnly) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.issued)) { setError("issued", "Use YYYY-MM-DD."); invalid = true; }
-      if (!Number(values.apr)) { setError("apr", "Enter the disclosed APR."); invalid = true; }
-      if (!(toMinor(values.amountFinanced) > 0)) { setError("amountFinanced", "Enter the estimate's amount financed."); invalid = true; }
-      if (!(toMinor(values.financeCharge) > 0)) { setError("financeCharge", "Enter the finance charge."); invalid = true; }
+      if (!validRate(values.apr) || !Number(values.apr)) { setError("apr", "Enter the disclosed APR, up to 30."); invalid = true; }
+      money("amountFinanced", "Enter the estimate's amount financed.");
+      money("financeCharge", "Enter the finance charge.");
       draft.fees.forEach((fee, index) => {
-        const wrong = !(toMinor(fee.amount) >= 0);
-        invalid ||= wrong;
-        document.querySelector(`[data-fee="${index}"]`)?.setAttribute("aria-invalid", String(wrong));
+        const problem = moneyProblem(fee.amount, "Enter an amount.", true);
+        invalid ||= Boolean(problem);
+        setError(`fee-${index}`, problem);
       });
     }
     if (invalid) {
@@ -261,6 +276,10 @@ function wire(existing) {
         setError("reference", "That case reference already exists in this organization.");
         document.querySelector("#reference")?.focus();
         errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
+        // It may be this person's own earlier try, whose answer was lost. The list holds only what they may see.
+        const found = await api.portfolio({ q: values.reference, limit: 100 }).catch(() => null);
+        const match = found?.items?.find((item) => item.external_ref === values.reference);
+        if (match) errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(match.loan_id)}/examine">Open ${esc(values.reference)}</a> if an earlier try was saved.</p>`);
       }
       if (error.code === "PAYMENT_DOES_NOT_REPAY") { setError("payment", error.message); document.querySelector("#payment")?.focus(); }
       if (error.code === "STALE_VERSION" && existing) {

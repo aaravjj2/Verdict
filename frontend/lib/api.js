@@ -70,39 +70,79 @@ export class ApiError extends Error {
 
 let lastRequestId = 0;
 
+/* A read may not hang for ever, and leaving a screen that is still opening drops the reads it waits for. Those
+ * never settle, so the code left behind cannot paint, toast or read on. Writes are never stopped. */
+const READ_LIMIT_MS = 30_000;
+const LOST = "The connection was lost before the answer arrived. It may have been saved. Check before you try again.";
+let opening = null; // the screen being opened
+let apart = false;
+
+export function openScreenReads() {
+  const screen = opening = new AbortController();
+  return {
+    left: new Promise((resolve) => screen.signal.addEventListener("abort", resolve)),
+    end: () => { if (opening === screen) opening = null; },
+  };
+}
+export const leaveScreenReads = () => opening?.abort();
+
+/** Reads started by `read` belong to no screen (session, guide): leaving a screen does not drop them. */
+export function apartFromScreen(read) {
+  apart = true;
+  try { return read(); } finally { apart = false; }
+}
+
 // Firefox and Safari fail the open requests of a page the visitor is leaving. That is not an outage: hold the error
 // back while the next page loads. A visitor who is still here after that sees it.
 const LEAVING_MS = 5000;
 let leftAt = -Infinity;
 globalThis.addEventListener?.("beforeunload", () => { leftAt = performance.now(); });
 
-async function request(url, { method = "GET", body, idempotency, headers: extra } = {}) {
+async function request(url, { method = "GET", body, idempotency, headers: extra, changesNothing = false } = {}) {
   const headers = { Accept: "application/json", ...(extra || {}) };
   if (method !== "GET") headers["X-Verdict-Request"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (idempotency) headers["Idempotency-Key"] = idempotency;
   if (method !== "GET") lastRequestId += 1;
 
-  let response;
+  const reading = method === "GET" ? new AbortController() : null;
+  const screen = reading && !apart ? opening : null;
+  const left = () => screen?.signal.aborted;
+  const stop = () => reading.abort();
+  let slow = false;
+  const timer = reading && setTimeout(() => { slow = true; stop(); }, READ_LIMIT_MS);
+  screen?.signal.addEventListener("abort", stop);
+  if (left()) stop();
+
+  let response, text;
   try {
     response = await fetch(url, {
+      signal: reading?.signal,
       method,
       credentials: crossOrigin ? "include" : "same-origin",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
     });
+    text = await response.text();
   } catch (error) {
+    if (left()) return new Promise(() => {});
+    if (slow) throw new ApiError(408, { code: "READ_TIMEOUT", message: "The server did not answer within 30 seconds. Try again." });
     if (performance.now() - leftAt < LEAVING_MS) await new Promise((resolve) => setTimeout(resolve, LEAVING_MS));
+    const write = !reading && !changesNothing;
     const offline = new ApiError(0, {
       code: "WORKSPACE_UNAVAILABLE",
-      message: "The workspace API is not reachable from this page.",
+      message: write ? LOST : "The workspace API is not reachable from this page.",
     });
+    offline.write = write;
     offline.cause = error;
     throw offline;
+  } finally {
+    clearTimeout(timer);
+    screen?.signal.removeEventListener("abort", stop);
   }
+  if (left()) return new Promise(() => {});
 
-  const text = await response.text();
   let payload = null;
   if (text) {
     try { payload = JSON.parse(text); } catch { payload = { raw: text }; }
@@ -128,10 +168,10 @@ async function changeSession(path, body) {
 }
 
 export const api = {
-  probe: () => call("GET", "/me"),
+  probe: () => apartFromScreen(() => call("GET", "/me")),
   me: async () => {
     try {
-      const me = await call("GET", "/me");
+      const me = await apartFromScreen(() => call("GET", "/me"));
       rememberSignIn(true);
       return me;
     } catch (error) {
@@ -140,7 +180,7 @@ export const api = {
     }
   },
   organization: () => call("GET", "/organization"),
-  sessionStatus: () => call("GET", "/session/status"),
+  sessionStatus: () => apartFromScreen(() => call("GET", "/session/status")),
   login: (body) => changeSession("/session/login", body),
   logout: () => changeSession("/session/logout", {}),
   acceptInvitation: (body) => changeSession("/invitations/accept", body),
@@ -169,7 +209,7 @@ export const api = {
   assignedTasks: () => call("GET", "/assigned-tasks"),
   loanStatus: (id) => call("GET", `/loans/${id}/status`),
   portfolio: params => call("GET", `/portfolio?${new URLSearchParams(params)}`),
-  scenario: (id, changes) => call("POST", `/loans/${encodeURIComponent(id)}/scenarios`, { body: { changes } }),
+  scenario: (id, changes) => call("POST", `/loans/${encodeURIComponent(id)}/scenarios`, { body: { changes }, changesNothing: true }),
   correctionPreview: (id) => call("GET", `/loans/${id}/correction-preview`),
   proposals: (id) => call("GET", `/loans/${id}/proposals`),
   createProposal: (id, body) => call("POST", `/loans/${id}/proposals`, { body, idempotency: key("proposal") }),
@@ -230,7 +270,7 @@ export const api = {
   },
   inviteMember: (body) => call("POST", "/organization/invitations", { body }),
   patchMember: (principalId, body) => call("PATCH", `/organization/members/${principalId}`, { body }),
-  resetMember: (principalId) => call("POST", `/organization/members/${principalId}/reset`, { body: {} }),
+  resetMember: (principalId, invited) => call("POST", `/organization/members/${principalId}/reset`, { body: invited ? { expect_unregistered: true } : {} }),
   /* Governed assistance: the deterministic closing coordinator (no model). The run token in the
    * create response is never kept by the browser; the cookie session resumes the run. */
   createAgentRun: (body) => call("POST", "/agent-runs", { body, idempotency: key("agent-run") }),

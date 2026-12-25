@@ -2885,6 +2885,18 @@
         "title": "MemberPage",
         "type": "object"
       },
+      "MemberReset": {
+        "additionalProperties": false,
+        "properties": {
+          "expect_unregistered": {
+            "default": false,
+            "title": "Expect Unregistered",
+            "type": "boolean"
+          }
+        },
+        "title": "MemberReset",
+        "type": "object"
+      },
       "ModelContract": {
         "additionalProperties": false,
         "properties": {
@@ -9362,6 +9374,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MemberReset"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {

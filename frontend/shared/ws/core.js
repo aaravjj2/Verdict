@@ -148,6 +148,7 @@ export function mountShell() {
         <main class="view" id="view" tabindex="-1"></main>
         ${comp === "ledger" ? colophon : ""}
       </div>
+      <div class="sr-only" id="ws-said" role="status"></div>
     </div>`;
 
   keepFocusClear(root.querySelector(".strip"), root.querySelector(".rail"));
@@ -225,6 +226,14 @@ export function setRoute(name, tab) {
   });
   const title = name === "loan" ? CASE_TITLES[tab] || CASE_TITLES.examine : ROUTE_TITLES[name] || "Workspace";
   document.title = `${title} · ${comp === "ledger" ? "Verdict Plumb" : "Verdict Blackglass"}`;
+}
+
+/** Say something to a screen reader. The region is part of the shell, so it exists before its text changes. */
+export function announce(text) {
+  const region = document.getElementById("ws-said");
+  if (!region) return;
+  region.textContent = "";
+  setTimeout(() => { region.textContent = text; }, 50); // the same words twice must be said twice
 }
 
 export function focusView() {
@@ -478,7 +487,7 @@ globalThis.addEventListener?.("verdict:session-ended", () => setTimeout(() => {
 export function errorNotice(error, { retry = "" } = {}) {
   const status = error?.status;
   if (status === 0) {
-    return notice("Workspace unavailable", "<p>The browser could not reach the API on this origin. Nothing was saved.</p>", "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
+    return notice(error.write ? "Connection lost" : "Workspace unavailable", `<p>${error.write ? esc(error.message) : "The browser could not reach the API on this origin."}</p>`, "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
   }
   if (status === 401) {
     return notice("Session ended", "<p>The server ended this session. Sign in again; unsent fields in this page are kept until you leave.</p>", "warn", `<a class="btn" href="${signInAgain()}">Sign in again</a>`);

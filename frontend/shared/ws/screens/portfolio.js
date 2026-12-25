@@ -1,7 +1,7 @@
 import {
   api, comp, esc, canCreateLoan, canDecide, shortDate,
   badge, statusBadge, paint, skeleton, errorNotice, wireRetry, plural,
-  titleCase, showing, working, bookmark, view, focusHeading,
+  titleCase, showing, announce, working, bookmark, view, focusHeading,
 } from "../core.js";
 
 import { actionLabel, caseAmounts } from "../presentation.js";
@@ -11,7 +11,7 @@ const FILTERS = [
   ["HELD", "Held"],
   ["EVALUATING", "In review"],
   ["READY_FOR_EXTERNAL_REVIEW", "Ready for external review"],
-  ["REVIEW_READY", "Awaiting confirmation"],
+  ["REVIEW_READY", "Ready for confirmation"],
   ["COLLECTING", "Collecting documents"],
   ["COMPARISON_ONLY", "Comparison only"],
 ];
@@ -96,12 +96,18 @@ function work(loan) {
   return links.join(" · ");
 }
 
+function announceCount() {
+  const count = showing("loans") && document.querySelector("#portfolio-results .pager span");
+  if (count) announce(count.textContent);
+}
+
 /* A redraw asked for from this screen: afterwards the focus goes back to the control that asked. */
 async function redraw() {
   const active = document.activeElement;
   const back = view()?.contains(active) ? bookmark(active) : null;
   const open = document.querySelector(".folio-filters")?.open;
   await viewPortfolio(open);
+  announceCount();
   if (!showing("loans") || document.activeElement !== document.body) return;
   const target = back?.() || document.querySelector('[data-filters] [type="submit"]');
   if (!target) return focusHeading();
@@ -144,6 +150,7 @@ export async function viewPortfolio(filtersOpen) {
           page.next_cursor = next.next_cursor;
           const held = document.activeElement === button;
           render();
+          announceCount();
           // The button is drawn again, or gone with the last page: then the first newly loaded case.
           if (held) (document.querySelector("[data-more]")
             || document.querySelector(`#portfolio-results a[href="#/loans/${next.items[0]?.loan_id}/examine"]`))?.focus();

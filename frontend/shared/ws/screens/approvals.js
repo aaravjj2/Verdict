@@ -369,6 +369,19 @@ function wireDecision(proposal, { loan }) {
   const status = document.getElementById("decision-status");
   const caseReference = esc(loan.external_ref || proposal.loan_id);
 
+  // A refused or unanswered decision leaves the page behind the dialog possibly out of date.
+  let outdated = false;
+  const decide = (body) => api.decide(proposal.proposal_id, body).catch((error) => {
+    outdated ||= error.status === 409 || error.status === 0;
+    status.innerHTML = "";
+    throw error;
+  });
+  const reread = async () => {
+    if (!outdated) return;
+    await viewApprovals();
+    if (location.hash.startsWith("#/approvals")) showTop("h1");
+  };
+
   document.querySelector("[data-approve]")?.addEventListener("click", () => {
     sheet({
       title: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness?" : "Approve this correction?",
@@ -378,9 +391,10 @@ function wireDecision(proposal, { loan }) {
         <p class="fine">Case <strong>${caseReference}</strong> · version v${esc(proposal.expected_version)} · intent ${esc(String(proposal.intent_hash || "").slice(0, 20))}…</p>`,
       confirm: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness" : "Approve",
       tone: "primary",
+      onCancel: reread,
       onConfirm: async ({ close }) => {
         status.innerHTML = `<div class="loading" role="status">Recording the decision</div>`;
-        const result = await api.decide(proposal.proposal_id, {
+        const result = await decide({
           decision: "APPROVE",
           expected_version: proposal.expected_version,
           intent_hash: proposal.intent_hash,
@@ -437,10 +451,11 @@ function wireDecision(proposal, { loan }) {
         <p class="fine">This is a REJECT decision, not a dismissed dialog.</p>`,
       confirm: "Reject proposal",
       tone: "danger",
+      onCancel: reread,
       onConfirm: async ({ dialog, close }) => {
         const reason_code = dialog.querySelector('[name="reason"]')?.value || "EVIDENCE_INSUFFICIENT";
         status.innerHTML = `<div class="loading" role="status">Recording the rejection</div>`;
-        const result = await api.decide(proposal.proposal_id, {
+        const result = await decide({
           decision: "REJECT",
           expected_version: proposal.expected_version,
           intent_hash: proposal.intent_hash,

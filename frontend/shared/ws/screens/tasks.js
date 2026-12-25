@@ -380,6 +380,14 @@ function wirePeer(task) {
       return;
     }
     const button = form.querySelector("[type=submit]");
+    // What the server holds now, drawn in place of the form.
+    const showRecorded = async (fresh, submissionId) => {
+      try { state.receipts = await loadReceipts(fresh, submissionId); state.receiptError = null; }
+      catch (error) { state.receipts = []; state.receiptError = error; }
+      paint(peer(fresh));
+      wirePeer(fresh);
+      showTop();
+    };
     await busy(button, async () => {
       try {
         const result = await api.submitTask(task.task_id, { fields });
@@ -392,12 +400,8 @@ function wirePeer(task) {
           result.state === "VALIDATED" ? "ok" : "warn");
         let fresh = task;
         try { fresh = await api.task(task.task_id) || task; } catch { /* the accepted submission is already durable */ }
-        try { state.receipts = await loadReceipts(fresh, submissionId); state.receiptError = null; }
-        catch (error) { state.receipts = []; state.receiptError = error; }
         toast(result.state === "VALIDATED" ? "Evidence submitted" : "Submitted with reasons", result.state === "VALIDATED" ? "ok" : "warn");
-        paint(peer(fresh));
-        wirePeer(fresh);
-        showTop();
+        await showRecorded(fresh, submissionId);
       } catch (error) {
         if (error.code === "REQUEST_WITHDRAWN") {
           errorBox.innerHTML = notice("This request was withdrawn", "<p>The closing team withdrew this request, so your answer was not recorded.</p>", "warn");
@@ -407,7 +411,16 @@ function wirePeer(task) {
           errorBox.innerHTML = notice("This request is closed", "<p>The case changed what this request asked about, so your answer was not recorded. Ask the closing team for a new request.</p>", "warn");
           return;
         }
-        errorBox.innerHTML = errorNotice(error, { retry: "Try again" });
+        let failure = error;
+        if (error.code === "TASK_NOT_OPEN" && ["SUBMITTED", "VALIDATED", "REJECTED"].includes(error.details?.state)) {
+          try {
+            const fresh = await api.task(task.task_id);
+            state.notice = notice("This request was already answered", "<p>What you entered here was not recorded. The receipt shown is the server's record of the earlier answer.</p>", "warn");
+            await showRecorded(fresh, null);
+            return;
+          } catch (readError) { failure = readError; }
+        }
+        errorBox.innerHTML = errorNotice(failure, { retry: "Try again" });
         wireRetry(() => form.requestSubmit());
       }
     });

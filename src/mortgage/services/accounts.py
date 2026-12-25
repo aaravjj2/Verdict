@@ -139,7 +139,7 @@ def invite_staff(ctx, subject, display_name, role):
         return invitation
 
 
-def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None):
+def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None, expect_unregistered=False):
     member = lock_member(conn, db, tenant_id, principal_id)
     if member["role"] not in STAFF_ROLES:
         raise NotFound("workspace staff member not found")
@@ -147,6 +147,8 @@ def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None
     keep_demonstration_people(conn, tenant_id, subject)
     registered = one(conn, "SELECT 1 FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
                      t=tenant_id, p=principal_id)
+    if registered and expect_unregistered:
+        raise Conflict("this person has joined since the page was read", code="ALREADY_JOINED")
     if registered and not member["active"]:
         raise Conflict("activate the member before issuing account recovery", code="MEMBER_INACTIVE")
     invitation = new_invitation(conn, tenant_id, principal_id, "reset" if registered else "enroll", actor)
