@@ -15,7 +15,7 @@ from sqlalchemy import Connection
 from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Invalid, NotFound
 from ..policy.firewall import authorize_loan
-from . import artifacts, audit, events
+from . import artifacts, audit, events, quotas
 from .loans import Ctx, get_loan_row, lock_loan
 
 OFFER_STATUSES = {"received", "selected", "rejected", "superseded"}
@@ -92,6 +92,7 @@ def create_offer(
 ) -> dict[str, Any]:
     """Create a new mortgage offer for a loan."""
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
+    quotas.check(conn, ctx.settings, ctx.tenant_id, "mortgage_offer")
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
     if source_artifact_id is not None and one(
             conn, "SELECT 1 AS x FROM artifact WHERE tenant_id = :t AND loan_id = :l AND artifact_id = :a",
@@ -211,6 +212,7 @@ def add_document_to_history(
 ) -> dict[str, Any]:
     """Add a document to the transaction's history."""
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
+    quotas.check(conn, ctx.settings, ctx.tenant_id, "document_history")
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
     if document_kind not in DOCUMENT_KINDS:
         raise Invalid(f"invalid document kind: {document_kind}")
@@ -283,6 +285,7 @@ def create_question(
     if status not in QUESTION_STATUSES:
         raise Invalid(f"invalid status: {status}")
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
+    quotas.check(conn, ctx.settings, ctx.tenant_id, "financial_question")
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
     for document_id in {original_document_id, revised_document_id} - {None}:
         if one(conn, "SELECT 1 AS x FROM document_history WHERE tenant_id = :t AND loan_id = :l AND document_id = :d",
@@ -385,6 +388,7 @@ def create_explanation(
 ) -> dict[str, Any]:
     """Record a lender's explanation/response to a financial question."""
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
+    quotas.check(conn, ctx.settings, ctx.tenant_id, "lender_explanation")
     q = get_question(conn, ctx.tenant_id, question_id)
     if q is None or q["loan_id"] != loan_id:
         raise NotFound("question not found")
@@ -481,6 +485,7 @@ def create_discrepancy_link(
     if discrepancy_type not in DISCREPANCY_TYPES:
         raise Invalid(f"invalid discrepancy type: {discrepancy_type}")
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
+    quotas.check(conn, ctx.settings, ctx.tenant_id, "discrepancy_link")
     scope = one(conn, """
         SELECT f.sensitivity FROM field_evidence f
         JOIN artifact a ON a.tenant_id = f.tenant_id AND a.artifact_id = f.artifact_id

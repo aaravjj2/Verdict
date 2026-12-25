@@ -77,6 +77,7 @@ class Settings:
     max_runs_per_tenant: int = 200
     max_artifacts_per_tenant: int = 200
     max_tasks_per_tenant: int = 500
+    max_records_per_tenant: int = 500  # of each kind: offers, questions, explanations, listed documents, discrepancies
 
     def __post_init__(self) -> None:
         from .config import normalize_valid_origin
@@ -150,6 +151,7 @@ class Settings:
             max_runs_per_tenant=int(env("MAX_RUNS_PER_TENANT", "200")),
             max_artifacts_per_tenant=int(env("MAX_ARTIFACTS_PER_TENANT", "200")),
             max_tasks_per_tenant=int(env("MAX_TASKS_PER_TENANT", "500")),
+            max_records_per_tenant=int(env("MAX_RECORDS_PER_TENANT", "500")),
             # key_id:issuer:base64-public-key entries, comma separated.
             settlement_issuer_keys=tuple(tuple(x.split(":", 2)) for x in listed("SETTLEMENT_ISSUER_KEYS")),  # type: ignore[misc]
             artifact_store=env("ARTIFACT_STORE", "").strip() or None,

@@ -72,7 +72,7 @@ In addition, with `APP_ENV=production`:
 | `SESSION_CREATION_PER_MINUTE` | `20` | New sessions per client address per minute, shared by all processes |
 | `SESSIONS_PER_HOUR` | `600` | New sessions per hour for everyone, shared by all processes |
 | `MAX_ACTIVE_SESSIONS` | `1000` | Unexpired sessions at once. Beyond it: 429 `SESSION_CAPACITY` |
-| `MAX_RUNS_PER_TENANT`, `MAX_ARTIFACTS_PER_TENANT`, `MAX_TASKS_PER_TENANT` | `200`, `200`, `500` | Per public session. Beyond them: 429 `QUOTA_EXCEEDED` |
+| `MAX_RUNS_PER_TENANT`, `MAX_ARTIFACTS_PER_TENANT`, `MAX_TASKS_PER_TENANT`, `MAX_RECORDS_PER_TENANT` | `200`, `200`, `500`, `500` | Per public session; the last one counts offers, questions, explanations, listed documents and discrepancies separately. Beyond them: 429 `QUOTA_EXCEEDED` |
 | `WORKER_POLL_SECONDS` | `1.0` | Worker loop interval |
 
 `.env.example` lists the same variables with local and production values. The effective configuration (no secrets and no database URL) is logged once at startup as the `configuration` record.

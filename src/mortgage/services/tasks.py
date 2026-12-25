@@ -12,6 +12,7 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
+from ..arbiter.types import MAX_MINOR
 from ..canonical import DOMAIN_REQUEST, domain_hash
 from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, Invalid, NotFound
@@ -408,6 +409,8 @@ def _semantic_check(kind: str, fields: dict[str, Any], snapshot: dict[str, Any])
     for k, v in fields.items():
         if k.endswith("_minor") and v < 0:
             reasons.append(f"{k} must not be negative")
+        if k.endswith("_minor") and v > MAX_MINOR:
+            reasons.append(f"{k} is above the largest supported amount")
     if kind == "INSURANCE_BINDER":
         if fields["binder_status"] not in {"BOUND", "EXCEPTION", "PENDING", "CANCELLED"}:
             reasons.append("binder_status not recognized")

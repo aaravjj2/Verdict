@@ -257,6 +257,26 @@ def test_each_session_has_resource_quotas_and_the_local_tenant_does_not(env):
         assert c.post("/v1/agent-runs", headers=CLOSER, json=body).status_code == 201
 
 
+def test_a_session_cannot_fill_the_transaction_workspace(env):
+    c = client_for(env, max_records_per_tenant=1)
+    who, loan = session_closer(c), "/v1/loans/loan-demo-001"
+
+    def full(path, body):
+        first, second = (c.post(loan + path, headers=who, json=body) for _ in range(2))
+        assert first.status_code == 201, first.text
+        assert second.status_code == 429 and second.json()["code"] == "QUOTA_EXCEEDED", second.text
+        return first.json()
+
+    full("/offers", {"lender_name": "Acme", "external_ref": "O-1", "note_rate_pct": "6.500", "principal_minor": 40000000,
+                     "term_months": 360, "monthly_payment_minor": 252827})
+    question = full("/questions", {"explanation": "x", "question_text": "y?"})
+    full(f"/questions/{question['question_id']}/explanations", {"explanation_text": "x"})
+    sample = c.get("/v1/demo/samples/scenario-a-closing-disclosure", headers=who).json()
+    artifact = c.post(loan + "/artifacts", headers=who, json={"kind": "closing_disclosure", "mime": "application/json",
+                                                              "filename": "cd.json", "content_base64": sample["content_base64"]}).json()
+    full("/documents/history", {"artifact_id": artifact["artifact_id"], "document_kind": "closing_disclosure"})
+
+
 # ------------------------------------------------------------------ session retention
 
 

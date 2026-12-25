@@ -46,3 +46,10 @@ def test_a_non_list_scope_is_never_handed_to_the_peer_screen():
         public = format_task(row(permitted_fields_json=stored), loan_ref=None, peer=True, restricted=True)
         assert public["permitted_fields"] == [], stored
         assert public["instructions"] == "Confirm the details requested for this case.", stored
+
+
+def test_a_counterparty_amount_has_the_same_upper_limit_as_every_other_amount():
+    snapshot = {"disclosures": {"cd": {"fees": [{"fee_key": "title"}]}}}
+    check = lambda amount: _semantic_check("TITLE_FEE_REVISION", {"fee_key": "title", "amount_minor": amount}, snapshot)  # noqa: E731
+    assert check(999_999_999_999) == []
+    assert check(1_000_000_000_000) == ["amount_minor is above the largest supported amount"]
