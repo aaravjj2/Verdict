@@ -2,6 +2,7 @@
 // binder evidence submission. The page, the page's assistant actions and the shared write
 // window all use this class, so they apply the same rules.
 import { SITE } from "./config.js";
+import { validateBinderEvidence } from "../evidence-validation.js";
 
 const RECORDS_URL = new URL("../data/binders.json", import.meta.url).href;
 
@@ -121,11 +122,9 @@ export class PortalStore {
     if (!["CREATED", "INVITED"].includes(task.state)) return { ok: false, reason: `The task is ${task.state}, so it takes no new evidence.` };
     const record = (await PortalStore.records())[task.loan_ref];
     if (!record) return { ok: false, reason: `This insurer has no policy record for loan reference ${task.loan_ref}.` };
-    const fields = {};
-    for (const name of task.permitted_fields) {
-      if (Object.hasOwn(record, name)) fields[name] = record[name];
-    }
-    return { ok: true, task, record, fields };
+    const checked = validateBinderEvidence(record, task.permitted_fields);
+    if (!checked.ok) return { ok: false, reason: checked.reason };
+    return { ok: true, task, record, fields: checked.fields };
   }
 
   /**

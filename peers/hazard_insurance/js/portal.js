@@ -19,6 +19,7 @@ export class App {
     this.who = document.querySelector("#who");
     this.tasks = document.querySelector("#tasks");
     this.detail = document.querySelector("#detail");
+    this.records = document.querySelector("#records");
     this.receiptList = document.querySelector("#receipts");
   }
 
@@ -28,6 +29,27 @@ export class App {
     await PortalStore.acceptHandoff();
     this.paintWho();
     await this.refresh();
+    await this.paintRecords();
+  }
+
+  /** Show the insurer's own records, including the one with an unresolved exception. */
+  async paintRecords() {
+    if (!this.records) return;
+    let records;
+    try {
+      records = await PortalStore.records();
+    } catch {
+      this.records.replaceChildren(el("p", "Synthetic policy records are unavailable.", "error"));
+      return;
+    }
+    const list = el("ul", "", "task-list");
+    for (const [ref, record] of Object.entries(records)) {
+      const status = record.open_exception
+        ? `UNRESOLVED · ${record.open_exception} · no evidence sent`
+        : `${record.binder_status ?? "unknown"} · no open exception`;
+      list.append(el("li", `${ref} · ${record.policy_number} · ${status}`, record.open_exception ? "error" : ""));
+    }
+    this.records.replaceChildren(list);
   }
 
   paintWho() {

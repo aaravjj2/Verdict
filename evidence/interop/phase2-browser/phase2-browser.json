@@ -1,0 +1,143 @@
+{
+  "inference": {
+    "router": "http://127.0.0.1:8790/v1",
+    "model": "neuro-san-mock-scripted",
+    "kind": "deterministic TEST router, not a model"
+  },
+  "origins": {
+    "lender": "http://127.0.0.1:8010",
+    "insurer": "http://localhost:8082"
+  },
+  "profiles": {
+    "desktop": {
+      "viewport": "1440x900",
+      "screenshots": [
+        "desktop-01-peer-records.png",
+        "desktop-02-coordinator-ready.png",
+        "desktop-03-consent-denied-no-peer-contact.png",
+        "desktop-04-consent-allowed-peer-instantiated.png",
+        "desktop-05-cure-and-review.png"
+      ],
+      "errors": [],
+      "peerRecords": "SYN-B-0001 · HL-SIM-2026-0001 · UNRESOLVED · ROOF-CONDITION-REINSPECTION · no evidence sent\nSYN-B-0002 · HL-SIM-2026-0002 · BOUND · no open exception",
+      "denied": {
+        "consent": [
+          {
+            "kind": "confirmation",
+            "decision": "confirm",
+            "text": "Send this evidence request?\n\nThe counterparty gets a scoped, expiring task in its simulated inbox. No message leaves the sandbox.\n\nLoan\nSYN-B-0002 (loan-demo-002)\nEvidence\nINSURANCE_BINDER\nAssigned to\ninsurer-ivy@ses-ed0f5643ceb9c82f\nFinding\nfnd-b2ec237dad6a2a6b\nInstructions\nPlease return the insurance binder evidence fields this task permits.\nDelivery\nSimulated task inbox only\nTechnical details\nS"
+          },
+          {
+            "kind": "network",
+            "decision": "decline",
+            "text": "🔗 Contact Harborline Insurance (simulated insurer) on your behalf?\nlocalhost:8082 · est. ~198 tokens\n“Task task-720a80fc7385c57e for loan SYN-B-0002: submit the INSURANCE_BINDER evidence it asks for.”\nAllow\nAlways allow\nDecline"
+          }
+        ],
+        "peerRequests": 0,
+        "reply": "[scripted test router, not a model] counterparty_coordination reported: Task task-720a80fc7385c57e was created, but hazard_insurance_desk did not answer: The user declined to contact localhost:8082. Proceed without it and note that to the user."
+      },
+      "allowed": {
+        "consent": [
+          {
+            "kind": "confirmation",
+            "decision": "confirm",
+            "text": "Send this evidence request?\n\nThe counterparty gets a scoped, expiring task in its simulated inbox. No message leaves the sandbox.\n\nLoan\nSYN-B-0002 (loan-demo-002)\nEvidence\nINSURANCE_BINDER\nAssigned to\ninsurer-ivy@ses-ed0f5643ceb9c82f\nFinding\nfnd-b2ec237dad6a2a6b\nInstructions\nPlease return the insurance binder evidence fields this task permits.\nDelivery\nSimulated task inbox only\nTechnical details\nS"
+          },
+          {
+            "kind": "network",
+            "decision": "allow",
+            "text": "🔗 Contact Harborline Insurance (simulated insurer) on your behalf?\nlocalhost:8082 · est. ~198 tokens\n“Task task-9233e9971e568f0b for loan SYN-B-0002: submit the INSURANCE_BINDER evidence it asks for.”\nAllow\nAlways allow\nDecline"
+          },
+          {
+            "kind": "write-window",
+            "decision": "cancel",
+            "text": "Harborline Insurance (simulated insurer) will open its own window, so you can check and finish this there.\nOpens on localhost:8082\nOpen Harborline Insurance (simulated insurer)\nCancel"
+          }
+        ],
+        "fetched": [
+          "http://localhost:8082/agent-manifest.json",
+          "http://localhost:8082/hazard_insurance_desk.network.json",
+          "http://localhost:8082/links.json",
+          "http://localhost:8082/bridge/action-bridge.html",
+          "http://localhost:8082/runtime/action-bridge.js",
+          "http://localhost:8082/runtime/action-transport.js",
+          "http://localhost:8082/runtime/actions.js",
+          "http://localhost:8082/runtime/form-actions.js",
+          "http://localhost:8082/runtime/discovered-actions.js",
+          "http://localhost:8082/runtime/trusted-types.js",
+          "http://localhost:8082/runtime/web-crypto.js",
+          "http://localhost:8082/bridge/agent-manifest.json"
+        ],
+        "reply": "[scripted test router, not a model] counterparty_coordination reported: Task task-9233e9971e568f0b. hazard_insurance_desk replied: {\"cruse\":1,\"text\":\"[scripted test router, not a model] Submission result: {\\\"action\\\":\\\"http://localhost:8082/hazard_insurance_desk#submit_binder_evidence\\\",\\\"requestId\\\":\\\"6abb4206-5806-4172-aa71-92188e453971:0\\\",\\\"status\\\":\\\"unknown\\\",\\\"error\\\":\\\"Action window cancelled; action not started.\\\"}\",\"presentation\":null,\"source\":{\"origin\":\"localhost:8082\",\"network\":\"hazard_insurance_desk\",\"agent\":\"hazard_insurance_desk\",\"invocation\":\"cruse-5\"}} Loan SYN-B-0002 is now version 1; re-evaluation eval-e219ab2a4d2d25b3 is HELD, failing rules [\"HAZARD_INSURANCE\", \"DTI_SENSITIVITY\"]."
+      },
+      "cure": "$615.00",
+      "providerRequests": [],
+      "video": "desktop-interaction.webm"
+    },
+    "mobile": {
+      "viewport": "390x844",
+      "screenshots": [
+        "mobile-01-peer-records.png",
+        "mobile-02-coordinator-ready.png",
+        "mobile-03-consent-denied-no-peer-contact.png",
+        "mobile-04-consent-allowed-peer-instantiated.png",
+        "mobile-05-cure-and-review.png"
+      ],
+      "errors": [],
+      "peerRecords": "SYN-B-0001 · HL-SIM-2026-0001 · UNRESOLVED · ROOF-CONDITION-REINSPECTION · no evidence sent\nSYN-B-0002 · HL-SIM-2026-0002 · BOUND · no open exception",
+      "denied": {
+        "consent": [
+          {
+            "kind": "confirmation",
+            "decision": "confirm",
+            "text": "Send this evidence request?\n\nThe counterparty gets a scoped, expiring task in its simulated inbox. No message leaves the sandbox.\n\nLoan\nSYN-B-0002 (loan-demo-002)\nEvidence\nINSURANCE_BINDER\nAssigned to\ninsurer-ivy@ses-c1be2de3ba83d4a9\nFinding\nfnd-de7d4a62f5638300\nInstructions\nPlease return the insurance binder evidence fields this task permits.\nDelivery\nSimulated task inbox only\nTechnical details\nS"
+          },
+          {
+            "kind": "network",
+            "decision": "decline",
+            "text": "🔗 Contact Harborline Insurance (simulated insurer) on your behalf?\nlocalhost:8082 · est. ~198 tokens\n“Task task-101500eb80527979 for loan SYN-B-0002: submit the INSURANCE_BINDER evidence it asks for.”\nAllow\nAlways allow\nDecline"
+          }
+        ],
+        "peerRequests": 0,
+        "reply": "[scripted test router, not a model] counterparty_coordination reported: Task task-101500eb80527979 was created, but hazard_insurance_desk did not answer: The user declined to contact localhost:8082. Proceed without it and note that to the user."
+      },
+      "allowed": {
+        "consent": [
+          {
+            "kind": "confirmation",
+            "decision": "confirm",
+            "text": "Send this evidence request?\n\nThe counterparty gets a scoped, expiring task in its simulated inbox. No message leaves the sandbox.\n\nLoan\nSYN-B-0002 (loan-demo-002)\nEvidence\nINSURANCE_BINDER\nAssigned to\ninsurer-ivy@ses-c1be2de3ba83d4a9\nFinding\nfnd-de7d4a62f5638300\nInstructions\nPlease return the insurance binder evidence fields this task permits.\nDelivery\nSimulated task inbox only\nTechnical details\nS"
+          },
+          {
+            "kind": "network",
+            "decision": "allow",
+            "text": "🔗 Contact Harborline Insurance (simulated insurer) on your behalf?\nlocalhost:8082 · est. ~198 tokens\n“Task task-ecc2eaf36f55377d for loan SYN-B-0002: submit the INSURANCE_BINDER evidence it asks for.”\nAllow\nAlways allow\nDecline"
+          },
+          {
+            "kind": "write-window",
+            "decision": "cancel",
+            "text": "Harborline Insurance (simulated insurer) will open its own window, so you can check and finish this there.\nOpens on localhost:8082\nOpen Harborline Insurance (simulated insurer)\nCancel"
+          }
+        ],
+        "fetched": [
+          "http://localhost:8082/agent-manifest.json",
+          "http://localhost:8082/hazard_insurance_desk.network.json",
+          "http://localhost:8082/links.json",
+          "http://localhost:8082/bridge/action-bridge.html",
+          "http://localhost:8082/runtime/action-bridge.js",
+          "http://localhost:8082/runtime/action-transport.js",
+          "http://localhost:8082/runtime/actions.js",
+          "http://localhost:8082/runtime/form-actions.js",
+          "http://localhost:8082/runtime/discovered-actions.js",
+          "http://localhost:8082/runtime/web-crypto.js",
+          "http://localhost:8082/runtime/trusted-types.js",
+          "http://localhost:8082/bridge/agent-manifest.json"
+        ],
+        "reply": "[scripted test router, not a model] counterparty_coordination reported: Task task-ecc2eaf36f55377d. hazard_insurance_desk replied: {\"cruse\":1,\"text\":\"[scripted test router, not a model] Submission result: {\\\"action\\\":\\\"http://localhost:8082/hazard_insurance_desk#submit_binder_evidence\\\",\\\"requestId\\\":\\\"bfbca70d-d8da-4828-8753-4bbdf8262be4:0\\\",\\\"status\\\":\\\"unknown\\\",\\\"error\\\":\\\"Action window cancelled; action not started.\\\"}\",\"presentation\":null,\"source\":{\"origin\":\"localhost:8082\",\"network\":\"hazard_insurance_desk\",\"agent\":\"hazard_insurance_desk\",\"invocation\":\"cruse-5\"}} Loan SYN-B-0002 is now version 1; re-evaluation eval-f48f5ed7683379be is HELD, failing rules [\"HAZARD_INSURANCE\", \"DTI_SENSITIVITY\"]."
+      },
+      "cure": "$615.00",
+      "providerRequests": [],
+      "video": "mobile-interaction.webm"
+    }
+  }
+}
