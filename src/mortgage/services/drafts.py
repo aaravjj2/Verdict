@@ -1,8 +1,11 @@
 """Create and edit a synthetic closing draft through immutable loan versions."""
 
+from decimal import Decimal
+
 from sqlalchemy import Connection
 from sqlalchemy.exc import IntegrityError
 
+from ..arbiter.rules import payment_problem
 from ..arbiter.types import InputError, normalize_disclosure
 from ..canonical import DOMAIN_REQUEST, domain_hash
 from ..contracts import LoanCreate, LoanDraftUpdate
@@ -30,6 +33,12 @@ def _require_rules(conn: Connection, closing_date: str) -> None:
     if packs.select_pack(conn, "FIXED_RATE_PURCHASE", closing_date) is None:
         raise Invalid(f"No rules cover a closing on {closing_date}. The earliest closing date that can be checked is "
                       f"{packs.earliest_date(conn, 'FIXED_RATE_PURCHASE')}.", code="CLOSING_DATE_UNSUPPORTED")
+
+
+def _require_repaying_payment(terms) -> None:
+    problem = payment_problem(terms.principal_minor, Decimal(terms.note_rate_pct), terms.payment_minor, terms.term_months)
+    if problem:
+        raise Invalid(problem, code="PAYMENT_DOES_NOT_REPAY")
 
 
 def _response(conn: Connection, ctx: Ctx, loan_id: str) -> dict:
@@ -77,6 +86,7 @@ def _create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
             return prior
         if request.purpose == "CLOSING":  # a comparison case is never checked
             _require_rules(conn, request.terms.closing_date)
+            _require_repaying_payment(request.terms)
         one(conn, "SELECT tenant_id FROM tenant WHERE tenant_id = :t" + ctx.db.for_update(), t=ctx.tenant_id)
         if one(conn, "SELECT 1 FROM loan WHERE tenant_id = :t AND external_ref = :r",
                t=ctx.tenant_id, r=request.external_ref):
@@ -133,6 +143,7 @@ def _update(ctx: Ctx, loan_id: str, request: LoanDraftUpdate, key: str) -> tuple
             raise Conflict("draft terms are locked after a Closing Disclosure is received", code="DRAFT_LOCKED")
         if request.terms is not None:
             _require_rules(conn, request.terms.closing_date)
+            _require_repaying_payment(request.terms)
             snapshot["loan"].update(request.terms.model_dump())
         closing_date = snapshot["loan"]["closing_date"]
         if request.loan_estimate is not None:

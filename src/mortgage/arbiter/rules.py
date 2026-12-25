@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import re
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 
-from .apr import AprInputError, round_pct, solve_regular_apr
+from .apr import AprInputError, level_payment, round_pct, solve_regular_apr
 from .types import Fee, InputError, RuleResult, Severity, Status, one_of, require_decimal, require_minor, require_rate, section, unknown
 
 V = "1.0.0"
+V_TERMS = "1.0.1"  # 1.0.1: a monthly payment that does not repay the loan at its note rate no longer passes
 V_INSURANCE = "1.0.1"  # 1.0.1: a start or closing date that is not a calendar date no longer passes
-TRID_V = "1.0.2"  # 1.0.2: an estimate someone else was to pay, or for a relabelled fee, no longer raises the borrower's ten-percent cap
+TRID_V = "1.0.3"  # 1.0.3: any part of a cent over the ten-percent cap is an excess; 1.0.2: an estimate someone else was to pay, or for a relabelled fee, no longer raises the borrower's ten-percent cap
 
 
 def _parse_fees(disclosure: dict[str, Any] | None, label: str) -> list[Fee]:
@@ -27,10 +28,6 @@ def _parse_fees(disclosure: dict[str, Any] | None, label: str) -> list[Fee]:
     if len(keys) != len(set(keys)):
         raise InputError(f"{label}.fees contains duplicate fee_key")
     return parsed
-
-
-def _cents(d: Decimal) -> int:
-    return int(d.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 _TOLERANCE_STRICTNESS = {"ZERO": 0, "TEN_PERCENT": 1, "UNLIMITED": 2}
@@ -120,7 +117,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
                 room = Decimal(f.amount_minor) * (Decimal(1) + tol)
                 cap += room if f.tolerance_category == "TEN_PERCENT" else min(room, Decimal(charged[f.fee_key]))
         ten_excess_unrounded = max(Decimal(ten_actual) - cap, Decimal(0))
-    ten_excess = _cents(ten_excess_unrounded)
+    ten_excess = int(ten_excess_unrounded.quantize(Decimal(1), rounding=ROUND_CEILING))
     ten_status = Status.FAIL if ten_excess > 0 else Status.PASS
 
     required = zero_total + ten_excess
@@ -164,7 +161,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
             "cap_minor_unrounded": f"{cap:f}",
             "excess_minor_unrounded": f"{ten_excess_unrounded:f}",
             "excess_minor": ten_excess,
-            "rounding": "ROUND_HALF_UP to minor unit, applied after aggregate comparison",
+            "rounding": "ROUND_CEILING to minor unit, applied after aggregate comparison",
         },
     )
     cure = RuleResult(
@@ -199,6 +196,22 @@ def _terms(snapshot: dict[str, Any]) -> tuple[int, int, int]:
     return principal, payment, n
 
 
+PAYMENT_SLACK_MINOR = 100  # payments are quoted rounded, so within $1.00 of the exact figure is the same payment
+
+
+def _dollars(minor: int | Decimal) -> str:
+    return f"${(Decimal(minor) / 100).quantize(Decimal('0.01'), ROUND_HALF_UP):,f}"
+
+
+def payment_problem(principal: int, rate: Decimal, payment: int, n: int) -> str | None:
+    """Why this monthly payment is not the one that repays the loan, or None when it is."""
+    exact = level_payment(principal, rate, n)
+    if abs(payment - exact) <= PAYMENT_SLACK_MINOR:
+        return None
+    return (f"A {_dollars(principal)} loan at {rate}% over {n} months needs a monthly principal and interest payment "
+            f"of {_dollars(exact)}; {_dollars(payment)} does not repay it.")
+
+
 def prepaid_finance_charges(fees: list[Fee]) -> tuple[int, list[str]]:
     total, keys = 0, []
     for f in fees:
@@ -214,6 +227,11 @@ def prepaid_finance_charges(fees: list[Fee]) -> tuple[int, list[str]]:
 
 def computed_terms(snapshot: dict[str, Any], which: str = "cd") -> dict[str, Any]:
     principal, payment, n = _terms(snapshot)
+    rate = require_rate(section(snapshot, "loan").get("note_rate_pct"), "note_rate_pct")
+    # UNKNOWN, not FAIL: an APR of payments that do not repay the loan means nothing, and no correction can set a payment.
+    problem = payment_problem(principal, rate, payment, n)
+    if problem:
+        raise InputError(problem)
     fees = _parse_fees(section(snapshot, "disclosures").get(which), which)
     prepaid, keys = prepaid_finance_charges(fees)
     af = principal - prepaid
@@ -240,10 +258,10 @@ def check_apr(snapshot: dict[str, Any], params: dict[str, Any]) -> tuple[RuleRes
         disclosed = require_rate(section(section(section(snapshot, "disclosures"), "cd"), "disclosed").get("apr_pct"), "cd.disclosed.apr_pct")
         tolerance = require_decimal(params["apr_tolerance_pp"], "apr_tolerance_pp")
     except (InputError, AprInputError, KeyError, TypeError) as exc:
-        return unknown("APR_REGULAR", V, f"APR check not evaluable: {exc}"), None
+        return unknown("APR_REGULAR", V_TERMS, f"APR check not evaluable: {exc}"), None
     apr = t["apr"]
     if not apr.converged:
-        return unknown("APR_REGULAR", V, "APR solver did not converge"), None
+        return unknown("APR_REGULAR", V_TERMS, "APR solver did not converge"), None
     delta = apr.apr_pct - disclosed
     ok = abs(delta) <= tolerance
     computed_display = round_pct(apr.apr_pct, 4)
@@ -259,7 +277,7 @@ def check_apr(snapshot: dict[str, Any], params: dict[str, Any]) -> tuple[RuleRes
         le_trace = {"le_computed_apr_pct_unrounded": None}
     result = RuleResult(
         rule_id="APR_REGULAR",
-        rule_version=V,
+        rule_version=V_TERMS,
         status=Status.PASS if ok else Status.FAIL,
         severity=Severity.INFO if ok else Severity.BLOCKING,
         blocking=not ok,
@@ -290,7 +308,7 @@ def check_finance_charge(snapshot: dict[str, Any], params: dict[str, Any], terms
         financed = require_minor(printed.get("amount_financed_minor"), "cd.disclosed.amount_financed_minor")
         threshold = require_minor(params["finance_charge_understatement_threshold_minor"], "threshold")
     except (InputError, AprInputError, KeyError, TypeError) as exc:
-        return unknown("FINANCE_CHARGE", V, f"finance charge not evaluable: {exc}")
+        return unknown("FINANCE_CHARGE", V_TERMS, f"finance charge not evaluable: {exc}")
     computed = terms["finance_charge_minor"]
     understatement = computed - disclosed
     # Treated as accurate if not understated by more than the threshold; overstatement is not a failure.
@@ -300,7 +318,7 @@ def check_finance_charge(snapshot: dict[str, Any], params: dict[str, Any], terms
     fail = understatement > threshold or financed_error > threshold
     return RuleResult(
         rule_id="FINANCE_CHARGE",
-        rule_version=V,
+        rule_version=V_TERMS,
         status=Status.FAIL if fail else Status.PASS,
         severity=Severity.BLOCKING if fail else Severity.INFO,
         blocking=fail,

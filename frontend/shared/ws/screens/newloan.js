@@ -262,6 +262,7 @@ function wire(existing) {
         document.querySelector("#reference")?.focus();
         errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
       }
+      if (error.code === "PAYMENT_DOES_NOT_REPAY") { setError("payment", error.message); document.querySelector("#payment")?.focus(); }
       if (error.code === "STALE_VERSION" && existing) {
         errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(existing.loan_id)}/documents">Reread the case</a></p>`);
       }

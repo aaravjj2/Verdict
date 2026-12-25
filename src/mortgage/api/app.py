@@ -1123,7 +1123,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         return json_response(status, resp)
 
     @app.get("/v1/loans/{loan_id}/payment-schedule", tags=["servicing"])
-    def payment_schedule(loan_id: str, c: Ctx = Depends(ctx), count: int = Query(default=12, ge=1, le=360)) -> dict[str, Any]:
+    def payment_schedule(loan_id: str, c: Ctx = Depends(ctx), count: int = Query(default=12, ge=1, le=600)) -> dict[str, Any]:
         return boarding.payment_schedule(c, loan_id, count)
 
     @app.get("/v1/servicing/accounts", tags=["servicing"])

@@ -4,17 +4,17 @@ A scenario is read-only: it deep-copies the committed loan snapshot, applies the
 requested hypothetical changes, and re-runs the deterministic arbiter against the
 same rule pack. Committed loan terms, findings, evaluations and release state are
 never modified. The arbiter derives APR from cash flows (amount financed,
-monthly payment, term), so a stated interest-rate change alone does not move
-computed APR unless the payment changes; that is a documented assumption, not a
-competing calculation.
+monthly payment, term). A hypothetical loan amount or note rate is previewed
+with the monthly payment that repays it, because the arbiter refuses any other.
 """
 
 from __future__ import annotations
 
 import copy
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from ..arbiter.apr import level_payment
 from ..arbiter.engine import evaluate
 from ..errors import Invalid, NotFound
 from ..policy import rule_pack as packs
@@ -25,8 +25,8 @@ from .loans import Ctx, get_loan_row, get_version, loan_view
 SCENARIO_ENGINE_NOTE = (
     "Computed APR and finance charge are derived by the deterministic arbiter from "
     "cash flows (amount financed, monthly payment, term) and the disclosed values. "
-    "Changing only the stated interest rate does not move computed APR unless the "
-    "payment or amount financed also changes; lender credits are not part of the "
+    "A new loan amount or note rate is previewed with the monthly payment that "
+    "repays it over the same term; lender credits are not part of the "
     "current arbiter cash-flow model and are recorded for reference only."
 )
 
@@ -40,12 +40,21 @@ def _apply_change(snapshot: dict[str, Any], change: dict[str, Any]) -> list[str]
     cd_disclosed = cd.setdefault("disclosed", {})
     cd_fees = cd.setdefault("fees", [])
 
+    before = (loan.get("principal_minor"), loan.get("note_rate_pct"))
     if change.get("loan_amount_minor") is not None:
         loan["principal_minor"] = int(change["loan_amount_minor"])
         applied.append("loan.principal_minor")
     if change.get("note_rate_pct") is not None:
         loan["note_rate_pct"] = str(change["note_rate_pct"])
         applied.append("loan.note_rate_pct")
+    after = (loan.get("principal_minor"), loan.get("note_rate_pct"))
+    if after != before:
+        try:
+            exact = level_payment(after[0], Decimal(after[1]), loan["term_months"])
+            loan["payment_minor"] = int(exact.quantize(Decimal(1), ROUND_HALF_UP))
+            applied.append("loan.payment_minor")
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            pass  # damaged stored terms: the arbiter reports them
     if change.get("disclosed_apr_pct") is not None:
         cd_disclosed["apr_pct"] = change["disclosed_apr_pct"]
         applied.append("cd.disclosed.apr_pct")

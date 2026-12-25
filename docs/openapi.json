@@ -7406,7 +7406,7 @@
             "required": false,
             "schema": {
               "default": 12,
-              "maximum": 360,
+              "maximum": 600,
               "minimum": 1,
               "title": "Count",
               "type": "integer"
