@@ -32,14 +32,23 @@ export class SiteActions {
    * :return: The decoded JSON body; throws an Error with .code on a non-2xx response.
    */
   static async request(path) {
-    const response = await fetch(`${apiRoot()}${path}`, {
-      cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(20_000),
-    });
+    const limit = AbortSignal.timeout(20_000);
+    const checkTime = () => {
+      if (limit.aborted) throw Object.assign(new Error("The public case read took too long. Try again."), { code: "TIMEOUT" });
+    };
+    let response;
+    try {
+      response = await fetch(`${apiRoot()}${path}`, { cache: "no-store", credentials: "omit", signal: limit });
+    } catch (error) {
+      checkTime();
+      throw error;
+    }
     let body = null;
     let badJson = false;
     try {
       body = await response.json();
     } catch {
+      checkTime();
       badJson = true;
     }
     if (!response.ok) {

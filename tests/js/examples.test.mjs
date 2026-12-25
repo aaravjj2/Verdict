@@ -35,8 +35,8 @@ function page({ needsKey, turnActive = false }) {
   return { box, note, input, buttons, send };
 }
 
-test("a sample question keeps other typed text when it cannot be sent at once", () => {
-  for (const opts of [{ needsKey: () => true }, { needsKey: () => false, turnActive: true }]) {
+test("a sample question never replaces other typed text", () => {
+  for (const opts of [{ needsKey: () => true }, { needsKey: () => false, turnActive: true }, { needsKey: () => false }]) {
     const { note, input, buttons, send } = page(opts);
     input.value = "my draft";
     offerExamples(engine, opts.needsKey);
@@ -47,8 +47,8 @@ test("a sample question keeps other typed text when it cannot be sent at once", 
   }
 });
 
-test("an empty or matching box still takes the sample; a ready chat still sends it", () => {
-  for (const typed of ["", "   ", QUESTIONS[0]]) {
+test("an empty box or another sample still takes the sample; a ready chat still sends it", () => {
+  for (const typed of ["", "   ", ...QUESTIONS]) {
     const { note, input, buttons } = page({ needsKey: () => true });
     input.value = typed;
     offerExamples(engine, () => true);
@@ -58,7 +58,7 @@ test("an empty or matching box still takes the sample; a ready chat still sends 
   }
 
   const ready = page({ needsKey: () => false });
-  ready.input.value = "my draft";
+  ready.input.value = "";
   offerExamples(engine, () => false);
   ready.buttons.children[1].click();
   assert.equal(ready.input.value, QUESTIONS[1]);

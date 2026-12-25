@@ -204,13 +204,18 @@ test("SiteActions.request bounds its fetch to 20 seconds when a server never ans
       return ac.signal;
     },
   };
-  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
-    if (init.signal.aborted) return reject(init.signal.reason);
-    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  const never = (signal) => new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
+  const tooLong = (error) => error.code === "TIMEOUT" && /took too long/.test(error.message);
   try {
-    await assert.rejects(() => SiteActions.request("/v1/public/cases"), (error) => error.name === "TimeoutError");
-    assert.deepEqual(timeouts, [20_000]);
+    globalThis.fetch = (url, init) => never(init.signal);
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"), tooLong);
+    // The headers arrive, then the body stalls.
+    globalThis.fetch = async (url, init) => ({ ok: true, status: 200, json: () => never(init.signal) });
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"), tooLong);
+    assert.deepEqual(timeouts, [20_000, 20_000]);
   } finally {
     globalThis.AbortSignal = previousSignal;
     globalThis.fetch = previousFetch;

@@ -20,8 +20,9 @@ export function offerExamples(engine, needsKey) {
     const busy = document.querySelector(".ns-inputbar")?.dataset.turnActive === "true";
     const blocked = needsKey() || busy;
     const typed = String(input.value || "").trim();
-    if (blocked && typed && typed !== question.trim()) {
-      note.textContent = "Your text is still in the box, so this question was not added; send it first, then try this question.";
+    // Another sample may be replaced; the visitor's own words may not.
+    if (typed && !questions.some((sample) => sample.trim() === typed)) {
+      note.textContent = "Your text is still in the box, so this question was not added. Send or clear your text first.";
       return;
     }
     input.value = question;
