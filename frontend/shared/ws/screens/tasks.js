@@ -38,7 +38,8 @@ export async function viewTasks() {
       api.queue({ mine: true, limit: 500 }),
       api.portfolio({ limit: 500 }),
     ]);
-    const loans = (loansPage.items || []).sort(comparePriority);
+    // A comparison case can hold no request.
+    const loans = (loansPage.items || []).filter(l => l.readiness !== "COMPARISON_ONLY").sort(comparePriority);
     const withRequests = loans.filter(l => l.open_task_count).concat(loans.filter(l => !l.open_task_count).slice(0, 8));
     const pages = await Promise.all(withRequests.map(loan => api.tasks(loan.loan_id)));
     const requests = pages.flatMap((page, index) => (page.items || []).map((task) => ({

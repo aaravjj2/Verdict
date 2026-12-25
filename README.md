@@ -149,7 +149,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | `src/mortgage/api/` | FastAPI `/v1`, error envelope, correlation IDs, rate limit, SSE, sessions, static frontend. |
 | `src/mortgage/worker/` | Leased durable jobs, outbox delivery, expiry and session sweeps, heartbeat, graceful shutdown. |
 | `src/mortgage/config.py` | Deployment configuration validation and the browser security policy. |
-| `db/migrations/` | 0001–0023, portable schema with dialect-specific immutability triggers. |
+| `db/migrations/` | 0001–0024, portable schema with dialect-specific immutability triggers. |
 | `frontend/` | The product: landing, dossier, sign-in, workspace, `lib/`, `shared/ws/`, fonts, film. |
 | `frontend/agent/` | Public read-only synthetic agent site (`/agent/`): manifest, resolved network, read-only site actions, unchanged pinned Cognizant runtime copy. |
 | `fixtures/` | Rule pack `demo-fixed-v1`, identities, scenario loans and artifacts, expected values. |

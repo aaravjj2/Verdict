@@ -81,6 +81,7 @@ export function readinessLabel(readiness) {
     COLLECTING: "Collecting documents",
     EVALUATING: "Checking documents",
     HELD: "Needs correction",
+    COMPARISON_ONLY: "Comparison only",
     REVIEW_READY: "Awaiting independent confirmation",
     READY_FOR_EXTERNAL_REVIEW: "Ready for external review",
     IN_REVIEW: "In review",

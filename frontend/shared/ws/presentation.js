@@ -7,6 +7,7 @@ import { badge, dateTime, esc, plainMoney, titleCase, toneFor } from "./core.js"
 import { TASK_KINDS, taskLabel } from "../../lib/contracts.js";
 
 export function caseAmounts(loan) {
+  if (loan.readiness === "COMPARISON_ONLY") return '<span class="quiet">Not calculated</span>';
   const row = (label, amount, alert = false) => amount == null ? "" :
     `<span><span>${label}</span><b class="num${alert ? " num--bad" : ""}">${esc(plainMoney(amount))}</b></span>`;
   const due = loan.cure_shortfall_minor;

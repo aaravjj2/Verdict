@@ -21,7 +21,7 @@
  */
 
 import { samplePdf } from "../sample-pdf.js";
-import { api, esc, me, money, paint, percent, showTop, focusHeading, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { api, esc, focusHeading, loading, me, money, paint, percent, plural, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
 import { disclosureRows } from "./disclosure-studio.js";
 import { revisionMovement } from "./revision-comparison.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
@@ -92,6 +92,11 @@ const progressPct = () => Math.round(((stepIndex(state.step) + 1) / STEPS.length
 
 const pointerOf = (f) => f.source_region?.json_pointer || "";
 
+/** Whether a person has checked a value, in words. The server's PENDING and VALIDATED are not a person's check. */
+export const reviewWords = (field) => ({ confirmed: "Confirmed by a person", corrected: "Corrected by a person" })[field.review_status]
+  || (["ambiguous", "missing", "conflicting"].includes(field.extraction_status) || field.review_status === "ambiguous"
+    ? "Unclear in the document" : "Read, not confirmed");
+
 const displayValue = (v, pointer) => {
   if (v == null) return '<span class="quiet">Missing</span>';
   if (pointer.endsWith("cash_to_close_minor") && v < 0) return `${money(-v)} paid to you`;
@@ -105,6 +110,13 @@ const fieldLabel = (pointer) => fieldPath(pointer) === "/apr_pct" ? "APR" : fiel
   .map((part) => titleCase(part.replace(/_(minor|pct)$/, ""))).join(" · ");
 
 const rowLabel = (row) => row.label || fieldLabel(row.json_pointer);
+
+/* A fee is known by its name, not by its row number. */
+function namedLabel(field, fields) {
+  const match = pointerOf(field).match(/^(.*\/fees\/\d+)\/(\w+)$/);
+  const name = match && fields.find((other) => pointerOf(other) === `${match[1]}/label`)?.normalized_value;
+  return name ? `${name} · ${titleCase(match[2].replace(/_(minor|pct)$/, ""))}` : fieldLabel(pointerOf(field));
+}
 
 /* What a person can question: changed fields, and fees that only the second document charges. */
 const feeAmount = (row) => row.label && row.json_pointer.endsWith("/amount_minor");
@@ -130,13 +142,8 @@ const extracted = (artifact) => artifact.state === "APPLIED" || artifact.state =
 const sameComparison = (comparison, loanId, firstId, secondId) => comparison.loan_id === loanId
   && comparison.artifact1 === firstId && comparison.artifact2 === secondId;
 
-async function resumeComparison(saved, key, button) {
-  const previous = state;
-  const { loanId, doc1ArtifactId, doc2ArtifactId } = saved;
-  const feedback = document.getElementById("verify-resume-error");
-  feedback.textContent = "";
-  button.disabled = true;
-  try {
+/** Read a stored comparison back from the server. Throws when it no longer matches the case. */
+async function loadComparison({ loanId, doc1ArtifactId, doc2ArtifactId }) {
     const [loan, inventory] = await Promise.all([api.loan(loanId), api.artifacts(loanId)]);
     const first = inventory.items.find((item) => item.artifact_id === doc1ArtifactId);
     const second = inventory.items.find((item) => item.artifact_id === doc2ArtifactId);
@@ -150,7 +157,6 @@ async function resumeComparison(saved, key, button) {
       api.getFinancialOutcome(loanId),
       api.evidence(doc2ArtifactId),
     ]);
-    if (!button.isConnected || previous !== state || resumeKey() !== key) return;
     const documentsMatch = sameComparison(comparison, loanId, doc1ArtifactId, doc2ArtifactId)
       && source.loan_id === loanId && source.artifact_id === doc2ArtifactId;
     if (!documentsMatch) throw new Error("Comparison does not match the selected case");
@@ -168,13 +174,48 @@ async function resumeComparison(saved, key, button) {
         json_pointer: pointer, before: value(discrepancy.original_value), after: value(discrepancy.revised_value),
       } }];
     });
-    state = { ...newVerification(), step: "5", loanId, doc1ArtifactId, doc2ArtifactId,
+    return { ...newVerification(), step: "5", loanId, doc1ArtifactId, doc2ArtifactId,
       doc2Kind: second.kind, comparison, discrepancies };
+}
+
+async function resumeComparison(saved, key, button) {
+  const previous = state;
+  const feedback = document.getElementById("verify-resume-error");
+  feedback.textContent = "";
+  button.disabled = true;
+  try {
+    const restored = await loadComparison(saved);
+    if (!button.isConnected || previous !== state || resumeKey() !== key) return;
+    state = restored;
     await render();
   } catch {
     if (feedback.isConnected) feedback.textContent = "The previous comparison could not be reopened. You can retry or create a case.";
   } finally {
     button.disabled = false;
+  }
+}
+
+/** The case screen's way back: open this case's comparison from the documents the server holds. */
+async function openCase(loanId) {
+  const hash = location.hash;
+  paint(`<div class="page">${loading("Opening the comparison")}</div>`);
+  try {
+    const { items } = await api.artifacts(loanId);
+    const readable = items.filter((item) => extracted(item) && item.field_count).reverse(); // oldest first
+    const first = readable.find((item) => item.kind === "loan_estimate");
+    const second = first && (readable.findLast((item) => item.kind === "closing_disclosure")
+      || readable.findLast((item) => item.kind === "loan_estimate" && item !== first));
+    const opened = second
+      ? await loadComparison({ loanId, doc1ArtifactId: first.artifact_id, doc2ArtifactId: second.artifact_id })
+      : { ...newVerification(), loanId, doc1ArtifactId: first?.artifact_id || null, step: first ? "4" : "1", furthest: first ? 3 : 0 };
+    if (location.hash !== hash) return;
+    state = opened;
+    if (second) rememberComparison(state);
+    await render();
+  } catch (error) {
+    if (location.hash !== hash) return;
+    paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
+    wireRetry(() => openCase(loanId));
   }
 }
 
@@ -244,6 +285,7 @@ const wireStepButtons = () => {
 };
 
 export async function viewVerify(stepParam) {
+  if (/^loan-[a-z0-9-]+$/i.test(stepParam)) return openCase(stepParam);
   if (stepParam) state.step = stepParam;
   render();
 }
@@ -379,7 +421,7 @@ async function renderStep1() {
         ${resume ? `<p><button class="btn" id="verify-resume" type="button">Resume previous comparison</button></p>
           <p id="verify-resume-error" role="alert"></p>` : ""}
         <form class="form-grid" id="verify-step1-form" novalidate>
-          ${fieldRow("loan-ref", "Case reference", `SYN-VERIFY-${Math.floor(Math.random() * 900000) + 100000}`, "Use synthetic documents only. Case setup uses example terms. The comparison below uses the uploaded documents.")}
+          ${fieldRow("loan-ref", "Case reference", `SYN-VERIFY-${Math.floor(Math.random() * 900000) + 100000}`, "Use synthetic documents only. This case only compares your documents: no closing checks are run on it.")}
           <div class="form-actions">
             <button class="btn btn--primary" id="verify-create-loan" type="submit">Create case</button>
           </div>
@@ -418,6 +460,8 @@ async function renderStep1() {
     try {
       const result = await api.createLoan({
         external_ref: ref,
+        purpose: "COMPARISON",
+        // Every case record needs terms. For a comparison case nothing reads or shows these.
         terms: {
           closing_date: new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10),
           principal_minor: 40000000,
@@ -543,10 +587,11 @@ async function renderStep2() {
 async function renderStep3() {
   if (!await loadFirstDocument("3")) return;
 
-  const needsAttention = state.doc1Fields.filter((f) =>
-    ["ambiguous", "missing", "conflicting"].includes(f.extraction_status)
-      || ["confirmed", "corrected"].includes(f.review_status)
-  );
+  const uncertain = (f) => ["ambiguous", "missing", "conflicting"].includes(f.extraction_status);
+  const needsAttention = state.doc1Fields.filter((f) => uncertain(f) || f.review_status === "corrected");
+  // Read clearly, but no person has said so yet. Only what this table shows can be confirmed.
+  const clear = state.doc1Fields.filter((f) => /(_minor|_pct)$/.test(pointerOf(f)) && !needsAttention.includes(f) && f.normalized_value != null);
+  const unconfirmed = clear.filter((f) => f.review_status !== "confirmed");
 
   paintPage(`
     <section class="panel verify__panel">
@@ -574,9 +619,23 @@ async function renderStep3() {
               </div>
             `).join("")}
         </form>
-        ` : `
-        <p class="quiet">All fields have clear extraction status. No fields require your attention.</p>
-        `}
+        ` : ""}
+        ${clear.length ? `
+        <p>${unconfirmed.length
+          ? `${plural(unconfirmed.length, "amount or rate was", "amounts and rates were")} read from your Loan Estimate and not yet confirmed by a person. Check them against the document, then confirm them. You can also continue without confirming; they stay marked as not confirmed.`
+          : "You confirmed the amounts and rates below."}</p>
+        ${state.doc1ViewUrl ? `<p class="quiet quiet--small"><a href="${esc(state.doc1ViewUrl)}" target="_blank" rel="noopener">View source document</a></p>` : ""}
+        <table class="verify__table">
+          <caption>Amounts and rates read from your Loan Estimate</caption>
+          <thead><tr><th>Field</th><th>Value</th><th>Status</th></tr></thead>
+          <tbody>${clear.map((f) => `<tr>
+            <td class="verify__label">${esc(namedLabel(f, state.doc1Fields))}</td>
+            <td class="verify__value">${displayValue(f.normalized_value, pointerOf(f))}</td>
+            <td>${reviewWords(f)}</td></tr>`).join("")}</tbody>
+        </table>
+        ${unconfirmed.length ? `<div class="form-actions"><button class="btn" id="verify-confirm-all" type="button">These match my document: confirm ${plural(unconfirmed.length, "value")}</button></div>` : ""}
+        <p id="verify-confirm-status" role="status"></p>
+        ` : ""}
       </div>
     </section>
     <div class="form-actions">
@@ -612,6 +671,29 @@ async function renderStep3() {
         buttons.forEach((button) => { button.disabled = false; });
       }
     });
+  });
+
+  document.getElementById("verify-confirm-all")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const verification = state;
+    const status = document.getElementById("verify-confirm-status");
+    button.disabled = true;
+    status.textContent = "Saving your confirmation…";
+    verification.comparison = verification.revisedComparison = null;
+    try {
+      for (const field of unconfirmed) {
+        await api.confirmField(verification.doc1ArtifactId, field.field_id, { review_status: "confirmed" });
+        field.review_status = "confirmed";
+      }
+    } catch (error) {
+      button.disabled = false;
+      status.textContent = `Not every value was confirmed. ${error.message}`;
+      return;
+    }
+    if (button.isConnected && verification === state) {
+      toast("Values confirmed", "ok");
+      render();
+    }
   });
 
   document.getElementById("verify-continue-step3")?.addEventListener("click", () => {
@@ -799,13 +881,13 @@ async function showCashToClose(host, loanId, firstId, secondId) {
       : `Can you confirm ${inSentence(row)} on both documents?`);
     host.innerHTML = `<p class="kicker">Verdict Verify · ${esc(loanId)}</p>
       <h2>${esc(cashHeadline(cash))}</h2>
-      <p>${received ? "Cash to close with a minus sign is money paid to you at closing. Without one, it is what you bring." : "Cash to close is what you bring to closing."} Pending entries still need human review. Ask your lender for the final figure. Fees and credits can already be included in totals.</p>
+      <p>${received ? "Cash to close with a minus sign is money paid to you at closing. Without one, it is what you bring." : "Cash to close is what you bring to closing."} “Read, not confirmed” means the value was read from the document and no person has checked it. Ask your lender for the final figure. Fees and credits can already be included in totals.</p>
       <div class="sim-scroll" role="region" aria-label="Paired disclosure values" tabindex="0"><table>
       <thead><tr><th>Field</th><th>Loan Estimate</th><th>${label}</th><th>Change</th></tr></thead>
       <tbody>${rows.map((row,i) => `<tr><th>${esc(row.name)}</th>${[row.earlier,row.later].map((field,j) => {
         const text = esc(value(j ? row.after : row.before,row.format));
         return `<td data-label="${j ? label : "Loan Estimate"}">${field ? `<button class="linkish" data-cash-source="${i}-${j}" aria-label="Inspect ${esc(row.name)}, document ${j+1}, ${text}">${text}</button>
-          <small>${esc(field.review_status || field.extraction_status)}${field.source_region.page ? " · p. " + esc(field.source_region.page) : ""}</small>` : text}</td>`;
+          <small>${reviewWords(field)}${field.source_region.page ? " · p. " + esc(field.source_region.page) : ""}</small>` : text}</td>`;
       }).join("")}<td data-label="Change">${row.comparable ? esc(revisionMovement(row.before,row.after,row.format)) : row.oneSide || "—"}</td></tr>`).join("")}</tbody></table></div>
       <p class="fine">Select a value to inspect its source. Missing or uncertain pairs have no calculated change. Rates change in percentage points (pp). These document figures are not a legal determination.</p>
       <h3>Questions for your lender</h3><ul>${questions.map(q => `<li>${esc(q)}</li>`).join("")}<li>What is my final cash to close, and which credits are included?</li></ul>

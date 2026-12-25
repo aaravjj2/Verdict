@@ -11,11 +11,12 @@ from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, NotFound
 from ..policy import rule_pack as packs
 from . import audit, events
-from .loans import Ctx, DISCLOSURE_HOLD, get_version, lock_loan, stale_pending_proposals, unresolved_disclosure
+from .loans import Ctx, DISCLOSURE_HOLD, get_version, lock_loan, require_closing, stale_pending_proposals, unresolved_disclosure
 
 
 def run_evaluation(conn: Connection, ctx: Ctx, loan_id: str, expected_version: int, rule_pack_id: str | None = None) -> dict[str, Any]:
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+    require_closing(loan)
     if loan["current_version"] != expected_version:
         raise Conflict("expected_version is stale", code="STALE_VERSION",
                        details={"expected_version": expected_version, "current_version": loan["current_version"]})

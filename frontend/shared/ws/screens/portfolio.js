@@ -13,6 +13,7 @@ const FILTERS = [
   ["READY_FOR_EXTERNAL_REVIEW", "Ready for external review"],
   ["REVIEW_READY", "Awaiting confirmation"],
   ["COLLECTING", "Collecting documents"],
+  ["COMPARISON_ONLY", "Comparison only"],
 ];
 
 const ACTION_FILTERS = [
@@ -47,6 +48,7 @@ function urgency(days) {
 }
 
 function nextActionCell(loan) {
+  if (loan.readiness === "COMPARISON_ONLY") return `<a href="#/verify/${esc(loan.loan_id)}">Open comparison</a>`;
   const wf = loan.workflow || {};
   if (wf.awaiting?.length) return wf.awaiting.map(t => t.kind === "INSURANCE_BINDER" ? "Waiting on insurer" : "Waiting on title agent").join(" · ");
   const action = wf.next_action_for_role || wf.next_action;
@@ -66,6 +68,7 @@ function needsAction(loan) {
 const stale = loan => loan.review_version != null && loan.review_version !== loan.version;
 const financial = loan => loan.cure_shortfall_minor > 0 || loan.finance_charge_understatement_minor > 0;
 function priority(loan) {
+  if (loan.readiness === "COMPARISON_ONLY") return 5; // never ahead of a closing file
   const mine = loan.workflow?.actionable_by_me;
   if (financial(loan) || loan.blocking_finding_count) return mine ? 0 : 1;
   if (mine) return 2;
@@ -161,7 +164,7 @@ function shell(page) {
     if (query.action === "financial") return financial(loan);
     if (query.action === "review") return !stale(loan) && loan.unreviewed_claims;
     if (query.action === "stale") return stale(loan);
-    if (query.action === "closing") return Boolean(urgency(daysUntil(loan.closing_date)));
+    if (query.action === "closing") return loan.readiness !== "COMPARISON_ONLY" && Boolean(urgency(daysUntil(loan.closing_date)));
     return true;
   }) : [...items];
   const total = actionItems.length;
@@ -241,13 +244,14 @@ function register(items, total) {
     <thead><tr><th>Case</th><th>Closing</th><th>Status</th><th class="num">Blockers</th><th class="num">Evidence</th><th class="num">Approvals</th><th>Next action</th><th class="num">Financial review</th><th class="num">Version</th><th><span class="sr-only">Open</span></th></tr></thead>
     <tbody>${items.map((loan) => {
 
-      const days = daysUntil(loan.closing_date);
+      // Its closing date is a placeholder, so it is neither shown nor counted down to.
+      const days = loan.readiness === "COMPARISON_ONLY" ? null : daysUntil(loan.closing_date);
       const urg = urgency(days);
       return `<tr>
         <td data-label="Case"><a href="#/loans/${esc(loan.loan_id)}/examine">${esc(loan.external_ref || loan.loan_id)}</a>
           ${urg ? `<br><span class="badge badge--${esc(urg.tone)}" >${esc(urg.label)}</span>` : ""}
-          <span class="fine folio-product">${esc(loan.product_type ? loan.product_type.replace(/_/g, " ").toLowerCase() : "")}</span></td>
-        <td data-label="Closing">${esc(shortDate(loan.closing_date))}</td>
+          <span class="fine folio-product">${esc(loan.readiness === "COMPARISON_ONLY" ? "document comparison" : loan.product_type ? loan.product_type.replace(/_/g, " ").toLowerCase() : "")}</span></td>
+        <td data-label="Closing">${days == null ? '<span class="quiet">—</span>' : esc(shortDate(loan.closing_date))}</td>
         <td data-label="Status">${statusBadge(loan.readiness)}</td>
         <td data-label="Blockers" class="num${loan.blocking_finding_count ? "" : " no-work"}">${loan.blocking_finding_count ? '<span class="badge badge--bad">' + esc(loan.blocking_finding_count) + '</span>' : '<span class="quiet">—</span>'}</td>
         <td data-label="Evidence" class="num${loan.open_task_count ? "" : " no-work"}">${loan.open_task_count ? '<span class="badge badge--warn">' + esc(loan.open_task_count) + '</span>' : '<span class="quiet">—</span>'}</td>

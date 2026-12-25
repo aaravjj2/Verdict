@@ -26,7 +26,7 @@ from ..policy import rule_pack as packs
 from ..policy.firewall import authorize, authorize_loan, check_proposal, prohibited_reasons
 from . import audit, events, idempotency
 from .evaluations import get_evaluation
-from .loans import (Ctx, DISCLOSURE_HOLD, digest_of, get_version, lock_loan, new_version, page_rows, snapshot_hash, state_digest,
+from .loans import (Ctx, DISCLOSURE_HOLD, digest_of, get_version, lock_loan, new_version, page_rows, require_closing, snapshot_hash, state_digest,
                     unresolved_disclosure)
 
 DECISION_REASON_CODES = {"VERIFIED_CORRECTION", "EVIDENCE_INSUFFICIENT", "POLICY_CONCERN", "READY_CONFIRMED", "OTHER"}
@@ -83,6 +83,7 @@ def create_proposal(ctx: Ctx, loan_id: str, body: dict[str, Any], idem_key: str 
             if prior:
                 return prior
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+        require_closing(loan)
         lookup = _field_lookup(conn, ctx.tenant_id, loan_id, ops)
         inherent = prohibited_reasons(action_type, ops, lookup)
         if inherent:

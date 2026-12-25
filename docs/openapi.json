@@ -2036,6 +2036,15 @@
               }
             ]
           },
+          "purpose": {
+            "default": "CLOSING",
+            "enum": [
+              "CLOSING",
+              "COMPARISON"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "terms": {
             "$ref": "#/components/schemas/LoanTerms"
           }
@@ -2121,7 +2130,8 @@
               "EVALUATING",
               "HELD",
               "REVIEW_READY",
-              "READY_FOR_EXTERNAL_REVIEW"
+              "READY_FOR_EXTERNAL_REVIEW",
+              "COMPARISON_ONLY"
             ],
             "title": "Readiness",
             "type": "string"
@@ -2403,7 +2413,8 @@
               "EVALUATING",
               "HELD",
               "REVIEW_READY",
-              "READY_FOR_EXTERNAL_REVIEW"
+              "READY_FOR_EXTERNAL_REVIEW",
+              "COMPARISON_ONLY"
             ],
             "title": "Readiness",
             "type": "string"
@@ -5635,7 +5646,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },
@@ -8559,7 +8571,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },
@@ -8964,7 +8977,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },

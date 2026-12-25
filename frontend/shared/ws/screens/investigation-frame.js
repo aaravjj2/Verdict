@@ -21,6 +21,7 @@ const statusCopy = (readiness) => ({
 
 export function frame(data, tab) {
   const { loan, evaluation, findings, tasks, proposals, audit } = data;
+  if (loan.readiness === "COMPARISON_ONLY") return comparisonFrame(loan);
   const amounts = evaluation?.amounts || {};
   const apr = evaluation?.apr || {};
   const blocking = findings.filter((finding) => finding.blocking);
@@ -120,6 +121,19 @@ export function frame(data, tab) {
       : blockingCopy)
     : why;
   return opsFrame({ loan, evaluation, proposals, why: reason, next, journey, tabs, tab });
+}
+
+/* No figures, findings or closing steps: the documents and the way back to their comparison are the case. */
+function comparisonFrame(loan) {
+  return `<div class="page inv">
+    <header class="i-head">
+      <div class="i-head__copy"><p class="kicker">Verdict Verify · comparison only</p>
+        <h1>${esc(loan.external_ref || "Comparison case")}</h1>
+        <p class="lede">This case only compares uploaded documents. It has no closing checks, and nothing is asked of anyone.</p></div>
+      <div class="i-head__act"><a class="btn btn--primary" href="#/verify/${esc(loan.loan_id)}">Open comparison</a></div>
+    </header>
+    <div id="inv-body" data-tab="documents"></div>
+  </div>`;
 }
 
 function nextStep(next, loan) {

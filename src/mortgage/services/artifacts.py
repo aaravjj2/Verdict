@@ -34,6 +34,7 @@ from ..errors import Conflict, Forbidden, Invalid, NotFound
 from ..policy.firewall import authorize_loan
 from . import audit, events, quotas
 from .loans import (
+    COMPARISON,
     Ctx,
     accepted_disclosure,
     get_loan_row,
@@ -460,7 +461,9 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
                 if problem:
                     reasons.append(problem)
                     state = "REJECTED"
-            if state != "REJECTED":
+            if state != "REJECTED" and loan["purpose"] == COMPARISON:
+                reasons.append("closing disclosure recorded for comparison only; no state applied")
+            elif state != "REJECTED":
                 snap = copy.deepcopy(ver["snapshot"])
                 snap["disclosures"]["cd"] = {**cd, "source_artifact_id": artifact_id, "source_sha256": art["sha256"]}
                 for f in fields:

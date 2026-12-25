@@ -10,7 +10,7 @@ from ..db import clock, execute, new_id, one
 from ..errors import Conflict, Forbidden, Invalid
 from ..policy.firewall import authorize, authorize_loan
 from . import audit, idempotency
-from .loans import DEMO_DRAFT_RUN, Ctx, create_loan, get_loan_row, get_version, latest_disclosure, loan_view, lock_loan, new_version, snapshot_hash
+from .loans import DEMO_DRAFT_RUN, Ctx, create_loan, get_loan_row, get_version, latest_disclosure, loan_view, lock_loan, new_version, require_closing, snapshot_hash
 
 
 def _estimate(estimate, closing_date: str):
@@ -41,7 +41,10 @@ def create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
 
 
 def _create_digest(request: LoanCreate) -> str:
-    return domain_hash(DOMAIN_REQUEST, {"route": "loans.create", "body": request.model_dump()})
+    body = request.model_dump()
+    if request.purpose == "CLOSING":
+        del body["purpose"]  # keeps the digest of requests stored before the field existed
+    return domain_hash(DOMAIN_REQUEST, {"route": "loans.create", "body": body})
 
 
 def _require_active_demo_session(conn: Connection, ctx: Ctx) -> None:
@@ -79,7 +82,8 @@ def _create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
             "insurance_requirement": {"required": True, "minimum_coverage_basis": "PRINCIPAL"},
             "evidence": {},
         }
-        create_loan(conn, ctx, snapshot, DEMO_DRAFT_RUN if ctx.settings.demo_mode else "workspace")
+        create_loan(conn, ctx, snapshot, DEMO_DRAFT_RUN if ctx.settings.demo_mode else "workspace",
+                    purpose=request.purpose)
         result = _response(conn, ctx, loan_id)
         idempotency.store(conn, ctx, key, "loans.create", digest, 201, result)
     return 201, result
@@ -107,6 +111,7 @@ def _update(ctx: Ctx, loan_id: str, request: LoanDraftUpdate, key: str) -> tuple
         if prior:
             return prior
         row = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+        require_closing(row)
         if ctx.settings.demo_mode and row["run_id"] != DEMO_DRAFT_RUN:
             raise Forbidden("the demo sample terms are fixed", code="DEMO_SAMPLE_FIXED")
         version = row["current_version"]

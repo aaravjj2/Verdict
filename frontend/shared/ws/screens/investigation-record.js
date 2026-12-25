@@ -55,7 +55,22 @@ function documentPanel(doc, kind, loan) {
   </section>`;
 }
 
+function comparisonDocuments(artifacts) {
+  if (!artifacts.length) return `<p class="quiet">No document has been uploaded to this case yet.</p>`;
+  return `<table class="dt">
+    <caption class="sr-only">Documents on this comparison case</caption>
+    <thead><tr><th>Received</th><th>Document</th><th>Status</th><th><span class="sr-only">Source</span></th></tr></thead>
+    <tbody>${artifacts.map((artifact) => `<tr>
+      <td data-label="Received">${esc(dateTime(artifact.received_at))}</td>
+      <td data-label="Document">${esc(titleCase(artifact.kind.replace(/_/g, " ")))}<span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))}</span></td>
+      <td data-label="Status">${artifact.state === "EVIDENCE_ONLY" ? "Read for comparison" : `${intakeBadge(artifact.state)}${artifact.reason ? `<span class="fine">${esc(artifact.reason)}</span>` : ""}`}</td>
+      <td data-label="Source"><button class="btn btn--quiet" type="button" data-inspect-artifact="${esc(artifact.artifact_id)}">Inspect source</button></td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+}
+
 export function documents(data) {
+  if (data.loan.readiness === "COMPARISON_ONLY") return comparisonDocuments(data.artifacts || []);
   const docs = data.loan.snapshot?.disclosures || {};
   const next = data.loan.workflow;
   const mayEnterEstimate = next?.next_action === "ENTER_LOAN_ESTIMATE" && next.actionable_by_me;

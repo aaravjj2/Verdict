@@ -14,7 +14,7 @@ from ..errors import NotFound
 from ..policy.firewall import TASK_KIND_ROLE, Principal, authorize, authorize_loan, role_allows
 from . import audit
 from .evaluations import get_evaluation
-from .loans import (DECIDE_BLOCKER_MESSAGES, DEMO_DRAFT_RUN, DISCLOSURE_HELD, DISCLOSURE_HOLD, closing_workflow, decide_blocker, decode_loan_cursor,
+from .loans import (COMPARISON, COMPARISON_ONLY, DECIDE_BLOCKER_MESSAGES, DEMO_DRAFT_RUN, DISCLOSURE_HELD, DISCLOSURE_HOLD, closing_workflow, decide_blocker, decode_loan_cursor,
                     get_loan_row, loan_filters, loan_page_data, loan_view, next_loan_cursor, page_rows, query_loan_page, run_loan_query)
 from .proposals import proposal_views
 from .tasks import PEER_ROLES, _view as task_view, format_task, submission_views
@@ -39,7 +39,8 @@ def portfolio_totals(conn: Connection, p: Principal) -> dict[str, Any]:
                  else "(CAST(e.result_json AS JSON) #>> '{amounts,trid_cure_shortfall_minor}')")
     rows = run_loan_query(conn, f"""        WITH scoped AS (
             SELECT l.loan_id, l.current_version, l.latest_evaluation_id, {DISCLOSURE_HELD} AS held,
-                   l.readiness FROM loan l WHERE {where}
+                   CASE WHEN l.purpose = '{COMPARISON}' THEN '{COMPARISON_ONLY}' ELSE l.readiness END AS readiness
+            FROM loan l WHERE {where}
         )
         SELECT CASE WHEN s.held = 1 THEN 'HELD' ELSE s.readiness END AS effective_readiness,
                COUNT(*) AS n, COALESCE(SUM(CAST({shortfall} AS BIGINT)), 0) AS shortfall,
@@ -65,7 +66,8 @@ def portfolio_items(conn: Connection, p: Principal, rows: list[dict], now: str):
     for row, (view, ev, snap, pending, gate) in zip(rows, loan_page_data(conn, p, rows, snapshots=True), strict=True):
         loan_tasks = tasks.get(row["loan_id"], [])
         open_tasks = [task for task in loan_tasks if task["expires_at"] > now]
-        terms, amounts = snap.get("loan", {}), ev.get("amounts", {})
+        # A comparison case's terms are placeholders, so no list shows them.
+        terms, amounts = {} if row["purpose"] == COMPARISON else snap.get("loan", {}), ev.get("amounts", {})
         item = {
             **view,
             "principal_minor": terms.get("principal_minor"),
@@ -262,6 +264,8 @@ def _loan_step(item: dict[str, Any], ev: dict[str, Any]) -> dict[str, Any] | Non
     mine = set(item["allowed_actions"])
     common = {"loan": item, "since": item["updated_at"], "refs": {"evaluation_id": item["latest_evaluation_id"]}}
     workflow = item.get("workflow") or {}
+    if item["readiness"] == COMPARISON_ONLY:
+        return None
     draft = {"LOAN_ESTIMATE_REQUIRED": ("Loan Estimate required", "ENTER_LOAN_ESTIMATE"),
              "CLOSING_DISCLOSURE_REQUIRED": ("Closing Disclosure required", "UPLOAD_CLOSING_DISCLOSURE")}
     if workflow.get("stage") in draft:

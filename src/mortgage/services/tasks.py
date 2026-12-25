@@ -19,7 +19,7 @@ from ..errors import Conflict, Invalid, NotFound
 from sqlalchemy.exc import IntegrityError
 from ..policy.firewall import TASK_KIND_ROLE, authorize, authorize_loan
 from . import audit, events, idempotency, quotas
-from .loans import Ctx, get_version, lock_loan, new_version, page_rows
+from .loans import Ctx, get_version, lock_loan, new_version, page_rows, require_closing
 
 PERMITTED_FIELDS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "INSURANCE_BINDER": {
@@ -88,6 +88,7 @@ def create_request(conn, ctx: Ctx, loan_id: str, body: dict[str, Any], *, invite
         raise Invalid("expires_in_seconds must be 60..1209600")
     quotas.lock_tenant(conn, ctx.tenant_id)
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+    require_closing(loan)
     member = one(conn, "SELECT role, task_scope_id FROM membership WHERE tenant_id = :t AND principal_id = :p AND active = 1", t=ctx.tenant_id, p=assignee)
     if member is None or member["role"] != TASK_KIND_ROLE[kind] or member["task_scope_id"] is not None:
         raise Invalid(f"assignee must be an active {TASK_KIND_ROLE[kind]} in this tenant", code="INVALID_ASSIGNEE")

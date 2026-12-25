@@ -28,7 +28,7 @@ from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, DomainError, Forbidden, Invalid, NotFound
 from ..policy.firewall import Principal, authorize, authorize_loan, role_allows
 from . import audit, events, quotas
-from .loans import Ctx, get_loan_row, lock_loan
+from .loans import Ctx, get_loan_row, lock_loan, require_closing
 from .sessions import RUN_AUTHORIZER_ROLES, issue_token, revoke_run_tokens, verify_delegation, verify_workspace_credential
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "BLOCKED", "STALE"}
@@ -144,6 +144,8 @@ def create_run(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     now = clock.now()
     deadline = clock.iso(now + timedelta(seconds=max_duration))
     with ctx.db.tx() as conn:
+        if loan_id:
+            require_closing(get_loan_row(conn, ctx.tenant_id, loan_id))
         if not ctx.settings.demo_mode:
             verify_delegation(conn, ctx.tenant_id, {"authorized_by": p.principal_id, "authority_token_hash": p.credential_digest,
                                                   "loan_id": loan_id, "agent_kind": kind}, lock=True)

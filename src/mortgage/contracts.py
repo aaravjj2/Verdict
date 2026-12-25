@@ -32,7 +32,7 @@ class WorkspaceIdentity(Strict):
     peer: bool
 
 
-LoanReadiness = Literal["COLLECTING", "EVALUATING", "HELD", "REVIEW_READY", "READY_FOR_EXTERNAL_REVIEW"]
+LoanReadiness = Literal["COLLECTING", "EVALUATING", "HELD", "REVIEW_READY", "READY_FOR_EXTERNAL_REVIEW", "COMPARISON_ONLY"]
 
 
 class LoanSummary(Strict):
@@ -350,6 +350,14 @@ class LoanCreate(Strict):
     external_ref: str = Field(pattern=r"^SYN-[A-Z0-9-]{1,54}$")
     terms: LoanTerms
     loan_estimate: LoanEstimate | None = None
+    # COMPARISON: the case only compares uploaded documents. Its terms are placeholders that nothing checks.
+    purpose: Literal["CLOSING", "COMPARISON"] = "CLOSING"
+
+    @model_validator(mode="after")
+    def comparison_has_no_estimate(self) -> "LoanCreate":
+        if self.purpose == "COMPARISON" and self.loan_estimate is not None:
+            raise ValueError("a comparison case records no Loan Estimate; upload the document instead")
+        return self
 
 
 class LoanDraftUpdate(Strict):

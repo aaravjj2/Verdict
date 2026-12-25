@@ -55,7 +55,7 @@ function caseList(loans, ledger = false) {
   return `<div class="audit-list${ledger ? " audit-list--l" : ""}" role="group" aria-label="Cases">
     ${loans.map((loan) => `<button type="button" class="audit-item${loan.loan_id === state.selected ? " is-selected" : ""}" data-case="${esc(loan.loan_id)}" aria-pressed="${loan.loan_id === state.selected}">
       <span class="audit-item__ref">${esc(loan.external_ref || "Case")}</span>
-      <span class="audit-item__meta">v${esc(loan.version)} · ${esc(shortDate(loan.closing_date))}</span>
+      <span class="audit-item__meta">v${esc(loan.version)}${loan.readiness === "COMPARISON_ONLY" ? "" : ` · ${esc(shortDate(loan.closing_date))}`}</span>
       <span class="audit-item__state">${statusBadge(loan.readiness)}</span>
     </button>`).join("")}
   </div>`;
@@ -116,13 +116,13 @@ function record({ loan, evaluation, findings, tasks, proposals, audit, actorName
   return `<article class="record${ledger ? " record--l" : ""}">
     <header class="record__head">
       <div><p class="kicker">Case record</p><h2>${esc(loan.external_ref || "Case")}</h2>
-        <p class="fine">${esc(titleCase(loan.product_type || ""))} · closing ${esc(shortDate(loan.closing_date))} · version ${esc(loan.version)}</p></div>
+        <p class="fine">${loan.readiness === "COMPARISON_ONLY" ? "Document comparison" : `${esc(titleCase(loan.product_type || ""))} · closing ${esc(shortDate(loan.closing_date))}`} · version ${esc(loan.version)}</p></div>
       <div class="record__state">${statusBadge(loan.readiness)}
         <button class="btn" type="button" data-verify="${esc(loan.loan_id)}">Verify chain</button></div>
     </header>
     <div id="verify-output" role="status" aria-live="polite"></div>
 
-    <div class="record__grid">
+    ${loan.readiness === "COMPARISON_ONLY" ? "" : `<div class="record__grid">
       <section>
         <p class="panel__k">Decision history</p>
         ${decisions.length ? decisions.map((proposal) => `<div class="decision">
@@ -147,7 +147,7 @@ function record({ loan, evaluation, findings, tasks, proposals, audit, actorName
           <p class="fine">${esc(plural((task.submissions || []).length, "submission"))} · expires ${esc(shortDate(task.expires_at))}</p>
         </div>`).join("") : `<p class="quiet">No counterparty request on this case.</p>`}
       </section>
-    </div>
+    </div>`}
 
     <section class="record__timeline">
       <p class="panel__k">Audit chain · ${esc(plural(events.length, "event"))}</p>

@@ -82,7 +82,7 @@ export async function viewInvestigation(loanId, tab = "examine", selectedFinding
     if (context !== refreshContext) return;
     state.loanId = loanId;
     state.data = data;
-    state.tab = TABS.some(([id]) => id === tab) ? tab : "examine";
+    state.tab = data.loan.readiness === "COMPARISON_ONLY" ? "documents" : TABS.some(([id]) => id === tab) ? tab : "examine";
     state.selected = data.findings.some((finding) => finding.finding_id === selectedFindingId)
       ? selectedFindingId : firstFail(data.findings);
     paint(frame(data, state.tab));
