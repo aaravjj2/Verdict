@@ -3,10 +3,10 @@
  * examination composition. The screen owns state, routing and event wiring. */
 import {
   badge, canDecide, comp, esc, feeRows, findingHeadline, understated, percent, plainMoney,
-  plural, relatedTask, signedMoney, shortDate, titleCase, toneFor,
+  plural, relatedTask, roleName, signedMoney, shortDate, titleCase, toneFor,
 } from "../core.js";
 import { actionLabel, taskName } from "../presentation.js";
-import { headerRequestControl } from "../guidance.js";
+import { headerRequestControl, nextActionView } from "../guidance.js";
 
 const RULE_TITLE = {
   TRID_ZERO: "Zero-tolerance fees",
@@ -180,7 +180,7 @@ function explainSteps(finding, data) {
     const left = (detail.estimates_not_charged || []).map((key) => feeLabel(data, key)).join(", ");
     steps = [
       `Baseline: the ten-percent fees on the Loan Estimate total ${plainMoney(detail.baseline_total_minor)}.${left ? ` Estimated but not charged on the Closing Disclosure, so left out: ${left}.` : ""}`,
-      `Cap: baseline plus ${Math.round(Number(detail.tolerance) * 100)}% is ${plainMoney(Number(detail.cap_minor_unrounded))} (server value ${detail.cap_minor_unrounded}).`,
+      `Cap: baseline plus ${Math.round(Number(detail.tolerance) * 100)}% is ${plainMoney(Number(detail.cap_minor_unrounded))}.`,
       `Disclosed: the same fees on the Closing Disclosure total ${plainMoney(detail.actual_total_minor)}.`,
       `Excess over the cap: ${signedMoney(detail.excess_minor)}. Rounding: ${detail.rounding || "as reported"}.`,
     ];
@@ -329,7 +329,7 @@ export function evidenceBlock(data, finding) {
       ${source ? `<p class="evidence__src">From upload <a class="mono" href="#/loans/${esc(data.loan.loan_id)}/documents" data-doc-artifact="${esc(source.artifact_id)}">${esc(source.artifact_id)}</a>
         ${source.received_at ? `· received ${esc(shortDate(source.received_at))}` : ""}${source.applied_to_version ? ` · applied as v${esc(source.applied_to_version)}` : ""}
         <span class="mono">sha256 ${esc(String(source.sha256 || "").slice(0, 16))}…</span>
-        <button class="linkish" type="button" data-inspect-source="${esc(source.artifact_id)}">Inspect source ↗</button></p>`
+        <button class="linkish" type="button" data-inspect-source="${esc(source.artifact_id)}" data-inspect-ref="${esc(ref)}">Inspect source ↗</button></p>`
         : `<p class="evidence__src">Entered with the case baseline (no uploaded source document).</p>`}
       <p class="fine">Provenance is the document revision, its source upload and the extracted field. The server exposes no page coordinates, so none are drawn.</p>
     </li>`;
@@ -357,6 +357,13 @@ export function calcBlock(finding, evaluation) {
         <dt>Inputs hash</dt><dd class="mono">${esc(evaluation?.inputs_hash || "—")}</dd></dl>
     </details>
   </section>`;
+}
+
+/* An approver with no pending proposal: say so, and who acts next when the server names them. */
+function nothingToDecide(loan) {
+  if (loan.readiness === "READY_FOR_EXTERNAL_REVIEW") return "This case is confirmed for external review. Nothing more is needed here.";
+  const next = nextActionView(loan.workflow);
+  return `Nothing is waiting for your decision.${next.owner ? ` Next: ${next.label} (${roleName(loan.workflow.responsible_role)}).` : ""}`;
 }
 
 function inspectPanel(data, selected, actions, evaluation) {
@@ -390,7 +397,7 @@ function inspectPanel(data, selected, actions, evaluation) {
       ${actions.decide || actions.pending && canDecide() ? `<a class="btn" href="#/approvals">Open approvals</a>` : ""}
       ${actions.reconcile ? `<button class="btn btn--quiet" type="button" data-action="reconcile">Re-run reconciliation</button>` : ""}
       <div id="action-status" role="status" aria-live="polite"></div>
-      <p class="fine">${actions.actionable ? "You may propose. The server refuses a decision from the proposer." : actions.pending ? "A proposal is pending. A different account must decide it." : canDecide() ? "Decisions are made in Approvals against the proposal's own version and hash." : offered ? "The case is waiting on someone else. You may still take this step now." : "No action is assigned to this account on this version."}</p>
+      <p class="fine">${actions.pending ? (actions.decide ? "A proposal is waiting for your decision." : "A proposal is pending. A different account must decide it.") : actions.actionable ? "You may propose. The server refuses a decision from the proposer." : canDecide() ? esc(nothingToDecide(data.loan)) : offered ? "The case is waiting on someone else. You may still take this step now." : "No action is assigned to this account on this version."}</p>
     </section>
   </aside>`;
 }

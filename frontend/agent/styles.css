@@ -703,6 +703,8 @@ h1 {
 #example-buttons button:focus-visible { outline: 2px solid var(--brass-2); outline-offset: 2px; }
 #examples-note { margin: 8px 0 0; }
 #examples-note:empty { display: none; }
+#examples-note button { min-height: 38px; padding: 8px 14px; border: 1px solid var(--hair-2); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+#examples-note button:focus-visible { outline: 2px solid var(--brass-2); outline-offset: 2px; }
 
 /* Under each answer: where its amounts come from (figures.js). */
 .figure-check { align-self: flex-start; max-width: 82%; margin: -4px 0 6px; padding: 8px 12px; border-left: 2px solid var(--green); color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }

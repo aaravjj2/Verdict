@@ -396,9 +396,13 @@ function wireBody() {
   document.querySelectorAll("[data-txn-revision]").forEach((button) => {
     button.addEventListener("click", () => compareRevision?.(Number(button.dataset.txnRevision)));
   });
-  const inspectSource = (event) => openEvidenceInspector({
-    artifactId: event.currentTarget.dataset.inspectSource, loanId: state.loanId,
-  });
+  const inspectSource = (event) => {
+    const finding = selectedFinding(state.data, state.selected);
+    openEvidenceInspector({
+      artifactId: event.currentTarget.dataset.inspectSource, loanId: state.loanId,
+      findingId: finding?.finding_id, ref: event.currentTarget.dataset.inspectRef, refs: finding?.evidence_refs,
+    });
+  };
   document.querySelectorAll("#inv-body [data-inspect-source]").forEach((button) => button.addEventListener("click", inspectSource));
   document.querySelectorAll("[data-exam-view]").forEach((button) => {
     button.addEventListener("click", () => { setExamView(button.dataset.examView); renderBody(); });

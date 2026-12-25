@@ -203,7 +203,7 @@ async function paintDecision(scroll = false) {
   }
 }
 
-function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueItem) {
+function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames }, queueItem) {
   const changes = proposalChanges(proposal, loan);
   const stale = proposal.expected_version !== loan.version;
   const mine = proposal.created_by === me().principal_id;
@@ -257,7 +257,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
         <div><dt>Proposal version</dt><dd>v${esc(proposal.expected_version)}</dd></div>
         <div><dt>Case version now</dt><dd${stale ? ' class="num--bad"' : ""}>v${esc(loan.version)}</dd></div>
         <div><dt>Intent expires</dt><dd>${esc(proposal.intent?.expires_at ? dateTime(proposal.intent.expires_at) : "—")}</dd></div>
-        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposal.intent?.proposed_by, "Another account"))} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
+        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposal.intent?.proposed_by, "Another account", actorNames))} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
       </dl>
       ${eligible ? notice("Eligible for your decision", "<p>The server lists this proposal as eligible for your decision.</p>", "ok")
         : notice("Decision unavailable", `<p>${esc(blockerMessage)}</p>`, "warn")}

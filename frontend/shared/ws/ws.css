@@ -542,6 +542,7 @@ table { border-collapse: collapse; width: 100%; }
 .inspector { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; }
 .inspector__source { min-width: 0; display: grid; gap: 8px; }
 .inspector__frame { width: 100%; height: min(72vh, 760px); border: 1px solid var(--line); background: #151515; }
+.inspector__raw .linkish { text-align: start; }
 .inspector__raw { max-height: min(72vh, 760px); overflow: auto; border: 1px solid var(--line); }
 .inspector__meta { display: grid; gap: 12px; align-content: start; min-width: 0; }
 .inspector__block h3 { margin: 0 0 4px; font-family: var(--display); font-size: 18px; }

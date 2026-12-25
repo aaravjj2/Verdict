@@ -34,10 +34,16 @@ export async function taskReceipt(taskId, submissionId, receiptUrl = null) {
 export const comp = document.documentElement.dataset.composition === "ledger" ? "ledger" : "instrument";
 
 export const me = () => store.me || {};
-/** Who did it, from an audit reference such as "principal:…" or "agent:…:run_…". */
-export const actorName = (ref, none = "") => !ref ? none : String(ref).includes("system") ? "System"
-  : String(ref).startsWith("agent:") ? "An agent"
-    : String(ref).includes(me().principal_id || "∅") ? "You" : "Another account";
+/** Who did it, from an audit reference such as "principal:…" or "agent:…:run_…".
+ * `names` is the audit page's actor_names, where a screen has read it. */
+export const actorName = (ref, none = "", names = {}) => {
+  if (!ref) return none;
+  const id = String(ref).replace(/^principal:/, "");
+  if (id.includes("system")) return "System";
+  if (id.startsWith("agent:")) return "An agent";
+  if (id === me().principal_id) return "You";
+  return Object.hasOwn(names, id) ? names[id] : "Another account";
+};
 export const role = () => me().role || "";
 export const principal = () => me().principal_id || "";
 export const actions = () => me().actions || [];

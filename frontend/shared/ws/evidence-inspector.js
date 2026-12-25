@@ -22,6 +22,27 @@ export function financialFieldValue(item) {
   return String(item?.normalized_value ?? "—");
 }
 
+const inDocument = (field) => /^\/[a-z_]+\/fees\/\d+\//.exec(field.source_region?.json_pointer || "")?.[0];
+
+/* The extracted field behind a finding's reference, such as "cd.fees.processing_fee" or "cd.disclosed.apr_pct". */
+export function citedField(fields, ref) {
+  const [, doc, group, key] = /^(cd|le)\.(fees|disclosed)\.(\w+)$/.exec(ref || "") || [];
+  if (!doc) return null;
+  const root = `/${doc === "cd" ? "closing_disclosure" : "loan_estimate"}/${group}/`;
+  const at = (pointer) => fields.find((field) => field.source_region?.json_pointer === pointer);
+  if (group === "disclosed") return at(root + key) || null;
+  const named = fields.find((field) => field.normalized_value === key && field.source_region?.json_pointer?.startsWith(root)
+    && field.source_region.json_pointer.endsWith("/fee_key"));
+  return (named && at(`${inDocument(named)}amount_minor`)) || null;
+}
+
+function citedName(fields, field) {
+  const fee = inDocument(field);
+  const label = fee && fields.find((item) => item.source_region.json_pointer === `${fee}label`)?.normalized_value;
+  const name = fieldLabel(field).replace(/ Minor$/i, "");
+  return label ? `${label} · ${name.toLowerCase()}` : name;
+}
+
 function rawDocument(evidence, targetFieldId) {
   const rows = (evidence.fields || []).map((field) => {
     const restricted = sensitive(field);
@@ -55,7 +76,7 @@ function sourcePane(evidence, page, targetFieldId) {
   return rawDocument(evidence, targetFieldId);
 }
 
-export async function openEvidenceInspector({ artifactId, fieldId = "", loanId = "", findingId = "" }) {
+export async function openEvidenceInspector({ artifactId, fieldId = "", loanId = "", findingId = "", ref = "", refs = [] }) {
   const request = ++inspectorRequest;
   const route = location.hash;
   let evidence;
@@ -66,7 +87,10 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
     return null;
   }
   if (loanId && evidence.loan_id && evidence.loan_id !== loanId) return null;
-  const field = fieldId ? (evidence.fields || []).find((item) => item.field_id === fieldId) : null;
+  const fields = evidence.fields || [];
+  const cited = refs.map((item) => citedField(fields, item)).filter(Boolean);
+  const field = fieldId ? fields.find((item) => item.field_id === fieldId) : citedField(fields, ref) || cited[0];
+  fieldId = field?.field_id || fieldId;
   const page = field?.source_region?.page ?? null;
   const region = field?.source_region || {};
   const preview = (evidence.fields || []).filter((item) =>
@@ -84,17 +108,24 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
   if (request !== inspectorRequest || location.hash !== route) return null;
   const conflicts = (related?.items || []).filter((item) =>
     (item.sources || []).some((source) => source.field_id === (fieldId || field?.field_id)));
+  const citedList = cited.length ? `<section class="inspector__block">
+      <h3>Cited by this finding</h3>
+      <div class="inspector__raw"><table class="dt dt--mini"><tbody>${cited.map((item) => `<tr class="${item === field ? "is-focus" : ""}">
+        <td><button class="linkish" type="button" data-inspector-field="${esc(item.field_id)}"${item === field ? ' aria-current="true"' : ""}>${esc(citedName(fields, item))}</button></td>
+        <td class="mono">${esc(financialFieldValue(item))}</td></tr>`).join("")}</tbody></table></div></section>` : "";
   const facts = field ? `
     <dl class="ea__facts">
-      <div><dt>Extracted field</dt><dd>${esc(fieldLabel(field))}</dd></div>
+      <div><dt>Extracted field</dt><dd>${esc(citedName(fields, field))}</dd></div>
       <div><dt>Original text</dt><dd>${esc(String(field.display_text_escaped || "—").slice(0, 400))}</dd></div>
-      <div><dt>Normalized value</dt><dd class="mono">${sensitive(field) ? "Masked by the server" : esc(String(field.normalized_value ?? "—"))}</dd></div>
+      <div><dt>Normalized value</dt><dd class="mono">${sensitive(field) ? "Masked by the server" : esc(financialFieldValue(field))}</dd></div>
       <div><dt>Page</dt><dd>${esc(page ?? "Not recorded")}</dd></div>
       <div><dt>JSON pointer</dt><dd class="mono">${esc(region.json_pointer || "Not recorded")}</dd></div>
       <div><dt>Extraction</dt><dd>${badge(titleCase(field.extraction_status || "unknown"), field.extraction_status === "extracted" ? "ok" : "warn")}</dd></div>
       <div><dt>Review</dt><dd>${badge(titleCase(field.review_status || "pending"), field.review_status === "VALIDATED" ? "ok" : "mute")}</dd></div>
       <div><dt>Sensitivity</dt><dd>${esc(field.taint?.sensitivity || "internal")}</dd></div>
-    </dl>` : `<p class="fine">Select a cited field in the document or open this artifact from a finding to see its provenance.</p>`;
+    </dl>` : `<p class="fine">${findingId
+      ? `This finding does not point to one field in this document.${preview.length ? " Choose one under Financial fields." : ""}`
+      : preview.length ? "Choose a field under Financial fields to see where it came from." : "No field is selected."}</p>`;
 
   const conflictList = conflicts.length ? `<section class="inspector__block">
       <h3>Cross-document conflict</h3>
@@ -121,6 +152,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
       </section>
       <aside class="inspector__meta">
         <p class="panel__k">Extracted evidence</p>
+        ${citedList}
         ${facts}
         ${previewList}
         ${conflictList}
@@ -130,6 +162,11 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
       </aside>
     </div>`,
   });
+  // Stacked on a narrow screen, the cited field would sit a whole page below the document.
+  if (cited.length && window.matchMedia("(max-width: 860px)").matches) {
+    // Next frame, after the sheet has put focus on its heading.
+    requestAnimationFrame(() => document.querySelector(".inspector__meta")?.scrollIntoView({ block: "start" }));
+  }
   document.querySelector("[data-inspector-finding]")?.addEventListener("click", (event) => {
     const id = event.currentTarget.dataset.inspectorFinding;
     close();
@@ -138,7 +175,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
   document.querySelectorAll("[data-inspector-field]").forEach((button) => {
     button.addEventListener("click", () => {
       close();
-      openEvidenceInspector({ artifactId: evidence.artifact_id, fieldId: button.dataset.inspectorField, loanId: loanId || evidence.loan_id });
+      openEvidenceInspector({ artifactId: evidence.artifact_id, fieldId: button.dataset.inspectorField, loanId: loanId || evidence.loan_id, findingId, refs });
     });
   });
   return { evidence, field, close };

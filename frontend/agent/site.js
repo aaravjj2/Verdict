@@ -35,8 +35,28 @@ export class AssistantMount {
     return !engine.mockLLM && !engine.publisherFundedLLM && (!engine.byokKey || engine.byokKey === "demo");
   }
 
+  /**
+   * A link to #assistant is followed before the lists above it have loaded, and they push it away.
+   * Hold it in place while the page grows, until the visitor does anything.
+   */
+  static holdAssistant() {
+    if (location.hash !== "#assistant") return;
+    const assistant = document.querySelector("#assistant");
+    const watch = new ResizeObserver(() => assistant.scrollIntoView({ behavior: "instant" }));
+    // shortcut: dragging the scrollbar raises none of these, so the hold also ends after 10 seconds.
+    const events = ["wheel", "touchstart", "pointerdown", "keydown", "input"];
+    const release = () => {
+      watch.disconnect();
+      for (const type of events) removeEventListener(type, release, true);
+    };
+    for (const type of events) addEventListener(type, release, { capture: true, passive: true });
+    setTimeout(release, 10000);
+    watch.observe(document.querySelector("main"));
+  }
+
   static async start() {
     const status = document.querySelector("#assistant-status");
+    AssistantMount.holdAssistant();
     void AssistantMount.loadOverview();
     void initGuidedCheck();
     void initAskPartner();
@@ -55,8 +75,9 @@ export class AssistantMount {
       limitPartners(booted.engine, location.origin, document.querySelector("#agent-app"));
       watchAnswers(booted.engine);
       watchFigures(booted.engine, location.origin, document.querySelector("#ns-msgs"));
-      offerExamples(booted.engine, () => AssistantMount.needsKey(booted.engine));
+      // The free chat first: the examples point to it.
       offerFreeChat(() => AssistantMount.needsKey(booted.engine));
+      offerExamples(booted.engine, () => AssistantMount.needsKey(booted.engine));
       status.textContent = AssistantMount.needsKey(booted.engine)
         ? "Choose the free chat, or add your own AI provider key in AI model settings. Your key stays in this browser."
         : "Assistant connected. It reads synthetic cases from this server and cannot change anything.";

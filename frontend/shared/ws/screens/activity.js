@@ -110,7 +110,7 @@ function overviewRecord(dashboard, loans, ledger = false) {
   </${ledger ? "div" : "section"}>`;
 }
 
-function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger = false) {
+function record({ loan, evaluation, findings, tasks, proposals, audit, actorNames }, ledger = false) {
   const events = [...audit].sort((a, b) => Number(b.seq) - Number(a.seq));
   const decisions = proposals.filter((proposal) => ["APPROVED", "REJECTED"].includes(proposal.status));
   return `<article class="record${ledger ? " record--l" : ""}">
@@ -127,7 +127,7 @@ function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger 
         <p class="panel__k">Decision history</p>
         ${decisions.length ? decisions.map((proposal) => `<div class="decision">
           <p><strong>${esc(titleCase(proposal.status))}</strong> · ${esc(titleCase(proposal.action_type))} · v${esc(proposal.expected_version)}</p>
-          <p class="fine">${esc(proposal.status_reason || "no reason code")} · ${esc(proposal.intent?.proposed_by || "proposer not reported")}</p>
+          <p class="fine">${esc(proposal.status_reason || "no reason code")} · ${esc(actorName(proposal.intent?.proposed_by, "proposer not reported", actorNames))}</p>
           <p class="fine">${esc(proposal.intent?.reason || "")}</p>
         </div>`).join("") : `<p class="quiet">No decision recorded on this case.</p>`}
       </section>
@@ -154,7 +154,7 @@ function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger 
       ${events.length ? `<ol class="timeline">${events.map((event) => `<li>
         <div class="timeline__meta"><span class="mono">#${esc(event.seq)}</span><time>${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time></div>
         <div class="timeline__body"><h3>${esc(eventTitle(event.event_type))}</h3>
-          <p class="fine">${esc(actorName(event.actor_ref, "Server"))}${event.loan_version == null ? "" : ` · loan version ${esc(event.loan_version)}`}</p>
+          <p class="fine">${esc(actorName(event.actor_ref, "Server", actorNames))}${event.loan_version == null ? "" : ` · loan version ${esc(event.loan_version)}`}</p>
           <details class="tech"><summary>Receipt</summary><pre>${esc(JSON.stringify(event, null, 2))}</pre></details></div>
       </li>`).join("")}</ol>` : `<p class="quiet">No events.</p>`}
     </section>
