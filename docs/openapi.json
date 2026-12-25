@@ -6035,6 +6035,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 2147483647,
               "minimum": 0,
               "title": "Cursor",
               "type": "integer"
@@ -8219,6 +8220,8 @@
             "name": "version",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "title": "Version",
               "type": "integer"
             }

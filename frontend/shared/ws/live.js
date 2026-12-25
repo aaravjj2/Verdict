@@ -16,7 +16,7 @@ import { api, sessionEnded } from "../../lib/api.js";
 const EVENT_TYPES = [
   "loan.created", "loan.draft_updated", "finding.created", "evidence.received", "evidence.requeued", "evidence.claim_reviewed",
   "artifact.quarantined", "artifact.requeued", "artifact.field_confirmed", "document.received", "discrepancy.linked",
-  "question.created", "question.status_changed", "explanation.received", "offer.received", "offer.selected",
+  "question.created", "question.status_changed", "explanation.received", "explanation.assessed", "offer.received", "offer.selected",
   "evaluation.completed", "proposal.created", "proposal.stale", "proposal.expired",
   "decision.recorded", "commit.applied", "delivery.uncertain", "task.created",
   "task.invited", "task.submitted", "task.validated", "task.rejected", "task.expired",

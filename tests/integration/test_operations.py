@@ -86,7 +86,8 @@ def test_production_configuration_is_accepted_only_when_complete(tmp_path):
 
 def test_environment_parsing_validates_at_startup(monkeypatch, tmp_path):
     for k in ("APP_ENV", "PUBLIC_ORIGIN", "TITLE_ORIGIN", "INSURANCE_ORIGIN", "TRUSTED_HOSTS", "VIEW_URL_SECRET", "STATIC_DEMO_TOKENS",
-              "CORS_ORIGINS", "MODEL_ROUTER_ORIGINS", "PARTNER_ORIGINS", "HSTS", "CSP_MODE"):
+              "CORS_ORIGINS", "MODEL_ROUTER_ORIGINS", "PARTNER_ORIGINS", "HSTS", "CSP_MODE",
+              "DEMO_MODE", "SHOWCASE_MODE", "SYNTHETIC_DEMO_MANIFEST"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
     local = Settings.from_env()

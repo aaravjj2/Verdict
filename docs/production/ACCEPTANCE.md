@@ -91,7 +91,7 @@ This is the only procedure that uses a real model. The deterministic verifiers k
 Prerequisites: the lender on 8010 and the peers on 8082/8083 must be running ("Startup" in `IMPLEMENTATION-STATUS.md`). The scripted router is not needed.
 
 ```powershell
-cd C:\Users\tld\DevOS\projects\mortgage-backend
+cd <projects>\mortgage-backend
 
 # 1. Put the key in this shell only. It is never printed, logged or written to evidence.
 $env:MORTGAGE_LIVE_KEY = Read-Host "Otari key (otk_...)" -AsSecureString |

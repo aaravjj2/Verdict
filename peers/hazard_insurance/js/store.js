@@ -70,9 +70,18 @@ export class PortalStore {
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-    const response = await fetch(`${SITE.apiBase}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "omit", cache: "no-store" });
-    const data = await response.json().catch(() => ({}));
+    const limit = AbortSignal.timeout(20_000);
+    let response, data;
+    try {
+      response = await fetch(`${SITE.apiBase}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: "omit", cache: "no-store", redirect: "error", signal: limit });
+      data = await response.json().catch((error) => { if (limit.aborted) throw error; return {}; });
+    } catch (cause) {
+      if (!limit.aborted) throw new Error("The lender's control plane could not be reached.", { cause });
+      throw Object.assign(new Error(method === "GET"
+        ? "The lender's control plane took too long to answer. Try again."
+        : "The lender's control plane took too long to answer, so it may have received this. Check the task before sending again."), { code: "TIMEOUT" });
+    }
     if (!response.ok) {
       const error = new Error(data.message || `HTTP ${response.status}`);
       error.status = response.status;
@@ -82,6 +91,9 @@ export class PortalStore {
     }
     return data;
   }
+
+  /** Why a call failed, for people: the lender's refusal, or that no answer came. */
+  static refusal(error) { return error.status ? `The control plane refused: ${error.code || error.message}` : error.message; }
 
   /** The evidence fields this insurer may be asked for: public task-kind metadata. */
   static requirements() { return PortalStore.call("GET", `/v1/task-kinds/${SITE.taskKind}`, undefined, null); }
@@ -116,7 +128,7 @@ export class PortalStore {
     try {
       task = await PortalStore.getTask(taskId);
     } catch (error) {
-      return { ok: false, reason: error.status === 404 ? "No task with that id is assigned to this insurer." : `The control plane refused: ${error.code || error.message}` };
+      return { ok: false, reason: error.status === 404 ? "No task with that id is assigned to this insurer." : PortalStore.refusal(error) };
     }
     if (task.kind !== SITE.taskKind) return { ok: false, reason: `This insurer answers ${SITE.taskKind} tasks only.` };
     if (!["CREATED", "INVITED"].includes(task.state)) return { ok: false, reason: `The task is ${task.state}, so it takes no new evidence.` };
@@ -140,7 +152,7 @@ export class PortalStore {
         undefined, `harborline-${taskId}`);
       return { ok: true, ...receipt, fields: ready.fields, loan_ref: ready.task.loan_ref };
     } catch (error) {
-      return { ok: false, reason: `The control plane refused: ${error.code || error.message}`, code: error.code };
+      return { ok: false, reason: PortalStore.refusal(error), code: error.code };
     }
   }
 

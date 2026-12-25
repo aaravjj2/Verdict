@@ -15,7 +15,7 @@ from sqlalchemy import Connection
 from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Invalid, NotFound
 from ..policy.firewall import authorize_loan
-from . import audit, events
+from . import artifacts, audit, events
 from .loans import Ctx, get_loan_row, lock_loan
 
 OFFER_STATUSES = {"received", "selected", "rejected", "superseded"}
@@ -93,6 +93,10 @@ def create_offer(
     """Create a new mortgage offer for a loan."""
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+    if source_artifact_id is not None and one(
+            conn, "SELECT 1 AS x FROM artifact WHERE tenant_id = :t AND loan_id = :l AND artifact_id = :a",
+            t=ctx.tenant_id, l=loan_id, a=source_artifact_id) is None:
+        raise NotFound("document not found on this loan")
     offer_id = _new_offer_id()
     now = clock.iso()
     cash_required = cash_required_at_closing_minor
@@ -280,6 +284,10 @@ def create_question(
         raise Invalid(f"invalid status: {status}")
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+    for document_id in {original_document_id, revised_document_id} - {None}:
+        if one(conn, "SELECT 1 AS x FROM document_history WHERE tenant_id = :t AND loan_id = :l AND document_id = :d",
+               t=ctx.tenant_id, l=loan_id, d=document_id) is None:
+            raise NotFound("document not found on this loan")
     question_id = _new_question_id()
     now = clock.iso()
     insert(conn, "financial_question", {
@@ -423,10 +431,23 @@ def assess_explanation(
         raise NotFound("explanation not found")
     if assessment not in USER_ASSESSMENTS:
         raise Invalid(f"invalid assessment: {assessment}")
+    loan = lock_loan(conn, ctx.db, ctx.tenant_id, exp["loan_id"])
+    old = one(conn, "SELECT user_assessment FROM lender_explanation WHERE tenant_id = :t AND explanation_id = :e",
+              t=ctx.tenant_id, e=explanation_id)["user_assessment"]
     execute(conn, """
         UPDATE lender_explanation SET user_assessment = :a, assessed_at = :n
         WHERE explanation_id = :e AND tenant_id = :t
     """, a=assessment, n=clock.iso(), e=explanation_id, t=ctx.tenant_id)
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=exp["loan_id"],
+                       event_type="explanation.assessed",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       input_hashes=[],
+                       details={"explanation_id": explanation_id, "question_id": exp["question_id"],
+                                "old_assessment": old, "new_assessment": assessment})
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=exp["loan_id"], event_type="explanation.assessed",
+                loan_version=loan["current_version"], actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"],
+                payload={"explanation_id": explanation_id})
     return one(conn, "SELECT * FROM lender_explanation WHERE tenant_id = :t AND explanation_id = :e",
                t=ctx.tenant_id, e=explanation_id)
 
@@ -503,6 +524,42 @@ def create_discrepancy_link(
 # --------------------------------------------------------------------------- financial outcome tracking
 
 
+def _server_computes(conn: Connection, tenant_id: str, loan_id: str, d: dict[str, Any]) -> bool:
+    """Whether the server's own comparison of stored documents yields this difference.
+
+    The linked field is the revised side; the original is on a document received no later. A typed
+    type or number proves nothing, so anything else stays an alleged difference.
+    """
+    linked = one(conn, """
+        SELECT f.json_pointer, a.received_at FROM field_evidence f
+        JOIN artifact a ON a.tenant_id = f.tenant_id AND a.artifact_id = f.artifact_id
+        WHERE f.tenant_id = :t AND a.loan_id = :l AND f.artifact_id = :a AND f.field_id = :f
+    """, t=tenant_id, l=loan_id, a=d["artifact_id"], f=d["field_id"])
+    if linked is None or not linked["json_pointer"].endswith("_minor"):
+        return False
+
+    def fields(artifact_id: str) -> list[dict[str, Any]]:
+        return all_rows(conn, """
+            SELECT artifact_id, json_pointer, normalized_value_json, extraction_status FROM field_evidence
+            WHERE tenant_id = :t AND artifact_id = :a AND sensitivity IN ('public', 'internal')
+        """, t=tenant_id, a=artifact_id)
+
+    revised = fields(d["artifact_id"])
+    earlier = all_rows(conn, """
+        SELECT artifact_id FROM artifact
+        WHERE tenant_id = :t AND loan_id = :l AND artifact_id <> :a AND received_at <= :r
+    """, t=tenant_id, l=loan_id, a=d["artifact_id"], r=linked["received_at"])
+    for other in earlier:
+        for change in artifacts.compare_fields(fields(other["artifact_id"]), revised)[2]:
+            before, after = change["before"], change["after"]
+            if (change["json_pointer"] == linked["json_pointer"] and type(before) is int and type(after) is int
+                    and {change["before_status"], change["after_status"]} <= {"extracted", "confirmed"}
+                    and (d["original_value"], d["revised_value"], d["difference_minor"])
+                    == (str(before), str(after), after - before)):
+                return True
+    return False
+
+
 def _cash_to_close_evidence(conn: Connection, tenant_id: str, loan_id: str, *, estimate: bool) -> tuple[int | None, dict | None]:
     kind = "loan_estimate" if estimate else "closing_disclosure"
     pointer = "/estimated_cash_to_close_minor" if estimate else "/cash_to_close_minor"
@@ -558,7 +615,8 @@ def get_financial_outcome(conn: Connection, tenant_id: str, loan_id: str, *, can
 
     # Only a computed difference is confirmed; an alleged one is not. Count each field once.
     confirmed_diffs = list({d["field_id"]: d for d in reversed(discrepancies)
-                            if d["difference_minor"] is not None and d["discrepancy_type"] == "arithmetic"}.values())
+                            if d["difference_minor"] is not None and d["discrepancy_type"] == "arithmetic"
+                            and _server_computes(conn, tenant_id, loan_id, d)}.values())
 
     # Count unresolved questions (not yet resolved by the counterparty)
     unresolved = [q for q in questions if q["status"] in ("detected", "requires_review",

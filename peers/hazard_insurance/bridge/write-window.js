@@ -132,12 +132,18 @@ export class WriteWindow {
   static async submit(state, box, event) {
     event.preventDefault();
     if (state.done) return;
-    state.form.querySelector("button[type=submit]").disabled = true;
-    const done = await PortalStore.submit(state.request.task_id);
+    const submitButton = state.form.querySelector("button[type=submit]");
+    submitButton.disabled = true;
+    let done;
+    try {
+      done = await PortalStore.submit(state.request.task_id);
+    } catch {
+      done = { ok: false, reason: "Could not reach the lender's control plane." };
+    }
     if (!done.ok) {
       state.message.textContent = done.reason;
       state.message.hidden = false;
-      state.form.querySelector("button[type=submit]").disabled = false;
+      submitButton.disabled = false;
       return;
     }
     state.done = true;

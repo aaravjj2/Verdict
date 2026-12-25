@@ -37,8 +37,8 @@ Details: `ACCEPTANCE.md` (evidence and receipts), `DEPLOYMENT-ARCHITECTURE.md` (
 ## Startup (local, Windows, no WSL or Docker)
 
 ```powershell
-cd C:\Users\tld\DevOS\projects\mortgage-backend
-$env:PATH = "C:\Users\tld\DevOS\tools\node-v24.22.3-win-x64;$env:PATH"
+cd <projects>\mortgage-backend
+$env:PATH = "<tools>\node-v24.22.3-win-x64;$env:PATH"
 uv run python tools/serve_demo.py --port 8010 --new-run   # lender with an embedded worker: http://127.0.0.1:8010/
 uv run python tools/serve_peers.py                         # Harborline http://localhost:8082/, Keystone http://[::1]:8083/
 uv run python tools/scripted_router.py                     # deterministic tests only: http://127.0.0.1:8790/v1

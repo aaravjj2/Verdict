@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from contextlib import nullcontext
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
@@ -60,7 +61,7 @@ class ObjectStore:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def put(self, data: bytes) -> tuple[str, str]:
+    def put(self, data: bytes, conn: Connection | None = None) -> tuple[str, str]:
         digest = sha256_bytes(data)
         key = f"sha256/{digest[:2]}/{digest}"
         path = self.root / key
@@ -112,7 +113,7 @@ class S3ObjectStore:
     def _key(self, key: str) -> str:
         return f"{self.prefix}/{key}" if self.prefix else key
 
-    def put(self, data: bytes) -> tuple[str, str]:
+    def put(self, data: bytes, conn: Connection | None = None) -> tuple[str, str]:
         digest = sha256_bytes(data)
         key = f"sha256/{digest[:2]}/{digest}"
         try:
@@ -137,11 +138,12 @@ class DatabaseObjectStore:
     def __init__(self, db: Any) -> None:
         self.db = db
 
-    def put(self, data: bytes) -> tuple[str, str]:
+    def put(self, data: bytes, conn: Connection | None = None) -> tuple[str, str]:
+        """With `conn`, the bytes commit or roll back with the caller's rows (SQLite allows one writer anyway)."""
         digest = sha256_bytes(data)
         key = f"sha256/{digest[:2]}/{digest}"
-        with self.db.tx() as conn:
-            execute(conn, "INSERT INTO artifact_blob (object_key, data) VALUES (:k, :d) ON CONFLICT (object_key) DO NOTHING", k=key, d=data)
+        with nullcontext(conn) if conn is not None else self.db.tx() as tx:
+            execute(tx, "INSERT INTO artifact_blob (object_key, data) VALUES (:k, :d) ON CONFLICT (object_key) DO NOTHING", k=key, d=data)
         return digest, key
 
     def get(self, key: str, expected_sha: str) -> bytes:
@@ -244,12 +246,17 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
             )
             if baseline is None and le_uploaded is None:
                 raise Conflict("enter the Loan Estimate before uploading a Closing Disclosure", code="ESTIMATE_REQUIRED")
-    digest, key = store.put(data)
+    digest = sha256_bytes(data)
     with ctx.db.tx() as conn:
         quotas.lock_tenant(conn, ctx.tenant_id)
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
         existing = one(conn, "SELECT a.artifact_id, p.state, p.job_id FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id WHERE a.tenant_id = :t AND a.loan_id = :l AND a.sha256 = :s",
                        t=ctx.tenant_id, l=loan_id, s=digest)
+        if not existing:
+            quotas.check(conn, ctx.settings, ctx.tenant_id, "artifact")
+        # Stored only once nothing can refuse the upload; a duplicate restores bytes that went missing.
+        # shortcut: a file or S3 write runs under the loan lock; reserve the row first if uploads ever queue on it.
+        _, key = store.put(data, conn)
         if existing:
             now = clock.iso()
             requeued = False
@@ -271,7 +278,6 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
                                 payload={"artifact_id": existing["artifact_id"], "state": "QUARANTINED"})
             return {"artifact_id": existing["artifact_id"], "sha256": digest, "state": existing["state"],
                     "job_id": existing["job_id"], "duplicate": True, "requeued": requeued}
-        quotas.check(conn, ctx.settings, ctx.tenant_id, "artifact")
         artifact_id = new_id("art")
         now = clock.iso()
         insert(conn, "artifact", {

@@ -4,6 +4,13 @@ Days before a home closing, the final bill can differ from the estimate the buye
 difference to the cent, holds the file, asks outsiders only for the evidence it needs, and lets a second person
 decide the correction. Agents explain. People decide.
 
+**Try it:** <https://verdict-closing.vercel.app> (free hosting). The two simulated
+partner sites run at their own addresses: <https://verdict-demo-insurer.vercel.app> and
+<https://verdict-demo-title.vercel.app>.
+
+On the hosted site the public agent reads one shared set of sample cases. An approval you make there shows in your own
+workspace only, not on the public agent page. To see the public agent change, run a local copy (below).
+
 ![The 3D introduction: a $495 processing fee on the closing disclosure that was not on the loan estimate](docs/images/introduction.jpg)
 
 ## For judges
@@ -43,7 +50,8 @@ Then, in about three minutes:
 4. **The human decision.** At <http://127.0.0.1:8100/signin.html>, enter as **Robin Approver** with one click
    and approve the waiting correction.
 5. **The proof.** Run the guided check on `SYN-DEMO-0003` again: the case is now `REVIEW_READY`, and the
-   audit chain is longer and still valid.
+   audit chain is longer and still valid. This happens on a local copy only. On the hosted site the public agent reads
+   one shared set of sample cases, so your approval shows in your own workspace and not on this page.
 6. **Your own comparison (optional).** Enter as Casey Closer, open **Verify Documents** and create a case. Each
    upload step has **Use a synthetic sample**, so you need no files: Verdict finds the new $495.00 fee and the
    two raised title fees, then shows that the revised document removes them.
@@ -64,10 +72,6 @@ on their sites their agents can ask Verdict's.
   server's exact arithmetic, not by a model. After each answer the page looks up every amount in the records the chat
   has read, and warns the visitor about any that is not there.
 
-**Try it:** <https://verdict-closing.vercel.app> (free hosting). The two simulated
-partner sites run at their own addresses: <https://verdict-demo-insurer.vercel.app> and
-<https://verdict-demo-title.vercel.app>.
-
 **Not done yet:** a real AI model has only been tried through a free service, the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
 chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
 
@@ -76,24 +80,14 @@ chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
 * **The server decides.** Finance, policy, versioning, separation of duties and the audit chain live in
   `src/mortgage/`. The browser shows state and sends requests; it is never the authority.
 * **Nothing is released.** `release_allowed` is false in every code path, no document is delivered to a borrower, no
-  payment is made, and no external system is called. Synthetic data only.
+  payment is made, and no outside system is told to act. Synthetic data only. The server calls an AI provider only when a
+  signed-in user sends a model request through its relay (`/v1/model-relay`), with the user's own key.
 
 ## Requirements
 
 * Python 3.13
 * [uv](https://docs.astral.sh/uv/) (the lockfile is `uv.lock`; there is no `requirements.txt`)
 * A current Chromium, Firefox or Safari-type browser for the interface (the acceptance driver drives Chrome)
-
-## Hosted coding environments
-
-`uv sync --locked` reproduces the Python dependencies, but not files omitted from a sparse checkout
-or a browser runtime. Some hosted Codex/Agentplace workspaces materialize only part of this repository.
-Before running the full suite, confirm that the paths it covers are present. For example, the JavaScript
-interop tests require `peers/hazard_insurance/`; when that tree is omitted they fail with `ENOENT` before
-testing behavior. Treat missing-file failures as an incomplete checkout, not as a passing test or an
-application defect. The complete acceptance driver also requires its documented browser environment;
-use the host's managed browser in hosted sessions rather than bootstrapping a local browser there.
-See [QUICKSTART.md](QUICKSTART.md#hosted-coding-environments) for verification guidance.
 
 ## Try it in one command (synthetic demo)
 
@@ -155,7 +149,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | `src/mortgage/api/` | FastAPI `/v1`, error envelope, correlation IDs, rate limit, SSE, sessions, static frontend. |
 | `src/mortgage/worker/` | Leased durable jobs, outbox delivery, expiry and session sweeps, heartbeat, graceful shutdown. |
 | `src/mortgage/config.py` | Deployment configuration validation and the browser security policy. |
-| `db/migrations/` | 0001–0016, portable schema with dialect-specific immutability triggers. |
+| `db/migrations/` | 0001–0023, portable schema with dialect-specific immutability triggers. |
 | `frontend/` | The product: landing, dossier, sign-in, workspace, `lib/`, `shared/ws/`, fonts, film. |
 | `frontend/agent/` | Public read-only synthetic agent site (`/agent/`): manifest, resolved network, read-only site actions, unchanged pinned Cognizant runtime copy. |
 | `fixtures/` | Rule pack `demo-fixed-v1`, identities, scenario loans and artifacts, expected values. |
@@ -165,7 +159,8 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 ## Verification in this release
 
-Latest run, 2026-12-25 (SQLite, Linux): all 680 Python tests and all 130 JavaScript tests passed. From a clean copy,
+Latest full run, 2026-12-25 (SQLite, Linux; CI repeats it on PostgreSQL 16): all 714 Python tests and all 165 JavaScript tests passed.
+Also on that day, from a clean copy,
 the setup steps in QUICKSTART and the three browser drivers below passed too. Cognizant's site checker passed on
 `/agent/` and both partner sites, with its real-model request skipped because there was no key.
 The table below is the earlier release run, kept with its recorded evidence.
@@ -185,7 +180,7 @@ What was not verified, and what the platform hand-off still needs, is in
 
 ## Documentation
 
-* [QUICKSTART.md](QUICKSTART.md) — provision, run, sign in, reset
+* [QUICKSTART.md](QUICKSTART.md) — provision, run, sign in, reset, hosted coding environments
 * [ARCHITECTURE.md](ARCHITECTURE.md) — process model, data model, authority, audit chain
 * [PORTABILITY.md](PORTABILITY.md) — configuration, origins, storage, deployment options
 * [AGENTPLACE-HANDOFF.md](AGENTPLACE-HANDOFF.md) — what the receiving platform needs to know
@@ -194,7 +189,7 @@ What was not verified, and what the platform hand-off still needs, is in
 * [ATTRIBUTION.md](ATTRIBUTION.md) — provenance of every part of this tree
 * [docs/BACKEND-MAP.md](docs/BACKEND-MAP.md) — every route and state transition
 * [docs/production/DEPLOYMENT-ARCHITECTURE.md](docs/production/DEPLOYMENT-ARCHITECTURE.md) — the deployment image
-* [docs/COGNIZANT-PHASE-ONE.md](docs/COGNIZANT-PHASE-ONE.md) — public read-only agent site, official checker results, evidence and handoff (2026-12-19, local commit)
+* [docs/COGNIZANT-PHASE-ONE.md](docs/COGNIZANT-PHASE-ONE.md) — public read-only agent site, official checker results, evidence and handoff (dated record, 2026-12-19)
 
 The rule pack is **not legal approval**: it is the regular equal-period APR subset with fixture
 thresholds. See the limitations document before treating any number here as a compliance result.

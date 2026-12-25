@@ -102,6 +102,7 @@ const EVENT_TITLE = {
   "commit.applied": "Approved change applied",
   "question.created": "Lender question saved",
   "question.status_changed": "Lender question updated",
+  "explanation.assessed": "Lender response assessed",
   "discrepancy.linked": "Difference linked to a question",
   "agent.run.authorized": "Investigation authorized",
   "agent.run.completed": "Investigation completed",

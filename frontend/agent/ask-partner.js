@@ -42,6 +42,8 @@ async function contact(partner) {
   const manifest = await response.json();
   if (manifest.actions?.version !== 1) throw new Error("no shared actions");
   const client = new ActionBridgeClient(sameOriginAsset(partner.base, manifest.actions.bridge), partner.label);
+  // Closing the client ends every request that still waits, so a silent site cannot hold the page.
+  const limit = setTimeout(() => client.dispose(), 30_000);
   try {
     await client.connect();
     const { read, writes } = pickRead(await client.request("catalog"));
@@ -51,6 +53,7 @@ async function contact(partner) {
     if (!fields.length) throw new Error("no fields in the answer");
     return { read: clip(read.name), writes, fields };
   } finally {
+    clearTimeout(limit);
     client.dispose();
   }
 }

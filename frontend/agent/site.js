@@ -4,7 +4,7 @@
 
 import { watchAnswers } from "../workspace/js/agent/answers.js";
 import { guardKeyCookie } from "../workspace/js/agent/key-cookie.js";
-import { SpecGuard } from "../workspace/js/agent/spec-guard.js";
+import { isProviderUrl, SpecGuard } from "../workspace/js/agent/spec-guard.js";
 import { initAskPartner } from "./ask-partner.js";
 import { offerExamples } from "./examples.js";
 import { watchFigures } from "./figures.js";
@@ -45,7 +45,7 @@ export class AssistantMount {
       // Load the runtime here, so a missing or broken runtime is reported too.
       const { boot, Engine } = await import("./runtime/index.js");
       SpecGuard.guardFetch(window, location.origin,
-        (url) => url.startsWith(AssistantMount.engine?.userRouter?.baseUrl || "\0"));
+        (url) => isProviderUrl(url, AssistantMount.engine?.userRouter?.baseUrl));
       SpecGuard.guardCompile(Engine);
       const booted = await boot("#agent-app", {
         originUrl: siteBase,

@@ -21,8 +21,11 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .. import gateway
+from ..canonical import sha256_bytes
 from ..config import ConfigError, check_frontend_home, describe, inline_script_hashes, page_policy
 from ..contracts import (
+    DECIMAL_RATE_PATTERN,
+    MAX_MINOR,
     ArtifactEvidence,
     ArtifactReceipt,
     AuditPage,
@@ -85,6 +88,8 @@ from . import public_site
 
 CORR_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_EVENT_CURSOR = 2_147_483_647
+MAX_NAME, MAX_TEXT = 200, 4000  # transaction workspace: names and references, free text
+MAX_AUDITED_VALUE = 500  # longest document value, in characters, that a correction may set or the audit will quote
 # Files other agent sites fetch to discover and run a published network (agentic-web "Static hosting").
 STATIC_ASSET_RE = re.compile(r"^/(?!v1/).*\.(?:js|mjs|css|woff2|svg|png|jpg|webp|mp4|typeface\.json)$")
 PUBLIC_AGENT_FILE_RE = re.compile(r"(/agent-manifest\.json|\.network\.json|/links\.json|/agent-mcp\.json|"
@@ -183,6 +188,13 @@ class State:
     db: Database
     settings: Settings
     store: artifacts.ObjectStore
+
+
+def _audited(value: Any) -> Any:
+    """A document value as the audit quotes it; one too long (or not a single value) is named by its digest."""
+    if (value is None or type(value) in (str, int, bool)) and len(str(value)) <= MAX_AUDITED_VALUE:
+        return value
+    return {"omitted_sha256": sha256_bytes(dumps(value).encode())}
 
 
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
@@ -491,19 +503,29 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                     raise Invalid("A monetary field requires integer cents in the supported range")
                 if type(value) not in (str, int, bool) and value != loads(row["normalized_value_json"]):
                     raise Invalid("A corrected value must be text, an integer or true/false")
+                if type(value) in (str, int) and len(str(value)) > MAX_AUDITED_VALUE and value != loads(row["normalized_value_json"]):
+                    raise Invalid(f"A corrected value must be {MAX_AUDITED_VALUE} characters or fewer")
                 updates["normalized_value_json"] = dumps(value)
             if "extraction_status" in body:
                 try:
                     updates["extraction_status"] = ExtractionStatus(body["extraction_status"]).value
                 except (TypeError, ValueError) as error:
                     raise Invalid("Invalid extraction status") from error
+            changes: dict[str, Any] = {}
+            for key, new in updates.items():
+                old = row[key]
+                if key == "normalized_value_json":
+                    old, new = loads(old), loads(new)
+                if (type(old), old) != (type(new), new):
+                    changes[key] = {"old": _audited(old), "new": _audited(new)}
             if updates:
                 sets = ", ".join(f"{k} = :{k}" for k in updates)
                 params = {**updates, "t": c.tenant_id, "f": field_id, "a": artifact_id}
                 execute(conn, f"UPDATE field_evidence SET {sets} WHERE tenant_id = :t AND field_id = :f AND artifact_id = :a", **params)
             env = audit.append(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
                                actor_ref=c.principal.ref(), correlation_id=c.correlation_id,
-                               input_hashes=[art["sha256"]], details={"artifact_id": artifact_id, "field_id": field_id, "updates": list(updates)})
+                               input_hashes=[art["sha256"]], details={"artifact_id": artifact_id, "field_id": field_id, "updates": list(updates),
+                                                              "changes": changes})
             events.emit(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
                         loan_version=loan["current_version"],
                         actor_ref=c.principal.ref(), correlation_id=c.correlation_id, causation_id=env["event_id"],
@@ -540,32 +562,33 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     # ------------------------------------------------------------------ transaction workspace
 
-    def _req_str(body: dict[str, Any], key: str) -> str:
+    def _text(value: Any, key: str, limit: int) -> str:
+        if not isinstance(value, str) or len(value) > limit:
+            raise Invalid(f"{key} must be a string of at most {limit} characters")
+        return value
+
+    def _req_str(body: dict[str, Any], key: str, limit: int = MAX_NAME) -> str:
         value = body.get(key)
-        if not isinstance(value, str) or not value:
+        if not value:
             raise Invalid(f"{key} must be a non-empty string")
+        return _text(value, key, limit)
+
+    def _opt_str(body: dict[str, Any], key: str, default: str | None = None, limit: int = MAX_NAME) -> str | None:
+        value = body.get(key)
+        return default if value is None else _text(value, key, limit)
+
+    def _req_int(body: dict[str, Any], key: str, low: int = 0, high: int = MAX_MINOR) -> int:
+        value = body.get(key)
+        if type(value) is not int or not low <= value <= high:
+            raise Invalid(f"{key} must be an integer from {low} to {high}")
         return value
 
-    def _opt_str(body: dict[str, Any], key: str, default: str | None = None) -> str | None:
-        value = body.get(key)
-        if value is None:
-            return default
-        if not isinstance(value, str):
-            raise Invalid(f"{key} must be a string")
-        return value
+    def _opt_int(body: dict[str, Any], key: str, default: int | None = None, low: int = 0, high: int = MAX_MINOR) -> int | None:
+        return default if body.get(key) is None else _req_int(body, key, low, high)
 
-    def _req_int(body: dict[str, Any], key: str) -> int:
-        value = body.get(key)
-        if type(value) is not int:
-            raise Invalid(f"{key} must be an integer")
-        return value
-
-    def _opt_int(body: dict[str, Any], key: str, default: int | None = None) -> int | None:
-        value = body.get(key)
-        if value is None:
-            return default
-        if type(value) is not int:
-            raise Invalid(f"{key} must be an integer")
+    def _rate(key: str, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(DECIMAL_RATE_PATTERN, value):
+            raise Invalid(f"{key} must be a decimal such as 6.500")
         return value
 
     @app.get("/v1/loans/{loan_id}/offers", tags=["transaction"])
@@ -581,18 +604,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.edit_draft", loan_id)
         lender_name = _req_str(body, "lender_name")
         external_ref = _req_str(body, "external_ref")
-        note_rate_pct = _req_str(body, "note_rate_pct")
-        principal_minor = _req_int(body, "principal_minor")
-        term_months = _req_int(body, "term_months")
-        monthly_payment_minor = _req_int(body, "monthly_payment_minor")
+        note_rate_pct = _rate("note_rate_pct", _req_str(body, "note_rate_pct"))
+        principal_minor = _req_int(body, "principal_minor", low=1)
+        term_months = _req_int(body, "term_months", low=1, high=600)
+        monthly_payment_minor = _req_int(body, "monthly_payment_minor", low=1)
         upfront_costs_minor = _opt_int(body, "upfront_costs_minor", 0)
-        discount_points_pct = _opt_str(body, "discount_points_pct")
+        discount_points_pct = _rate("discount_points_pct", _opt_str(body, "discount_points_pct"))
         lender_credits_minor = _opt_int(body, "lender_credits_minor", 0)
         down_payment_minor = _opt_int(body, "down_payment_minor", 0)
         cash_required_at_closing_minor = _opt_int(body, "cash_required_at_closing_minor")
         total_interest_minor = _opt_int(body, "total_interest_minor", 0)
         total_of_payments_minor = _opt_int(body, "total_of_payments_minor", 0)
-        apr_pct = _opt_str(body, "apr_pct")
+        apr_pct = _rate("apr_pct", _opt_str(body, "apr_pct"))
         source_artifact_id = _opt_str(body, "source_artifact_id")
         with c.db.tx() as conn:
             return transaction.create_offer(
@@ -618,7 +641,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def select_offer_endpoint(loan_id: str, offer_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Select an offer as the consumer's choice."""
         authorize_loan(c.principal, "loan.edit_draft", loan_id)
-        reason = _opt_str(body, "reason", "")
+        reason = _opt_str(body, "reason", "", limit=MAX_TEXT)
         with c.db.tx() as conn:
             return transaction.select_offer(conn, c, loan_id, offer_id, reason=reason)
 
@@ -646,7 +669,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         authorize_loan(c.principal, "loan.edit_draft", loan_id)
         artifact_id = _req_str(body, "artifact_id")
         document_kind = _req_str(body, "document_kind")
-        revision = _opt_int(body, "revision")
+        revision = _opt_int(body, "revision", low=1, high=999)
         issued_on = _opt_str(body, "issued_on")
         with c.db.tx() as conn:
             return transaction.add_document_to_history(
@@ -665,24 +688,26 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def create_question(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Create a financial question about a discrepancy."""
         authorize_loan(c.principal, "loan.edit_draft", loan_id)
-        explanation = _req_str(body, "explanation")
-        question_text = _req_str(body, "question_text")
+        explanation = _req_str(body, "explanation", limit=MAX_TEXT)
+        question_text = _req_str(body, "question_text", limit=MAX_TEXT)
         disputed_amount_minor = _opt_int(body, "disputed_amount_minor")
         original_document_id = _opt_str(body, "original_document_id")
-        original_page = _opt_int(body, "original_page")
+        original_page = _opt_int(body, "original_page", low=1, high=1000)
         revised_document_id = _opt_str(body, "revised_document_id")
-        revised_page = _opt_int(body, "revised_page")
-        missing_information = _opt_str(body, "missing_information")
+        revised_page = _opt_int(body, "revised_page", low=1, high=1000)
+        missing_information = _opt_str(body, "missing_information", limit=MAX_TEXT)
         status = _opt_str(body, "status", "detected")
         link = body.get("evidence_link")
         if link is not None:
             if not isinstance(link, dict) or any(not isinstance(link.get(key), str) or not link[key]
                                                   for key in ("field_id", "artifact_id")):
                 raise Invalid("evidence_link requires a field_id and artifact_id")
-            if (any(link.get(key) is not None and not isinstance(link[key], str)
-                    for key in ("original_value", "revised_value", "discrepancy_type"))
-                    or (link.get("difference_minor") is not None and type(link["difference_minor"]) is not int)):
-                raise Invalid("evidence_link values must be text or null, and difference_minor must be integer cents or null")
+            for key in ("field_id", "artifact_id"):
+                _req_str(link, key)
+            _opt_str(link, "discrepancy_type")
+            _opt_str(link, "original_value", limit=MAX_TEXT)
+            _opt_str(link, "revised_value", limit=MAX_TEXT)
+            _opt_int(link, "difference_minor", low=-MAX_MINOR)
         with c.db.tx() as conn:
             question = transaction.create_question(
                 conn, c, loan_id,
@@ -723,10 +748,13 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def create_explanation(loan_id: str, question_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Record a lender's explanation/response to a financial question."""
         authorize_loan(c.principal, "loan.edit_draft", loan_id)
-        explanation_text = _req_str(body, "explanation_text")
+        explanation_text = _req_str(body, "explanation_text", limit=MAX_TEXT)
         evidence_ids = body.get("supporting_evidence_ids")
-        if evidence_ids is not None and (not isinstance(evidence_ids, list) or not all(isinstance(x, str) for x in evidence_ids)):
-            raise Invalid("supporting_evidence_ids must be a list of strings")
+        if evidence_ids is not None:
+            if not isinstance(evidence_ids, list) or len(evidence_ids) > 100:
+                raise Invalid("supporting_evidence_ids must be a list of at most 100 strings")
+            for item in evidence_ids:
+                _text(item, "supporting_evidence_ids", MAX_NAME)
         with c.db.tx() as conn:
             return transaction.create_explanation(
                 conn, c, loan_id, question_id,
@@ -756,9 +784,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         question_id = _req_str(body, "question_id")
         field_id = _req_str(body, "field_id")
         artifact_id = _req_str(body, "artifact_id")
-        original_value = _opt_str(body, "original_value")
-        revised_value = _opt_str(body, "revised_value")
-        difference_minor = _opt_int(body, "difference_minor")
+        original_value = _opt_str(body, "original_value", limit=MAX_TEXT)
+        revised_value = _opt_str(body, "revised_value", limit=MAX_TEXT)
+        difference_minor = _opt_int(body, "difference_minor", low=-MAX_MINOR)
         discrepancy_type = _opt_str(body, "discrepancy_type", "other")
         with c.db.tx() as conn:
             return transaction.create_discrepancy_link(
@@ -865,7 +893,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     # ------------------------------------------------------------------ audit / jobs / events
 
     @app.get("/v1/loans/{loan_id}/audit", tags=["audit"], response_model=AuditPage)
-    def audit_log(loan_id: str, c: Ctx = Depends(ctx), cursor: int = Query(default=0, ge=0),
+    def audit_log(loan_id: str, c: Ctx = Depends(ctx), cursor: int = Query(default=0, ge=0, le=MAX_EVENT_CURSOR),
                   limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
         authorize_loan(c.principal, "audit.read", loan_id)
         with db.read() as conn:
@@ -992,7 +1020,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             return queries.loan_evaluations(conn, c.principal, loan_id)
 
     @app.get("/v1/loans/{loan_id}/versions/{version}", tags=["loans"])
-    def read_version(loan_id: str, version: int, c: Ctx = Depends(ctx)) -> dict[str, Any]:
+    def read_version(loan_id: str, version: int = Path(ge=0, le=MAX_EVENT_CURSOR), c: Ctx = Depends(ctx)) -> dict[str, Any]:
         from ..services.loans import get_version
         authorize_loan(c.principal, "loan.read", loan_id)
         with db.read() as conn:

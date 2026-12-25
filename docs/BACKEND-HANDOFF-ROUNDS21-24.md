@@ -4,7 +4,7 @@ Everything below was run in this isolated candidate tree. The canonical reposito
 (`../Verdict`, commit `18dcb31dcdc63cd142dce72400ffb26df2d34507`) was never modified, and nothing was committed,
 pushed or deployed.
 
-- Tree: `C:\Users\tld\DevOS\projects\Verdict-backend-refinement`
+- Tree: `<projects>\Verdict-backend-refinement`
 - Baseline identity: canonical commit `18dcb31…` (`evidence/baseline-HEAD.txt`)
 - Suite: **343 passed** (`uv run --locked pytest -o addopts= -q`), 133 s, Windows local SQLite
 - Contract: backward compatible in both modes — no removed route, no removed property, no newly required input

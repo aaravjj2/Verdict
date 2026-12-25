@@ -13,7 +13,7 @@ Updated 2026-12-05. Candidate isolated at `/lab/r14/`; nothing committed, pushed
 | Flagship case | `http://127.0.0.1:8768/lab/r14/app.html#/loans/loan-96999c2064d97e81/examine` |
 | Counterparty receipt | `http://127.0.0.1:8768/lab/r14/app.html#/task/task-7170fb52ceed666b` |
 | Frontend source | `frontend/lab/r14/` |
-| Running API source | `C:/Users/tld/DevOS/projects/Verdict-backend-refinement` |
+| Running API source | `<projects>/Verdict-backend-refinement` |
 | Same-origin proxy | `tools/lab_server.py`, 8768 → API 8094 |
 
 The original dossier remains the default introduction. Round 13 Candidate A, Candidate B and the
@@ -32,7 +32,7 @@ Tenant `org-e2ad7c16b0411fa8` (Atelier Synthetic Lending), created by the real i
 
 Credentials are local only in ignored `var/r17/accounts.json`; no passphrase is recorded in this ledger
 or in the repository. The workspace is SQLite at
-`C:/Users/tld/DevOS/projects/Verdict-integration-backend/var/r17/workspace.db`. The accepted record was
+`<projects>/Verdict-integration-backend/var/r17/workspace.db`. The accepted record was
 opened by the current backend after schema migration `0015`; loan version, state digest, readiness and
 audit head were unchanged by the upgrade. A pre-upgrade image is kept at
 `var/r17/workspace-before-latest.db` for local recovery.
@@ -165,8 +165,8 @@ repository.
 
 1. Serve `frontend/lab/r14/` and the API from the same origin; keep `/v1` same-origin. The included
    `tools/lab_server.py` proxies `/v1` to 8094 for local use.
-2. Start the API from `C:/Users/tld/DevOS/projects/Verdict-backend-refinement`:
-   `PYTHONPATH=src APP_ENV=local DEMO_MODE=false STATIC_DEMO_TOKENS=false EMBED_WORKER=true DATABASE_URL=sqlite:///C:/Users/tld/DevOS/projects/Verdict-integration-backend/var/r17/workspace.db ARTIFACT_DIR=C:/Users/tld/DevOS/projects/Verdict-integration-backend/var/r17/artifacts .venv/Scripts/python.exe -m uvicorn mortgage.api.app:app --host 127.0.0.1 --port 8094`.
+2. Start the API from `<projects>/Verdict-backend-refinement`:
+   `PYTHONPATH=src APP_ENV=local DEMO_MODE=false STATIC_DEMO_TOKENS=false EMBED_WORKER=true DATABASE_URL=sqlite:///<projects>/Verdict-integration-backend/var/r17/workspace.db ARTIFACT_DIR=<projects>/Verdict-integration-backend/var/r17/artifacts .venv/Scripts/python.exe -m uvicorn mortgage.api.app:app --host 127.0.0.1 --port 8094`.
 3. Start the same-origin proxy from the repository root with `VERDICT_API_PORT=8094 python tools/lab_server.py --port 8768`.
 4. On a database copied from the accepted snapshot, the backend applies migration `0015`; this preserves
    immutable versions and the loan state digest. Do not point the migration at a shared production

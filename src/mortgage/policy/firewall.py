@@ -10,6 +10,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..arbiter.types import MAX_MINOR, InputError, require_minor, require_rate
 from ..errors import Forbidden, NotFound
 
 # --------------------------------------------------------------------------- principals / RBAC
@@ -207,6 +208,9 @@ def check_proposal(
             required = computed.get("required_cure_minor")
             if not _int(amt) or amt < 0:
                 res.reasons.append(f"INVALID_AMOUNT:{i}")
+            elif amt > MAX_MINOR:
+                # Once committed, a figure the engine cannot read leaves every later evaluation UNKNOWN.
+                res.reasons.append(f"CURE_ABOVE_SUPPORTED_AMOUNT:{i}:max={MAX_MINOR}")
             elif required is None:
                 res.reasons.append(f"CURE_NOT_EVALUABLE:{i}")
             elif amt < required:
@@ -222,10 +226,16 @@ def check_proposal(
             if cd is None:
                 res.reasons.append(f"NO_CLOSING_DISCLOSURE:{i}")
                 continue
+            refused = len(res.reasons)
             for key in ("apr_pct", "finance_charge_minor", "amount_financed_minor"):
                 if op.get(key) != computed.get(key):
                     res.reasons.append(f"TERMS_MISMATCH_COMPUTED:{i}:{key}")
-            if not any(r.startswith(f"TERMS_MISMATCH_COMPUTED:{i}") for r in res.reasons):
+                    continue
+                try:  # the engine can compute a figure it will not read back, such as a negative amount financed
+                    (require_rate if key == "apr_pct" else require_minor)(op.get(key), key)
+                except InputError:
+                    res.reasons.append(f"TERMS_UNSUPPORTED_AMOUNT:{i}:{key}")
+            if len(res.reasons) == refused:
                 for key in ("apr_pct", "finance_charge_minor", "amount_financed_minor"):
                     changes.append({"path": f"disclosures.cd.disclosed.{key}", "before": cd["disclosed"].get(key), "after": op[key]})
                     cd["disclosed"][key] = op[key]
@@ -240,6 +250,8 @@ def check_proposal(
                 res.reasons.append(f"FEE_NOT_FOUND:{i}:{key}")
             elif not _int(amt) or amt < 0:
                 res.reasons.append(f"INVALID_AMOUNT:{i}")
+            elif amt > MAX_MINOR:
+                res.reasons.append(f"FEE_ABOVE_SUPPORTED_AMOUNT:{i}:max={MAX_MINOR}")
             elif rev is None or rev.get("submission_id") != op.get("source_submission_id"):
                 res.reasons.append(f"NO_VALIDATED_SUBMISSION_FOR_FEE:{i}:{key}")
             elif rev["fields"].get("amount_minor") != amt:

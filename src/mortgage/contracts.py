@@ -298,8 +298,10 @@ class AuditPage(ServerRecord):
     integrity_note: str
 
 
-MinorAmount = Annotated[int, Field(ge=0, le=999_999_999_999)]
-DecimalRate = Annotated[str, Field(pattern=r"^[0-9]{1,3}(\.[0-9]{1,8})?$")]
+MAX_MINOR = 999_999_999_999
+DECIMAL_RATE_PATTERN = r"^[0-9]{1,3}(\.[0-9]{1,8})?$"
+MinorAmount = Annotated[int, Field(ge=0, le=MAX_MINOR)]
+DecimalRate = Annotated[str, Field(pattern=DECIMAL_RATE_PATTERN)]
 
 
 class LoanTerms(Strict):

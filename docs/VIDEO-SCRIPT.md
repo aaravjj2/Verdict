@@ -38,6 +38,6 @@ Do not call that step an AI agent, and do not record the scripted test router as
 
 ## Do not say
 
-- That Verdict is deployed, in use, certified or legally approved. It is a demonstration.
+- That Verdict is in production use, certified or legally approved. It is a public demonstration.
 - That the partner companies are real. Harborline and Keystone are simulated.
 - That Verdict releases closings or moves money. It never does.

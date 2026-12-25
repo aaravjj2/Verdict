@@ -104,7 +104,7 @@ python verify.py                                             # acceptance suite,
 ```
 
 On this workstation the interpreter is
-`C:\Users\tld\DevOS\runtime\windows\python\Scripts\python.exe`.
+a local Python installation.
 
 Evidence: `evidence/browser.json` (functional + acceptance), `evidence/bench-*.json`
 (raw before/after), `evidence/media-report.json` (renditions, encodes, SSIM), and

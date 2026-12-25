@@ -3,7 +3,7 @@ import { PortalStore } from "./js/store.js";
 import { watchAnswers } from "./js/answers.js";
 import { guardKeyCookie } from "./js/key-cookie.js";
 import { limitPartners } from "./js/partners.js";
-import { SpecGuard } from "./js/spec-guard.js";
+import { isProviderUrl, SpecGuard } from "./js/spec-guard.js";
 
 /**
  * Boots the browser runtime in the page's assistant section, with this site's own
@@ -28,7 +28,7 @@ export class AssistantMount {
       guardKeyCookie();
       const { boot, Engine } = await import("./runtime/index.js");
       SpecGuard.guardFetch(window, location.origin,
-        (url) => url.startsWith(AssistantMount.engine?.userRouter?.baseUrl || "\0"));
+        (url) => isProviderUrl(url, AssistantMount.engine?.userRouter?.baseUrl));
       SpecGuard.guardCompile(Engine);
       const booted = await boot("#agent-app", {
         originUrl: siteBase,
