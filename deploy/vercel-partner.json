@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "installCommand": "",
+  "outputDirectory": ".",
+  "headers": [
+    { "source": "/(.*)", "headers": [
+      { "key": "Cache-Control", "value": "no-store" },
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "Referrer-Policy", "value": "no-referrer" }
+    ] },
+    { "source": "/(.*)(agent-manifest\\.json|\\.network\\.json|links\\.json|agent-mcp\\.json|\\.well-known/nsdeploy\\.json|\\.well-known/nsdeploy-agent\\.json)", "headers": [
+      { "key": "Access-Control-Allow-Origin", "value": "*" }
+    ] },
+    { "source": "/runtime/sandbox-worker.js", "headers": [
+      { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'" }
+    ] }
+  ]
+}
