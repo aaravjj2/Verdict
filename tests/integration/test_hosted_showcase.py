@@ -202,9 +202,12 @@ def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url):
         server.should_exit = True
         thread.join(timeout=20)
         worker_thread.join(timeout=20)
-        for helper in threading.enumerate():  # a seeding still under way must not outlive its database
-            if helper.name.startswith("showcase-"):
-                helper.join(timeout=20)
+        # A seeding still under way must not outlive its database, or reach into the next test. It waits up to a
+        # minute for a server that has stopped (demo_workspace.wait_until_healthy).
+        helpers = [t for t in threading.enumerate() if t.name.startswith("showcase-")]
+        for helper in helpers:
+            helper.join(timeout=75)
+        assert not [t.name for t in helpers if t.is_alive()]
         sock.close()
         db.engine.dispose()
         clock.offset = timedelta(0)
