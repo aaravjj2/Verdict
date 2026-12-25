@@ -55,6 +55,22 @@ MAX_JSON_DEPTH = 50
 DIGITS = re.compile(r"\d")
 
 
+def exceeds_json_depth(value: Any, limit: int = MAX_JSON_DEPTH) -> bool:
+    """Iterative nesting check for JSON-like values; avoids Python recursion limits."""
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict):
+            if depth > limit:
+                return True
+            stack.extend((v, depth + 1) for v in item.values())
+        elif isinstance(item, (list, tuple)):
+            if depth > limit:
+                return True
+            stack.extend((v, depth + 1) for v in item)
+    return False
+
+
 # ----------------------------------------------------------------------------- object store
 
 

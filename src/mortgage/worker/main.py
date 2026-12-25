@@ -18,6 +18,7 @@ from threading import Event
 from typing import Any
 
 from .. import automation
+from ..automation import engine as automation_engine
 from ..adapters.base import (
     DeliveryAdapter,
     DeliveryOutcomeUnknown,
@@ -360,14 +361,21 @@ class Worker:
         run's fence, so repeated scans and duplicate events for the same state queue a single job."""
         queued = 0
         for s in automation.due_for_resume(self.db, limit):
+            dead = False
             with self.db.tx() as conn:
                 key = f"automation:{s['tenant_id']}:{s['run_id']}:{s['fence']}"
-                if one(conn, "SELECT job_id FROM job WHERE dedupe_key = :k", k=key):
-                    continue
-                events.enqueue_job(conn, tenant_id=s["tenant_id"], kind="advance_automation", dedupe_key=key,
-                                   payload={"run_id": s["run_id"], "loan_id": s["loan_id"], "fence": s["fence"], "wake_seq": s.get("wake_seq")},
-                                   correlation_id=new_id("corr"), max_attempts=AUTOMATION_JOB_ATTEMPTS)
-                queued += 1
+                job = one(conn, "SELECT job_id, state FROM job WHERE dedupe_key = :k", k=key)
+                if job:
+                    dead = job["state"] == "DEAD"
+                else:
+                    events.enqueue_job(conn, tenant_id=s["tenant_id"], kind="advance_automation", dedupe_key=key,
+                                       payload={"run_id": s["run_id"], "loan_id": s["loan_id"], "fence": s["fence"], "wake_seq": s.get("wake_seq")},
+                                       correlation_id=new_id("corr"), max_attempts=AUTOMATION_JOB_ATTEMPTS)
+                    queued += 1
+            if dead:
+                # Exit the transaction above before _mark acquires its own SQLite write lock.
+                automation_engine._mark(self.db, s["tenant_id"], s["run_id"], s["fence"], "RESUME_LIMIT",
+                                        "Automatic resume failed; continue it from the workspace.")
         return queued
 
     # ------------------------------------------------------------------ liveness

@@ -69,7 +69,8 @@ class Lease:
         """Record where the run stopped and give the lease up. ``result`` None keeps the previous
         status (the advance failed unexpectedly). False if the lease was already lost or expired."""
         params: dict[str, Any] = {"t": self.tenant_id, "r": self.run_id, "o": self.owner, "f": self.fence,
-                                  "e": error, "c": event_cursor, "inc": 1 if resumed else 0}
+                                  "e": error, "c": event_cursor,
+                                  "inc": 1 if resumed and error is None and result is not None else 0}
         sets = "last_error = :e, resumes = resumes + :inc, event_cursor = COALESCE(:c, event_cursor)"
         if result is not None:
             sets += ", status = :s, message = :m, pending_json = :p, waiting_json = :w"

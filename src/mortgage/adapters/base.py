@@ -41,12 +41,19 @@ class LocalEventLogAdapter:
     def _index(self) -> dict[str, str]:
         if not self.path.exists():
             return {}
-        out = {}
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
+        out: dict[str, str] = {}
+        for raw in self.path.read_bytes().split(b"\n"):
+            if not raw.strip():
                 continue
-            rec = json.loads(line)
-            out[rec["idempotency_key"]] = rec["provider_request_id"]
+            try:
+                rec = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            if not isinstance(rec, dict):
+                continue
+            key, req_id = rec.get("idempotency_key"), rec.get("provider_request_id")
+            if isinstance(key, str) and key and isinstance(req_id, str) and req_id:
+                out[key] = req_id
         return out
 
     def deliver(self, idempotency_key: str, payload: dict[str, Any]) -> str:
@@ -55,9 +62,20 @@ class LocalEventLogAdapter:
             if idempotency_key in idx:  # consumer-side dedupe
                 return idx[idempotency_key]
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            req_id = f"local-{len(idx) + 1:08d}"
+            max_num = max(
+                (int(v[6:]) for v in idx.values() if v.startswith("local-") and v[6:].isdigit()),
+                default=0,
+            )
+            req_id = f"local-{max(len(idx), max_num) + 1:08d}"
+            prefix = ""
+            if self.path.exists() and self.path.stat().st_size > 0:
+                with self.path.open("rb") as fh:
+                    fh.seek(-1, 2)
+                    if fh.read(1) != b"\n":
+                        prefix = "\n"
+            record = json.dumps({"idempotency_key": idempotency_key, "provider_request_id": req_id, "payload": payload}, sort_keys=True)
             with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"idempotency_key": idempotency_key, "provider_request_id": req_id, "payload": payload}, sort_keys=True) + "\n")
+                fh.write(f"{prefix}{record}\n")
             return req_id
 
     def readback(self, idempotency_key: str) -> str | None:
