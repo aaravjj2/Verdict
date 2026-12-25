@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mortgage.api.app import EdgeHeaders, create_app
@@ -280,3 +281,43 @@ def test_peer_identity_cannot_read_lender_records(env):
         assert env.client.get("/v1/loans/loan-demo-002", headers=who).status_code == 404
         assert env.client.get("/v1/loans/loan-demo-002/audit", headers=who).status_code in (403, 404)
         assert env.client.get("/v1/agent-runs", headers=who).json().get("items", []) == []
+
+
+# ------------------------------------------------------------------ a run past its deadline
+
+
+def test_a_run_past_its_deadline_is_reported_failed_by_every_read(env):
+    run = start_run(env, max_duration_seconds=60)
+    assert call(env, run, "get_loan_summary", {"loan_id": "loan-demo-001"})["status"] == "SUCCEEDED"
+    clock.offset = timedelta(seconds=61)
+    path = f"/v1/agent-runs/{run['run_id']}"
+    seen = [env.client.get(path, headers=CLOSER).json()]
+    for listing, key in (("/v1/agent-runs", "items"), ("/v1/agent-runs?loan_id=loan-demo-001", "items"), ("/v1/dashboard", "agent_runs")):
+        seen.append(next(r for r in env.client.get(listing, headers=CLOSER).json()[key] if r["run_id"] == run["run_id"]))
+    assert [r["state"] for r in seen] == ["FAILED"] * 4
+    assert seen[0]["terminal"] and seen[0]["state_reason"] == "DEADLINE_EXCEEDED"
+    # Nothing can then turn it into something else.
+    for action, body in (("transitions", {"state": "COMPLETED"}), ("cancel", {})):
+        r = env.client.post(f"{path}/{action}", headers=CLOSER, json=body)
+        assert r.status_code == 409 and r.json()["code"] == "RUN_TERMINAL", r.text
+
+
+def test_a_run_finished_before_its_deadline_stays_finished(env):
+    run = start_run(env, max_duration_seconds=60)
+    path = f"/v1/agent-runs/{run['run_id']}"
+    assert env.client.post(f"{path}/transitions", headers=CLOSER, json={"state": "COMPLETED", "reason": "done"}).status_code == 200
+    clock.offset = timedelta(seconds=61)
+    assert env.client.get(path, headers=CLOSER).json()["state"] == "COMPLETED"
+
+
+@pytest.mark.parametrize("key", [5, True, ["a"], {"a": 1}])
+def test_mcp_refuses_an_idempotency_key_that_is_not_text(env, key):
+    from mortgage.errors import Invalid
+    from mortgage.services import agents, sessions
+    from mortgage.services.loans import Ctx
+
+    run = start_run(env)
+    with env.db.read() as conn:
+        ctx = Ctx(env.db, env.settings, sessions.resolve_token(conn, run["run_token"], demo_mode=True), "corr-test")
+    with pytest.raises(Invalid, match="invalid Idempotency-Key"):
+        agents.invoke(ctx, run["run_id"], {"tool": "get_loan_summary", "arguments": {"loan_id": "loan-demo-001"}}, key)

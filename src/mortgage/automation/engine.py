@@ -460,15 +460,16 @@ def decisions(ctx: Ctx, run_id: str) -> dict[str, Any]:
         state = read_state(conn, ctx.tenant_id, run_id)
         # A paused run keeps its last state after its time is up. Nothing can continue it, so it is not reported as waiting.
         lapsed = False
-        if state is not None and not run["terminal"]:
+        stored = one(conn, "SELECT state FROM agent_run WHERE tenant_id = :t AND run_id = :r", t=ctx.tenant_id, r=run_id)
+        if state is not None and stored["state"] not in STOP_STATES:
             try:
                 sessions.run_principal(conn, ctx.tenant_id, run_id)
             except Unauthenticated:
                 lapsed = True
     durable = None
     if state is not None:
-        status = run["state"] if run["terminal"] else "AUTHORIZATION_ENDED" if lapsed else state["status"]
-        message = run["state_reason"] if run["terminal"] and run["state_reason"] else LAPSED if lapsed else state["message"]
+        status = "AUTHORIZATION_ENDED" if lapsed else run["state"] if run["terminal"] else state["status"]
+        message = LAPSED if lapsed else run["state_reason"] if run["terminal"] and run["state_reason"] else state["message"]
         over = run["terminal"] or lapsed
         durable = {"status": status, "message": message,
                    "pending": None if over else loads(state["pending_json"]),

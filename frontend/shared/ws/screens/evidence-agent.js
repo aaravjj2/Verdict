@@ -180,6 +180,7 @@ function syncControls(host, loanId) {
   const running = Boolean(activeRun && activeRun.loanId === loanId && activeRun.status === "RUNNING");
   if (start) start.disabled = !can("agent.run") || !consent?.checked || running || start.hasAttribute("aria-busy");
   if (stop) stop.hidden = !running;
+  if (stop && !running) stop.disabled = false; // a finished stop must not leave the next run's button dead
   const note = host.querySelector("[data-ea-run-note]");
   if (note) note.textContent = running ? "Review in progress. Live capability activity appears below."
     : "The selected model drafts the report using Verdict’s server-derived evidence and findings.";
@@ -253,11 +254,13 @@ export function evidenceAgent(data) {
     '  <section class="panel ea__launch">',
     '    <div class="panel__head"><h2>Authorize a review</h2><span>Human consent required</span></div>',
     '    <label class="ea__consent"><input type="checkbox" data-ea-consent><span>I authorize a read-only Evidence Review Agent run on ' + esc(loan.external_ref) + ', version ' + esc(loan.version) + '. The model provider receives only the server tool results needed for this review.</span></label>',
-    '    <div class="ea__actions"><button class="btn btn--primary" type="button" data-ea-start disabled>Start evidence review</button><button class="btn btn--danger" type="button" data-ea-stop hidden>Stop run</button></div>',
+    '    <div class="ea__actions"><button class="btn btn--primary" type="button" data-ea-start disabled>Start evidence review</button></div>',
     '    <p class="fine" data-ea-run-note></p>',
     '    ' + (mayRun ? "" : '<p class="fine">This account cannot authorize agent runs. The server remains the authority for permissions.</p>'),
     '  </section>',
     '  </details>',
+    // Outside the closed section above, so a run can be stopped after leaving this tab and coming back.
+    '  <div class="ea__actions ea__running"><button class="btn btn--danger" type="button" data-ea-stop hidden>Stop run</button></div>',
     '  <section class="panel ea__output" data-ea-output aria-live="polite"><div class="ea__empty">No optional AI-assisted review has been run in this tab. Deterministic findings above are already complete.</div></section>',
     '  <section class="panel ea__history">',
     '    <div class="panel__head"><h2>Server run record</h2><span>Gateway receipts · not model narrative</span></div>',

@@ -481,7 +481,7 @@ function assistPanel(data) {
   </section>`;
 }
 
-function normalizeRun(raw, run = {}) {
+export function normalizeRun(raw, run = {}) {
   const state = raw.state && typeof raw.state === "object" ? raw.state : raw;
   return {
     run_id: raw.run_id || run.run_id,
@@ -491,10 +491,30 @@ function normalizeRun(raw, run = {}) {
     waiting: state.waiting ?? raw.waiting ?? null,
     decisions: raw.decisions || raw.items || [],
     steps: raw.steps_used ?? state.steps_used ?? run.steps_used,
-    max: raw.max_steps ?? run.max_steps,
+    max: raw.max_steps ?? state.max_steps ?? run.max_steps ?? run.max,
     authorizer: run.authorized_by,
     created: run.created_at,
   };
+}
+
+/** What one Confirm or Decline did, read from the server's decision on that exact step. */
+export function decisionToast(verb, digest, result) {
+  const outcome = (result.decisions || []).find((step) => step.digest === digest)?.outcome;
+  if (verb === "confirm" && outcome === "SUCCEEDED") return ["Step confirmed and written by the server", "ok"];
+  if (verb === "decline" && outcome === "DECLINED") return ["Step declined", "warn"];
+  if (outcome === "FAILED") return ["The server could not confirm the step. Check the run record.", "warn"];
+  if (outcome === "DENIED" || outcome === "REFUSED") return ["The server refused the step. Nothing was changed.", "warn"];
+  if (["FAILED", "CANCELLED", "BLOCKED", "AUTHORIZATION_ENDED"].includes(result.status)) return ["This run has ended. Nothing was changed by this click.", "warn"];
+  return ["The case moved on. Nothing was changed by this click.", "warn"];
+}
+
+/* The pressed button is gone after a repaint, so the keyboard focus goes to where the run now stands. */
+let focusStatus = false;
+function focusRun(host) {
+  const status = host.querySelector(".assist__status");
+  if (!status || (document.activeElement && document.activeElement !== document.body)) return;
+  status.tabIndex = -1;
+  status.focus({ preventScroll: true });
 }
 
 function pendingMarkup(pending, data, mine) {
@@ -554,6 +574,7 @@ export async function fillAssist(data) {
     if (!document.body.contains(host)) return;
     body.innerHTML = runMarkup(view, data);
     wireAssist(host, data, view);
+    if (focusStatus) { focusStatus = false; focusRun(host); }
   };
   host.querySelector("[data-assist-start]")?.addEventListener("click", (event) => startAssist(event.currentTarget, data, paintRun, body));
   try {
@@ -604,15 +625,17 @@ function wireAssist(host, data, view) {
     const now = normalizeRun(await api.automation(view.run_id), { ...view, authorized_by: view.authorizer, created_at: view.created });
     host.querySelector("[data-assist-body]").innerHTML = runMarkup(now, data);
     wireAssist(host, data, now);
+    focusRun(host);
   };
   const decide = (verb) => async (event) => {
     const button = event.currentTarget;
     await busy(button, async () => {
       try {
-        const result = normalizeRun(await api.resumeAutomation(view.run_id, { [verb]: button.dataset[verb === "confirm" ? "assistConfirm" : "assistDecline"] }), view);
+        const digest = button.dataset[verb === "confirm" ? "assistConfirm" : "assistDecline"];
+        const result = normalizeRun(await api.resumeAutomation(view.run_id, { [verb]: digest }), view);
         const wrote = (result.decisions || []).some((step) => step.kind === "write" && step.outcome === "SUCCEEDED");
-        toast(verb === "confirm" ? (wrote ? "Step confirmed and written by the server" : "Step confirmed") : "Step declined", wrote ? "ok" : "warn");
-        if (wrote) await reloadCase("correction");
+        toast(...decisionToast(verb, digest, result));
+        if (wrote) { focusStatus = true; await reloadCase("correction"); }
         else {
           await repaint();
         }

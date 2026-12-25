@@ -607,14 +607,15 @@ export function tabRow(items, active, hrefBase) {
 }
 
 export async function busy(button, work) {
-  if (!button || button.disabled) return;
+  if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return;
   const label = button.textContent;
-  button.disabled = true;
+  // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page body.
+  button.setAttribute("aria-disabled", "true");
   button.setAttribute("aria-busy", "true");
   button.textContent = "Working…";
   try { return await work(); }
   finally {
-    button.disabled = false;
+    button.removeAttribute("aria-disabled");
     button.removeAttribute("aria-busy");
     button.textContent = label;
   }

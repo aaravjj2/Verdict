@@ -24,6 +24,14 @@ MAX_PORTFOLIO = 500
 # window can never hide a row the caller is authorized to see.
 APPROVALS_WINDOW = 300
 ASSIGNED_TASKS_WINDOW = 200
+ENDED_RUN_STATES = {"COMPLETED", "FAILED", "CANCELLED", "BLOCKED", "STALE"}
+
+
+def as_of_now(run: dict[str, Any]) -> dict[str, Any]:
+    """A run past its deadline has failed, whether or not a later call ever came to record it."""
+    if run["state"] in ENDED_RUN_STATES or clock.iso() < run["deadline_at"]:
+        return run
+    return {**run, "state": "FAILED", "state_reason": "DEADLINE_EXCEEDED"}
 
 
 def scoped_loans(conn: Connection, p: Principal, *, limit: int = MAX_PORTFOLIO,
@@ -149,10 +157,11 @@ def dashboard(conn: Connection, p: Principal) -> dict[str, Any]:
                 """SELECT event_id, loan_id, seq, event_type, loan_version, occurred_at, actor_ref, correlation_id, payload_json
                    FROM domain_event WHERE tenant_id = :t AND loan_id IN :ids ORDER BY occurred_at DESC LIMIT 25""", p.tenant_id, ids)]
     scope_all = "*" in p.loan_scope
-    run_query = text(f"""SELECT run_id, loan_id, agent_kind, network_name, state, steps_used, max_steps, created_at, updated_at
+    run_query = text(f"""SELECT run_id, loan_id, agent_kind, network_name, state, steps_used, max_steps, created_at, updated_at, deadline_at
                       FROM agent_run WHERE tenant_id = :t AND (loan_id IN :ids{' OR loan_id IS NULL' if scope_all else ''})
                       ORDER BY created_at DESC LIMIT 10""").bindparams(bindparam("ids", expanding=True, type_=String))
-    runs = [dict(row) for row in conn.execute(run_query, {"t": p.tenant_id, "ids": ids}).mappings()]
+    runs = [{k: v for k, v in as_of_now(dict(row)).items() if k not in ("deadline_at", "state_reason")}
+            for row in conn.execute(run_query, {"t": p.tenant_id, "ids": ids}).mappings()]
     cures = [{"loan_id": i["loan_id"], "external_ref": i["external_ref"], "required_cure_minor": i["required_cure_minor"],
               "cure_shortfall_minor": i["cure_shortfall_minor"], "cure_credit_minor": i["cure_credit_minor"], "version": i["version"]}
              for i in items if i["required_cure_minor"]]

@@ -29,9 +29,10 @@ from ..errors import Conflict, DomainError, Forbidden, Invalid, NotFound
 from ..policy.firewall import Principal, authorize, authorize_loan, role_allows
 from . import audit, events, quotas
 from .loans import Ctx, get_loan_row, lock_loan, require_closing
+from .queries import ENDED_RUN_STATES, as_of_now
 from .sessions import RUN_AUTHORIZER_ROLES, issue_token, revoke_run_tokens, verify_delegation, verify_workspace_credential
 
-TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "BLOCKED", "STALE"}
+TERMINAL = ENDED_RUN_STATES
 AGENT_KIND_SERVICE_ROLE = {"closing_coordinator": "agent", "external_mcp": "agent", "title_escrow": "title_peer", "hazard_insurance": "insurance_peer"}
 MAX_STEPS_LIMIT = 60
 MAX_DURATION_LIMIT = 3600
@@ -57,6 +58,7 @@ def _run_view(conn, tenant_id: str, run_id: str, *, with_invocations: bool = Tru
     r = one(conn, "SELECT * FROM agent_run WHERE tenant_id = :t AND run_id = :r", t=tenant_id, r=run_id)
     if r is None:
         raise NotFound("agent run not found")
+    r = as_of_now(r)
     view = {k: r[k] for k in ("run_id", "loan_id", "agent_kind", "objective", "network_name", "network_digest", "network_origin",
                               "agent_principal_id", "authorized_by", "state", "state_reason", "loan_version_at_start", "max_steps",
                               "steps_used", "deadline_at", "correlation_id", "created_at", "updated_at")}
@@ -352,8 +354,9 @@ def transition(ctx: Ctx, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 verify_workspace_credential(conn, ctx.principal, lock=True)
         if ctx.fence is not None:
             ctx.fence.check(conn)
-        if run["state"] in TERMINAL:
-            raise Conflict(f"run is {run['state']}", code="RUN_TERMINAL", details={"state": run["state"]})
+        state = as_of_now(run)["state"]
+        if state in TERMINAL:
+            raise Conflict(f"run is {state}", code="RUN_TERMINAL", details={"state": state})
         if gateway.is_evidence_review(run):
             if target != "FAILED":
                 raise Conflict("Complete Evidence Review by saving its validated report", code="REPORT_REQUIRED")
@@ -382,8 +385,9 @@ def cancel(ctx: Ctx, run_id: str, reason: str) -> dict[str, Any]:
                 verify_workspace_credential(conn, ctx.principal, lock=True)
             else:
                 verify_delegation(conn, ctx.tenant_id, run, lock=True)
-        if run["state"] in TERMINAL:
-            raise Conflict(f"run is {run['state']}", code="RUN_TERMINAL", details={"state": run["state"]})
+        state = as_of_now(run)["state"]
+        if state in TERMINAL:
+            raise Conflict(f"run is {state}", code="RUN_TERMINAL", details={"state": state})
         safe_reason = "Evidence review cancelled" if gateway.is_evidence_review(run) else (reason or "cancelled")[:300]
         _finish(conn, ctx, run, "CANCELLED", safe_reason)
         return _run_view(conn, ctx.tenant_id, run_id)
@@ -426,7 +430,7 @@ def invoke(ctx: Ctx, run_id: str, body: dict[str, Any], idem_key: str | None) ->
     tool = body.get("tool")
     agent_name = str(body.get("agent") or "unknown")[:80]
     raw_args = body.get("arguments") if body.get("arguments") is not None else {}
-    if idem_key is not None and not re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", idem_key):
+    if idem_key is not None and not (isinstance(idem_key, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", idem_key)):
         raise Invalid("invalid Idempotency-Key")
     try:
         args_hash = domain_hash(DOMAIN_REQUEST, {"tool": tool, "arguments": raw_args})
@@ -478,7 +482,7 @@ def invoke(ctx: Ctx, run_id: str, body: dict[str, Any], idem_key: str | None) ->
             raise Conflict(f"run is {run['state']}", code="RUN_TERMINAL", details={"state": run["state"], "reason": run["state_reason"]})
         if is_write and run["model_proposal_receipt"]:
             raise Forbidden("a model proposal is already awaiting independent review", code="HUMAN_APPROVAL_BOUNDARY")
-        if clock.iso() > run["deadline_at"]:
+        if clock.iso() >= run["deadline_at"]:
             _finish(conn, ctx, run, "FAILED", "DEADLINE_EXCEEDED")
             return {"status": "FAILED", "error_code": "DEADLINE_EXCEEDED", "run_state": "FAILED"}
         if run["steps_used"] >= run["max_steps"]:
