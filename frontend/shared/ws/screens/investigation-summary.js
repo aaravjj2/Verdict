@@ -3,7 +3,7 @@
  * examination panels so the summary can be read and changed without touching
  * the finding, comparison, evidence or correction code. */
 import {
-  canCreateLoan, canDecide, esc, plainMoney, percent, shortDate, statusBadge,
+  CASE_TITLES, canCreateLoan, canDecide, esc, plainMoney, percent, shortDate, statusBadge,
   titleCase,
 } from "../core.js";
 import { stageCopy } from "../guidance.js";
@@ -41,8 +41,7 @@ export function opsFrame({ loan, evaluation, proposals, why, next, journey, tabs
   const path = `#/loans/${esc(loan.loan_id)}/`;
   const counts = Object.fromEntries((tabs || []).map(([id, , count]) => [id, count]));
   const stages = [["Review", "examine", "documents", "agent"], ["Resolve", "correction", "requests"], ["Prove", "history"]];
-  const names = {examine:"Findings", documents:"Documents", agent:"Investigation", correction:"Correction", requests:"Evidence requests", history:"Review package"};
-  const stepLink = (id) => `<a href="${path}${id}" ${tab === id ? 'aria-current="page"' : ""}>${names[id]}${counts[id] ? ` <small class="step-count">${esc(counts[id])}</small>` : ""}</a>`;
+  const stepLink = (id) => `<a href="${path}${id}" ${tab === id ? 'aria-current="page"' : ""}>${CASE_TITLES[id]}${counts[id] ? ` <small class="step-count">${esc(counts[id])}</small>` : ""}</a>`;
   return `<div class="page inv inv--ops">
     <header class="ops-head" aria-label="Case summary">
       <div class="ops-id">

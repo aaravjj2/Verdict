@@ -1,6 +1,6 @@
 /* Entry point for both candidates. The HTML sets data-composition and this
  * module mounts the same functional workspace with that composition. */
-import { loadSession, store, mountShell, setRoute, focusView, paint, loading, errorNotice, wireRetry, isPeer, sheet, esc } from "./core.js";
+import { loadSession, store, mountShell, setRoute, focusView, focusScreen, paint, loading, errorNotice, wireRetry, isPeer, sheet, esc } from "./core.js";
 import { mountDemoGuide } from "./demo-guide.js";
 
 // Each screen is fetched when it is first needed; most visits use two or three of the nine.
@@ -29,11 +29,12 @@ async function route() {
   if (routing) return;
   routing = true;
   const requestedHash = location.hash;
+  const from = document.activeElement;
   // No screen keeps a live subscription once another route is painted.
   leaveCase?.();
   if (isPeer() && !/^#\/task(?:\/[^/]+)?$/.test(location.hash)) history.replaceState(null, "", "#/task");
   const current = parse();
-  setRoute(current.name);
+  setRoute(current.name, current.tab);
   try {
     let view;
     try {
@@ -67,6 +68,7 @@ async function route() {
     wireRetry(() => route());
   } finally {
     routing = false;
+    if (location.hash === requestedHash) focusScreen(from);
     // A hash change during an in-flight render still needs its own render.
     if (location.hash !== requestedHash) await route();
   }

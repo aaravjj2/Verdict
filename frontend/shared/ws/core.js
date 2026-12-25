@@ -144,6 +144,8 @@ export function mountShell() {
       </div>
     </div>`;
 
+  keepFocusClear(root.querySelector(".strip"), root.querySelector(".rail"));
+
   document.querySelectorAll("[data-signout]").forEach((button) => button.addEventListener("click", () => {
     sheet({
       title: "Sign out of this workspace?",
@@ -157,6 +159,19 @@ export function mountShell() {
       },
     });
   }));
+}
+
+/* A focused control must not stop under the sticky strip or the fixed bottom bar. Their heights change with
+ * width, wrapping and the safe area, so they are measured. */
+function keepFocusClear(strip, rail) {
+  if (!globalThis.ResizeObserver) return;
+  const style = document.documentElement.style;
+  const measure = () => {
+    style.scrollPaddingTop = strip ? `${strip.offsetHeight + 6}px` : "";
+    style.scrollPaddingBottom = rail && getComputedStyle(rail).position === "fixed" ? `${rail.offsetHeight + 6}px` : "";
+  };
+  const watch = new ResizeObserver(measure);
+  for (const bar of [strip, rail]) if (bar) watch.observe(bar);
 }
 
 export const view = () => document.getElementById("view");
@@ -182,23 +197,43 @@ export function bookmark(node) {
 
 const ROUTE_TITLES = {
   overview: "Overview", loans: "Loans", tasks: "Tasks", approvals: "Approvals",
-  activity: "Activity", settings: "People & access", task: "Evidence request", newloan: "New loan",
+  activity: "Activity", settings: "People & access", task: "Evidence request", newloan: "New loan", verify: "Verify Documents",
 };
 
-export function setRoute(name) {
+export const CASE_TITLES = {
+  examine: "Findings", agent: "Investigation", documents: "Documents",
+  correction: "Correction", requests: "Evidence requests", history: "Review package",
+};
+
+export function setRoute(name, tab) {
   document.querySelectorAll("[data-nav]").forEach((link) => {
     const id = link.dataset.nav;
     const active = id === name || (name === "loan" && id === "loans") || (name === "newloan" && id === "loans") || (name === "task" && id === "task");
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  const title = name === "loan" ? "Loan workspace" : ROUTE_TITLES[name] || "Workspace";
+  const title = name === "loan" ? CASE_TITLES[tab] || CASE_TITLES.examine : ROUTE_TITLES[name] || "Workspace";
   document.title = `${title} · ${comp === "ledger" ? "Verdict Plumb" : "Verdict Blackglass"}`;
 }
 
 export function focusView() {
   const node = view();
   if (node) node.focus({ preventScroll: true });
+}
+
+/** Focus a heading of the screen without scrolling; the view itself when it has none. */
+export function focusHeading(selector = "h1") {
+  const heading = view()?.querySelector(selector);
+  if (!heading) return focusView();
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+/** After navigation. `from` had the focus when it started: anything focused since (by the screen or the person) stays. */
+export function focusScreen(from) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== from && active !== view()) return;
+  if (!document.querySelector('[role="dialog"]')) focusHeading();
 }
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
@@ -467,12 +502,9 @@ export function skeleton(rows = 4) {
 /* A small modal that awaits the confirm handler and reports failures inline.
  * Core's dialog closes optimistically; approval and submission must not. */
 /** After an action replaces the page: start at its top, with the heading focused so it is also announced. */
-export function showTop() {
+export function showTop(selector) {
   window.scrollTo(0, 0);
-  const heading = document.querySelector("main h1");
-  if (!heading) return;
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+  focusHeading(selector);
 }
 
 export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false }) {

@@ -465,8 +465,8 @@ table { border-collapse: collapse; width: 100%; }
 .ea__report { display: grid; gap: 12px; margin: 0; padding: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--body); font-family: var(--sans); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .ea__report section { border-top: 1px solid var(--line); padding-top: 12px; }
 .ea__report h2, .ea__report h3 { margin: 0 0 4px; font-family: var(--display); }
-.ea__report h2 { scroll-margin-block-start: 72px; }
-.appr-decision { scroll-margin-block-start: 72px; }
+.ea__report h2 { scroll-margin-block-start: 8px; }
+.appr-decision { scroll-margin-block-start: 8px; }
 .ea__report h3 small { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; }
 .ea__report ul, .ea__preflight ul { padding-inline-start: 20px; }
 .ea__preflight > ul { margin-bottom: 12px; }

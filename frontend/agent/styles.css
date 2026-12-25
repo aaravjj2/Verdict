@@ -250,11 +250,12 @@ h1 {
   transition: background-color 140ms ease, opacity 140ms ease;
 }
 
-#guided-run:hover:not(:disabled) {
+#guided-run:hover:not(:disabled, [aria-disabled="true"]) {
   background: #eed7ad;
 }
 
-#guided-run:disabled {
+#guided-run:disabled,
+#guided-run[aria-disabled="true"] {
   background: var(--surface-2);
   border-color: var(--hair-2);
   color: var(--muted);

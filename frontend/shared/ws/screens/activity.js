@@ -8,7 +8,7 @@ import { taskName, eventTitle } from "../presentation.js";
 
 const state = { q: "", selected: null };
 
-export async function viewActivity() {
+export async function viewActivity(chose = false) {
   paint(skeleton(5));
   try {
     const [loansPage, dashboard] = await Promise.all([
@@ -22,10 +22,23 @@ export async function viewActivity() {
     if (state.selected) detail = await loanBundle(state.selected).catch(optional(null));
     paint(comp === "ledger" ? ledger(loans, dashboard, detail) : instrument(loans, dashboard, detail));
     wire();
+    if (chose) showRecord();
   } catch (error) {
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewActivity());
   }
+}
+
+/* Focus the chosen case's record. Scroll to it only where it is stacked with the list, not beside it. */
+function showRecord() {
+  const heading = document.querySelector(".record__head h2");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  const record = document.querySelector(".record").getBoundingClientRect();
+  const list = document.querySelector(".audit-list").getBoundingClientRect();
+  if (record.left >= list.right) return;
+  heading.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 function searchBar(ledger = false) {
@@ -165,7 +178,7 @@ function wire() {
   document.querySelectorAll("[data-case]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selected = button.dataset.case;
-      viewActivity();
+      viewActivity(true);
     });
   });
   document.querySelector("[data-verify]")?.addEventListener("click", async (event) => {

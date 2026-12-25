@@ -16,7 +16,7 @@ import {
   api, esc, loanBundle, plainMoney, titleCase, findingHeadline,
   bookmark, paint, loading, errorNotice,
   wireRetry, sheet, toast, notice, plural,
-  busy, toBase64,
+  busy, toBase64, focusHeading, setRoute,
 } from "../core.js";
 import { nextActionView } from "../guidance.js";
 import { actorName, changeLabel, changesTable, changeValue, fieldLabel, receiptReason, taskName } from "../presentation.js";
@@ -220,6 +220,8 @@ function keepWork(data, shown) {
     keep(active, (now) => {
       if (document.activeElement !== document.body) return;
       if (now.matches("button") && JSON.stringify(now.dataset) !== JSON.stringify(active.dataset)) return;
+      // A focused heading was made focusable by script; its redrawn copy is not yet.
+      if (active.getAttribute("tabindex") === "-1") now.tabIndex = -1;
       now.focus({ preventScroll: true });
       if (caret?.[0] != null) now.setSelectionRange(...caret);
     });
@@ -296,6 +298,8 @@ function renderBody() {
     state.selected = firstFail(findings);
   }
   const actions = caseActions(state.data);
+  const held = host.contains(document.activeElement) ? document.activeElement : null;
+  const again = held && sameControl(held);
   host.innerHTML = {
     examine: (data) => examine(data, state.selected, actions),
     agent: evidenceAgent,
@@ -308,7 +312,37 @@ function renderBody() {
   wireScenario({...state.data, selected: state.selected}, actions.prepare && !actions.pending, prepareCorrection);
   focusFee();
   afterRender();
+  if (held) {
+    const now = again?.();
+    if (now) {
+      now.focus({ preventScroll: true });
+      now.scrollIntoView?.({ block: "nearest" }); // a redrawn pane starts at its top again
+    } else focusHeading(".exam h2");
+  }
   requestAnimationFrame(markScrollable);
+}
+
+/* Finds the same control after a redraw by its data attributes (several may share them, so also by position). */
+export function sameControl(node) {
+  const marks = [...node.attributes].filter((item) => item.name.startsWith("data-"));
+  if (!marks.length) return null;
+  const selector = node.localName + marks.map((item) => `[${item.name}="${CSS.escape(item.value)}"]`).join("");
+  const at = [...document.querySelectorAll(selector)].indexOf(node);
+  return () => document.querySelectorAll(selector)[at] || null;
+}
+
+/* One region outside the redrawn screen, so a change to it is read. */
+function announce(text) {
+  let node = document.getElementById("ws-announce");
+  if (!node) {
+    node = document.createElement("p");
+    node.id = "ws-announce";
+    node.className = "sr-only";
+    node.setAttribute("role", "status");
+    document.body.appendChild(node);
+  }
+  node.textContent = "";
+  setTimeout(() => { node.textContent = text; }, 100);
 }
 
 /* Linked selection: a fee chosen in any comparison is marked in every table and evidence entry
@@ -343,7 +377,7 @@ function afterRender() {
     if (id) {
       sessionStorage.removeItem("verdict-focus-artifact");
       const row = document.getElementById(`art-${id}`);
-      if (row) { row.classList.add("is-focus"); row.scrollIntoView({ block: "center" }); }
+      if (row) { row.classList.add("is-focus"); row.tabIndex = -1; row.focus({ preventScroll: true }); row.scrollIntoView({ block: "center" }); }
     }
   }
 }
@@ -398,11 +432,15 @@ function wireBody() {
     button.addEventListener("click", () => document.querySelector("[data-evals]")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   });
   document.querySelectorAll("[data-finding]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      const changed = state.selected !== button.dataset.finding;
       state.selected = button.dataset.finding;
       if (button.dataset.feeKey) state.fee = button.dataset.feeKey;
       renderBody();
-      if (window.matchMedia("(max-width: 900px)").matches) {
+      // A finding button is read again with its own name; a fee row does not name the finding.
+      if (changed && button.localName === "tr") announce(`Showing ${ruleTitle(selectedFinding(state.data, state.selected).rule_id)}`);
+      // From the keyboard (no click count) the page stays put, so the focused control stays in sight.
+      if (event.detail && window.matchMedia("(max-width: 900px)").matches) {
         requestAnimationFrame(() => document.querySelector(".exam")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
       }
     });
@@ -460,6 +498,7 @@ async function reload(tab = state.tab) {
   const data = await loanBundle(state.loanId);
   state.data = data;
   state.tab = tab;
+  setRoute("loan", tab);
   paint(frame(data, state.tab));
   renderBody();
   stream?.setCursor(data.loan.event_cursor);

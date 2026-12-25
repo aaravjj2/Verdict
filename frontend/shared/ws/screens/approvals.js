@@ -7,7 +7,7 @@
 import {
   api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
-  plural, proposalChanges, loanBundle, busy, statusBadge, findingHeadline, actorName,
+  plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, actorName,
 } from "../core.js";
 import { changeLabel, changeValue, changesTable, snapshotValue } from "../presentation.js";
 
@@ -354,6 +354,14 @@ async function fillDecisionReview(host, loan) {
   }
 }
 
+/* The dialog closes first: closing it afterwards would put the focus back on the button it was opened from. */
+async function showResult(close, flash) {
+  close();
+  await viewApprovals(undefined, flash);
+  // With proposals left, the page heading is the queue's; the result is in the notice above it.
+  if (location.hash.startsWith("#/approvals")) showTop(document.querySelector(".appr-empty") ? "h1" : "#appr-flash .notice__title");
+}
+
 function wireDecision(proposal, { loan }) {
   const status = document.getElementById("decision-status");
   const caseReference = esc(loan.external_ref || proposal.loan_id);
@@ -367,7 +375,7 @@ function wireDecision(proposal, { loan }) {
         <p class="fine">Case <strong>${caseReference}</strong> · version v${esc(proposal.expected_version)} · intent ${esc(String(proposal.intent_hash || "").slice(0, 20))}…</p>`,
       confirm: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness" : "Approve",
       tone: "primary",
-      onConfirm: async () => {
+      onConfirm: async ({ close }) => {
         status.innerHTML = `<div class="loading" role="status">Recording the decision</div>`;
         const result = await api.decide(proposal.proposal_id, {
           decision: "APPROVE",
@@ -406,7 +414,8 @@ function wireDecision(proposal, { loan }) {
         toast("Decision recorded on the server", "ok");
         state.selected = null;
         const ref = loan.external_ref || "The case";
-        await viewApprovals(undefined, { headline: readinessDecision ? `${ref} is confirmed ready.` : `${ref}: correction approved.`, html });
+        await showResult(close, { headline: readinessDecision ? `${ref} is confirmed ready.` : `${ref}: correction approved.`, html });
+        return false;
       },
     });
   });
@@ -425,7 +434,7 @@ function wireDecision(proposal, { loan }) {
         <p class="fine">This is a REJECT decision, not a dismissed dialog.</p>`,
       confirm: "Reject proposal",
       tone: "danger",
-      onConfirm: async ({ dialog }) => {
+      onConfirm: async ({ dialog, close }) => {
         const reason_code = dialog.querySelector('[name="reason"]')?.value || "EVIDENCE_INSUFFICIENT";
         status.innerHTML = `<div class="loading" role="status">Recording the rejection</div>`;
         const result = await api.decide(proposal.proposal_id, {
@@ -440,7 +449,8 @@ function wireDecision(proposal, { loan }) {
           <p class="fine">The proposer must prepare a new proposal against the current version.</p>`, "warn");
         toast("Rejection recorded on the server", "warn");
         state.selected = null;
-        await viewApprovals(undefined, { headline: `${loan.external_ref || "The case"}: proposal rejected.`, html });
+        await showResult(close, { headline: `${loan.external_ref || "The case"}: proposal rejected.`, html });
+        return false;
       },
     });
   });

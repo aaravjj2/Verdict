@@ -21,7 +21,7 @@
  */
 
 import { samplePdf } from "../sample-pdf.js";
-import { api, esc, me, money, paint, percent, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { api, esc, me, money, paint, percent, showTop, focusHeading, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
 import { disclosureRows } from "./disclosure-studio.js";
 import { revisionMovement } from "./revision-comparison.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
@@ -224,6 +224,8 @@ const paintPage = (bodyHtml) => {
   `);
   wireStepButtons();
   if (shownStep && shownStep !== state.step) showTop();
+  // A step that loaded late replaced whatever had the focus.
+  else if (document.activeElement === document.body) focusHeading();
   shownStep = state.step;
 };
 
@@ -427,7 +429,12 @@ async function renderStep1() {
       state = { ...newVerification(), loanId: result.loan_id };
       rememberComparison(null);
       toast("Case created: " + ref, "ok");
-      render();
+      await render();
+      // The upload panel is what creating the case produced.
+      if (location.hash.startsWith("#/verify")) {
+        const heading = document.querySelector(".verify__panel--highlight h2");
+        if (heading) { heading.tabIndex = -1; heading.focus(); }
+      }
     } catch (error) {
       if (!button.isConnected) return;
       fieldError(input, error.message);

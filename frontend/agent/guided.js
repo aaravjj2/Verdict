@@ -380,6 +380,13 @@ export async function initGuidedCheck() {
     status.dataset.state = state;
   };
 
+  // aria-disabled, not disabled: the focused button must keep the focus while it runs.
+  const setRunning = (on) => {
+    running = on;
+    if (on) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
+  };
+
   const resetAll = (caseRef) => {
     for (const cap of READ_CAPABILITIES) {
       resetStep(stepEls.get(cap), cap, caseRef);
@@ -390,7 +397,7 @@ export async function initGuidedCheck() {
 
   select.addEventListener("change", () => {
     runToken += 1;
-    running = false;
+    setRunning(false);
     const ref = currentCase();
     resetAll(ref);
     if (ref) {
@@ -407,8 +414,7 @@ export async function initGuidedCheck() {
     if (!caseRef || running) return;
 
     const myRun = ++runToken;
-    running = true;
-    button.disabled = true;
+    setRunning(true);
     resetAll(caseRef);
 
     for (let i = 0; i < READ_CAPABILITIES.length; i += 1) {
@@ -432,8 +438,7 @@ export async function initGuidedCheck() {
           msg.textContent = error?.message || "The request failed.";
           answer.replaceChildren(msg);
         }
-        running = false;
-        button.disabled = false;
+        setRunning(false);
         setStatus(`Stopped at step ${i + 1} of ${READ_CAPABILITIES.length} (${cap}): ${error?.message || "request failed"}.`, "error");
         return;
       }
@@ -446,8 +451,7 @@ export async function initGuidedCheck() {
     }
 
     if (myRun !== runToken) return;
-    running = false;
-    button.disabled = false;
+    setRunning(false);
     setStatus(`All ${READ_CAPABILITIES.length} read-only checks finished for ${caseRef}.`, "done");
   });
 
