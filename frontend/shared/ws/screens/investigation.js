@@ -16,7 +16,7 @@ import {
   api, esc, loanBundle, plainMoney, titleCase, findingHeadline,
   bookmark, paint, loading, errorNotice,
   wireRetry, sheet, toast, notice, plural,
-  busy, toBase64, focusHeading, setRoute,
+  busy, toBase64, focusHeading, setRoute, working,
 } from "../core.js";
 import { nextActionView, noCheckReason } from "../guidance.js";
 import { actorName, changeLabel, changesTable, changeValue, fieldLabel, receiptReason, taskName } from "../presentation.js";
@@ -481,16 +481,18 @@ function wireBody() {
       const host = button.closest(".prop")?.querySelector(".prop__detail");
       if (!host) return;
       if (!host.hidden) { host.hidden = true; button.textContent = "Inspect intent →"; return; }
-      button.disabled = true;
-      try {
-        const proposal = await api.proposal(button.dataset.proposal);
-        host.innerHTML = `<pre class="tech__pre">${esc(JSON.stringify({ intent: proposal.intent, intent_hash: proposal.intent_hash, decision: proposal.decision }, null, 2))}</pre>`;
-        host.hidden = false;
-        button.textContent = "Hide intent";
-      } catch (error) {
-        host.innerHTML = errorNotice(error);
-        host.hidden = false;
-      } finally { button.disabled = false; }
+      const shown = await busy(button, async () => {
+        try {
+          const proposal = await api.proposal(button.dataset.proposal);
+          host.innerHTML = `<pre class="tech__pre">${esc(JSON.stringify({ intent: proposal.intent, intent_hash: proposal.intent_hash, decision: proposal.decision }, null, 2))}</pre>`;
+          host.hidden = false;
+          return true;
+        } catch (error) {
+          host.innerHTML = errorNotice(error);
+          host.hidden = false;
+        }
+      });
+      if (shown) button.textContent = "Hide intent"; // busy() has just put the old label back
     });
   });
 
@@ -879,14 +881,15 @@ function wireUpload() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!payload) return;
-    submit.disabled = true;
+    const release = working(submit);
+    if (!release) return;
     status.innerHTML = loading("Uploading the disclosure");
     let receipt;
     try {
       receipt = await api.uploadArtifact(state.loanId, { kind: "closing_disclosure", ...payload });
     } catch (error) {
       status.innerHTML = errorNotice(error, { retry: "Re-read the case" });
-      submit.disabled = false;
+      release();
       wireRetry(() => reload("documents"));
       return;
     }
@@ -911,13 +914,16 @@ function wireUpload() {
     await reload("documents");
     const host = document.getElementById("upload-status");
     if (!host) return;
+    // The form was drawn again around the pressed button: the outcome takes the focus.
+    host.tabIndex = -1;
+    if (document.activeElement === document.body) host.focus();
     const item = outcome.value;
     if (!item) {
       host.innerHTML = notice("Received, still processing", `<p>The upload was accepted, but the server has not reported a final intake state within 18 seconds. This page will not claim completion.</p>
         <p class="fine">The case stream keeps listening; the intake register above updates when the server finishes.</p>`, "warn",
         `<button class="btn" type="button" data-action="reread">Re-read the case</button>`);
       document.querySelector('[data-action="reread"]')?.addEventListener("click", () => reload("documents"), { once: true });
-      submit.disabled = false;
+      release();
       return;
     }
     const [label, tone] = INTAKE_RESULT[String(item.state || "").toUpperCase()] || ["Intake recorded", "info"];
@@ -932,7 +938,7 @@ function wireUpload() {
       tone,
       intakeHeld ? `<a class="btn" href="#/loans/${esc(state.loanId)}/documents">Read the held case</a>` : "",
     );
-    submit.disabled = false;
+    release();
   });
 }
 

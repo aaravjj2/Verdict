@@ -7,7 +7,7 @@
 import {
   api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
-  plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, actorName,
+  plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, actorName, showing,
 } from "../core.js";
 import { changeLabel, changeValue, changesTable, snapshotValue } from "../presentation.js";
 
@@ -38,6 +38,7 @@ let decisionRequest = 0;
 
 /* `flash` is the decision this person just recorded: { headline, html }. Any other visit starts without one. */
 export async function viewApprovals(loanId, flash = null) {
+  if (!showing("approvals")) return;
   state.flash = flash;
   if (!canDecide()) {
     paint(`<div class="page appr"><header class="i-head"><div><p class="kicker">Independent approval</p><h1>Approvals</h1></div></header>
@@ -48,6 +49,7 @@ export async function viewApprovals(loanId, flash = null) {
   paint(skeleton(4));
   try {
     const page = await api.approvals();
+    if (!showing("approvals")) return;
     /* A proposal written against an older version is still shown, marked stale:
      * hiding it would make the queue disagree with the record. */
     const items = (page.items || []).filter((item) => /^(PENDING|STALE)/.test(String(item.status || "")));
@@ -68,6 +70,7 @@ export async function viewApprovals(loanId, flash = null) {
     if (!items.some((item) => item.proposal_id === state.selected)) state.selected = items[0].proposal_id;
     await render();
   } catch (error) {
+    if (!showing("approvals")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewApprovals(loanId, flash));
   }

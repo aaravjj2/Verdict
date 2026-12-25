@@ -10,7 +10,7 @@ import {
   api, store, comp, esc, me, role, isAdmin, canCreateLoan, canDecide, can, canLoans,
   money, plainMoney, signedMoney, shortDate, dateTime, ago, titleCase, readinessLabel,
   badge, statusBadge, toneFor, paint, skeleton, errorNotice, wireRetry, plural,
-  findingHeadline, optional, roleName, actorName,
+  findingHeadline, optional, roleName, actorName, showing,
 } from "../core.js";
 
 import { comparePriority } from "./portfolio.js";
@@ -148,6 +148,7 @@ function emptyLedger() {
 
 async function adminOverview() {
   const members = await api.members();
+  if (!showing("overview")) return;
   const items = members.items || [];
   const active = items.filter((member) => member.active !== false);
   const byRole = active.reduce((acc, member) => { acc[member.role] = (acc[member.role] || 0) + 1; return acc; }, {});
@@ -243,6 +244,7 @@ const actions = () => me().actions || [];
 /* ── the daily workspace ────────────────────────────────────────────────── */
 
 export async function viewOverview() {
+  if (!showing("overview")) return;
   paint(skeleton(5));
   try {
     if (isAdmin()) return await adminOverview();
@@ -272,8 +274,10 @@ export async function viewOverview() {
       cure: focus,
       findings: focus ? findingsFor(dashboard, focus.loan_id) : [],
     };
+    if (!showing("overview")) return;
     paint(comp === "ledger" ? ledgerOverview(data) : instrumentOverview(data));
   } catch (error) {
+    if (!showing("overview")) return;
     console.error(error);
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewOverview());

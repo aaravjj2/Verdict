@@ -1,5 +1,5 @@
 import {
-  api, apiUrl, badge, can, dateTime, esc, findingHeadline, me, notice, plainMoney, plural, sheet, titleCase, toast,
+  api, apiUrl, badge, busy, can, dateTime, esc, findingHeadline, me, notice, plainMoney, plural, sheet, titleCase, toast,
 } from "../core.js";
 import { ruleTitle } from "./investigation-exam.js";
 
@@ -178,9 +178,17 @@ function syncControls(host, loanId) {
   const start = host.querySelector("[data-ea-start]");
   const stop = host.querySelector("[data-ea-stop]");
   const running = Boolean(activeRun && activeRun.loanId === loanId && activeRun.status === "RUNNING");
-  if (start) start.disabled = !can("agent.run") || !consent?.checked || running || start.hasAttribute("aria-busy");
+  const held = document.activeElement;
+  if (start) {
+    // Working is aria-disabled so the pressed button keeps the focus; unavailable is disabled.
+    const inUse = running || start.hasAttribute("aria-busy");
+    start.disabled = !inUse && (!can("agent.run") || !consent?.checked);
+    if (inUse) start.setAttribute("aria-disabled", "true");
+    else start.removeAttribute("aria-disabled");
+  }
   if (stop) stop.hidden = !running;
-  if (stop && !running) stop.disabled = false; // a finished stop must not leave the next run's button dead
+  if (stop && !running) stop.removeAttribute("aria-disabled"); // a finished stop must not leave the next run's button dead
+  if (held && ((held === start && start.disabled) || (held === stop && stop.hidden))) consent?.focus();
   const note = host.querySelector("[data-ea-run-note]");
   if (note) note.textContent = running ? "Review in progress. Live capability activity appears below."
     : "The selected model drafts the report using Verdict’s server-derived evidence and findings.";
@@ -356,9 +364,9 @@ function wireAgent(host, data) {
     const button = event.target.closest("[data-ea-history-cancel]");
     if (button) cancelHistoryRun(button, host, data);
     const report = event.target.closest("[data-ea-open-report]");
-    if (report) runBusy(report, () => openReport(host, report.dataset.eaOpenReport, true));
+    if (report) busy(report, () => openReport(host, report.dataset.eaOpenReport, true));
     const source = event.target.closest("[data-ea-source]");
-    if (source) runBusy(source, () => viewSource(source, host));
+    if (source) busy(source, () => viewSource(source, host));
     const finding = event.target.closest("[data-ea-finding]");
     if (finding) location.hash = "#/loans/" + encodeURIComponent(loanId) + "/examine/" + encodeURIComponent(finding.dataset.eaFinding);
     const request = event.target.closest("[data-ea-request]");
@@ -379,7 +387,7 @@ function wireAgent(host, data) {
     const rerun = event.target.closest("[data-ea-rerun]");
     if (rerun) location.hash = "#/loans/" + encodeURIComponent(loanId) + "/agent";
     const download = event.target.closest("[data-ea-export]");
-    if (download) runBusy(download, () => exportReport(download.dataset.eaExport));
+    if (download) busy(download, () => exportReport(download.dataset.eaExport));
   });
   keyStatus(host);
   suggestProviderModels(host);
@@ -415,7 +423,7 @@ export async function fillEvidenceAgent(data) {
 }
 
 async function testConnection(button, host) {
-  await runBusy(button, async () => {
+  await busy(button, async () => {
     const setup = currentSetup(host);
     const problem = routerError(setup.router) || (!setup.key && "Enter an API key for this provider.");
     if (problem) { setSetupStatus(host, "Connection not tested", problem, "warn"); return; }
@@ -465,7 +473,7 @@ async function testToolCalling(button, host) {
   if (problem) { setSetupStatus(host, "Tool test not run", problem, "warn"); return; }
   if (!window.confirm("This sends one short inference request to " + new URL(setup.router).host + ". It may use provider quota or incur a charge. Continue?")) return;
   saveSetup(setup);
-  await runBusy(button, async () => {
+  await busy(button, async () => {
     setSetupStatus(host, "Testing tool calling", "Sending one short request. No Verdict capability is invoked.", "info");
     const tool = {
       type: "function",
@@ -497,20 +505,6 @@ async function testToolCalling(button, host) {
       setSetupStatus(host, "Tool test failed", providerErrorMessage(error), "bad");
     }
   });
-}
-
-async function runBusy(button, work) {
-  if (!button || button.disabled) return;
-  const label = button.textContent;
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  button.textContent = "Working…";
-  try { await work(); }
-  finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
-    button.textContent = label;
-  }
 }
 
 function providerHttpError(status, detail) {
@@ -1295,7 +1289,7 @@ async function saveClaimReview(form, host) {
     return;
   }
   const button = form.querySelector('button[type="submit"]');
-  runBusy(button, async () => {
+  busy(button, async () => {
     try {
       await api.annotateClaim(runId, {
         report_hash: form.dataset.eaReviewHash, claim_group: form.dataset.eaReviewGroup,
@@ -1537,7 +1531,7 @@ function errorNoticeMarkup(error) {
 async function cancelHistoryRun(button, host, data) {
   const runId = button.dataset.eaHistoryCancel;
   if (!runId) return;
-  await runBusy(button, async () => {
+  await busy(button, async () => {
     try {
       await api.cancelAgentRun(runId, "Cancelled from the Evidence Review Agent tab");
       toast("Agent run cancelled", "warn");
@@ -1564,6 +1558,7 @@ async function finishRun(run, state, reason) {
 }
 
 async function startReview(button, data, host) {
+  if (button.getAttribute("aria-disabled") === "true") return;
   const setup = currentSetup(host);
   const problem = setupError(setup);
   if (problem) { setSetupStatus(host, "Review not started", problem, "warn"); return; }
@@ -1576,7 +1571,7 @@ async function startReview(button, data, host) {
     return;
   }
   saveSetup(setup);
-  await runBusy(button, async () => {
+  await busy(button, async () => {
     let run = null;
     try {
       const currentLoan = await api.loan(data.loan.loan_id);
@@ -1689,14 +1684,14 @@ async function startReview(button, data, host) {
 }
 
 async function stopReview(host) {
-  if (!activeRun || activeRun.status !== "RUNNING") return;
+  if (!activeRun || activeRun.status !== "RUNNING" || activeRun.cancelled) return;
   const run = activeRun;
   run.cancelled = true;
   run.statusMessage = "Stopping the model request and revoking the run credential.";
   run.controller?.abort();
   setProgress(host, run.statusMessage);
   const button = host.querySelector("[data-ea-stop]");
-  if (button) button.disabled = true;
+  button?.setAttribute("aria-disabled", "true");
   try {
     const result = await api.cancelAgentRun(run.runId, "Stopped by the human reviewer");
     run.status = result.state || "UNCONFIRMED";

@@ -741,6 +741,7 @@
 .dt--portfolio .work-links a { display:inline-block; min-height:24px; line-height:24px; }
 .folio-filters summary, .task-history summary { cursor:pointer; padding:12px 0; color:var(--signal); font-size:14px; }
 .folio-filters summary span { float:right; color:var(--body); font-size:12px; }
+.folio-filters summary::after { content:""; display:block; clear:both; } /* the note can wrap on a phone */
 .folio-filters:not([open]) { border-block:1px solid var(--line); }
 .tasks--i > .panel { margin-bottom:16px; }
 .tasks--i .row__meta .badge { white-space:normal; }
@@ -806,4 +807,9 @@
 @media (max-width: 900px) {
   .dec__head { flex-direction: column; gap: 8px; }
   .dec__head h2 { font-size: 26px; }
+}
+
+/* iPhone Safari zooms into a field whose text is under 16px. The id outranks each screen's own size. */
+@media (max-width: 760px) {
+  :is(#app, .sheet) :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) { font-size: 16px; }
 }

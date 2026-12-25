@@ -129,6 +129,13 @@ document.getElementById("signin-form").addEventListener("submit", async (event) 
     location.replace(next);
   } catch (error) {
     restore();
+    // The server's own message for a badly formed User ID is its pattern.
+    if (error.status === 422 && /\bsubject:/.test(error.message)) {
+      setError("subject", "A User ID uses letters, numbers and . _ @ - with no spaces, such as closer-two. It is not your name.");
+      box.innerHTML = `<div class="notice notice--danger"><h3>Check the User ID</h3><p>That is not the form of a User ID. Nothing was saved.</p></div>`;
+      document.getElementById("subject").focus();
+      return;
+    }
     if (error.status === 401) {
       box.innerHTML = `<div class="notice notice--danger"><h3>Those details were not accepted</h3>
         <p>The organization ID, user ID or passphrase did not match. The passphrase is case sensitive. Nothing was saved.</p></div>`;
@@ -169,7 +176,8 @@ document.getElementById("invite-form").addEventListener("submit", async (event) 
     restore();
     if (error.code === "INVITATION_EXPIRED" || error.status === 410) {
       box.innerHTML = `<div class="notice notice--warn"><h3>This invitation expired</h3><p>Ask your administrator for a replacement. Earlier codes are invalidated when one is reissued.</p></div>`;
-    } else if (error.status === 401 || error.code === "INVITATION_INVALID") {
+    } else if (error.status === 401 || error.code === "INVITATION_INVALID"
+        || (error.status === 422 && /\binvitation_code:/.test(error.message))) {
       box.innerHTML = `<div class="notice notice--danger"><h3>That code is not valid</h3><p>Check for a missing character, or ask for a new invitation. A code works once.</p></div>`;
     } else if (error.status === 0) {
       box.innerHTML = `<div class="notice notice--danger"><h3>Local workspace unavailable</h3><p>No response from the API on this origin.</p></div>`;

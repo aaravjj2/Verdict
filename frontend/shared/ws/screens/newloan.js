@@ -1,6 +1,6 @@
 /* Record the draft terms and enter the Loan Estimate here or later. */
 import {
-  api, comp, esc, can, canCreateLoan, titleCase, plainMoney, paint, loading, errorNotice, sheet, toast, notice,
+  api, comp, esc, can, canCreateLoan, titleCase, plainMoney, paint, loading, errorNotice, sheet, toast, notice, working,
 } from "../core.js";
 import { LE_FEE_TEMPLATE, assertFee } from "../../../lib/contracts.js";
 import { toMinor } from "../../../lib/format.js";
@@ -197,8 +197,7 @@ function wire(existing) {
     const button = event.submitter || document.querySelector("[data-create]");
     const buttonLabel = button.textContent;
     submitting = true;
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
+    const release = working(button);
     button.textContent = "Saving…";
     try {
       const body = {
@@ -258,12 +257,15 @@ function wire(existing) {
     } catch (error) {
       errorBox.innerHTML = errorNotice(error);
       if (error.code === "CLOSING_DATE_UNSUPPORTED") { setError("closing", error.message); document.querySelector("#closing")?.focus(); }
-      if (error.code === "LOAN_REF_EXISTS") errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
+      if (error.code === "LOAN_REF_EXISTS") {
+        setError("reference", "That case reference already exists in this organization.");
+        document.querySelector("#reference")?.focus();
+        errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
+      }
       if (error.code === "STALE_VERSION" && existing) {
         errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(existing.loan_id)}/documents">Reread the case</a></p>`);
       }
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
+      release?.();
       button.textContent = buttonLabel;
     } finally {
       submitting = false;

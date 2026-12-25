@@ -2825,6 +2825,11 @@
             ],
             "title": "Active"
           },
+          "expect_unregistered": {
+            "default": false,
+            "title": "Expect Unregistered",
+            "type": "boolean"
+          },
           "revoke_sessions": {
             "default": false,
             "title": "Revoke Sessions",

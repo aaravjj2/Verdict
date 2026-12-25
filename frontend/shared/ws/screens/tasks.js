@@ -7,7 +7,7 @@ import {
   api, comp, esc, isPeer, can, role, shortDate, titleCase,
   badge, toneFor, paint, skeleton, loading, errorNotice, wireRetry, notice, toast,
   plural, busy, me, taskReceipt,
-  showTop, signInAgain,
+  showTop, signInAgain, showing, working, focusHeading,
 } from "../core.js";
 import { taskFields } from "../../../lib/contracts.js";
 import { comparePriority } from "./portfolio.js";
@@ -32,6 +32,7 @@ async function loadReceipts(task, submissionId = null) {
 
 export async function viewTasks() {
   if (isPeer()) return viewTask(null);
+  if (!showing("tasks")) return;
   paint(skeleton(4));
   try {
     const [queuePage, loansPage] = await Promise.all([
@@ -50,8 +51,10 @@ export async function viewTasks() {
     const queue = (queuePage.items || []).filter(item => item.actionable_by_me);
     const order = new Map(loans.map((loan, i) => [loan.loan_id, i]));
     queue.sort((a, b) => (order.get(a.loan_id) ?? Infinity) - (order.get(b.loan_id) ?? Infinity));
+    if (!showing("tasks")) return;
     paint(comp === "ledger" ? ledger(requests, queue, withRequests.length) : instrument(requests, queue, withRequests.length));
   } catch (error) {
+    if (!showing("tasks")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewTasks());
   }
@@ -151,13 +154,13 @@ const hints = {
 function fieldMarkup(name, field) {
   const id = `tf-${name}`;
   const hint = hints[name];
-  const attributes = `id="${id}" name="${esc(name)}"${field.required ? " required" : ""}${hint ? ` aria-describedby="${id}-hint"` : ""}`;
+  const attributes = `id="${id}" name="${esc(name)}"${field.required ? " required" : ""} aria-describedby="${hint ? `${id}-hint ` : ""}${id}-error"`;
   const input = field.type === "enum"
     ? `<select ${attributes}><option value="">Choose a status</option>
         ${field.options.map(value => `<option value="${esc(value)}">${esc(titleCase(value))}</option>`).join("")}</select>`
     : `<input ${attributes} ${field.type === "money" ? 'inputmode="decimal"' : field.type === "date" ? 'type="date"' : name === "open_exception" ? 'placeholder="Describe the issue"' : ""}>`;
   return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? " *" : ""}</label>
-    ${input}${hint ? `<span class="hint" id="${id}-hint">${esc(hint)}</span>` : ""}</div>`;
+    ${input}${hint ? `<span class="hint" id="${id}-hint">${esc(hint)}</span>` : ""}<span class="error" id="${id}-error"></span></div>`;
 }
 
 export function evidenceAmount(text) {
@@ -311,10 +314,14 @@ function peer(task) {
 function wirePeer(task) {
   const retry = document.querySelector("[data-retry-receipts]");
   if (retry) retry.addEventListener("click", async () => {
-    retry.disabled = true;
+    if (!working(retry)) return;
     retry.textContent = "Reading…";
     state.notice = "";
     await viewTask(task.task_id === undefined ? null : task.task_id);
+    // The whole page was drawn again around the pressed button.
+    if (document.activeElement !== document.body) return;
+    const again = document.querySelector("[data-retry-receipts]");
+    if (again) again.focus(); else focusHeading();
   });
   const form = document.querySelector("[data-task-form]");
   if (!form) return;
@@ -333,6 +340,7 @@ function wirePeer(task) {
       node.required = status === "BOUND";
       node.labels[0].textContent = node.required ? `${label} *` : label;
       node.removeAttribute("aria-invalid");
+      form.querySelector(`#${node.id}-error`)?.replaceChildren();
     }
     form.querySelector("#task-error").replaceChildren();
   };
@@ -351,6 +359,8 @@ function wirePeer(task) {
       const node = form.querySelector(`[name="${name}"]`);
       const raw = (node?.value || "").trim();
       node?.removeAttribute("aria-invalid");
+      const under = form.querySelector(`#tf-${name}-error`);
+      if (under) under.textContent = "";
       const amount = field.type === "money" && raw ? evidenceAmount(raw) : null;
       let error;
       if (node.required && !raw) error = `${field.label} is required.`;
@@ -359,6 +369,8 @@ function wirePeer(task) {
       if (field.type === "date" && !node.validity.valid) error = "Enter a valid start date.";
       if (error) {
         node.setAttribute("aria-invalid", "true");
+        // Said under the field too: on a phone the summary by the button is off screen.
+        if (under) under.textContent = error;
         problems.push(esc(error));
       } else if (raw) fields[name] = field.type === "money" ? amount : raw;
     }

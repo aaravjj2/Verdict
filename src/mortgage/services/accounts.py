@@ -262,7 +262,7 @@ def list_members(ctx, after, limit):
             "next_after": next_after}
 
 
-def change_member(ctx, principal_id, role, active, revoke_sessions):
+def change_member(ctx, principal_id, role, active, revoke_sessions, expect_unregistered=False):
     from . import tasks
 
     with ctx.db.tx() as conn:
@@ -270,6 +270,10 @@ def change_member(ctx, principal_id, role, active, revoke_sessions):
         if active is False:
             tasks.lock_open_request_loans(conn, ctx, principal_id)
         member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
+        # accept() takes the same organization lock, so nobody can join between this read and the change.
+        if expect_unregistered and one(conn, "SELECT 1 FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
+                                       t=ctx.tenant_id, p=principal_id):
+            raise Conflict("this person has joined since the page was read", code="ALREADY_JOINED")
         if active is False:
             keep_demonstration_people(conn, ctx.tenant_id, login_name(ctx.tenant_id, member["idp_subject"]))
         if role is not None and (role not in STAFF_ROLES or member["role"] not in STAFF_ROLES):

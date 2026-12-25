@@ -123,6 +123,7 @@ a { color: inherit; }
   .access__panel { padding: 30px 22px 48px; }
   .access__inner { max-width: none; }
   .access__folio { margin-bottom: 26px; }
+  .field input { font-size: 16px; } /* smaller makes iPhone Safari zoom in */
 }
 @media (max-width: 520px) {
   .access__aside { min-height: 245px; }

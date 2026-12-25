@@ -156,3 +156,16 @@ def test_a_sign_in_is_still_refused_when_the_wait_is_too_long(monkeypatch):
     monkeypatch.setattr(accounts, "PASSWORD_WAIT_SECONDS", 0.01)
     with accounts._PASSWORD_SLOTS, pytest.raises(RateLimited):
         accounts.digest_password("a synthetic passphrase", "00" * 16)
+
+
+def test_a_stale_page_changes_nothing_about_someone_who_has_joined(org):
+    member = f"/v1/organization/members/{org.ids['auditor']}"
+    for change in ({"active": False}, {"role": "approver"}):
+        r = org.client.patch(member, headers=org.who["admin"], json={**change, "expect_unregistered": True})
+        assert (r.status_code, r.json().get("code")) == (409, "ALREADY_JOINED"), r.text
+    assert org.client.get("/v1/me", headers=org.who["auditor"]).json()["role"] == "auditor"
+    invited = org.client.post("/v1/organization/invitations", headers=org.who["admin"],
+                              json={"subject": "new.person", "display_name": "New", "role": "closer"}).json()
+    r = org.client.patch(f"/v1/organization/members/{invited['principal_id']}", headers=org.who["admin"],
+                         json={"active": False, "expect_unregistered": True})
+    assert r.status_code == 200, r.text

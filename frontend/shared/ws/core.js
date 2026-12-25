@@ -211,7 +211,12 @@ export const CASE_TITLES = {
   correction: "Correction", requests: "Evidence requests", history: "Review package",
 };
 
+let route = "";
+/** False once the person has moved to another screen: a late reply or redraw must not paint over it. */
+export const showing = (name) => !route || route === name;
+
 export function setRoute(name, tab) {
+  route = name;
   document.querySelectorAll("[data-nav]").forEach((link) => {
     const id = link.dataset.nav;
     const active = id === name || (name === "loan" && id === "loans") || (name === "newloan" && id === "loans") || (name === "task" && id === "task");
@@ -606,17 +611,26 @@ export function tabRow(items, active, hrefBase) {
     <a href="${hrefBase}/${id}" class="tab"${id === active ? ' aria-current="page"' : ""}>${esc(label)}${count != null ? `<span class="tab__n">${esc(count)}</span>` : ""}</a>`).join("")}</nav>`;
 }
 
-export async function busy(button, work) {
-  if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return;
-  const label = button.textContent;
-  // aria-disabled, not disabled: a disabled button drops the keyboard focus to the page body.
+/** Mark a pressed button as working and get back its release; null if it is already unavailable.
+ * aria-disabled, not disabled: a disabled button drops the keyboard focus to the page body. */
+export function working(button) {
+  if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return null;
   button.setAttribute("aria-disabled", "true");
   button.setAttribute("aria-busy", "true");
+  return () => {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+  };
+}
+
+export async function busy(button, work) {
+  const release = working(button);
+  if (!release) return;
+  const label = button.textContent;
   button.textContent = "Working…";
   try { return await work(); }
   finally {
-    button.removeAttribute("aria-disabled");
-    button.removeAttribute("aria-busy");
+    release();
     button.textContent = label;
   }
 }

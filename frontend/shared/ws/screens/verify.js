@@ -21,7 +21,7 @@
  */
 
 import { samplePdf } from "../sample-pdf.js";
-import { api, can, canCreateLoan, canLoans, esc, focusHeading, loading, me, money, paint, percent, plural, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { api, can, canCreateLoan, canLoans, esc, focusHeading, loading, me, money, paint, percent, plural, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry, working } from "../core.js";
 import { disclosureRows } from "./disclosure-studio.js";
 import { revisionMovement } from "./revision-comparison.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
@@ -181,8 +181,9 @@ async function loadComparison({ loanId, doc1ArtifactId, doc2ArtifactId }) {
 async function resumeComparison(saved, key, button) {
   const previous = state;
   const feedback = document.getElementById("verify-resume-error");
+  const release = working(button);
+  if (!release) return;
   feedback.textContent = "";
-  button.disabled = true;
   try {
     const restored = await loadComparison(saved);
     if (!button.isConnected || previous !== state || resumeKey() !== key) return;
@@ -191,7 +192,7 @@ async function resumeComparison(saved, key, button) {
   } catch {
     if (feedback.isConnected) feedback.textContent = "The previous comparison could not be reopened. You can retry or create a case.";
   } finally {
-    button.disabled = false;
+    release();
   }
 }
 
@@ -357,17 +358,15 @@ async function uploadDisclosure(button, input, kind, complete) {
   if (!file) return;
   const active = state;
   const current = () => state === active && button.isConnected && location.hash.startsWith("#/verify");
+  const release = working(button);
+  if (!release) return;
   const actions = button.closest(".form-actions");
   actions.parentElement.querySelector("[data-upload-status]")?.remove();
   const status = document.createElement("div");
   status.dataset.uploadStatus = "";
   status.setAttribute("role", "status");
   actions.after(status);
-  button.disabled = true;
-  const allowRetry = () => {
-    button.disabled = false;
-    if (document.activeElement === document.body) button.focus();
-  };
+  const allowRetry = () => release();
   status.textContent = `Uploading ${file.name}…`;
   let artifact;
   try {
@@ -459,7 +458,8 @@ async function renderStep1() {
       input.focus();
       return;
     }
-    button.disabled = true;
+    const release = working(button);
+    if (!release) return;
     try {
       const result = await api.createLoan({
         external_ref: ref,
@@ -485,7 +485,7 @@ async function renderStep1() {
     } catch (error) {
       if (!button.isConnected) return;
       fieldError(input, error.message);
-      button.disabled = false;
+      release();
       input.focus();
     }
   });
@@ -648,6 +648,7 @@ async function renderStep3() {
 
   document.querySelectorAll("#verify-resolve-form [data-field-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (btn.getAttribute("aria-disabled") === "true") return;
       const fid = btn.dataset.fieldId;
       const verification = state;
       const field = verification.doc1Fields.find((f) => f.field_id === fid);
@@ -657,7 +658,7 @@ async function renderStep3() {
       const reviewStatus = correcting ? "corrected" : "confirmed";
       const buttons = [...row.querySelectorAll("button:enabled")];
       errorLine.textContent = "";
-      buttons.forEach((button) => { button.disabled = true; });
+      const releases = buttons.map(working);
       try {
         const value = correcting ? correctionValue(row.querySelector("input").value.trim(), pointerOf(field)) : field.normalized_value;
         await api.confirmField(verification.doc1ArtifactId, fid, { review_status: reviewStatus, normalized_value: value });
@@ -671,7 +672,7 @@ async function renderStep3() {
       } catch (error) {
         errorLine.textContent = error.message || "The correction could not be saved.";
       } finally {
-        buttons.forEach((button) => { button.disabled = false; });
+        releases.forEach((release) => release?.());
       }
     });
   });
@@ -680,7 +681,8 @@ async function renderStep3() {
     const button = event.currentTarget;
     const verification = state;
     const status = document.getElementById("verify-confirm-status");
-    button.disabled = true;
+    const release = working(button);
+    if (!release) return;
     status.textContent = "Saving your confirmation…";
     verification.comparison = verification.revisedComparison = null;
     try {
@@ -689,7 +691,7 @@ async function renderStep3() {
         field.review_status = "confirmed";
       }
     } catch (error) {
-      button.disabled = false;
+      release();
       status.textContent = `Not every value was confirmed. ${error.message}`;
       return;
     }
@@ -1051,7 +1053,8 @@ async function renderStep7() {
       render();
       return;
     }
-    button.disabled = true;
+    const release = working(button);
+    if (!release) return;
     state.questions = text;
     try {
       await api.createQuestion(state.loanId, {
@@ -1063,7 +1066,7 @@ async function renderStep7() {
       toast("Questions saved", "ok");
     } catch (error) {
       fieldError(input, error.message);
-      button.disabled = false;
+      release();
       return;
     }
     state.step = "8";
@@ -1139,11 +1142,11 @@ async function renderStep8(draft = "", message = "") {
       return;
     }
     const submit = document.getElementById("verify-save-discrepancy");
-    if (submit.disabled) return;
+    const release = working(submit);
+    if (!release) return;
     const verification = state;
     const { loanId, doc1ArtifactId, doc2ArtifactId } = verification;
     feedback.textContent = "";
-    submit.disabled = true;
     try {
       const [latest, source] = await Promise.all([
         api.compareDocuments(loanId, doc1ArtifactId, doc2ArtifactId),
@@ -1190,7 +1193,7 @@ async function renderStep8(draft = "", message = "") {
     } catch (error) {
       if (feedback.isConnected) feedback.textContent = error.message || "The discrepancy could not be saved.";
     } finally {
-      submit.disabled = false;
+      release();
     }
   });
 
@@ -1226,7 +1229,8 @@ async function renderStep9(comparePending = false) {
   const compareRevision = async () => {
     const { baseline, artifactId } = verification.revisedDocument;
     const status = document.getElementById("verify-revision-status");
-    retry.disabled = true;
+    const release = working(retry);
+    if (!release) return;
     status.textContent = "Comparing the uploaded revision…";
     try {
       verification.revisedComparison = await api.compareDocuments(verification.loanId, baseline, artifactId);
@@ -1234,7 +1238,7 @@ async function renderStep9(comparePending = false) {
     } catch {
       if (status.isConnected) status.textContent = "Comparison could not load. Retry using the uploaded PDF.";
     } finally {
-      retry.disabled = false;
+      release();
     }
   };
   retry?.addEventListener("click", compareRevision);

@@ -1,7 +1,7 @@
 import {
   api, comp, esc, canCreateLoan, canDecide, shortDate,
   badge, statusBadge, paint, skeleton, errorNotice, wireRetry, plural,
-  titleCase,
+  titleCase, showing, working, bookmark, view, focusHeading,
 } from "../core.js";
 
 import { actionLabel, caseAmounts } from "../presentation.js";
@@ -96,45 +96,68 @@ function work(loan) {
   return links.join(" · ");
 }
 
-export async function viewPortfolio() {
+/* A redraw asked for from this screen: afterwards the focus goes back to the control that asked. */
+async function redraw() {
+  const active = document.activeElement;
+  const back = view()?.contains(active) ? bookmark(active) : null;
+  const open = document.querySelector(".folio-filters")?.open;
+  await viewPortfolio(open);
+  if (!showing("loans") || document.activeElement !== document.body) return;
+  const target = back?.() || document.querySelector('[data-filters] [type="submit"]');
+  if (!target) return focusHeading();
+  // On a phone the filters are folded away after a redraw.
+  (target.checkVisibility?.() === false ? document.querySelector(".folio-filters summary") : target)?.focus();
+}
+
+export async function viewPortfolio(filtersOpen) {
+  if (!showing("loans")) return;
   paint(skeleton(5));
   const params = {limit:100};
   if (query.q) params.q = query.q;
   if (query.readiness) params.readiness = query.readiness;
   try {
     const page = await api.portfolio(params);
+    if (!showing("loans")) return;
     function render() {
       paint(shell(page));
+      const folded = document.querySelector(".folio-filters");
+      if (folded && filtersOpen) folded.open = true;
       const form = document.querySelector("[data-filters]");
       form.onsubmit = event => {
         event.preventDefault();
         Object.assign(query, Object.fromEntries(new FormData(form)));
         query.q = query.q.trim();
-        viewPortfolio();
+        redraw();
       };
       document.querySelectorAll("[data-clear]").forEach(button => button.addEventListener("click", () => {
         Object.assign(query, {q:"", readiness:"", action:"", sort:"priority"});
-        viewPortfolio();
+        redraw();
       }));
       document.querySelector("[data-more]")?.addEventListener("click", async event => {
         const button = event.currentTarget;
-        button.disabled = true;
+        const release = working(button);
+        if (!release) return;
         try {
           const next = await api.portfolio({...params, cursor:page.next_cursor});
           if (!button.isConnected) return;
           page.items.push(...next.items);
           page.next_cursor = next.next_cursor;
+          const held = document.activeElement === button;
           render();
+          // The button is drawn again, or gone with the last page: then the first newly loaded case.
+          if (held) (document.querySelector("[data-more]")
+            || document.querySelector(`#portfolio-results a[href="#/loans/${next.items[0]?.loan_id}/examine"]`))?.focus();
         } catch (error) {
-          button.disabled = false;
+          release();
           button.insertAdjacentHTML("afterend", errorNotice(error));
         }
       });
     }
     render();
   } catch (error) {
+    if (!showing("loans")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
-    wireRetry(viewPortfolio);
+    wireRetry(redraw);
   }
 }
 
@@ -184,14 +207,16 @@ function shell(page) {
     ${query.q || query.readiness || query.action || query.sort !== "priority" ? '<button type="button" class="linkish" data-clear>Reset</button>' : ""}
   </form>`;
 
-  const queue = ledger ? "" : actionSummary(actionItems);
+  // The action filter, the order and these counts see only what has been loaded.
+  const scope = page.next_cursor ? ` in the first ${items.length} loaded` : "";
+  const queue = ledger ? "" : actionSummary(actionItems) + (scope ? `<p class="fine">Counted${scope}.</p>` : "");
   const filtered = query.q || query.readiness || query.action || query.sort !== "priority";
   const table = `<div id="portfolio-results">${actionItems.length ? register(actionItems, total) : empty(page)}
-    <div class="pager"><span>${total} matching in ${items.length} loaded</span>${page.next_cursor ? '<button type="button" class="btn" data-more>Load more cases</button>' : ""}</div></div>`;
+    <div class="pager"><span>${total} matching in ${scope ? "the first " : ""}${items.length} loaded</span>${page.next_cursor ? '<button type="button" class="btn" data-more>Load more cases</button>' : ""}</div></div>`;
 
   if (ledger) {
     return `<div class="page portfolio portfolio--l">
-      <header class="l-folio"><p>Verdict · portfolio register</p><p>${esc(plural(total, "case"))} matching</p></header>
+      <header class="l-folio"><p>Verdict · portfolio register</p><p>${esc(plural(total, "case"))} matching${scope}</p></header>
       <div class="l-portfolio-head">
         <div><p class="kicker">Portfolio</p><h1>Every closing file this organization holds.</h1>
           <p class="deck">Readiness describes where the file stands. Cure is the fee tolerance remedy the server
@@ -207,17 +232,17 @@ function shell(page) {
 
   return `<div class="page portfolio portfolio--i">
     <header class="i-head">
-      <div><p class="kicker">Portfolio · ${esc(plural(total, "case"))}</p><h1>Loans</h1>
+      <div><p class="kicker">Portfolio · ${esc(plural(total, "case"))}${scope}</p><h1>Loans</h1>
         <p class="lede">Open a case to examine the disclosure difference, its evidence and the correction.</p></div>
       <div class="i-head__act">${canCreateLoan() ? `<a class="btn btn--primary" href="#/loans/new">New loan</a>` : ""}</div>
     </header>
     <details class="folio-filters"${matchMedia("(min-width: 1031px)").matches ? " open" : ""}>
-      <summary>Search and filters <span>${filtered ? "Filters applied" : "Blockers first"}</span></summary>
+      <summary>Search and filters <span>${filtered ? "Filters applied" : "Blockers first"}${scope}</span></summary>
       ${filters}
     </details>
     ${queue ? `<div class="folio__queue-bar">${queue}</div>` : ""}
     <div class="i-portfolio-summary">
-      <span><b>${esc(total)}</b> matching</span>
+      <span><b>${esc(total)}</b> matching${scope}</span>
       <span class="fine">Readiness is server-reported · cure is server-computed</span>
       <a class="linkish" href="#/overview">Back to overview</a>
     </div>

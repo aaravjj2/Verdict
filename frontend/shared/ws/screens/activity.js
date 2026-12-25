@@ -2,13 +2,14 @@
  * case's chain, verify it with the server, read decisions and evidence. */
 import {
   api, comp, esc, can, loanBundle, optional, money, plainMoney, shortDate, dateTime, titleCase,
-  badge, toneFor, paint, skeleton, errorNotice, wireRetry, notice, plural, statusBadge, loading, busy, actorName,
+  badge, toneFor, paint, skeleton, errorNotice, wireRetry, notice, plural, statusBadge, loading, busy, actorName, showing,
 } from "../core.js";
 import { taskName, eventTitle } from "../presentation.js";
 
 const state = { q: "", selected: null };
 
 export async function viewActivity(chose = false) {
+  if (!showing("activity")) return;
   paint(skeleton(5));
   try {
     const [loansPage, dashboard] = await Promise.all([
@@ -20,10 +21,12 @@ export async function viewActivity(chose = false) {
     if (state.selected && !loans.some((loan) => loan.loan_id === state.selected)) state.selected = null;
     let detail = null;
     if (state.selected) detail = await loanBundle(state.selected).catch(optional(null));
+    if (!showing("activity")) return;
     paint(comp === "ledger" ? ledger(loans, dashboard, detail) : instrument(loans, dashboard, detail));
     wire();
     if (chose) showRecord();
   } catch (error) {
+    if (!showing("activity")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewActivity());
   }
@@ -161,15 +164,21 @@ function record({ loan, evaluation, findings, tasks, proposals, audit, actorName
   </article>`;
 }
 
+/* A search redraws the whole screen: the focus goes back to the search box. */
+async function search() {
+  await viewActivity();
+  if (showing("activity") && document.activeElement === document.body) document.querySelector('[data-search] [name="q"]')?.focus();
+}
+
 function wire() {
   document.querySelector("[data-search]")?.addEventListener("submit", (event) => {
     event.preventDefault();
     state.q = event.target.querySelector('[name="q"]').value.trim();
     state.selected = null;
-    viewActivity();
+    search();
   });
   document.querySelector("[data-clear]")?.addEventListener("click", () => {
-    state.q = ""; state.selected = null; viewActivity();
+    state.q = ""; state.selected = null; search();
   });
   // The list was drawn again: bring the chosen case back into its view without moving the page.
   const list = document.querySelector(".audit-index .audit-list");

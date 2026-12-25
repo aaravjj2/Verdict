@@ -2,7 +2,7 @@
  * endpoints: invite, PATCH role/activation/revoke_sessions, and reset. */
 import {
   api, comp, esc, me, role, canManage, actions, titleCase, shortDate, dateTime,
-  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy,
+  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy, showing,
 } from "../core.js";
 
 const ROLES = ["closer", "approver", "auditor", "org_admin"];
@@ -25,6 +25,7 @@ function badSubject(input) {
 }
 
 export async function viewSettings() {
+  if (!showing("settings")) return;
   paint(skeleton(4));
   try {
     const [organization, members] = await Promise.all([
@@ -32,9 +33,11 @@ export async function viewSettings() {
       canManage() ? api.members().catch((error) => ({ error })) : Promise.resolve(null),
     ]);
     const items = members?.items || [];
+    if (!showing("settings")) return;
     paint(comp === "ledger" ? ledger(items, organization, members) : instrument(items, organization, members));
     wire();
   } catch (error) {
+    if (!showing("settings")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewSettings());
   }
@@ -164,6 +167,18 @@ function ledger(items, organization, members) {
   </div>`;
 }
 
+/* A change offered for someone shown as not joined is refused by the server if they have joined since. */
+async function change(id, body, invited, name, done) {
+  try {
+    await api.patchMember(id, invited ? { ...body, expect_unregistered: true } : body);
+    toast(done, "ok");
+  } catch (error) {
+    if (error.code !== "ALREADY_JOINED") throw error;
+    toast(`${name || "This person"} has joined since this page was read. Nothing was changed.`, "bad");
+  }
+  await viewSettings();
+}
+
 function wire() {
   document.querySelector("[data-invite]")?.addEventListener("click", inviteSheet);
   const form = document.querySelector("[data-invite-form]");
@@ -196,11 +211,8 @@ function wire() {
           ? "An invitation code they have not used stops working; give them a new one afterwards."
           : "Their open sessions end, and the new role applies when they sign in again."}</p>`,
         confirm: "Change role",
-        onConfirm: async () => {
-          await api.patchMember(select.dataset.role, { role: next });
-          toast("Role updated on the server", "ok");
-          await viewSettings();
-        },
+        onConfirm: () => change(select.dataset.role, { role: next }, select.dataset.invited != null,
+          select.dataset.name, "Role updated on the server"),
       });
     });
     select.dataset.previous = select.value;
@@ -220,11 +232,8 @@ function wire() {
             : "Any request still waiting for them is closed, and the closing team can send a new one from the case."}</p>`}`,
         confirm: verb,
         tone: active ? "primary" : "danger",
-        onConfirm: async () => {
-          await api.patchMember(button.dataset.active, { active });
-          toast(active ? "Member activated" : invited != null ? "Invitation cancelled" : "Member deactivated", "ok");
-          await viewSettings();
-        },
+        onConfirm: () => change(button.dataset.active, { active }, invited != null, button.dataset.name,
+          active ? "Member activated" : invited != null ? "Invitation cancelled" : "Member deactivated"),
       });
     });
   });

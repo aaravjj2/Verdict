@@ -61,6 +61,7 @@ class MemberChange(Strict):
     role: Role | None = None
     active: bool | None = None
     revoke_sessions: bool = False
+    expect_unregistered: bool = False  # the page showed someone who has not joined; refuse if they have since
 
 
 class CounterpartyInvite(Strict):
@@ -241,6 +242,7 @@ def router(db: Database, context):
     def change(principal_id: str, body: MemberChange, c: Ctx = Depends(context)):
         if body.role is None and body.active is None and not body.revoke_sessions:
             raise Invalid("supply a role, activation change, or session revocation")
-        return accounts.change_member(c, principal_id, body.role, body.active, body.revoke_sessions)
+        return accounts.change_member(c, principal_id, body.role, body.active, body.revoke_sessions,
+                                      body.expect_unregistered)
 
     return routes
