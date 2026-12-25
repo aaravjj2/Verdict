@@ -16,7 +16,8 @@ part of it depends on the machine it was assembled on.
 | Edge-case driver | `uv run --with playwright python tools/verify_edge_cases.py` | passed — `evidence/edge-cases/` |
 
 Environment used: Windows 11, Python 3.13 (uv-managed), Chrome, loopback HTTP, disposable SQLite
-databases. Linux and macOS were not exercised.
+databases. Update, 24 December 2026: the three browser drivers, the full test suite and the OpenAPI check also pass on
+Linux with Chromium. macOS was not exercised.
 
 ## What the acceptance run proves
 
@@ -28,7 +29,7 @@ cookie sessions, against a fresh database:
 3. The closer creates a case (version 1), uploads a Closing Disclosure, and the worker applies it
    (version 2, CD revision 1).
 4. The examination screen shows the server's findings — 14 in this fixture, a `HELD` state, a
-   `$2,105.50` TRID cure, a `$495.00` finance-charge understatement, APR `7.1163% → 7.1288%`, and
+   `$3,475.00` TRID cure, a `$495.00` finance-charge understatement, APR `7.1163% → 7.1288%`, and
    `release_allowed: false`.
 5. Evidence is requested; the counterparty submits through a scoped, expiring credential; the receipt is
    recorded server-side and shared with the lender.

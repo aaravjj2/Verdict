@@ -115,7 +115,7 @@ export async function render({ api, me, loan, panel, loanId, reload, setBusy, go
     let preview;
     try { preview = await api.correctionPreview(loanId); } catch (err) { setBusy(false); toast(err.code === "EVALUATION_REQUIRED" || err.code === "EVALUATION_STALE" ? "Waiting for re-evaluation of the new evidence. Try again in a moment." : err.message, "warn"); return; }
     const ops = preview.suggested_ops.filter((o) => o.op === "set_fee_amount");
-    if (!ops.length) { setBusy(false); toast("The Closing Disclosure already matches the validated evidence.", "info"); return; }
+    if (!ops.length) { setBusy(false); toast("No fee change to propose: the Closing Disclosure already matches this evidence, or an approver declined the amount.", "info"); return; }
     const changes = (preview.policy_preview?.changes || []).filter((c) => c.path.includes(".fees."));
     const c = await dialog({ title: "CD fee correction", wide: true, body: h("div", {},
       h("p", {}, "Derived from validated counterparty evidence. Bound to version ", String(preview.expected_version), "."),

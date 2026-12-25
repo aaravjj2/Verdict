@@ -124,7 +124,7 @@ async function main() {
     await step("open the public closing desk page", async () => {
       await page.goto(BASE, { waitUntil: "load", timeout: 30000 });
       await page.waitForFunction(
-        () => /Assistant (needs your AI provider key|connected)/.test(document.querySelector("#assistant-status")?.textContent || ""),
+        () => /(Choose the free chat|Assistant connected)/.test(document.querySelector("#assistant-status")?.textContent || ""),
         null, { timeout: 20000 });
       await page.waitForFunction(() => document.querySelectorAll("#public-cases li code").length >= 4, null, { timeout: 15000 });
       return {

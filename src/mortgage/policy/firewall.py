@@ -191,6 +191,10 @@ def check_proposal(
     new = copy.deepcopy(snapshot)
     changes: list[dict[str, Any]] = []
     seen: set[str] = set()
+    kinds = {op.get("op") for op in ops}
+    if "set_fee_amount" in kinds and kinds & {"set_cure_credit", "set_disclosed_terms"}:
+        # `computed` describes the fees before this change, so it cannot vouch for a credit or terms after it.
+        res.reasons.append("FEE_CHANGE_NEEDS_A_NEW_EVALUATION_FIRST")
     for i, op in enumerate(ops):
         kind = op.get("op")
         target = f"{kind}:{op.get('fee_key', '')}"

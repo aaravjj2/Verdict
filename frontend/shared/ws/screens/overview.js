@@ -10,13 +10,13 @@ import {
   api, store, comp, esc, me, role, isAdmin, canCreateLoan, canDecide, can, canLoans,
   money, plainMoney, signedMoney, shortDate, dateTime, ago, titleCase, readinessLabel,
   badge, statusBadge, toneFor, paint, skeleton, errorNotice, wireRetry, plural,
-  findingHeadline,
+  findingHeadline, optional, roleName, actorName,
 } from "../core.js";
 
 import { comparePriority } from "./portfolio.js";
-import { caseAmounts } from "../presentation.js";
+import { caseAmounts, eventTitle } from "../presentation.js";
 
-const orgName = () => store.organization?.name || "This organisation";
+const orgName = () => store.organization?.name || "This organization";
 const firstName = () => String(me().display_name || "there").split(" ")[0];
 
 function greeting() {
@@ -30,10 +30,9 @@ function findingsFor(dashboard, loanId) {
   return (dashboard.open_findings || []).filter((finding) => finding.loan_id === loanId);
 }
 
-const eventActor = (ref) => !ref ? "" : String(ref).includes("system") ? "System" : String(ref).includes(me().principal_id) ? "You" : "Another identity";
 const eventLine = (event) => `<li><time>${esc(ago(event.occurred_at))}</time>
-  <span>${esc(titleCase(String(event.event_type || "").replace(/[._]/g, " ")))}</span>
-  <span class="fine">${esc(event.external_ref || eventActor(event.actor_ref))}</span></li>`;
+  <span>${esc(eventTitle(event.event_type))}</span>
+  <span class="fine">${esc(event.external_ref || actorName(event.actor_ref))}</span></li>`;
 
 /* ── empty first-user workspace ─────────────────────────────────────────── */
 
@@ -45,7 +44,7 @@ function emptyInstrument() {
       <h1>${preparer ? "Your first file starts with the Loan Estimate." : "No closing file has reached this workspace yet."}</h1>
       <p class="lede">${preparer ? `Verdict compares the Loan Estimate a borrower was given with the Closing
         Disclosure the lender issues, computes the tolerance cure for every difference, and holds the
-        file until a different person authorises the correction.` : `A closer prepares the first file. This account cannot create one; your part begins when a proposal reaches independent approval.
+        file until a different person authorizes the correction.` : `A closer prepares the first file. This account cannot create one; your part begins when a proposal reaches independent approval.
         The same record, permissions and audit chain are already active.`}</p>
       <div class="e-actions">
         ${preparer ? `<a class="btn btn--primary" href="#/loans/new">Create the first loan</a>` : `<a class="btn btn--primary" href="#/approvals">Open approvals</a><a class="btn" href="#/loans">Read the portfolio</a>`}
@@ -90,7 +89,7 @@ function emptyInstrument() {
         <section class="panel e-note">
           <p class="panel__k">What Verdict does not do</p>
           <p>It does not extract arbitrary documents, release funds, or certify regulatory compliance.
-            This is a local synthetic workspace.</p>
+            This is a synthetic workspace.</p>
         </section>
       </aside>
     </div>
@@ -148,8 +147,7 @@ function emptyLedger() {
 /* ── administrator overview ─────────────────────────────────────────────── */
 
 async function adminOverview() {
-  let members = { items: [] };
-  try { members = await api.members(); } catch { /* invite is the fallback */ }
+  const members = await api.members();
   const items = members.items || [];
   const active = items.filter((member) => member.active !== false);
   const byRole = active.reduce((acc, member) => { acc[member.role] = (acc[member.role] || 0) + 1; return acc; }, {});
@@ -158,7 +156,7 @@ async function adminOverview() {
 
   if (comp === "ledger") {
     paint(`<div class="page dash dash--l">
-      <header class="l-folio"><p>Verdict · organisation record</p><p>${esc(orgName())}</p></header>
+      <header class="l-folio"><p>Verdict · organization record</p><p>${esc(orgName())}</p></header>
       <div class="l-lead">
         <div class="l-lead__copy">
           <p class="kicker">Administrator</p>
@@ -180,7 +178,7 @@ async function adminOverview() {
         <table class="dt dt--l"><thead><tr><th>Member</th><th>Role</th><th>State</th><th>Subject</th></tr></thead>
         <tbody>${items.length ? items.map((member) => `<tr>
           <td data-label="Member">${esc(member.display_name || "Unnamed")}</td>
-          <td data-label="Role">${esc(roleLabelFor(member.role))}</td>
+          <td data-label="Role">${esc(roleName(member.role))}</td>
           <td data-label="State">${badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td>
           <td data-label="Subject" class="mono">${esc(member.subject || member.principal_id || "—")}</td></tr>`).join("")
           : `<tr><td colspan="4">No members returned.</td></tr>`}</tbody></table>
@@ -210,13 +208,13 @@ async function adminOverview() {
         <table class="dt"><thead><tr><th>Member</th><th>Role</th><th>State</th></tr></thead>
           <tbody>${items.map((member) => `<tr>
             <td data-label="Member">${esc(member.display_name || "Unnamed")}<span class="fine mono">${esc(member.subject || "")}</span></td>
-            <td data-label="Role">${esc(roleLabelFor(member.role))}</td>
+            <td data-label="Role">${esc(roleName(member.role))}</td>
             <td data-label="State">${badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td></tr>`).join("")
             || `<tr><td colspan="3">No members returned.</td></tr>`}</tbody></table>
       </section>
-      <aside class="panel i-focus">
+      <aside class="panel i-focus" aria-label="Your authority">
         <p class="panel__k">Your authority</p>
-        <p class="i-focus__lead">${esc(roleLabelFor(role()))}</p>
+        <p class="i-focus__lead">${esc(roleName(role()))}</p>
         <p>The server grants this account ${actions().length} actions. It does not include a closing decision.
           A correction needs a separate approver identity.</p>
         <details class="tech"><summary>Server-reported actions</summary><pre>${esc(JSON.stringify(actions(), null, 2))}</pre></details>
@@ -240,11 +238,6 @@ function adminSetup(closers, approvers) {
   </section>`;
 }
 
-const roleLabelFor = (value) => ({
-  org_admin: "Administrator", closer: "Closing specialist", approver: "Independent approver",
-  auditor: "Auditor", counterparty: "Counterparty",
-}[value] || titleCase(value || ""));
-
 const actions = () => me().actions || [];
 
 /* ── the daily workspace ────────────────────────────────────────────────── */
@@ -255,8 +248,9 @@ export async function viewOverview() {
     if (isAdmin()) return await adminOverview();
     const [dashboard, loanPage, queue] = await Promise.all([
       api.dashboard(),
-      api.portfolio({ limit: 100 }),
-      api.queue({ mine: true, limit: 100 }),
+      // The server orders by ID, not urgency: a page shorter than its maximum would leave out cases at random.
+      api.portfolio({ limit: 500 }),
+      api.queue({ mine: true, limit: 500 }),
     ]);
     const loans = (loanPage.items || []).sort(comparePriority).slice(0, 8);
     if (!dashboard.loan_count && !loans.length) {
@@ -268,8 +262,8 @@ export async function viewOverview() {
     let focusDetail = null;
     if (focus) {
       const [loan, evaluation] = await Promise.all([
-        api.loan(focus.loan_id).catch(() => null),
-        focus.latest_evaluation_id ? api.evaluation(focus.latest_evaluation_id).catch(() => null) : Promise.resolve(null),
+        api.loan(focus.loan_id).catch(optional(null)),
+        focus.latest_evaluation_id ? api.evaluation(focus.latest_evaluation_id).catch(optional(null)) : Promise.resolve(null),
       ]);
       focusDetail = { loan: loan || focus, evaluation };
     }
@@ -290,7 +284,7 @@ function queueRows(items, { ledger = false } = {}) {
   if (!items.length) {
     return `<div class="quiet">
       <p>Nothing is assigned to you right now.</p>
-      <p class="fine">Actions assigned to other roles are not shown here. Open Loans to see every case the organisation holds.</p>
+      <p class="fine">Actions assigned to other roles are not shown here. Open Loans to see every case the organization holds.</p>
       <a class="linkish" href="#/loans">All loans →</a>
     </div>`;
   }
@@ -298,7 +292,7 @@ function queueRows(items, { ledger = false } = {}) {
     <a class="row" href="#/loans/${esc(item.loan_id)}/examine">
       <span class="row__ref">${esc(item.loan_ref || "Case")}</span>
       <span class="row__what">${esc(item.headline || titleCase(item.next_action || "Review the case"))}</span>
-      <span class="row__meta">${item.actionable_by_me ? badge("You", "signal") : item.waiting_on?.role ? badge(titleCase(item.waiting_on.role), "mute") : ""}</span>
+      <span class="row__meta">${item.actionable_by_me ? badge("You", "signal") : item.waiting_on?.role ? badge(roleName(item.waiting_on.role), "mute") : ""}</span>
       <span class="row__go" aria-hidden="true">→</span>
     </a>`).join("")}</div>`;
 }
@@ -353,7 +347,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
       </div>
 
       <div class="i-stack">
-      <aside class="panel i-focus">
+      <aside class="panel i-focus" aria-label="Priority case">
         <div class="panel__head"><h2>${focusLoan?.readiness === "HELD" ? "Priority case" : "Case in focus"}</h2><span>${focusLoan ? `v${esc(focusLoan.version)}` : "—"}</span></div>
         ${focusLoan ? `
           <a class="i-focus__ref" href="#/loans/${esc(focusLoan.loan_id)}/examine">${esc(focusLoan.external_ref || "Case")}</a>
@@ -365,7 +359,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
           </dl>
           ${!evaluation?.evaluation_id ? `<p class="i-focus__clear">No reconciliation exists yet. Upload the Closing Disclosure to evaluate this version.</p>` : blockingFindings.length ? `<div class="i-focus__findings">
             <p class="panel__k">What is holding it</p>
-            ${blockingFindings.map((finding) => `<a href="#/loans/${esc(focusLoan.loan_id)}/examine?finding=${esc(finding.finding_id)}" class="i-mini">
+            ${blockingFindings.map((finding) => `<a href="#/loans/${esc(focusLoan.loan_id)}/examine/${esc(finding.finding_id)}" class="i-mini">
               <span class="mono">${esc(finding.rule_id)}</span>
               <span>${esc(findingHeadline(finding, focusLoan))}</span>
               ${finding.amount_minor != null ? `<b class="num">${esc(signedMoney(finding.amount_minor))}</b>` : ""}</a>`).join("")}
@@ -378,7 +372,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
       </aside>
       <aside class="panel panel--quiet">
         <p class="panel__k">Authority</p>
-        <p class="i-authority">You are a <strong>${esc(roleLabelFor(role()))}</strong>. ${canDecide() ? "You may decide proposals, but not your own." : canCreateLoan() ? "You prepare corrections; a separate approver decides them." : "This account reads the record."}</p>
+        <p class="i-authority">You are a <strong>${esc(roleName(role()))}</strong>. ${canDecide() ? "You may decide proposals, but not your own." : canCreateLoan() ? "You prepare corrections; a separate approver decides them." : "This account reads the record."}</p>
         <p class="fine">Verdict does not release funds. ${esc(dashboard.integrity_note || "")}</p>
       </aside>
       </div>
@@ -469,7 +463,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
           <div><dt>Cure shortfall</dt><dd>${esc(plainMoney(dashboard.total_cure_shortfall_minor || 0))}</dd></div>
         </dl>
         <div class="l-note">
-          <p>${canDecide() ? "You decide corrections; you do not draft them." : canCreateLoan() ? "You prepare the correction. A different person authorises it." : "This account reads the record and verifies it."}</p>
+          <p>${canDecide() ? "You decide corrections; you do not draft them." : canCreateLoan() ? "You prepare the correction. A different person authorizes it." : "This account reads the record and verifies it."}</p>
           <p class="fine">No funds are released here. Readiness describes the file, not settlement.</p>
         </div>
       </aside>

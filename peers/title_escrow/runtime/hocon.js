@@ -1,4 +1,5 @@
 // hocon.js — a tolerant HOCON-subset parser.
+// Changed by agentic-web. See README.md in this folder for what changed.
 //
 // This is the browser-side "HOCON-parse shim" referenced in the plan. It parses
 // the subset of HOCON that neuro-san agent networks use: // / # / block comments,
@@ -109,6 +110,9 @@ class HoconParser {
       this.skipTrivia();
       const c = this.peek();
       if (c === null) throw this.error("unexpected end of input inside array");
+      // A "}" here means a "]" is missing. No value reader consumes "}", so without this
+      // check the loop would add empty values until the page runs out of memory.
+      if (c === "}") throw this.error("unexpected '}' inside array; is a ']' missing?");
       if (c === "]") {
         this.i++;
         break;

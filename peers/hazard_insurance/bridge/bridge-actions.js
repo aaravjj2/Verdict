@@ -39,7 +39,7 @@ class BridgeActions {
   static async requirements() {
     const body = await PortalStore.requirements();
     return { insurer: "Harborline Insurance (simulated)", kind: body.kind, fields: body.fields,
-      how_to_answer: "Call website_submit_binder_evidence with the task_id. Harborline's own staff check and send it in Harborline's window." };
+      how_to_answer: "To answer a task, call website_submit_binder_evidence with its task_id. Harborline's own staff check and send it in Harborline's window." };
   }
 }
 

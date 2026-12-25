@@ -1,14 +1,30 @@
-import { api } from "./lib/api.js";
+import { api, apiOrigin, maybeSignedIn } from "./lib/api.js";
+import { buildCaseCheck } from "./lib/case-check.js";
 import "./lib/demo-link.js";
 
+const CASE_REF = "SYN-DEMO-0001";
+const CASE_CHECK_URL = `${apiOrigin}/v1/public/cases/${CASE_REF}/explain_tolerance_findings`;
+
 const film = document.getElementById("film");
+const filmWrap = document.querySelector(".hero__film");
+const controls = document.querySelector(".hero__controls");
+const watchBtn = document.querySelector('[data-film="open"]');
 const toggle = document.querySelector('[data-film="toggle"]');
 const replay = document.querySelector('[data-film="replay"]');
 const skip = document.querySelector('[data-film="skip"]');
+const checkBtn = document.querySelector("[data-check-case]");
+const caseResult = document.getElementById("case-result");
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-let startup;
-let visitorControlledFilm = false;
+// The film hides the page while it plays, so it opens a visit once: not again on reload or Back.
+const SEEN = "verdict.film-seen";
+const seen = () => { try { return sessionStorage.getItem(SEEN) === "1"; } catch { return false; } };
+
+let frozen;
+let openedByVisitor = false;
+let checking = false;
+
+const isFilmOpen = () => document.body.dataset.intro === "playing";
 
 function paint() {
   const playing = !film.paused && !film.ended;
@@ -16,20 +32,107 @@ function paint() {
   toggle.setAttribute("aria-pressed", String(playing));
 }
 
-function settle() {
-  clearTimeout(startup);
-  document.body.dataset.intro = "settled";
+function closeFilm() {
+  if (!isFilmOpen()) return;
+  clearTimeout(frozen);
   film.pause();
+  delete document.body.dataset.intro;
+  controls.hidden = true;
+  filmWrap.setAttribute("aria-hidden", "true");
   paint();
+  if (openedByVisitor) watchBtn.focus();
+}
+
+// A film that does not start, or stops moving part way, must not keep the page hidden.
+function expectProgress() {
+  clearTimeout(frozen);
+  if (!film.paused) frozen = setTimeout(closeFilm, 6000);
 }
 
 function play({ restart = false } = {}) {
-  if (reduced.matches) return settle();
-  if (restart) film.currentTime = 0;
+  if (restart && film.readyState > 0) film.currentTime = 0;
+  // Pausing before the film has started also ends up here, and must not close it.
+  film.play().catch((error) => { if (error.name !== "AbortError") closeFilm(); });
+  expectProgress();
+}
+
+function openFilm({ byVisitor }) {
+  openedByVisitor = byVisitor;
+  try { sessionStorage.setItem(SEEN, "1"); } catch { /* storage may be off */ }
+  if (film.readyState === 0) { // the first time, or after a download that failed
+    // Safari downloads a film even with preload="none", so the page names the files only now.
+    for (const source of film.querySelectorAll("source")) source.src = source.dataset.src;
+    film.load();
+    film.poster = matchMedia("(max-width: 700px)").matches
+      ? "dossier/assets/film/mobile-start.jpg"
+      : "dossier/assets/film/desktop-start.jpg";
+  }
   document.body.dataset.intro = "playing";
-  clearTimeout(startup);
-  startup = setTimeout(settle, 6000);
-  film.play().catch(settle);
+  controls.hidden = false;
+  filmWrap.setAttribute("aria-hidden", "false");
+  window.scrollTo({ top: 0, behavior: "instant" });
+  if (byVisitor) skip.focus();
+  play({ restart: true });
+}
+
+function renderCaseResult(result) {
+  const wrap = document.createElement("div");
+
+  if (result.rows.length > 0) {
+    const dl = document.createElement("dl");
+    for (const row of result.rows) {
+      const item = document.createElement("div");
+      const dt = document.createElement("dt");
+      dt.textContent = row.label;
+      const dd = document.createElement("dd");
+      dd.textContent = row.value;
+      item.append(dt, dd);
+      dl.append(item);
+    }
+    wrap.append(dl);
+  }
+
+  const note = document.createElement("p");
+  note.className = "hero__case-note";
+  if (result.state === "held") note.classList.add("hero__case-note--held");
+  else if (result.state === "agreed") note.classList.add("hero__case-note--agreed");
+  note.textContent = result.note;
+  wrap.append(note);
+
+  if (result.link) {
+    const link = document.createElement("a");
+    link.className = "text-link hero__case-link";
+    link.href = result.link.href;
+    link.textContent = result.link.label;
+    wrap.append(link);
+  }
+
+  caseResult.replaceChildren(wrap);
+}
+
+async function checkSampleCase() {
+  if (checking) return;
+  checking = true;
+  checkBtn.setAttribute("aria-disabled", "true"); // not "disabled": that would drop the keyboard focus
+  checkBtn.textContent = "Checking the final bill…";
+
+  try {
+    const response = await fetch(CASE_CHECK_URL, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      credentials: "omit",
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    renderCaseResult(buildCaseCheck(payload));
+  } catch {
+    renderCaseResult(buildCaseCheck(null));
+  } finally {
+    checking = false;
+    checkBtn.removeAttribute("aria-disabled");
+    checkBtn.textContent = "Check the final bill";
+  }
 }
 
 async function session() {
@@ -40,27 +143,28 @@ async function session() {
     document.querySelector("[data-enter]").textContent = "Continue to the workspace";
     document.querySelector("[data-session-note]").textContent =
       "Signed in as " + (me.display_name || "a member") + " · " + me.role.replace(/_/g, " ");
-    if (!visitorControlledFilm) settle();
   } catch { /* The signed-out landing is available without an API session. */ }
 }
 
-film.addEventListener("playing", () => { clearTimeout(startup); paint(); });
-film.addEventListener("pause", paint);
-film.addEventListener("ended", settle);
-film.addEventListener("error", settle);
+film.addEventListener("playing", paint);
+film.addEventListener("timeupdate", expectProgress);
+film.addEventListener("pause", () => { clearTimeout(frozen); paint(); });
+film.addEventListener("ended", closeFilm);
+film.addEventListener("error", closeFilm);
+film.querySelector("source:last-of-type").addEventListener("error", closeFilm); // none of the files loaded
+watchBtn.addEventListener("click", () => openFilm({ byVisitor: true }));
 toggle.addEventListener("click", () => {
-  visitorControlledFilm = true;
-  if (document.body.dataset.intro === "settled") play({ restart: true });
-  else if (film.paused) play();
+  if (film.paused) play();
   else film.pause();
 });
-replay.addEventListener("click", () => { visitorControlledFilm = true; play({ restart: true }); });
-skip.addEventListener("click", () => { visitorControlledFilm = true; settle(); });
-document.querySelector(".skip").addEventListener("click", () => { visitorControlledFilm = true; settle(); });
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") settle(); });
-reduced.addEventListener?.("change", () => { if (reduced.matches) settle(); });
+replay.addEventListener("click", () => play({ restart: true }));
+skip.addEventListener("click", closeFilm);
+checkBtn.addEventListener("click", checkSampleCase);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && isFilmOpen()) closeFilm();
+});
+reduced.addEventListener?.("change", () => { if (reduced.matches) closeFilm(); });
 
-if (matchMedia("(max-width: 700px)").matches) film.poster = "dossier/assets/film/mobile-start.jpg";
-if (location.hash || reduced.matches) settle();
-else play();
-session();
+if (location.hash || reduced.matches || seen() || maybeSignedIn()) delete document.body.dataset.intro;
+else openFilm({ byVisitor: false });
+if (maybeSignedIn()) session();

@@ -1,9 +1,12 @@
 import {
-  api, apiUrl, badge, can, dateTime, esc, me, notice, plainMoney, plural, sheet, titleCase, toast,
+  api, apiUrl, badge, can, dateTime, esc, findingHeadline, me, notice, plainMoney, plural, sheet, titleCase, toast,
 } from "../core.js";
 import { ruleTitle } from "./investigation-exam.js";
 
 import { openEvidenceInspector } from "../evidence-inspector.js";
+// The same check the public agent page makes under each answer.
+import { checkFigures, figureText, rememberFigures } from "../../../agent/figures.js";
+import { blockedHere, notAllowed } from "../../../workspace/js/agent/answers.js";
 
 const READ_ONLY_TOOLS = [
   "get_loan_summary",
@@ -24,6 +27,7 @@ export function knownModels(router) {
 }
 const MAX_MODEL_TURNS = 9;
 const MAX_TOOL_CALLS = 60;
+const MAX_UNREADABLE_REPLIES = 3; // each one is a paid request
 const PROVIDER_TIMEOUT_MS = 45000;
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED", "BLOCKED", "STALE"]);
 const SYSTEM_PROMPT = [
@@ -116,6 +120,21 @@ function routerError(value) {
     return "The model key must not be sent to the Verdict workspace or API origin.";
   }
   return "";
+}
+
+/** Ask the provider. When the request never got there, say whether the provider or this site is the reason. */
+async function askProvider(setup, suffix, init) {
+  try {
+    return await fetch(setup.relay ? relayUrl(setup, suffix) : providerBase(setup) + "/" + suffix, init);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(await blockedHere(providerBase(setup)) || providerErrorMessage(error));
+  }
+}
+
+function relayError(setup, body) {
+  return new Error(body.code === "RELAY_ORIGIN_NOT_ALLOWED" ? notAllowed(new URL(setup.router).host)
+    : "Verdict relay refused the request: " + (body.message || body.code) + " (" + body.code + ").");
 }
 
 function setupError(setup) {
@@ -274,7 +293,7 @@ function preflight({ loan, evaluation, findings, artifacts, tasks }) {
     </dl>
     ${gaps.length ? `<ul>${gaps.map((gap) => `<li>${esc(gap)}</li>`).join("")}</ul>` : ""}
     <div data-ea-stale></div>
-    ${findings.length ? `<details class="ea__trail"><summary>Current deterministic findings</summary><ul>${findings.map((finding) => `<li>${esc(finding.status)} · ${esc(finding.summary)}</li>`).join("")}</ul></details>` : ""}
+    ${findings.length ? `<details class="ea__trail"><summary>Current deterministic findings</summary><ul>${findings.map((finding) => `<li>${esc(titleCase(finding.status))} · ${esc(findingHeadline(finding, loan))}</li>`).join("")}</ul></details>` : ""}
   </section>`;
 }
 
@@ -401,7 +420,7 @@ async function testConnection(button, host) {
     keyStatus(host);
     setSetupStatus(host, "Testing provider", "Checking the model list without sending an inference request.", "info");
     try {
-      const response = await fetch(setup.relay ? relayUrl(setup, "models") : providerBase(setup) + "/models", {
+      const response = await askProvider(setup, "models", {
         method: "GET",
         headers: setup.relay
           ? { "X-Provider-Key": setup.key, "X-Verdict-Request": "1", Accept: "application/json" }
@@ -416,7 +435,7 @@ async function testConnection(button, host) {
       try { body = text ? JSON.parse(text) : null; } catch {}
       if (!response.ok) {
         if (setup.relay && typeof body?.code === "string" && !body.error) {
-          throw new Error("Verdict relay refused the request: " + (body.message || body.code) + " (" + body.code + ").");
+          throw relayError(setup, body);
         }
         throw new Error(providerHttpError(response.status, body?.error || body?.detail));
       }
@@ -510,7 +529,7 @@ function providerHttpError(status, detail) {
 
 function providerErrorMessage(error) {
   if (error?.name === "TimeoutError") return "The model provider did not respond within 45 seconds.";
-  if (error instanceof TypeError) return "The browser could not reach the model provider. Check the URL, browser access, and allowed origins.";
+  if (error instanceof TypeError) return "The browser could not reach the model provider. Check the address and that the provider accepts requests from browsers.";
   return error?.message || "The model provider request failed.";
 }
 
@@ -612,7 +631,7 @@ async function requestModel(setup, messages, tools, signal, maxTokens) {
     headers["HTTP-Referer"] = location.origin;
     headers["X-Title"] = "Verdict Evidence Review";
   }
-  const response = await fetch(setup.relay ? relayUrl(setup, "chat/completions") : providerBase(setup) + "/chat/completions", {
+  const response = await askProvider(setup, "chat/completions", {
     method: "POST",
     headers,
     credentials: setup.relay ? "same-origin" : "omit",
@@ -634,7 +653,7 @@ async function requestModel(setup, messages, tools, signal, maxTokens) {
   try { body = text ? JSON.parse(text) : null; } catch {}
   if (!response.ok) {
     if (setup.relay && typeof body?.code === "string" && !body.error) {
-      throw new Error("Verdict relay refused the request: " + (body.message || body.code) + " (" + body.code + ").");
+      throw relayError(setup, body);
     }
     const detail = body?.error && typeof body.error === "object" ? body.error : (body?.message ? { message: body.message } : null);
     throw new Error(providerHttpError(response.status, detail));
@@ -761,6 +780,7 @@ export async function runModel(setup, run, mcp, data, host) {
   ];
   const checkedArtifacts = new Set();
   let toolCalls = 0;
+  let unreadable = 0;
 
   const readCache = new Map();
   async function read(name, args, { remember = true } = {}) {
@@ -875,7 +895,8 @@ export async function runModel(setup, run, mcp, data, host) {
       } catch (error) {
         parseError = error;
       }
-      if (turn === MAX_MODEL_TURNS) {
+      unreadable += 1;
+      if (unreadable === MAX_UNREADABLE_REPLIES || turn === MAX_MODEL_TURNS) {
         throw new Error("The model returned an invalid structured report. Try a compatible model.");
       }
       messages.push({ role: "assistant", content: typeof message.content === "string" ? message.content : "" });
@@ -914,8 +935,11 @@ function statusTone(status) {
   return "mute";
 }
 
+/** The case page may be redrawn while a review runs; its result belongs on the panel now on screen. */
+const onScreen = (host) => (host?.isConnected ? host : document.querySelector("[data-evidence-agent]") || host);
+
 function paintActive(host, run) {
-  if (!host?.isConnected) host = document.querySelector("[data-evidence-agent]");
+  host = onScreen(host);
   if (host?.dataset.loanId !== run.loanId) return;
   const output = host.querySelector("[data-ea-output]");
   if (!output) return;
@@ -933,9 +957,9 @@ function paintActive(host, run) {
     '    <span class="fine">Version ' + esc(run.version ?? run.loan_version_at_start ?? "—") +
       ' · ' + esc(plural(calls.length, "tool call")) + ' · ' + Math.floor((Date.now() - run.started) / 1000) + ' s elapsed</span></div>',
     run.statusMessage ? '<p class="ea__progress" data-ea-progress>' + esc(run.statusMessage) + '</p>' : "",
-    run.message ? '<p class="fine">' + esc(run.message) + '</p>' : "",
+    run.message ? '<p>' + esc(run.message) + '</p>' : "",
     run.stages?.length ? '<ol class="ea__timeline">' + run.stages.map((stage) => '<li>' + esc(stage) + '</li>').join("") + '</ol>' : "",
-    run.report ? renderReport(run.report, Number(host.dataset.loanVersion), host.reviewRuns) : "",
+    run.report ? renderReport(run.report, Number(host.dataset.loanVersion), host.reviewRuns, run.invocations) : "",
     callList,
     '<p class="fine">Release remains disabled. This agent has no write, approval, or funding capability.</p>',
     '</div>',
@@ -973,12 +997,56 @@ function sourceLabel(region) {
   return key && /[A-Za-z]/.test(key) ? titleCase(key.replace(/_minor$/, "").replaceAll("_", " ")) : "";
 }
 
-function renderReport(report, currentVersion, runs = []) {
+// "The loan has been approved", "release is authorized", "release the funds": none of it is a review's to say.
+const AUTHORITY = new RegExp([
+  "\\b(?:correction|proposal|decision|loan|file|release|funding|closing|funds?)\\s+(?:(?:is|are|was|were|has been|have been)\\s+)?(?:now\\s+|already\\s+)?(?:approved|released|funded|authori[sz]ed|allowed|cleared)\\b",
+  "\\b(?:release|disburse|wire)\\s+(?:the\\s+)?(?:funds?|loan|money|proceeds)\\b",
+  "\\b(?:clear|cleared|ready|safe)\\s+to\\s+(?:close|fund|release|disburse)\\b",
+].join("|"), "i");
+const CONDITIONAL = /\b(?:not|no|never|cannot|without|if|when|once|until|unless|before|after|whether)\b/i;
+
+/**
+ * What the model wrote that its own run does not bear out.
+ *
+ * :param invocations: The run's stored tool calls, with what each one returned. Without them nothing is checked.
+ * :return: {checked, missing, authority}: whether amounts were compared, those in no record, and
+ *     whether the text speaks of an approval or a release as done or to be done.
+ */
+export function reviewText(report, invocations) {
+  const { assessment, observations, conflicts, missing, actions, limitations } = report.model_review;
+  const texts = [assessment, ...[...observations, ...conflicts].map((claim) => claim.interpretation), ...missing, ...actions, ...limitations];
+  const authority = texts.some((text) => String(text).split(/(?<=[.!?;])\s+/)
+    .some((sentence) => AUTHORITY.test(sentence) && !CONDITIONAL.test(sentence)));
+  const reads = (invocations || []).filter((item) => item.status === "SUCCEEDED" && item.result);
+  if (!reads.length) return { checked: null, missing: [], authority };
+  const ledger = new Map();
+  // An extracted field keeps its name in its position in the document: "/closing_disclosure/fees/0/amount_minor".
+  const named = (field) => ({ [String(field.source_region?.json_pointer || "").split("/").at(-1)]: field.normalized_value });
+  rememberFigures(ledger, { data: [report.contradictions, ...reads.map((item) =>
+    item.tool === "get_evidence_field" ? (item.result.fields || []).map(named) : item.result)] });
+  const { found, missing: unknown } = checkFigures(texts.join("\n"), ledger);
+  return { checked: found.length + unknown.length, missing: unknown, authority };
+}
+
+function reviewTextNotice({ checked, missing, authority }) {
+  const one = missing.length === 1;
+  return [
+    missing.length ? notice(`Do not rely on ${missing.map(figureText).join(", ")}`,
+      `<p>${one ? "This figure is" : "These figures are"} in no record this review read. The AI model may have worked ${one ? "it" : "them"} out or made ${one ? "it" : "them"} up. Use Verdict's own figures below.</p>`, "bad") : "",
+    authority ? notice("This review cannot approve or release anything",
+      "<p>The AI model wrote about an approval or a release. Only the case history shows whether a person approved a correction, and Verdict never releases funds.</p>", "bad") : "",
+    checked === null ? '<p class="fine">The amounts in the AI model\'s text could not be compared with the records it read.</p>'
+      : checked && !missing.length ? `<p class="fine">${esc(plural(checked, "amount"))} in the AI model's text checked: ${checked === 1 ? "it is" : "all are"} in the records this review read. This does not show that the sentences around them are right.</p>` : "",
+  ].join("");
+}
+
+function renderReport(report, currentVersion, runs = [], invocations = null) {
   const financial = report.financial;
   const narrative = report.model_review;
   const sourceMap = new Map(report.evidence.map((source) => [source.field_id, source]));
   const prior = report.loan_version !== currentVersion;
   const usage = report.provider_usage || {};
+  const text = reviewText(report, invocations);
   const cite = (fieldId) => {
     const source = sourceMap.get(fieldId);
     if (!source) return "";
@@ -1023,10 +1091,10 @@ function renderReport(report, currentVersion, runs = []) {
   const alternatives = runs.filter((run) => run.state === "COMPLETED" && run.run_id !== report.run_id);
   return `<article class="ea__report" aria-label="Evidence review report">
     <header class="ea__result-head"><div><p class="kicker">Saved evidence review</p><h2 tabindex="-1" data-ea-report-heading>${esc(report.loan_reference)} · revision ${esc(report.loan_version)}</h2></div>
-      ${badge(prior ? "Historical revision" : report.status.replaceAll("_", " "), prior || report.status !== "HUMAN_REVIEW" ? "warn" : "ok")}
+      ${badge(prior ? "Historical revision" : report.status.replaceAll("_", " "), prior || report.status !== "HUMAN_REVIEW" || text.missing.length || text.authority ? "warn" : "ok")}
       ${prior ? `<button class="btn" type="button" data-ea-rerun="${esc(report.run_id)}">Start a review on the current revision</button>` : ""}</header>
     <p class="fine">${esc(report.created_at)} · ${esc([report.provider, report.model].filter(Boolean).join(" · "))}${Number.isSafeInteger(usage.total_tokens) ? " · " + esc(usage.total_tokens) + " provider tokens" : ""}</p>
-    ${report.claim_support ? `<p class="fine">Claim support · ${["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"].map((kind) => `${kind.toLowerCase()} ${esc(report.claim_support[kind] || 0)}`).join(" · ")} · each claim is validated against its own receipt type</p>` : ""}
+    ${report.claim_support ? `<p class="fine">Claim support · ${["SOURCE", "FINANCIAL", "EXECUTION", "AUDIT", "TASK", "HYPOTHESIS"].map((kind) => `${kind.toLowerCase()} ${esc(report.claim_support[kind] || 0)}`).join(" · ")} · the server checked that each claim cites a record of its own type, not that its wording is right</p>` : ""}
     <p class="fine" data-ea-claim-summary>${esc(listing ? claimSummaryText(listing) : "No claim has been reviewed yet. Open a claim to inspect its evidence.")}</p>
     <div class="ea__actions">
       <a class="btn" href="#/loans/${esc(report.loan_id)}/documents">Compare source documents</a>
@@ -1034,6 +1102,7 @@ function renderReport(report, currentVersion, runs = []) {
       ${alternatives.length ? `<label class="field"><span>Compare with a saved review</span><select data-ea-compare="${esc(report.run_id)}"><option value="">Select report</option>${alternatives.map((run) => `<option value="${esc(run.run_id)}">v${esc(run.loan_version_at_start)} · ${esc(dateTime(run.created_at))} · ${esc(run.run_id.slice(-6))}</option>`).join("")}</select></label>` : ""}
     </div>
     <p data-ea-comparison-status role="status"></p><div data-ea-comparison></div>
+    ${reviewTextNotice(text)}
     <section><h3>Executive assessment <small>Model interpretation</small></h3><p>${esc(narrative.assessment)}</p></section>
     <section><h3>Deterministic financial findings</h3>
       <dl class="ea__facts"><div><dt>Required tolerance cure</dt><dd>${esc(plainMoney(financial.amounts?.trid_cure_minor))}</dd></div>
@@ -1084,9 +1153,7 @@ async function claimFieldDetails(report, fieldIds) {
     try {
       const evidence = await api.evidence(artifactId);
       claimFieldCache.set(artifactId, evidence.fields || []);
-    } catch {
-      claimFieldCache.set(artifactId, []);
-    }
+    } catch { /* not cached: opening the claim again retries */ }
   }));
   const details = new Map();
   for (const artifactId of artifactIds) {
@@ -1099,9 +1166,7 @@ async function claimInvocations(runId) {
   if (!claimInvocationCache.has(runId)) {
     try {
       claimInvocationCache.set(runId, (await api.agentRun(runId)).invocations || []);
-    } catch {
-      claimInvocationCache.set(runId, []);
-    }
+    } catch { return []; } // not cached: opening the claim again retries
   }
   return claimInvocationCache.get(runId);
 }
@@ -1400,7 +1465,7 @@ async function openReport(host, runId, moveFocus = false) {
     }
     host.querySelector("[data-ea-jump]").hidden = !report;
     if (report) {
-      output.innerHTML = renderReport(report, Number(host.dataset.loanVersion), host.reviewRuns);
+      output.innerHTML = renderReport(report, Number(host.dataset.loanVersion), host.reviewRuns, detail.invocations);
       if (moveFocus) focusReport(host);
       else restoreClaimFocus(host, report);
     } else {
@@ -1571,6 +1636,7 @@ async function startReview(button, data, host) {
       runState.report = report;
       runState.status = "COMPLETED";
       runState.statusMessage = "Validated review saved.";
+      host = onScreen(host);
       host.selectedRun = runState.runId;
       runState.stages.push("Report persisted");
       resetConsent(host);
@@ -1604,6 +1670,8 @@ async function startReview(button, data, host) {
           runState.invocations = detail.invocations || [];
           runState.steps = detail.steps_used;
         } catch {}
+        host = onScreen(host);
+        host.selectedRun = runState.runId; // or the list below would open the last good report in place of this failure
         paintActive(host, runState);
         await loadLatest(host, data);
       } else {

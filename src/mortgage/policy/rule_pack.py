@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import Connection
 
 from ..canonical import DOMAIN_RULE_PACK, domain_hash
-from ..db import ROOT, all_rows, clock, dumps, insert, loads, one
+from ..db import ROOT, all_rows, clock, dumps, execute, insert, loads, one
 from ..errors import Conflict, Invalid
 
 PACK_DIR = ROOT / "fixtures" / "policy"
@@ -27,6 +27,8 @@ def pack_digest(body: dict[str, Any]) -> str:
 
 
 def load_packs(conn: Connection, directory: Path = PACK_DIR) -> list[str]:
+    if conn.dialect.name == "postgresql":  # copies of the server that start together take turns; readers never wait
+        execute(conn, "LOCK TABLE rule_pack IN SHARE ROW EXCLUSIVE MODE")
     loaded = []
     for path in sorted(directory.glob("*.json")):
         body = json.loads(path.read_text(encoding="utf-8"))

@@ -1,26 +1,88 @@
 # Verdict
 
-A closing control plane for mortgage exceptions. A closing specialist records the Loan Estimate,
-uploads the lender's Closing Disclosure, and the server computes every TRID tolerance and the cure
-with exact decimal arithmetic. If evidence is needed the specialist requests it from one counterparty
-through a scoped, expiring credential; the counterparty submits against a form that only accepts that
-one request; a correction is proposed; and an approver who is not the proposer decides it. Every
-consequential action writes a hash-chained audit receipt that an independent verifier can check.
+Days before a home closing, the final bill can differ from the estimate the buyer was promised. Verdict finds the
+difference to the cent, holds the file, asks outsiders only for the evidence it needs, and lets a second person
+decide the correction. Agents explain. People decide.
 
-Two properties are structural:
+![The 3D introduction: a $495 processing fee on the closing disclosure that was not on the loan estimate](docs/images/introduction.jpg)
 
-* **The server decides.** Finance, policy, versioning, segregation of duties and the audit chain live
-  in `src/mortgage/`. The browser renders state and posts intent; it is never the authority.
-* **Nothing is released.** `release_allowed` is false in every code path, no document is delivered to
-  a borrower, no payment is made, and no external system is called. Synthetic data only.
+## For judges
 
-![Landing introduction](evidence/release/01-landing-introduction.png)
+| The public agent's tools answer with live figures | A second person decides; no agent can |
+| --- | --- |
+| ![Guided check on the public agent page: a $615.00 credit, made up of $495.00 and $120.00](docs/images/public-agent.jpg) | ![The approver's screen with one correction waiting for an independent decision](docs/images/approval.jpg) |
+
+Verdict's public agent explains a case and can ask partner companies' own agents what they need, but it cannot
+change or approve anything.
+
+![How Verdict's public agent, partner sites, people and server fit together](docs/architecture.svg)
+
+Start it (Python 3.13 and [uv](https://docs.astral.sh/uv/); no account or key):
+
+```bash
+git clone --depth 1 --filter=blob:none --no-checkout https://github.com/aaravjj2/Verdict && cd Verdict
+git sparse-checkout set --no-cone '/*' '!/evidence/' '!/frontend/v3-performance/'
+git checkout
+uv sync --locked
+uv run python tools/serve.py --demo
+```
+
+The first three lines skip the test recordings and the first opening film: about 40 MB of files instead of about 200 MB. The demo does not use them, but the full test suite needs a complete clone.
+
+Then, in about three minutes:
+
+1. **The page and the story.** <http://127.0.0.1:8100/> opens with a 9-second film. Then select **Check the final bill** to see a live check of a
+   sample case. <http://127.0.0.1:8100/intro3d/> is a 90-second 3D film; you can pause or skip it.
+2. **The public agent, without a key.** At <http://127.0.0.1:8100/agent/>, choose `SYN-DEMO-0003` and select
+   **Run guided check**. It calls the agent's six read-only tools in a fixed order, with no AI model. The
+   case is `HELD` and the buyer is owed $615.00.
+3. **Another company.** On the same page, select **Ask Harborline Insurance** and allow it. The page reads what the
+   insurer's own site publishes for agents and asks what it can send, again with no AI model. The insurer and the title
+   company are simulated; the demo starts their sites for you, each at its own address. Open the insurer's site from the
+   answer and select **Ask Verdict what it needs**: now the insurer asks Verdict, and learns which cases wait for it.
+4. **The human decision.** At <http://127.0.0.1:8100/signin.html>, enter as **Robin Approver** with one click
+   and approve the waiting correction.
+5. **The proof.** Run the guided check on `SYN-DEMO-0003` again: the case is now `REVIEW_READY`, and the
+   audit chain is longer and still valid.
+6. **Your own comparison (optional).** Enter as Casey Closer, open **Verify Documents** and create a case. Each
+   upload step has **Use a synthetic sample**, so you need no files: Verdict finds the new $495.00 fee and the
+   two raised title fees, then shows that the revised document removes them.
+
+To chat with the agent, select **Chat free, no key** on `/agent/`: free models through Kilo, which receives your messages
+and the sample case data. Or enter your own AI provider key under **AI model settings**; it stays in your browser and goes
+only to that provider. Then select one of the questions above the chat. The agent can then ask the same two companies' own agents, and
+on their sites their agents can ask Verdict's.
+
+**What makes it an open agentic web site**
+
+* The agent, its tools and its network are published as plain files that other agents can read, and
+  Cognizant's runtime is used unmodified.
+* Any agent site can ask Verdict: its action bridge shares the public agent's six reads with every site, and no writes.
+* The visitor agrees to every partner contact, and sees the question first. The page itself removes partner
+  actions that write, whatever the model asks for.
+* The public agent can only read. The fee, credit and finance-charge results it quotes are computed by the
+  server's exact arithmetic, not by a model. After each answer the page looks up every amount in the records the chat
+  has read, and warns the visitor about any that is not there.
+
+**Try it:** <https://verdict-closing.vercel.app> (free hosting). The two simulated
+partner sites run at their own addresses: <https://verdict-demo-insurer.vercel.app> and
+<https://verdict-demo-title.vercel.app>.
+
+**Not done yet:** a real AI model has only been tried through a free service, the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
+chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
+
+## Two rules built into the code
+
+* **The server decides.** Finance, policy, versioning, separation of duties and the audit chain live in
+  `src/mortgage/`. The browser shows state and sends requests; it is never the authority.
+* **Nothing is released.** `release_allowed` is false in every code path, no document is delivered to a borrower, no
+  payment is made, and no external system is called. Synthetic data only.
 
 ## Requirements
 
 * Python 3.13
 * [uv](https://docs.astral.sh/uv/) (the lockfile is `uv.lock`; there is no `requirements.txt`)
-* A Chromium-based browser for the interface (the acceptance driver drives Chrome)
+* A current Chromium, Firefox or Safari-type browser for the interface (the acceptance driver drives Chrome)
 
 ## Hosted coding environments
 
@@ -73,14 +135,15 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 | Path | Serves |
 | --- | --- |
-| `/` | Landing page with the original production introduction film (`media/film/`) |
+| `/` | Main page: opens with the original 9-second film (`media/film/`), then a live check of one sample case |
+| `/intro3d/` | The 90-second 3D introduction |
 | `/dossier/` | The production dossier page |
 | `/signin.html` | Sign in, or accept a single-use invitation |
 | `/app.html` | The closing workspace (Overview, Loans, Tasks, Activity) |
 | `/v1/…` | The API; `/docs` in local mode only |
 | `/healthz`, `/readyz`, `/healthz/worker` | Liveness, readiness, worker heartbeat |
 | `/workspace/` | Testing fixture from the backend's own acceptance harness — not linked from any product screen |
-| `/agent/` | Public read-only closing desk (Cognizant Open Agentic Web Phase One): browser-executed agent runtime on a visitor's own key, reading synthetic cases from `GET /v1/public/*`; see [docs/COGNIZANT-PHASE-ONE.md](docs/COGNIZANT-PHASE-ONE.md) |
+| `/agent/` | Public read-only closing desk (Cognizant Open Agentic Web Phase One): browser-executed agent runtime on free models or a visitor's own key, reading synthetic cases from `GET /v1/public/*`; see [docs/COGNIZANT-PHASE-ONE.md](docs/COGNIZANT-PHASE-ONE.md) |
 
 ## Layout
 
@@ -102,6 +165,11 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 ## Verification in this release
 
+Latest run, 2026-12-25 (SQLite, Linux): all 680 Python tests and all 130 JavaScript tests passed. From a clean copy,
+the setup steps in QUICKSTART and the three browser drivers below passed too. Cognizant's site checker passed on
+`/agent/` and both partner sites, with its real-model request skipped because there was no key.
+The table below is the earlier release run, kept with its recorded evidence.
+
 | Gate | Result |
 | --- | --- |
 | Acceptance driver (`tools/verify_release.py`) | 16/16 steps, including restart recovery — `evidence/release/release-acceptance.json` |
@@ -122,6 +190,7 @@ What was not verified, and what the platform hand-off still needs, is in
 * [PORTABILITY.md](PORTABILITY.md) — configuration, origins, storage, deployment options
 * [AGENTPLACE-HANDOFF.md](AGENTPLACE-HANDOFF.md) — what the receiving platform needs to know
 * [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) — verified vs. unverified, in plain terms
+* [docs/ENTRY.md](docs/ENTRY.md) — draft text for the competition entry
 * [ATTRIBUTION.md](ATTRIBUTION.md) — provenance of every part of this tree
 * [docs/BACKEND-MAP.md](docs/BACKEND-MAP.md) — every route and state transition
 * [docs/production/DEPLOYMENT-ARCHITECTURE.md](docs/production/DEPLOYMENT-ARCHITECTURE.md) — the deployment image

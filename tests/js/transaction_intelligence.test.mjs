@@ -130,3 +130,72 @@ test("standard PDF fees require matching unambiguous sections and labels", () =>
   first.fields.push(...first.fields);
   assert.deepEqual(disclosureRows(first,second),[]);
 });
+
+test("the closing package names events and times in plain words", async () => {
+  const { closingReview } = await import("../../frontend/shared/ws/screens/investigation.js");
+  const html = closingReview({ external_ref: "SYN-1", version: 2, readiness: "HELD", snapshot: {} },
+    { amounts: {}, findings: [], evaluation_id: "e", result_hash: "r" },
+    [{ kind: "closing_disclosure", state: "APPLIED", sha256: "a".repeat(64) }], [], [],
+    [{ seq: 1, occurred_at_utc: "2026-12-24T11:33:04.187974Z", event_type: "evaluation.completed", event_id: "aud-1" }],
+    { checked: 1, head_hash: "head" });
+  assert.match(html, />Evaluation Completed</);
+  assert.match(html, />2026-12-24 11:33:04</);
+  assert.match(html, /<td class="long"[^>]*>a{64}</);
+});
+
+test("a fee failure that the recorded credit covers asks for no correction", async () => {
+  const { correction } = await import("../../frontend/shared/ws/screens/investigation-record.js");
+  const view = (blocking, shortfall) => correction({ tasks: [], proposals: [],
+    loan: { version: 4, readiness: blocking ? "HELD" : "REVIEW_READY", snapshot: { cure_credit_minor: 61500 }, workflow: {} },
+    evaluation: { evaluation_id: "e", amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: shortfall } },
+    findings: [{ rule_id: "TRID_ZERO", status: "FAIL", blocking }] }, { ready: !blocking, prepare: blocking });
+  assert.match(view(false, 0), /<h2>No fee correction is needed on this version/);
+  assert.match(view(true, 61500), /<h2>Prepare correction against this version/);
+});
+
+test("the review package says what changed, why something was refused, and what a counterparty answered", async () => {
+  const { closingReview } = await import("../../frontend/shared/ws/screens/investigation.js");
+  const html = closingReview({ external_ref: "SYN-1", version: 5, readiness: "REVIEW_READY", snapshot: {} },
+    { evaluation_id: "ev", result_hash: "r", amounts: {}, apr: {}, findings: [
+      { rule_id: "TRID_ZERO", status: "FAIL", blocking: false, intermediates: {}, summary: "fees moved" }] },
+    [{ kind: "closing_disclosure", state: "REJECTED", reason: "the case already has revision 2", sha256: "a" }],
+    [{ kind: "TITLE_FEE_REVISION", state: "VALIDATED", submissions: [{ submission_id: "sub-1", reasons: [],
+      fields: { fee_key: "title_settlement_fee", amount_minor: 112000, reason: "<b>second</b>", open_exception: null } }] }],
+    [{ action_type: "CORRECTION", expected_version: 3, status: "REJECTED", proposal_id: "p1", status_reason: "EVIDENCE_INSUFFICIENT",
+      preview: { changes: [{ path: "disclosures.cd.fees.title_settlement_fee.amount_minor", before: 125000, after: 80000 }] } }],
+    [], { checked: 1, head_hash: "h" });
+  const text = html.replace(/<style>.*?<\/style>/s, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /Title Settlement Fee: \$1,250\.00 to \$800\.00/);
+  assert.match(text, /Rejected: Evidence Insufficient/);
+  assert.match(text, /Rejected: the case already has revision 2/);
+  assert.match(text, /Amount \$1,120\.00/);
+  assert.match(text, /&lt;b&gt;second&lt;\/b&gt;/);
+  assert.match(text, /Covered by the recorded credit/);
+  assert.doesNotMatch(text, /null|undefined|\[object/);
+});
+
+test("official forms pair a fee by the name the server gives it, not by the printed label", () => {
+  const pdf = (kind, label, amount_minor) => ({kind,
+    fields: Object.entries({section: "B", label, amount_minor}).map(([key, normalized_value]) => ({
+      source_region: {json_pointer: `/${kind}/fees/0/${key}`}, normalized_value,
+      ...(key === "label" ? {fee_name: "B:appraisal fee"} : {}),
+      extraction_status: "extracted", taint: {sensitivity: "internal"},
+    }))});
+  const [row] = disclosureRows(pdf("loan_estimate", "Appraisal Fee", 42500), pdf("closing_disclosure", "Appraisal Fee to Smith Inc.", 40500));
+  assert.equal(row.name, "Appraisal Fee to Smith Inc. · Section B");
+  assert.equal(row.after - row.before, -2000);
+});
+
+test("cash paid to the borrower is never described as cash to bring", async () => {
+  const {cashHeadline} = await import("../../frontend/shared/ws/screens/verify.js");
+  const say = (before, after) => cashHeadline({before, after, comparable: true});
+  assert.equal(say(-2490100, -2967743), "$4,776.43 more paid to you at closing");
+  assert.equal(say(-2967743, -2490100), "$4,776.43 less paid to you at closing");
+  assert.equal(say(1605400, 1414726), "$1,906.74 less cash to close");
+  assert.equal(say(50000, -20000), "You receive $200.00 instead of bringing $500.00");
+  assert.equal(say(-20000, 50000), "You bring $500.00 instead of receiving $200.00");
+  assert.equal(say(-20000, 0), "$200.00 less paid to you at closing");
+  assert.equal(say(0, 50000), "$500.00 more cash to close");
+  assert.equal(say(5, 5), "Cash to close is unchanged");
+  assert.equal(cashHeadline(undefined), "Cash to close needs confirmation");
+});

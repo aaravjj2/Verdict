@@ -118,6 +118,20 @@ def test_trid_ten_percent_threshold_exact_below_above(actual, expected_excess, s
     assert zero.amount_minor == 0
 
 
+def test_an_estimate_for_a_service_not_charged_makes_no_room_for_increases():
+    """Regulation Z, comment 19(e)(3)(ii)-5: a pest inspection that was estimated but never ordered leaves the baseline."""
+    snap = _ten_snapshot(286001)  # one cent over the cap of the three fees that were charged
+    pest = {**snap["disclosures"]["le"]["fees"][0], "fee_key": "pest_inspection_fee", "amount_minor": 10000,
+            "tolerance_category": "TEN_PERCENT", "payer": "BORROWER"}
+    snap["disclosures"]["le"]["fees"].append(pest)
+    _, ten, cure = reconcile_trid(snap, {"ten_percent_tolerance": "0.10"})
+    assert ten.intermediates["baseline_total_minor"] == 260000 and ten.intermediates["estimates_not_charged"] == ["pest_inspection_fee"]
+    assert ten.amount_minor == 1 and cure.blocking
+    snap["disclosures"]["cd"]["fees"].append(pest)  # charged after all: it counts on both sides
+    _, ten, cure = reconcile_trid(snap, {"ten_percent_tolerance": "0.10"})
+    assert ten.amount_minor == 0 and ten.intermediates["estimates_not_charged"] == []
+
+
 def test_trid_ten_percent_unrounded_then_rounded():
     snap = scenario_a_snapshot()
     for f in snap["disclosures"]["le"]["fees"]:
@@ -136,6 +150,28 @@ def test_trid_zero_does_not_net_decreases():
             f["amount_minor"] -= 100000  # large decrease must not offset the new $495 fee
     zero, _, _ = reconcile_trid(snap, {"ten_percent_tolerance": "0.10"})
     assert zero.amount_minor == 49500
+
+
+def test_trid_zero_uses_le_payer_for_baseline_and_keeps_cd_strict():
+    shifted_to_borrower = scenario_a_snapshot()
+    for f in shifted_to_borrower["disclosures"]["le"]["fees"]:
+        if f["fee_key"] == "appraisal_fee":
+            f["payer"] = "SELLER"
+    zero, _, cure = reconcile_trid(shifted_to_borrower, {"ten_percent_tolerance": "0.10"})
+    line = next(l for l in zero.intermediates["lines"] if l["fee_key"] == "appraisal_fee")
+    assert line == {"fee_key": "appraisal_fee", "baseline_minor": 0, "actual_minor": 65000, "excess_minor": 65000}
+    assert zero.status.value == "FAIL" and zero.amount_minor == 49500 + 65000
+    assert cure.intermediates["required_cure_minor"] == 61500 + 65000
+
+    shifted_to_seller = scenario_a_snapshot()
+    for f in shifted_to_seller["disclosures"]["cd"]["fees"]:
+        if f["fee_key"] == "appraisal_fee":
+            f["payer"] = "SELLER"
+            f["amount_minor"] = 75000
+    zero, _, _ = reconcile_trid(shifted_to_seller, {"ten_percent_tolerance": "0.10"})
+    line = next(l for l in zero.intermediates["lines"] if l["fee_key"] == "appraisal_fee")
+    assert line == {"fee_key": "appraisal_fee", "baseline_minor": 65000, "actual_minor": 75000, "excess_minor": 10000}
+    assert zero.status.value == "FAIL" and zero.amount_minor == 49500 + 10000
 
 
 @pytest.mark.parametrize("field", ["tolerance_category", "payer", "provider_choice", "amount_minor"])
@@ -218,9 +254,28 @@ def test_finance_charge_golden_495_understatement(pack):
 @pytest.mark.parametrize("under,status", [(9999, "PASS"), (10000, "PASS"), (10001, "FAIL"), (-5000, "PASS")])
 def test_finance_charge_threshold_exact_below_above(under, status, pack):
     snap = scenario_a_snapshot()
-    snap["disclosures"]["cd"]["disclosed"]["finance_charge_minor"] = 56318128 - under
+    snap["disclosures"]["cd"]["disclosed"].update(finance_charge_minor=56318128 - under, amount_financed_minor=39485432 + under)
     r = check_finance_charge(snap, pack["params"], None)
     assert r.status.value == status
+
+
+@pytest.mark.parametrize("finance_charge, financed, status", [
+    (56318128, 39485432, "PASS"),
+    (56318128, 0, "FAIL"),
+    (56318128, 39485432 - 10_000_000, "FAIL"),
+    (56318128, 39485432 + 10001, "FAIL"),
+    (56318128, 39485432 + 10000, "PASS"),
+    (56318128 + 50000, 39485432, "PASS"),  # an overstated finance charge is accurate, and so is the right amount
+    (56318128 + 50000, 39485432 - 50000, "PASS"),  # the amount that goes with the overstated charge
+    (56318128 + 50000, 39485432 + 50000, "FAIL"),
+    (56318128, None, "UNKNOWN"),
+])
+def test_the_disclosed_amount_financed_is_checked(finance_charge, financed, status, pack):
+    snap = scenario_a_snapshot()
+    snap["disclosures"]["cd"]["disclosed"].update(finance_charge_minor=finance_charge, amount_financed_minor=financed)
+    r = check_finance_charge(snap, pack["params"], None)
+    assert r.status.value == status
+    assert status == "UNKNOWN" or r.amount_minor == 0, "the understatement is only ever the finance charge's"
 
 
 def test_finance_charge_is_separate_from_trid_cure(pack):
@@ -321,3 +376,11 @@ def test_rule_execution_latency_recorded(pack, record_property):
     record_property("arbiter_p50_ms", round(samples[100], 3))
     record_property("arbiter_p95_ms", round(samples[190], 3))
     assert samples[190] < 50  # pilot target; actual value recorded in the report
+
+
+def test_a_bound_policy_without_a_start_date_is_not_cleared():
+    snap = scenario_a_snapshot()
+    assert check_hazard_insurance(snap).status.value == "PASS"
+    del snap["evidence"]["insurance"]["fields"]["effective_date"]
+    r = check_hazard_insurance(snap)
+    assert r.status.value == "UNKNOWN" and r.blocking and "start date" in r.summary

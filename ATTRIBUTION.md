@@ -16,6 +16,11 @@ and financial state presentation. See [the R18 handoff](docs/production/RELEASE-
 
 ## What was deliberately not carried over
 
+The design experiments that used to sit beside the product (`creative/`, `frontend/lab`, `frontend/v3`, `frontend/v3-hd`,
+`frontend/evidence`, most of `frontend/artwork-v4`) and the Blender and capture tools that made them were removed on
+2026-12-25. No product page used them. They remain in the Git history up to commit `6e307c8`. The fonts in
+`frontend/artwork-v4/fonts` stay, because `/workspace/` uses them, and `/v3-performance/` stays by decision D20.
+
 Experimental and rejected variants (`frontend/lab/r8`, `r9`, `art`, `round5`, `cine`), Blender and
 artwork sources, cinematic alternatives including the legacy `v3-performance` page, historical
 screenshots and browser-audit dumps, Node tests for the vendored agent runtime, virtual environments,
@@ -31,7 +36,7 @@ referenced by the shipped product or by the retained tests.
 | Cormorant Garamond | SIL Open Font License 1.1 | `frontend/fonts/cormorant-garamond-*.woff2` |
 | three.js | MIT | `frontend/dossier/vendor/three/` (with `LICENSE`) |
 | Lenis | MIT | `frontend/dossier/vendor/lenis/` (with `LICENSE`) |
-| fflate, meshoptimizer | MIT | `frontend/dossier/vendor/three/examples/jsm/libs/` (licence files alongside) |
+| fflate | MIT | `frontend/dossier/vendor/three/examples/jsm/libs/` (licence file alongside) |
 
 Font licence texts are in `frontend/fonts/OFL-LICENSES.txt`; the vendored libraries keep their own
 licence files. Python dependencies and their versions are pinned in `pyproject.toml` and `uv.lock`

@@ -1,8 +1,12 @@
 // Money and dates are formatted from integer minor units — never from float maths.
+// A blank entry is zero; anything that is not an exact dollar amount is NaN, never a guess.
 export const toMinor = (value) => {
-  const text = String(value ?? "").replace(/[^0-9.-]/g, "");
+  const text = String(value ?? "").trim();
   if (!text) return 0;
-  return Math.round(Number(text) * 100);
+  if (!/^-?\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(text)) return NaN;
+  const [whole, cents = ""] = text.replace(/[$,]/g, "").split(".");
+  const minor = Number(whole + cents.padEnd(2, "0"));
+  return Number.isSafeInteger(minor) ? minor : NaN;
 };
 
 export const fromMinor = (minor) => {
@@ -25,10 +29,6 @@ export function money(minor, currency = "USD") {
     .map((part) => part.type === "fraction" ? cents : part.value).join("");
 }
 
-export function dollarsInput(minor) {
-  return minor == null || minor === "" ? "" : fromMinor(minor);
-}
-
 // Percentages are printed exactly as the server recorded them: rounding here would contradict the
 // four-decimal APR, delta and tolerance the server computed and stored.
 export function percent(value) {
@@ -38,9 +38,11 @@ export function percent(value) {
 
 export function shortDate(iso) {
   if (!iso) return "—";
-  const date = new Date(iso.length <= 10 ? `${iso}T12:00:00Z` : iso);
+  const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return String(iso);
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  // A bare calendar date is midnight UTC. Read it there, or a closing date moves by a day in other zones.
+  const zone = iso.length <= 10 ? { timeZone: "UTC" } : {};
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...zone });
 }
 
 export function dateTime(iso) {
@@ -72,14 +74,6 @@ export function titleCase(value) {
     .filter(Boolean)
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join(" ");
-}
-
-export function initials(name) {
-  return String(name || "?")
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase() || "")
-    .join("");
 }
 
 export function readinessLabel(readiness) {

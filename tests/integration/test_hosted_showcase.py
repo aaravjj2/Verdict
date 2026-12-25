@@ -15,8 +15,9 @@ import httpx
 import pytest
 import uvicorn
 
+from mortgage import showcase
 from mortgage.api.app import create_app
-from mortgage.db import Database, Settings, clock, execute
+from mortgage.db import Database, Settings, all_rows, clock, execute, one
 from mortgage.seed import seed_run
 from mortgage.worker.main import Worker
 
@@ -33,6 +34,15 @@ def _wait_ready(client: httpx.Client, timeout: float = 180.0) -> dict:
             raise AssertionError(f"the visitor's demonstration failed to seed: {view.get('error')}")
         time.sleep(0.5)
     raise AssertionError("the visitor's demonstration never became ready")
+
+
+def _wait_public(base: str, timeout: float = 180.0) -> list[dict]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if items := httpx.get(base + "/v1/public/cases").json()["items"]:
+            return items
+        time.sleep(0.5)
+    raise AssertionError("the hosted agent page never received its synthetic cases")
 
 
 def _enter(client: httpx.Client, base: str, persona: str) -> dict:
@@ -113,6 +123,51 @@ def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url):
                 assert second.get("/v1/me").json() == identity
             assert second.get("/v1/portfolio").status_code == 403
 
+            # A visit outlives the one-hour approval window: entering as the approver finds a live correction.
+            approval = next(c["loan_id"] for c in a["cases"] if c["stage"] == "approval")
+            with db.tx() as conn:
+                execute(conn, "UPDATE proposal SET expires_at = :n WHERE tenant_id = :t",
+                        n=clock.iso(clock.now() - timedelta(minutes=1)), t=a["tenant_id"])
+            for _ in range(2):  # the second entry finds it still waiting and submits nothing more
+                _enter(first, base, "approver")
+                assert [p["status"] for p in first.get(f"/v1/loans/{approval}/proposals").json()["items"]] \
+                    == ["EXPIRED", "PENDING_REVIEW"]
+            assert first.get("/v1/me").json()["role"] == "approver"
+            # The worker usually marks a lapsed correction EXPIRED before anybody enters: it is still put back.
+            with db.tx() as conn:
+                execute(conn, "UPDATE proposal SET expires_at = :n, status = 'EXPIRED' WHERE tenant_id = :t",
+                        n=clock.iso(clock.now() - timedelta(minutes=1)), t=a["tenant_id"])
+            _enter(first, base, "approver")
+            assert [p["status"] for p in first.get(f"/v1/loans/{approval}/proposals").json()["items"]] \
+                == ["EXPIRED", "EXPIRED", "PENDING_REVIEW"]
+
+            # /agent/ reads one shared set of prepared cases, never a visitor's or the ordinary workspace's.
+            public = _wait_public(base)
+            assert [case["case_ref"] for case in public] == ["SYN-DEMO-0001", "SYN-DEMO-0002", "SYN-DEMO-0003", "SYN-DEMO-0004"]
+            with db.read() as conn:
+                shared = one(conn, "SELECT * FROM showcase_visit WHERE visit_id = :v", v=showcase.public_visit_id(settings))
+                assert one(conn, "SELECT 1 AS x FROM demo_session WHERE tenant_id = :t", t=shared["tenant_id"]) is None
+            assert shared["tenant_id"] not in (a["tenant_id"], b["tenant_id"], ordinary)
+            # A visitor's change stays in the visitor's workspace.
+            held_ref = f"/v1/public/cases/{a['cases'][2]['external_ref']}/get_review_authorization_status"
+            before = httpx.get(base + held_ref).json()
+            assert before["data"]["pending_approval_count"] == 1
+            with db.tx() as conn:
+                execute(conn, "UPDATE proposal SET status = 'REJECTED' WHERE tenant_id = :t", t=b["tenant_id"])
+            assert httpx.get(base + held_ref).json() == before
+            # A second process finds the prepared cases and seeds nothing more.
+            assert showcase.prepare_public_cases(db, settings) > clock.iso()
+            with db.read() as conn:
+                assert one(conn, "SELECT tenant_id FROM showcase_visit WHERE visit_id = :v", v=shared["visit_id"])["tenant_id"] == shared["tenant_id"]
+            # When its correction lapses, the next pass puts one back.
+            with db.tx() as conn:
+                execute(conn, "UPDATE proposal SET expires_at = :n WHERE tenant_id = :t",
+                        n=clock.iso(clock.now() - timedelta(minutes=1)), t=shared["tenant_id"])
+            assert showcase.prepare_public_cases(db, settings) > clock.iso()
+            after = httpx.get(base + held_ref).json()["data"]
+            assert after["pending_approval_count"] == 1
+            assert after["decided_count"] == 0, "a correction that lapsed was not decided by anybody"
+
             # A made-up visit cookie is refused instead of falling back to somebody's tenant.
             with httpx.Client(base_url=base, timeout=30) as forged:
                 forged.cookies.set("verdict_visit", "visit_" + "A" * 43, domain="127.0.0.1")
@@ -126,11 +181,52 @@ def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url):
                         n=clock.iso(clock.now() - timedelta(minutes=1)), t=a["tenant_id"])
             replaced = _wait_ready(first)
             assert replaced["tenant_id"] not in (a["tenant_id"], b["tenant_id"])
+
+            # The public cases are replaced before their requests lapse, and stay readable until the new set is ready.
+            clock.offset += showcase.SPARE_LIFE
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                assert len(httpx.get(base + "/v1/public/cases").json()["items"]) == 4
+                showcase.prepare_public_cases(db, settings)
+                with db.read() as conn:
+                    fresh = one(conn, "SELECT * FROM showcase_visit WHERE visit_id = :v AND status = 'ready'",
+                                v=showcase.public_visit_id(settings))
+                    retired = one(conn, "SELECT 1 AS x FROM demo_session WHERE tenant_id = :t", t=shared["tenant_id"])
+                if fresh and retired:
+                    break
+                time.sleep(0.5)
+            assert fresh and retired and fresh["tenant_id"] != shared["tenant_id"]
+            assert len(httpx.get(base + "/v1/public/cases").json()["items"]) == 4
     finally:
         stop.set()
         server.should_exit = True
         thread.join(timeout=20)
         worker_thread.join(timeout=20)
+        # A seeding still under way must not outlive its database, or reach into the next test. It waits up to a
+        # minute for a server that has stopped (demo_workspace.wait_until_healthy).
+        helpers = [t for t in threading.enumerate() if t.name.startswith("showcase-")]
+        for helper in helpers:
+            helper.join(timeout=75)
+        assert not [t.name for t in helpers if t.is_alive()]
         sock.close()
         db.engine.dispose()
         clock.offset = timedelta(0)
+
+
+def test_a_failed_set_of_public_cases_leaves_no_organization_behind(tmp_path, monkeypatch):
+    """Every failed attempt creates an organization; the worker must be able to retire it like any other."""
+    settings = Settings(f"sqlite:///{tmp_path / 'failed.db'}", tmp_path / "artifacts", False, b"test-only", showcase_mode=True)
+    db = Database(settings.database_url)
+    try:
+        db.migrate()
+        monkeypatch.setattr(showcase, "_seed", lambda _s, visit_id, _m: showcase._store(db, visit_id, "failed", None, "synthetic failure"))
+        for _ in range(2):
+            with pytest.raises(showcase.demo_workspace.SeedError):
+                showcase.prepare_public_cases(db, settings)
+        with db.read() as conn:
+            kept = one(conn, "SELECT tenant_id FROM showcase_visit WHERE visit_id = :v", v=showcase.public_visit_id(settings))["tenant_id"]
+            left = all_rows(conn, """SELECT tenant_id FROM tenant t WHERE tenant_id <> :k AND operation_mode = 'workspace'
+                                     AND NOT EXISTS (SELECT 1 FROM demo_session d WHERE d.tenant_id = t.tenant_id)""", k=kept)
+        assert left == []
+    finally:
+        db.engine.dispose()

@@ -190,7 +190,7 @@ function shell(page) {
     return `<div class="page portfolio portfolio--l">
       <header class="l-folio"><p>Verdict · portfolio register</p><p>${esc(plural(total, "case"))} matching</p></header>
       <div class="l-portfolio-head">
-        <div><p class="kicker">Portfolio</p><h1>Every closing file this organisation holds.</h1>
+        <div><p class="kicker">Portfolio</p><h1>Every closing file this organization holds.</h1>
           <p class="deck">Readiness describes where the file stands. Cure is the fee tolerance remedy the server
             computed, not a percentage of the loan and not a funding instruction. Blockers, evidence and approvals
             are the live work on each file.</p></div>

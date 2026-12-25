@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="agent/favicon.svg">
 <title>Verdict · The figures either agree, or they are held</title>
-<meta name="description" content="Verdict is a closing-integrity instrument. Reconcile a Loan Estimate with its Closing Disclosure, gather scoped evidence, and require an independent human decision.">
+<meta name="description" content="Verdict compares the final bill for a home with the estimate the buyer was promised, holds the file when they differ, and lets agents explain it while people decide.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="landing.css">
 </head>
-<body>
-<a class="skip" href="#instrument">Skip the film and read the instrument</a>
+<body data-intro="opening">
+<a class="skip" href="#instrument">Skip to what it checks</a>
 
 <header class="site">
   <div class="site__inner">
@@ -20,8 +21,11 @@
       <span class="brand__tag">Closing integrity</span>
     </a>
     <nav class="site__nav" aria-label="Product">
-      <a href="#instrument">The instrument</a>
-      <a href="#method">The method</a>
+      <a href="#instrument">What it checks</a>
+      <a href="#agents">The agents</a>
+      <a href="#method">How it works</a>
+      <a href="intro3d/">3D introduction</a>
+      <a href="agent/">Public agent</a>
     </nav>
     <div class="site__access">
       <a class="text-link" href="signin.html?tab=invite">Accept an invitation</a>
@@ -33,10 +37,10 @@
 <main>
   <section class="hero" aria-labelledby="hero-title">
     <div class="hero__film" aria-hidden="true">
-      <video id="film" poster="dossier/assets/film/desktop-start.jpg" muted playsinline preload="metadata"
+      <video id="film" muted playsinline preload="none"
              aria-label="The original Verdict production film: a closing dossier, its brass plate, and a held decision.">
-        <source media="(max-width: 700px)" src="media/film/mobile.mp4" type="video/mp4">
-        <source src="media/film/desktop.mp4" type="video/mp4">
+        <source media="(max-width: 700px)" data-src="media/film/mobile.mp4" type="video/mp4">
+        <source data-src="media/film/desktop.mp4" type="video/mp4">
       </video>
       <picture class="hero__still">
         <source media="(max-width: 700px)" srcset="media/film/mobile-settled.jpg">
@@ -46,30 +50,31 @@
     <div class="hero__grade" aria-hidden="true"></div>
     <div class="hero__inner">
       <div class="hero__copy">
-        <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span> Introduction · original production</p>
+        <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span> Home closings · a demonstration</p>
         <h1 id="hero-title">The figures either agree,<br>or they are <em>held.</em></h1>
-        <p class="hero__lede">Built for mortgage closers, closing managers, and compliance QA teams. Unlike asking a general-purpose AI chat to interpret two PDFs, Verdict runs deterministic integer-cent tolerance checks between your Loan Estimate and Closing Disclosure, gathers scoped third-party evidence, requires independent approval, and records a tamper-evident review package.</p>
-        <div class="hero__actions">
-          <a class="button button--primary" data-enter href="app.html">Enter the workspace <span aria-hidden="true">↗</span></a>
-          <a class="button button--quiet" href="signin.html?tab=invite">Accept an invitation</a>
-          <a class="button button--quiet" data-local-demo hidden>Try the synthetic demo</a>
-        </div>
-        <p class="hero__fine" data-session-note>No public registration · accounts arrive by invitation · no funds are released</p>
+        <p class="hero__lede">Days before a home closing, the final bill can change. Verdict compares it with the estimate the buyer was promised, to the cent. If a fee doesn't agree, the file is held until one person corrects it and another approves.</p>
       </div>
 
-      <aside class="hero__index" aria-label="The instrument at a glance">
-        <p class="hero__index-k">A closing record</p>
-        <dl>
-          <div><dt>Baseline</dt><dd>Loan Estimate</dd></div>
-          <div><dt>Document</dt><dd>Closing Disclosure</dd></div>
-          <div><dt>Authority</dt><dd>Independent approval</dd></div>
-          <div><dt>Release</dt><dd class="is-held">Blocked outside Verdict</dd></div>
-        </dl>
-        <p class="hero__index-note">FIG. 01 — the last mile, under examination</p>
-      </aside>
+      <section class="hero__case" aria-labelledby="sample-case-title">
+        <p class="hero__case-k" id="sample-case-title">Sample case · SYN-DEMO-0001</p>
+        <p class="hero__case-desc">The final bill has a fee that was never on the estimate.</p>
+        <button class="button button--primary hero__case-btn" type="button" data-check-case>Check the final bill</button>
+        <div id="case-result" class="hero__case-result" role="status" aria-live="polite"></div>
+      </section>
+
+      <div class="hero__more">
+        <div class="hero__actions">
+          <a class="button button--quiet" data-enter href="app.html">Enter the workspace <span aria-hidden="true">↗</span></a>
+          <a class="button button--quiet" href="intro3d/">Watch the 3D introduction</a>
+          <a class="button button--quiet" href="agent/">Try the public agent</a>
+          <button class="text-link hero__film-open" type="button" data-film="open">Watch the film · 9 seconds</button>
+          <a class="button button--quiet" data-local-demo hidden>Try the synthetic demo</a>
+        </div>
+        <p class="hero__fine" data-session-note>The public agent needs no account · made-up people and loans · no money moves</p>
+      </div>
     </div>
 
-    <div class="hero__controls" aria-label="Film controls">
+    <div class="hero__controls" hidden aria-label="Film controls">
       <span class="hero__film-label">Original film · 9.0s</span>
       <button type="button" data-film="toggle" aria-pressed="false">Pause</button>
       <span class="hero__rule" aria-hidden="true"></span>
@@ -81,65 +86,81 @@
   <section class="band" id="instrument">
     <div class="band__inner">
       <header class="band__head">
-        <p class="eyebrow">The instrument</p>
-        <h2>One record. Three separate questions.</h2>
-        <p>A closing file is not a dashboard. It is a chain of evidence and authority. Verdict keeps each question
-          distinct so a tidy summary never hides a financial difference.</p>
+        <p class="eyebrow">What it checks</p>
+        <h2>One file. Three separate questions.</h2>
+        <p>An AI summary can sound sure and still be wrong about money. Verdict answers each question on its own, so
+          a tidy summary never hides a difference.</p>
       </header>
       <div class="triptych">
         <article>
           <span class="triptych__n">01</span>
           <h3>Do the figures agree?</h3>
-          <p>Every fee is compared against the estimate using the server's tolerance classification. The required
-            cure, recorded credit, and outstanding shortfall remain separate figures.</p>
-          <p class="fine">Integer cents · exact decimal APR · no browser arithmetic</p>
+          <p>Every fee on the final bill is checked against the estimate. What the lender owes, what it has already
+            credited and what is still missing stay three separate numbers.</p>
+          <p class="fine">Exact to the cent · worked out on the server</p>
         </article>
         <article>
           <span class="triptych__n">02</span>
-          <h3>Is there evidence?</h3>
-          <p>A title or insurance counterparty receives one scoped request and only the fields the server permits.
-            Their submission becomes evidence — not a silent change to the lender's disclosure.</p>
-          <p class="fine">Server receipt · scoped session · tenant isolation</p>
+          <h3>Is the paperwork there?</h3>
+          <p>The insurer or the title company gets one request, for the details that are missing. Their answer is
+            kept as evidence. It never changes the lender's figures by itself.</p>
+          <p class="fine">One request · only the details asked for</p>
         </article>
         <article>
           <span class="triptych__n">03</span>
-          <h3>Who authorises it?</h3>
-          <p>The closer prepares the correction. A different account decides it. The server checks the proposal's
-            version, intent hash, and eligibility before it advances the case.</p>
-          <p class="fine">Independent approval · version lock · hash-linked audit</p>
+          <h3>Who says yes?</h3>
+          <p>The closer prepares the correction and someone else decides. If the file has changed in the meantime,
+            the old correction no longer fits and can't be approved.</p>
+          <p class="fine">Two people · every step recorded</p>
         </article>
       </div>
+    </div>
+  </section>
+
+  <section class="band band--rule" id="agents">
+    <div class="band__inner band__inner--split">
+      <div class="method__copy">
+        <p class="eyebrow">The agents</p>
+        <h2>Agents explain.<br>People decide.</h2>
+        <p>Verdict's public agent runs in your browser and answers questions about the sample cases. You can also see
+          its tools at work without an AI model or a key.</p>
+        <a class="text-link" href="agent/">Try the public agent <span aria-hidden="true">↗</span></a>
+      </div>
+      <ul class="method__steps" aria-label="What the agents can and can't do">
+        <li><span aria-hidden="true">→</span><div><b>It can ask other sites</b><p>The insurer and the title company can have agents of their own. You see where each question goes, and agree first.</p></div></li>
+        <li><span aria-hidden="true">←</span><div><b>Other sites can ask it</b><p>Any agent site may use the same six lookups. None of them changes a file.</p></div></li>
+        <li><span aria-hidden="true">×</span><div><b>It can't approve anything</b><p>No agent has that power, whatever it is told.</p></div></li>
+      </ul>
     </div>
   </section>
 
   <section class="band band--rule" id="method">
     <div class="band__inner band__inner--split">
       <div class="method__copy">
-        <p class="eyebrow">The method</p>
-        <h2>From estimate to authorised record.</h2>
-        <p>The workspace follows the file, not a demo script. Each state is reported by the server: the document
-          processing, the reconciliation, the counterparty receipt, and the independent decision.</p>
+        <p class="eyebrow">How it works</p>
+        <h2>From estimate to approved file.</h2>
+        <p>Follow a sample case through these steps in the workspace, or upload the sample documents and start your own.</p>
         <a class="text-link" href="signin.html">Open the workspace <span aria-hidden="true">↗</span></a>
       </div>
       <ol class="method__steps" aria-label="The closing workflow">
-        <li><span>01</span><div><b>Enter the baseline</b><p>Terms and the Loan Estimate become version one.</p></div></li>
-        <li><span>02</span><div><b>Intake the disclosure</b><p>The server processes the Closing Disclosure and records provenance.</p></div></li>
-        <li><span>03</span><div><b>Reconcile the difference</b><p>Tolerance findings, cure, credit, shortfall, finance charge and APR.</p></div></li>
-        <li><span>04</span><div><b>Gather scoped evidence</b><p>A counterparty confirms only the permitted fields for this case.</p></div></li>
-        <li><span>05</span><div><b>Record the independent decision</b><p>A separate approver applies the correction or rejects it with a reason.</p></div></li>
+        <li><span>01</span><div><b>Start with the estimate</b><p>The loan terms and the promised fees are recorded first.</p></div></li>
+        <li><span>02</span><div><b>Add the final bill</b><p>Upload the Closing Disclosure. Verdict keeps where each figure came from.</p></div></li>
+        <li><span>03</span><div><b>See what changed</b><p>New fees, raised fees and what the lender owes the buyer.</p></div></li>
+        <li><span>04</span><div><b>Get what is missing</b><p>The insurer or the title company sends only what was asked for.</p></div></li>
+        <li><span>05</span><div><b>Decide</b><p>A second person approves the correction, or rejects it and says why.</p></div></li>
       </ol>
     </div>
   </section>
 
   <section class="close">
     <div class="close__inner">
-      <p class="eyebrow">The record is waiting</p>
-      <h2>The closing file is already<br>in tension. Enter it.</h2>
+      <p class="eyebrow">The file is waiting</p>
+      <h2>The figures don't agree yet.<br>Come and see why.</h2>
       <div class="close__actions">
         <a class="button button--primary" href="signin.html">Sign in to the workspace</a>
         <a class="button button--quiet" href="signin.html?tab=invite">Accept an invitation</a>
       </div>
-      <p class="fine">Local synthetic workspace · HTTP-only session · release_allowed=false</p>
+      <p class="fine">Made-up people and loans · no money moves · nothing is ever released from here</p>
     </div>
   </section>
 </main>
@@ -147,8 +168,8 @@
 <footer class="site__footer">
   <div class="site__footer-inner">
     <p><b>Verdict</b> · closing integrity, examined.</p>
-    <p>Original introduction · <a href="dossier/">the production dossier</a> · the closing record, examined.</p>
-    <p class="fine">Synthetic data only. No borrower information. No funds released.</p>
+    <p><a href="intro3d/">3D introduction</a> · <a href="agent/">Public agent</a> · <a href="dossier/">Production dossier</a></p>
+    <p class="fine">A demonstration with synthetic data. Not financial or legal advice.</p>
   </div>
 </footer>
 

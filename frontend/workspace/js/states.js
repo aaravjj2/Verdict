@@ -7,11 +7,6 @@ export function isPermissionDenial(err) {
   return Boolean(err?.permissionDenied || err?.kind === "forbidden" || err?.status === 403);
 }
 
-export function isPreviewOnlyDenial(err) {
-  return (err.kind === "forbidden" || err.status === 403) &&
-    err.details?.action === "proposal.create";
-}
-
 /**
  * Resolve multiple requests fail-closed: any permission denial triggers `denied` immediately even if
  * a peer request already rejected with a non-denial network/server error or is still pending.

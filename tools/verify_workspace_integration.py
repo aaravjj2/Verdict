@@ -155,9 +155,11 @@ def run(browser, server: Server, org: str, codes: dict, out: Path, tmp: Path) ->
     approver.page.locator("article.proposal-pending_review").first.get_by_role("button", name="Approve").click()
     dialog = approver.page.locator("dialog[open]")
     dialog.get_by_role("checkbox").check()
-    dialog.get_by_role("button", name="Approve and commit").click()
     try:
-        approver.page.get_by_text("Approved", exact=True).first.wait_for(timeout=30000)
+        # The word "Approved" is on the page before the decision, so wait for the server's answer instead.
+        with approver.page.expect_response(re.compile(r"/proposals/[^/]+/decision"), timeout=30000) as decided:
+            dialog.get_by_role("button", name="Approve and commit").click()
+        assert decided.value.ok, decided.value.status
     except Exception:
         print("BEFORE:", before_approval, "TOASTS:", approver.page.locator("#toasts").inner_text())
         print("API:", approver.page.evaluate("async (id) => { const l = await (await fetch('/v1/loans/' + id)).json(); const p = await (await fetch('/v1/loans/' + id + '/proposals')).json(); return { version: l.version, proposals: p.items.map(x => [x.state, x.decide_blocker]) }; }", loan_id))
@@ -190,8 +192,9 @@ def run(browser, server: Server, org: str, codes: dict, out: Path, tmp: Path) ->
     second.page.locator("article.proposal-pending_review").first.get_by_role("button", name="Approve").click()
     dialog = second.page.locator("dialog[open]")
     dialog.get_by_role("checkbox").check()
-    dialog.get_by_role("button", name="Approve and commit").click()
-    second.page.get_by_text("Approved", exact=True).first.wait_for(timeout=30000)
+    with second.page.expect_response(re.compile(r"/proposals/[^/]+/decision"), timeout=30000) as decided:
+        dialog.get_by_role("button", name="Approve and commit").click()
+    assert decided.value.ok, decided.value.status
     second_ctx.close()
 
     closer.goto(f"#/loans/{loan_id}")

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -14,6 +16,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from sqlalchemy import Connection, Engine, create_engine, event, text
+
+from .errors import Invalid
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "db" / "migrations"
@@ -64,7 +68,7 @@ class Settings:
     # Ed25519 public keys trusted to sign ClosingConfirmedExternalEvent: (key_id, issuer, base64 raw public key).
     # Demo mode also trusts a per-process synthetic settlement simulator key.
     settlement_issuer_keys: tuple[tuple[str, str, str], ...] = ()
-    # Artifact storage: None → local `artifact_dir`; "s3://bucket/prefix" → S3-compatible object storage.
+    # Artifact storage: None → local `artifact_dir`; "s3://bucket/prefix" → S3-compatible object storage; "database" → this database.
     artifact_store: str | None = None
     s3_endpoint_url: str | None = None
     s3_region: str | None = None
@@ -119,14 +123,15 @@ class Settings:
             app_env=app_env,
             static_demo_tokens=flag("STATIC_DEMO_TOKENS", "false" if prod else "true"),
             cors_origins=listed("CORS_ORIGINS"),
-            database_url=env("DATABASE_URL", f"sqlite:///{var / 'mortgage.db'}"),
+            # Hosting services hand out postgres:// addresses; name the driver that is installed.
+            database_url=re.sub(r"^postgres(ql)?://", "postgresql+psycopg://", env("DATABASE_URL", f"sqlite:///{var / 'mortgage.db'}")),
             artifact_dir=Path(env("ARTIFACT_DIR", str(var / "artifacts"))),
             demo_mode=flag("DEMO_MODE", "true"),
             view_url_secret=(secret or secrets.token_hex(32)).encode(),
             rate_limit_per_minute=int(env("RATE_LIMIT_PER_MINUTE", "600")),
             serve_frontend=flag("SERVE_FRONTEND", "false"),
             embed_worker=flag("EMBED_WORKER", "false"),
-            frontend_home=env("FRONTEND_HOME", "/dossier/"),
+            frontend_home=env("FRONTEND_HOME", "/" if flag("SHOWCASE_MODE", "false") else "/dossier/"),
             public_origin=env("PUBLIC_ORIGIN", "").strip() or None,
             title_origin=env("TITLE_ORIGIN", "").strip() or None,
             insurance_origin=env("INSURANCE_ORIGIN", "").strip() or None,
@@ -214,6 +219,19 @@ def _sqlite_statements(sql: str) -> list[str]:
     return stmts
 
 
+def _use_wal(cur: sqlite3.Cursor) -> None:
+    """Only the first process to open a new file switches it. SQLite's own waiting does not cover that moment."""
+    give_up = time.monotonic() + 30
+    while True:
+        try:
+            cur.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() > give_up:
+                raise
+            time.sleep(0.05)
+
+
 class Database:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -229,8 +247,8 @@ class Database:
                 dbapi_conn.isolation_level = None  # we issue BEGIN ourselves
                 cur = dbapi_conn.cursor()
                 cur.execute("PRAGMA foreign_keys=ON")
-                cur.execute("PRAGMA journal_mode=WAL")
                 cur.execute("PRAGMA busy_timeout=30000")
+                _use_wal(cur)
                 cur.close()
 
             @event.listens_for(self.engine, "begin")
@@ -324,20 +342,35 @@ class Database:
         return applied
 
 
+def _storable(params: dict[str, Any]) -> dict[str, Any]:
+    """Refuse text the database cannot hold. PostgreSQL has no null character, and neither database takes half of a
+    character pair; both are legal inside JSON, so a request can carry them."""
+    for value in params.values():
+        if isinstance(value, str):
+            try:
+                if "\0" not in value and (value.isascii() or value.encode("utf-8")):
+                    continue
+            except UnicodeEncodeError:
+                pass
+            if value:
+                raise Invalid("text contains a character that cannot be stored")
+    return params
+
+
 def one(conn: Connection, sql: str, **params: Any) -> dict[str, Any] | None:
-    row = conn.execute(text(sql), params).mappings().first()
+    row = conn.execute(text(sql), _storable(params)).mappings().first()
     return dict(row) if row else None
 
 
 def all_rows(conn: Connection, sql: str, **params: Any) -> list[dict[str, Any]]:
-    return [dict(r) for r in conn.execute(text(sql), params).mappings().all()]
+    return [dict(r) for r in conn.execute(text(sql), _storable(params)).mappings().all()]
 
 
 def execute(conn: Connection, sql: str, **params: Any) -> int:
-    return conn.execute(text(sql), params).rowcount
+    return conn.execute(text(sql), _storable(params)).rowcount
 
 
 def insert(conn: Connection, table: str, row: dict[str, Any]) -> None:
     cols = ", ".join(row)
     vals = ", ".join(f":{k}" for k in row)
-    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({vals})"), row)
+    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({vals})"), _storable(row))

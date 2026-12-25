@@ -5,8 +5,9 @@ import {
 import { LE_FEE_TEMPLATE, assertFee } from "../../../lib/contracts.js";
 import { toMinor } from "../../../lib/format.js";
 
-const today = () => new Date().toISOString().slice(0, 10);
-const plusDays = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+// The person's own calendar date, as YYYY-MM-DD.
+const plusDays = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString("en-CA");
+const today = () => plusDays(0);
 
 function freshDraft() {
   return {
@@ -99,7 +100,7 @@ export async function viewNewLoan(loanId) {
             <caption class="sr-only">Loan Estimate fees</caption>
             <thead><tr><th>Fee</th><th>Section</th><th>Tolerance</th><th class="num">Estimate</th></tr></thead>
             <tbody>${draft.fees.map((fee, index) => `<tr>
-              <td data-label="Fee"><span>${esc(fee.label)}</span><span class="fine mono">${esc(fee.fee_key)}</span></td>
+              <td data-label="Fee">${esc(fee.label)}</td>
               <td data-label="Section" class="mono">${esc(fee.section)}</td>
               <td data-label="Tolerance">${esc(titleCase(fee.tolerance_category))}</td>
               <td data-label="Estimate" class="num"><input aria-label="${esc(fee.label)} amount" data-fee="${index}" value="${esc(fee.amount)}" inputmode="decimal"></td></tr>`).join("")}</tbody>
@@ -140,7 +141,7 @@ function readValue(id) { return document.querySelector(`#${id}`)?.value.trim() |
 function setError(id, message) {
   const node = document.querySelector(`[data-error="${id}"]`);
   if (node) node.textContent = message || "";
-  document.querySelector(`#${id}`)?.toggleAttribute("aria-invalid", Boolean(message));
+  document.querySelector(`#${id}`)?.setAttribute("aria-invalid", String(Boolean(message)));
 }
 
 function wire(existing) {
@@ -166,19 +167,21 @@ function wire(existing) {
     let invalid = false;
     if (!existing) {
       if (!/^SYN-[A-Za-z0-9-]{3,}$/.test(values.reference)) { setError("reference", "Use a reference beginning SYN-."); invalid = true; }
-      if (toMinor(values.principal) <= 0) { setError("principal", "Enter the loan amount."); invalid = true; }
+      if (!(toMinor(values.principal) > 0)) { setError("principal", "Enter the loan amount."); invalid = true; }
       if (!Number(values.rate) || Number(values.rate) > 30) { setError("rate", "Enter a rate between 0 and 30."); invalid = true; }
-      if (toMinor(values.payment) <= 0) { setError("payment", "Enter the monthly payment."); invalid = true; }
+      if (!(toMinor(values.payment) > 0)) { setError("payment", "Enter the monthly payment."); invalid = true; }
       if (!/^\d{3,4}$/.test(values.term)) { setError("term", "Term is months, for example 360."); invalid = true; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.closing)) { setError("closing", "Use YYYY-MM-DD."); invalid = true; }
     }
     if (!termsOnly) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.issued)) { setError("issued", "Use YYYY-MM-DD."); invalid = true; }
       if (!Number(values.apr)) { setError("apr", "Enter the disclosed APR."); invalid = true; }
-      if (toMinor(values.amountFinanced) <= 0) { setError("amountFinanced", "Enter the estimate's amount financed."); invalid = true; }
-      if (toMinor(values.financeCharge) <= 0) { setError("financeCharge", "Enter the finance charge."); invalid = true; }
+      if (!(toMinor(values.amountFinanced) > 0)) { setError("amountFinanced", "Enter the estimate's amount financed."); invalid = true; }
+      if (!(toMinor(values.financeCharge) > 0)) { setError("financeCharge", "Enter the finance charge."); invalid = true; }
       draft.fees.forEach((fee, index) => {
-        if (toMinor(fee.amount) < 0) { invalid = true; document.querySelector(`[data-fee="${index}"]`)?.setAttribute("aria-invalid", "true"); }
+        const wrong = !(toMinor(fee.amount) >= 0);
+        invalid ||= wrong;
+        document.querySelector(`[data-fee="${index}"]`)?.setAttribute("aria-invalid", String(wrong));
       });
     }
     if (invalid) {
@@ -250,7 +253,7 @@ function wire(existing) {
       });
     } catch (error) {
       errorBox.innerHTML = errorNotice(error);
-      if (error.code === "LOAN_REF_EXISTS") errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organisation. Change it and submit again.</p>`);
+      if (error.code === "LOAN_REF_EXISTS") errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
       if (error.code === "STALE_VERSION" && existing) {
         errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(existing.loan_id)}/documents">Reread the case</a></p>`);
       }

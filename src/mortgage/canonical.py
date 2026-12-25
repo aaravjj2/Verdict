@@ -29,7 +29,14 @@ class CanonicalizationError(ValueError):
 
 
 def _check(value: Any, path: str = "$") -> None:
-    if value is None or isinstance(value, (str, bool)):
+    if isinstance(value, str):
+        if not value.isascii():
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise CanonicalizationError(f"text that is not valid Unicode at {path}") from None
+        return
+    if value is None or isinstance(value, bool):
         return
     if isinstance(value, int):
         return
@@ -43,6 +50,7 @@ def _check(value: Any, path: str = "$") -> None:
         for k, v in value.items():
             if not isinstance(k, str):
                 raise CanonicalizationError(f"non-string key at {path}")
+            _check(k, path)
             _check(v, f"{path}.{k}")
         return
     raise CanonicalizationError(f"unsupported type {type(value).__name__} at {path}")

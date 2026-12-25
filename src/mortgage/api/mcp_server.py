@@ -19,7 +19,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 
 from .. import gateway
-from ..db import Database, Settings, loads, new_id, one
+from ..db import Database, Settings, clock, loads, new_id, one
 from ..errors import DomainError, Unauthenticated
 from ..policy.firewall import Principal
 from ..services import agents, sessions
@@ -32,7 +32,21 @@ def _principal(db: Database, request: Any, *, demo_mode: bool | None = None) -> 
     if not token.startswith("run_"):
         raise Unauthenticated("MCP requires an agent-run token (Authorization: Bearer run_...)")
     with db.read() as conn:
-        return sessions.resolve_token(conn, token, demo_mode=demo_mode)
+        try:
+            return sessions.resolve_token(conn, token, demo_mode=demo_mode)
+        except Unauthenticated:
+            # Only the holder of this exact token learns that its run is over.
+            run = one(conn, """SELECT r.state, r.deadline_at FROM credential c
+                               JOIN agent_run r ON r.tenant_id = c.tenant_id AND r.run_id = c.run_id
+                               WHERE c.token_hash = :h AND c.kind = 'agent_run'""", h=sessions.token_digest(token))
+            if run and (run["state"] in agents.TERMINAL or clock.iso() >= run["deadline_at"]):
+                raise Unauthenticated(ended(run["state"] if run["state"] in agents.TERMINAL else "DEADLINE_EXCEEDED"), code="RUN_ENDED") from None
+            raise
+
+
+def ended(state: str) -> str:
+    return (f"This run has ended ({state}). Its access has stopped, and nothing more can be done with it. "
+            "Ask the person who authorized it for a new run.")
 
 
 def _split_host_header(raw_host: str) -> tuple[str, str | None] | None:
@@ -102,8 +116,9 @@ def build(db: Database, settings: Settings, allowed_hosts: list[str]) -> Streama
     async def list_tools(ctx, params) -> types.ListToolsResult:
         p = _principal(db, ctx.request, demo_mode=settings.demo_mode)
         with db.read() as conn:
-            run = one(conn, "SELECT agent_kind, approved_capabilities_json, network_name, inference_json FROM agent_run WHERE tenant_id = :t AND run_id = :r",
-                      t=p.tenant_id, r=p.run_id)
+            run = one(conn, """SELECT r.agent_kind, r.approved_capabilities_json, r.network_name, r.inference_json, r.loan_id, l.external_ref
+                               FROM agent_run r LEFT JOIN loan l ON l.tenant_id = r.tenant_id AND l.loan_id = r.loan_id
+                               WHERE r.tenant_id = :t AND r.run_id = :r""", t=p.tenant_id, r=p.run_id)
         approved = set(loads(run["approved_capabilities_json"])) if run else set()
         if run and gateway.is_evidence_review(run):
             approved.intersection_update(gateway.REVIEW_READS)
@@ -111,8 +126,13 @@ def build(db: Database, settings: Settings, allowed_hosts: list[str]) -> Streama
         for cap in gateway.capabilities_for(run["agent_kind"] if run else ""):
             if cap.name not in approved:
                 continue
+            schema = cap.input_schema()
+            if run["loan_id"] and "loan_id" in schema["properties"]:
+                # The run works on one loan, and this list is the only place an outside agent can learn which.
+                schema["properties"]["loan_id"].update(
+                    enum=[run["loan_id"]], description=f"The one loan this run is authorized for ({run['external_ref']}).")
             tools.append(types.Tool(
-                name=cap.name, description=cap.description, input_schema=cap.input_schema(), output_schema=None,
+                name=cap.name, description=cap.description, input_schema=schema, output_schema=None,
                 annotations=types.ToolAnnotations(read_only_hint=cap.classification == "read", destructive_hint=False,
                                                   idempotent_hint=cap.classification == "read", open_world_hint=False)))
         return types.ListToolsResult(tools=tools)
@@ -130,6 +150,8 @@ def build(db: Database, settings: Settings, allowed_hosts: list[str]) -> Streama
                                                                             "arguments": dict(params.arguments or {})}, idem)
         except DomainError as exc:
             return _text({"ok": False, "code": exc.code, "message": exc.message, "details": exc.details}, True)
+        if receipt.get("run_state") in agents.TERMINAL:
+            receipt = {**receipt, "run_ended": ended(receipt["run_state"])}
         return _text(receipt, receipt.get("status") != "SUCCEEDED")
 
     server = Server("mortgage-closing-gateway", version="0.2.0",

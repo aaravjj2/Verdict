@@ -1,0 +1,166 @@
+"""Many hosted visitors at once: seeding must not be stopped by the limits that guard real sign-ins."""
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mortgage import demo_workspace, showcase
+from mortgage.api.app import create_app
+from mortgage.db import Database, Settings, clock, one
+from mortgage.errors import RateLimited
+from mortgage.services import accounts
+from mortgage.worker.main import Worker
+
+ORIGIN = "http://127.0.0.1:8000"
+
+
+@pytest.fixture
+def hosted(tmp_path, database_url, monkeypatch):
+    settings = Settings(database_url=database_url, artifact_dir=tmp_path / "artifacts", demo_mode=False, showcase_mode=True,
+                        serve_frontend=False, public_origin=ORIGIN, view_url_secret=b"showcase-test-secret-0123456789abcdef")
+    db = Database(settings.database_url)
+    db.migrate()
+    monkeypatch.setattr(showcase, "_start_seed", lambda *args: None)
+    yield TestClient(create_app(settings, db), base_url=ORIGIN), db, settings
+    db.engine.dispose()
+
+
+def sign_in(client, headers=None) -> int:
+    body = {"tenant_id": "org-none", "subject": "nobody", "passphrase": "not-a-real-passphrase"}
+    return client.post("/v1/session/login", json=body,
+                       headers={"Origin": ORIGIN, "X-Verdict-Request": "1", **(headers or {})}).status_code
+
+
+def test_only_the_servers_own_seeder_is_counted_apart_from_visitors(hosted, monkeypatch):
+    client, _, settings = hosted
+    now = clock.now()
+    monkeypatch.setattr(clock, "now", lambda: now)  # the limit counts per clock minute
+    monkeypatch.setattr(accounts, "digest_password", lambda password, salt: "0" * 64)
+    pass_a, pass_b = showcase.seeder_pass(settings, "visit-a"), showcase.seeder_pass(settings, "visit-b")
+    assert 429 in [sign_in(client) for _ in range(31)]
+    assert sign_in(client, {"X-Verdict-Seeder": pass_a}) == 401  # refused for the passphrase, not the limit
+    for forged in ("visit-a", "visit-a.", "visit-a." + "0" * 40, pass_a.replace("visit-a", "visit-c"), "\xe9.x"):
+        assert sign_in(client, {"X-Verdict-Seeder": forged.encode("latin-1")}) == 429, forged
+    assert 429 in [sign_in(client, {"X-Verdict-Seeder": pass_a}) for _ in range(31)]  # still limited, per visit
+    assert sign_in(client, {"X-Verdict-Seeder": pass_b}) == 401
+
+
+def test_a_polling_page_does_not_spend_the_admissions_on_a_failed_visit(hosted):
+    client, db, _ = hosted
+    first = client.get("/v1/demo/workspace").json()
+    with db.read() as conn:
+        visit_id = one(conn, "SELECT visit_id FROM showcase_visit WHERE tenant_id = :t", t=first["tenant_id"])["visit_id"]
+    showcase._store(db, visit_id, "failed", None, "synthetic failure")
+    for _ in range(5):
+        seen = client.get("/v1/demo/workspace").json()
+        assert (seen["status"], seen["tenant_id"]) == ("failed", first["tenant_id"])
+    with db.read() as conn:  # and it no longer takes one of the open places
+        assert one(conn, "SELECT COUNT(*) AS n FROM demo_session WHERE expires_at > :n", n=clock.iso(clock.now() + timedelta(seconds=1)))["n"] == 0
+    clock.offset = timedelta(minutes=1)
+    try:
+        assert client.get("/v1/demo/workspace").json()["tenant_id"] != first["tenant_id"]
+    finally:
+        clock.offset = timedelta(0)
+
+
+def test_the_seeder_waits_when_the_server_is_busy(monkeypatch):
+    answers = [429, 429, 200]
+
+    class Reply(io.BytesIO):
+        status = 200
+        headers = type("H", (), {"get_all": staticmethod(lambda name: None)})()
+
+    def urlopen(request, timeout):
+        status = answers.pop(0)
+        if status == 429:
+            raise urllib.error.HTTPError(request.full_url, 429, "busy", {}, io.BytesIO(b'{"code": "RATE_LIMITED"}'))
+        return Reply(json.dumps({"ok": True}).encode())
+
+    monkeypatch.setattr(demo_workspace.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(demo_workspace.time, "sleep", lambda seconds: None)
+    assert demo_workspace.Browser("http://127.0.0.1:1", ORIGIN, "c").call("POST", "/v1/x", {}) == {"ok": True}
+    assert answers == []
+
+
+def spare(db, settings, monkeypatch, status="ready"):
+    """One prepared organization, without the real seeding."""
+    monkeypatch.setattr(showcase, "_seed", lambda settings, visit_id, manifest: showcase._store(
+        db, visit_id, status, {"status": status, "personas": [], "cases": []}, None if status == "ready" else "synthetic failure"))
+    before = {row["visit_id"] for row in showcase._spares(db)}
+    try:
+        showcase.top_up_spares(db, settings)
+    except demo_workspace.SeedError:
+        assert status == "failed"
+    return next(row for row in showcase._spares(db) if row["visit_id"] not in before)
+
+
+def test_a_visitor_gets_a_spare_at_once_and_nobody_else_can_have_it(hosted, monkeypatch):
+    client, db, settings = hosted
+    prepared = spare(db, settings, monkeypatch)
+    first = client.get("/v1/demo/workspace")
+    assert (first.json()["status"], first.json()["tenant_id"]) == ("ready", prepared["tenant_id"])
+    assert client.get("/v1/demo/workspace").json()["tenant_id"] == prepared["tenant_id"]  # the cookie still finds it
+    client.cookies.clear()
+    second = client.get("/v1/demo/workspace").json()
+    assert second["status"] == "preparing" and second["tenant_id"] != prepared["tenant_id"]
+    # Two visitors who both saw it free: the loser gets None, not somebody else's workspace.
+    monkeypatch.setattr(showcase, "_spares", lambda db: [prepared])
+    assert showcase._claim_spare(db, "late", clock.now() + showcase.VISIT_TTL) is None
+    with db.read() as conn:
+        row = one(conn, "SELECT expires_at FROM demo_session WHERE session_id = :v", v=prepared["visit_id"])
+    assert row["expires_at"] > clock.iso(clock.now() + timedelta(hours=7))
+
+
+def test_a_spare_keeps_to_the_admission_limit(hosted, monkeypatch):
+    client, db, settings = hosted
+    spare(db, settings, monkeypatch)
+    monkeypatch.setattr(showcase.sessions, "admit_session", lambda *args: (_ for _ in ()).throw(RateLimited("busy")))
+    assert client.get("/v1/demo/workspace").status_code == 429
+    assert len(showcase._spares(db)) == 1
+
+
+def test_one_client_cannot_take_everybodys_places(hosted, monkeypatch):
+    """With the limits of deploy/showcase.env.example. A script that keeps asking must leave room for other visitors."""
+    _, db, settings = hosted
+    limits = replace(settings, session_creation_per_minute=6, sessions_per_hour=120, max_active_sessions=200)
+    start = clock.now().replace(minute=0, second=0, microsecond=0)
+    taken = 0
+    for minute in range(60):
+        monkeypatch.setattr(clock, "now", lambda minute=minute: start + timedelta(minutes=minute))
+        for _ in range(7):
+            try:
+                showcase.sessions.admit_session(db, limits, "203.0.113.9")
+                taken += 1
+            except RateLimited:
+                break
+    assert taken == 15
+    showcase.sessions.admit_session(db, limits, "198.51.100.7")
+
+
+def test_old_and_failed_spares_are_retired_and_only_so_many_are_kept(hosted, monkeypatch):
+    client, db, settings = hosted
+    failed = spare(db, settings, monkeypatch, "failed")
+    old = spare(db, settings, monkeypatch)
+    clock.offset = showcase.SPARE_LIFE + timedelta(minutes=1)
+    try:
+        assert showcase._claim_spare(db, "token", clock.now() + showcase.VISIT_TTL) is None
+        made = [showcase.top_up_spares(db, settings) for _ in range(showcase.SPARES + 2)]
+        assert made == [True] * showcase.SPARES + [False, False]
+        kept = {row["visit_id"] for row in showcase._spares(db)}
+        assert len(kept) == showcase.SPARES and not kept & {failed["visit_id"], old["visit_id"]}
+        clock.offset += timedelta(seconds=5)
+        assert Worker(db, settings).sweep_sessions()["ended"] == 2
+    finally:
+        clock.offset = timedelta(0)
+
+
+def test_a_waiting_visitor_comes_before_a_spare(hosted, monkeypatch):
+    _, db, settings = hosted
+    monkeypatch.setattr(showcase, "_SEEDING", {"visit-somebody"})
+    assert showcase.top_up_spares(db, settings) is False and showcase._spares(db) == []

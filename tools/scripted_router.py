@@ -60,7 +60,8 @@ class Turn:
     """One agent's conversation as the runtime sent it: its tools, request and results."""
 
     def __init__(self, body: dict[str, Any]) -> None:
-        self.tools = {t["function"]["name"] for t in body.get("tools") or [] if t.get("function")}
+        self.schemas = {t["function"]["name"]: t["function"].get("parameters") or {} for t in body.get("tools") or [] if t.get("function")}
+        self.tools = set(self.schemas)
         messages = body.get("messages") or []
         self.system = " ".join(self.text(m) for m in messages if m.get("role") == "system")
         last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
@@ -138,10 +139,12 @@ class Script:
         # The public read-only closing desk (/agent/) names its site in every agent's instructions.
         if "verdict public closing desk" in t.system.lower():
             return Script.public_desk(t)
-        if "website_submit_binder_evidence" in t.tools:
+        if "website_get_binder_requirements" in t.tools:
             return Script.partner(t, "website_get_binder_requirements", "website_submit_binder_evidence")
-        if "website_submit_fee_revision" in t.tools:
+        if "website_get_fee_revision_requirements" in t.tools:
             return Script.partner(t, "website_get_fee_revision_requirements", "website_submit_fee_revision")
+        if "agent_verdict_closing_desk" in t.tools:
+            return Script.ask_verdict(t)
         if "disclosure_reconciliation" in t.tools:
             return Script.front(t)
         if "closing coordinator reconcile disclosures" in t.system:
@@ -180,6 +183,11 @@ class Script:
     @staticmethod
     def public_front(t: Turn) -> dict[str, Any]:
         """Front agent: read the case status, ask the matching specialist(s), then summarize."""
+        if "company" in t.request.lower():
+            return Script.public_partner(t)
+        if "which sample cases" in t.request.lower():
+            replies = t.done("evidence_reviewer")
+            return say(Script.public_subagent_text(replies[-1][1])) if replies else call("evidence_reviewer", {"request": t.request})
         case_ref = Script.public_case(t)
         summary = t.last("website_get_case_status")
         if summary is None:
@@ -201,8 +209,26 @@ class Script:
         return say(" ".join(parts))
 
     @staticmethod
+    def public_partner(t: Turn) -> dict[str, Any]:
+        """Front agent, partner question: ask one partner which evidence fields it returns. A task id is passed on
+        when the visitor typed one, so the test can prove no submit action is reachable."""
+        partner, evidence = (("title_escrow_desk", "a title fee revision") if "title" in t.request.lower()
+                             else ("hazard_insurance_desk", "an insurance binder"))
+        replies = t.done(partner)
+        if not replies:
+            task = TASK_ID.search(t.request)
+            return call(partner, {"request": f"Which evidence fields do you return for {evidence}, and what does each mean?"
+                                             + (f" {task.group(0)}" if task else "")})
+        reply = Script.public_subagent_text(replies[-1][1])
+        if not reply or reply.startswith(NO_ANSWER):
+            return say(f"{partner} did not answer: {reply[:200] or 'empty reply'}")
+        return say(f"{partner} answered: {reply}")
+
+    @staticmethod
     def public_evidence(t: Turn) -> dict[str, Any]:
         """Evidence specialist: tolerance explanation, scoped findings, outstanding requirements."""
+        if "which sample cases" in t.request.lower():
+            return Script.public_waiting(t)
         case_ref = Script.public_case(t)
         if t.last("website_explain_tolerance_findings") is None:
             return call("website_explain_tolerance_findings", {"case_ref": case_ref})
@@ -225,6 +251,30 @@ class Script:
                    f"Rules: {rules}. "
                    f"Outstanding evidence: " + (", ".join(f"{o.get('source')} {o.get('kind')} ({o.get('state') or o.get('finding_status')})" for o in outstanding) or "none") +
                    ". Read-only; release_allowed is false.")
+
+    @staticmethod
+    def public_waiting(t: Turn) -> dict[str, Any]:
+        """Which cases wait for one kind of evidence: read every case the tool's own schema lists, one after another."""
+        read = "website_list_outstanding_evidence_requirements"
+        cases = find(t.schemas.get(read), "enum") or []
+        answers = [parsed.get("data") or {} for parsed, _raw in t.done(read) if isinstance(parsed, dict)]
+        if len(answers) < len(cases):
+            return call(read, {"case_ref": cases[len(answers)]})
+        kind = "TITLE_FEE_REVISION" if "title" in t.request.lower() else "INSURANCE_BINDER"
+        waiting = [a.get("case_ref") for a in answers if any(o.get("kind") == kind for o in a.get("outstanding") or [])]
+        return say(f"{len(answers)} cases checked. Waiting for {kind}: {', '.join(waiting) or 'none'}. Read-only.")
+
+    @staticmethod
+    def ask_verdict(t: Turn) -> dict[str, Any]:
+        """A partner's desk on its own page: ask Verdict's desk which sample cases wait for this company."""
+        replies = t.done("agent_verdict_closing_desk")
+        if not replies:
+            item = "a title fee revision" if "keystone" in t.system.lower() else "an insurance binder"
+            return call("agent_verdict_closing_desk", {"request": f"Which sample cases still need {item}?"})
+        reply = Script.public_subagent_text(replies[-1][1])
+        if not reply or reply.startswith(NO_ANSWER):
+            return say(f"Verdict did not answer: {reply[:200] or 'empty reply'}")
+        return say(f"Verdict answered: {reply}")
 
     @staticmethod
     def public_controls(t: Turn) -> dict[str, Any]:
@@ -370,8 +420,10 @@ class Script:
         if t.last(requirements) is None:
             return call(requirements)
         task = TASK_ID.search(t.request)
-        if not task:
-            return say("The request has no task id, so nothing was submitted.")
+        if not task or submit not in t.tools:
+            fields = find(t.last(requirements), "fields") or {}
+            return say("; ".join(f"{name} ({'required' if field.get('required') else 'optional'}): {field.get('description')}"
+                                 for name, field in fields.items()) + " Nothing was submitted.")
         done = t.done(submit)
         if not done:
             return call(submit, {"task_id": task.group(0)})

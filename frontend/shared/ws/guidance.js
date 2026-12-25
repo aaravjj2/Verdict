@@ -87,7 +87,7 @@ export function journeySteps(loan = {}, evaluation = null, proposals = []) {
     { id: "baseline", label: "Baseline", detail: hasEstimate ? "Loan Estimate recorded" : "Terms and estimate" },
     { id: "disclosure", label: "Disclosure", detail: hasDisclosure ? (disclosureHold ? "Disclosure unresolved" : gate.refused ? "Closing Disclosure on record · last upload refused" : "Closing Disclosure on record") : "Lender disclosure" },
     { id: "reconcile", label: "Reconcile", detail: hasEvaluation ? "Server findings recorded" : "Tolerance comparison" },
-    { id: "authority", label: "Authorise", detail: ready ? "External review confirmed" : pending.length ? "Independent decision pending" : "Correction or readiness" },
+    { id: "authority", label: "Authorize", detail: ready ? "External review confirmed" : pending.length ? "Independent decision pending" : "Correction or readiness" },
   ];
   let current = null;
   if (!hasEstimate) current = "baseline";

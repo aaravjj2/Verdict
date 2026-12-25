@@ -1,16 +1,13 @@
 /* Entry point for both candidates. The HTML sets data-composition and this
  * module mounts the same functional workspace with that composition. */
 import { loadSession, store, mountShell, setRoute, focusView, paint, loading, errorNotice, wireRetry, isPeer, sheet, esc } from "./core.js";
-import { viewOverview } from "./screens/overview.js";
-import { viewPortfolio } from "./screens/portfolio.js";
-import { viewInvestigation, leaveInvestigation } from "./screens/investigation.js";
-import { viewApprovals } from "./screens/approvals.js";
-import { viewSettings } from "./screens/settings.js";
-import { viewActivity } from "./screens/activity.js";
-import { viewTasks, viewTask } from "./screens/tasks.js";
-import { viewNewLoan } from "./screens/newloan.js";
-import { viewVerify } from "./screens/verify.js";
 import { mountDemoGuide } from "./demo-guide.js";
+
+// Each screen is fetched when it is first needed; most visits use two or three of the nine.
+const files = { overview: "overview", loans: "portfolio", loan: "investigation", newloan: "newloan", tasks: "tasks", task: "tasks",
+  approvals: "approvals", activity: "activity", settings: "settings", verify: "verify" };
+const screen = (name) => import(`./screens/${files[name]}.js`);
+let leaveCase = null; // set once the case screen has been opened
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -33,27 +30,36 @@ async function route() {
   routing = true;
   const requestedHash = location.hash;
   // No screen keeps a live subscription once another route is painted.
-  leaveInvestigation();
+  leaveCase?.();
   if (isPeer() && !/^#\/task(?:\/[^/]+)?$/.test(location.hash)) history.replaceState(null, "", "#/task");
   const current = parse();
   setRoute(current.name);
   try {
+    let view;
+    try {
+      view = await screen(isPeer() ? "task" : current.name);
+    } catch (error) { // the connection dropped; a browser may remember the failure until the page is loaded again
+      console.error(error);
+      paint(`<div class="page">${errorNotice({ status: 0 }, { retry: "Reload" })}</div>`);
+      wireRetry(() => location.reload());
+      return;
+    }
+    if (location.hash !== requestedHash) return; // the visitor moved on while it downloaded; the next pass opens that screen
     if (isPeer()) {
-      await viewTask(current.id);
+      await view.viewTask(current.id);
       return;
     }
     switch (current.name) {
-      case "overview": await viewOverview(); break;
-      case "loans": await viewPortfolio(); break;
-      case "loan": await viewInvestigation(current.id, current.tab, current.parts[3]); break;
-      case "newloan": await viewNewLoan(current.id); break;
-      case "tasks": await viewTasks(); break;
-      case "task": await viewTask(current.id); break;
-      case "approvals": await viewApprovals(current.parts[1]); break;
-      case "activity": await viewActivity(); break;
-      case "settings": await viewSettings(); break;
-      case "verify": await viewVerify(current.step); break;
-      default: await viewOverview();
+      case "loans": await view.viewPortfolio(); break;
+      case "loan": leaveCase = view.leaveInvestigation; await view.viewInvestigation(current.id, current.tab, current.parts[3]); break;
+      case "newloan": await view.viewNewLoan(current.id); break;
+      case "tasks": await view.viewTasks(); break;
+      case "task": await view.viewTask(current.id); break;
+      case "approvals": await view.viewApprovals(current.parts[1]); break;
+      case "activity": await view.viewActivity(); break;
+      case "settings": await view.viewSettings(); break;
+      case "verify": await view.viewVerify(current.step); break;
+      default: await view.viewOverview();
     }
   } catch (error) {
     console.error(error);
@@ -68,6 +74,7 @@ async function route() {
 
 async function boot() {
   paint(`<div class="page">${loading("Opening the workspace")}</div>`);
+  screen(parse().name).catch(() => {}); // fetched beside the session; route() reports a failure
   const session = await loadSession();
   if (!session) {
     if (store.mode === "signed-out") {

@@ -13,6 +13,9 @@ from dataclasses import replace
 from fastapi.testclient import TestClient
 
 from mortgage.api.app import create_app
+from mortgage.policy.firewall import Principal
+from mortgage.seed import FIXTURES
+from mortgage.services.loans import DEMO_DRAFT_RUN, Ctx, create_loan
 from tests.conftest import CLOSER
 
 CAPABILITIES = [
@@ -23,6 +26,8 @@ CAPABILITIES = [
     "get_audit_summary",
     "get_review_authorization_status",
 ]
+
+SEEDED = ["loan-demo-001", "loan-demo-002", "loan-demo-003", "loan-demo-004"]
 
 
 def read(client: TestClient, case_ref: str, capability: str) -> dict:
@@ -186,18 +191,39 @@ def test_public_surface_is_closed_without_demo_data(env, tmp_path):
     assert workspace.get("/v1/public/cases/SYN-A-0001/get_case_status").status_code == 404
 
     manifest = tmp_path / "demo.json"
-    manifest.write_text(json.dumps({"tenant_id": "tenant-demo", "status": "ready"}), encoding="utf-8")
+    seeded = [{"loan_id": loan_id} for loan_id in SEEDED]
+    manifest.write_text(json.dumps({"tenant_id": "tenant-demo", "status": "ready", "cases": seeded}), encoding="utf-8")
     demo = client_with(demo_mode=False, showcase_mode=False, synthetic_demo_manifest=manifest)
     assert [i["case_ref"] for i in demo.get("/v1/public/cases").json()["items"]] == seeded_refs
     assert read(demo, "SYN-A-0001", "get_case_status")["readiness"] == "COLLECTING"
     assert [c["name"] for c in demo.get("/v1/public/capabilities").json()["items"]] == CAPABILITIES
 
-    # Showcase tenants and a manifest naming another tenant never expose tenant-demo's cases.
+    # A showcase whose shared cases are not ready, and a manifest naming another tenant, never expose tenant-demo's cases.
     showcase = client_with(demo_mode=False, showcase_mode=True, synthetic_demo_manifest=manifest)
     assert showcase.get("/v1/public/cases").json()["items"] == []
     other = tmp_path / "other.json"
-    other.write_text(json.dumps({"tenant_id": "tenant-someone-else", "status": "ready"}), encoding="utf-8")
+    other.write_text(json.dumps({"tenant_id": "tenant-someone-else", "status": "ready", "cases": seeded}), encoding="utf-8")
     foreign = client_with(demo_mode=False, showcase_mode=False, synthetic_demo_manifest=other)
     assert foreign.get("/v1/public/cases").json()["items"] == []
     assert foreign.get("/v1/public/capabilities").json()["items"] == []
     assert foreign.get("/v1/public/cases/SYN-A-0001/get_case_status").status_code == 404
+
+
+def test_a_case_made_by_a_signed_in_person_is_never_public(env, tmp_path):
+    seeded_refs = [i["case_ref"] for i in env.client.get("/v1/public/cases").json()["items"]]
+    # What the workspace stores when a person in an isolated demo session creates a case.
+    snapshot = json.loads((FIXTURES / "regression_loan.json").read_text(encoding="utf-8"))
+    snapshot["loan"].update(loan_id="loan-mine", external_ref="SYN-MINE-0001")
+    closer = Principal("closer-ana", "tenant-demo", "closer", "org-lender", ("*",), "test")
+    with env.db.tx() as conn:
+        create_loan(conn, Ctx(env.db, env.settings, closer, "corr-test"), snapshot, DEMO_DRAFT_RUN)
+    manifest = tmp_path / "demo.json"
+    manifest.write_text(json.dumps({"tenant_id": "tenant-demo", "status": "ready",
+                                    "cases": [{"loan_id": loan_id} for loan_id in SEEDED]}), encoding="utf-8")
+    published = TestClient(create_app(replace(env.settings, demo_mode=False, synthetic_demo_manifest=manifest), env.db))
+    for client in (env.client, published):
+        assert [i["case_ref"] for i in client.get("/v1/public/cases").json()["items"]] == seeded_refs
+        schema = client.get("/v1/public/capabilities").json()["items"][0]["input_schema"]
+        assert schema["properties"]["case_ref"]["enum"] == seeded_refs
+        for name in CAPABILITIES:
+            assert client.get(f"/v1/public/cases/SYN-MINE-0001/{name}").status_code == 404

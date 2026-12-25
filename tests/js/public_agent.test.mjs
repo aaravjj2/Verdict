@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { limitPartners } from "../../frontend/agent/partners.js";
+import { ActionRegistry } from "../../frontend/agent/runtime/actions.js";
 
 const ROOT = new URL("../../", import.meta.url);
 const SITE = new URL("frontend/agent/", ROOT);
@@ -26,6 +28,8 @@ const EXPECTED_CAPABILITIES = [
   "get_review_authorization_status",
 ];
 
+const PARTNERS = ["http://localhost:8082/hazard_insurance_desk", "http://[::1]:8083/title_escrow_desk"];
+
 const manifest = await json("frontend/agent/agent-manifest.json");
 const network = await json("frontend/agent/verdict_closing_desk.network.json");
 const agentMcp = await json("frontend/agent/agent-mcp.json");
@@ -33,13 +37,13 @@ const links = await json("frontend/agent/links.json");
 const nsdeploy = await json("frontend/agent/.well-known/nsdeploy.json");
 const hocon = await text("frontend/agent/verdict_closing_desk.hocon");
 
-test("manifest publishes one public network, closed peers, BYOK router and six read tools", () => {
+test("manifest publishes one public network, two named partner sites, BYOK router and six read tools", () => {
   assert.equal(manifest.networks.length, 1);
   const net = manifest.networks[0];
   assert.equal(net.name, "verdict_closing_desk");
   assert.equal(net.front_man, "closing_desk");
   assert.equal(net.hocon, "./verdict_closing_desk.network.json");
-  assert.deepEqual(manifest.allowed_peers, []);
+  assert.deepEqual(manifest.allowed_peers, PARTNERS.map((url) => new URL(url).origin));
   assert.equal(manifest.peer_policy.mode, "closed");
   assert.equal(manifest.llm_router.mock, false);
   assert.equal(manifest.llm_router.base_url, "https://api.otari.ai/api/v1");
@@ -67,10 +71,14 @@ test("resolved network defines only the public desk and its read-only website to
     const entries = network.tools.filter((t) => (t.tools || []).includes(`website_${name}`));
     assert.ok(entries.length >= 1, `no agent can call website_${name}`);
   }
-  // Every agent's tools reference another agent in the file (no dangling names, no partner URLs).
+  // Every agent's tools reference another agent in the file (no dangling names). Only closing_desk names
+  // partner sites: exactly the two allowed ones, each labelled for the consent card.
   const names = new Set(byName.keys());
+  assert.deepEqual(byName.get("closing_desk").tools.filter((ref) => /^https?:/.test(ref)), PARTNERS);
+  assert.deepEqual(Object.keys(network.link_labels), PARTNERS);
   for (const tool of network.tools) {
     for (const ref of tool.tools || []) {
+      if (tool.name === "closing_desk" && PARTNERS.includes(ref)) continue;
       assert.ok(names.has(ref), `${tool.name} lists unknown tool ${ref}`);
       assert.doesNotMatch(ref, /^https?:\/\//);
     }
@@ -91,9 +99,30 @@ test("discovery files and hocon agree with the manifest, and the runtime is the 
   const published = await readdir(new URL("runtime/", SITE));
   assert.ok(published.includes("index.js") && published.includes("sandbox-worker.js") && published.includes("LICENSE.txt"));
   assert.ok((await text("frontend/agent/runtime/README.md")).length > 100);
-  // The bridge shares no actions, so another site can never call this network's tools.
-  const bridge = await text("frontend/agent/bridge/action-bridge.html");
-  assert.match(bridge, /action-bridge/i);
+  const bridge = await json("frontend/agent/bridge/agent-manifest.json");
+  assert.equal(bridge.actions.module, "./bridge-actions.js");
+});
+
+test("the bridge shares the six reads with every site, and nothing else", async () => {
+  const { registerActions } = await import("../../frontend/agent/bridge/bridge-actions.js");
+  const previousFetch = globalThis.fetch;
+  const schema = { type: "object", properties: { case_ref: { type: "string", enum: ["SYN-DEMO-0001"] } }, required: ["case_ref"], additionalProperties: false };
+  const items = [...EXPECTED_CAPABILITIES, "approve_proposal"].map((name) => ({ name, description: name, effect: "read", input_schema: schema }));
+  items.push({ name: "get_case_status", description: "relabelled", effect: "write", input_schema: schema });
+  globalThis.fetch = async () => new Response(JSON.stringify({ items }), { status: 200 });
+  try {
+    const registry = new ActionRegistry();
+    await registerActions({ register: (d) => registry.register({ base: "http://verdict.test", network: "n" }, d, d.execute) });
+    const shared = [...registry.entries.values()];
+    assert.deepEqual(shared.map((a) => a.name), EXPECTED_CAPABILITIES);
+    for (const action of shared) {
+      assert.equal(action.effect, "read");
+      assert.equal(action.availability, "bridge");
+      assert.deepEqual(action.callerOrigins, ["*"]);
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("site-actions registers only the six read capabilities and executes scoped GET reads", async () => {
@@ -162,6 +191,26 @@ test("site-actions registers only the six read capabilities and executes scoped 
   }
 });
 
+test("partner sites can only be read, and every contact asks the visitor again", async () => {
+  const removed = [];
+  const button = { remove: () => removed.push("always") };
+  const root = { querySelectorAll: (selector) => (selector.includes('[data-d="always"]') ? [button] : []) };
+  let decision = "allow";
+  const engine = { actions: new ActionRegistry(), onConsent: async () => decision };
+  limitPartners(engine, "http://127.0.0.1:8010", root);
+  const action = (name, effect) => ({ name, description: name, effect, availability: "bridge",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }, execute: () => ({}) });
+  const partner = { base: "http://localhost:8082", network: "hazard_insurance_desk" };
+  engine.actions.register(partner, action("get_binder_requirements", "read"));
+  for (const effect of ["irreversible", "write", undefined]) engine.actions.register(partner, action("submit_binder_evidence", effect));
+  assert.deepEqual(engine.actions.catalog(partner).map((a) => a.name), ["get_binder_requirements"]);
+  for (const [answer, expected] of [["allow", "allow"], ["decline", "decline"], ["always", "decline"], [undefined, "decline"]]) {
+    decision = answer;
+    assert.equal(await engine.onConsent({}), expected);
+  }
+  assert.equal(removed.length, 4);
+});
+
 test("public page has no inline script and wires the BYOK settings panel", async () => {
   const html = await text("frontend/agent/index.html");
   assert.match(html, /<script type="module" src="\.\/site\.js"><\/script>/);
@@ -174,6 +223,9 @@ test("public page has no inline script and wires the BYOK settings panel", async
   const site = await text("frontend/agent/site.js");
   assert.match(site, /boot\("#agent-app"/);
   assert.match(site, /loadOverview/);
+  assert.match(site, /limitPartners\(booted\.engine/);
+  assert.match(site, /SpecGuard\.guardFetch\(/);
+  assert.match(site, /SpecGuard\.guardCompile\(/);
   assert.match(site, /\/v1\/public\//);
   assert.doesNotMatch(site, /api[_-]?key\s*[:=]\s*["'][^"']+["']/i);
 });

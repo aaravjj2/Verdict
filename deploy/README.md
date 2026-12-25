@@ -1,8 +1,9 @@
 # Deploying Verdict on a single VM
 
 > Looking for the hosted synthetic showcase? Use `deploy/compose.showcase.yml` and
-> `docs/production/HOSTED-SHOWCASE.md`. It is a single origin with a per-visitor synthetic organization; the
+> `docs/production/HOSTED-SHOWCASE.md`. It needs one origin, or three with the partner sites, and gives each visitor a synthetic organization; the
 > three-origin stack below is the separate-site integration deployment and is not required for the showcase.
+> To run the showcase on Vercel, see `VERCEL.md`.
 
 Prepared, not yet run against a live server. Nothing here is provisioned automatically; every paid resource
 needs the owner's approval first.
@@ -83,7 +84,7 @@ HTTPS origins, and the browser verifiers in `tools/` pointed at the lender origi
 15 3 * * * cd /opt/verdict && deploy/backup.sh >> /var/log/verdict-backup.log 2>&1
 ```
 
-Restore drill (monthly): download a dump, `gunzip | psql` into a scratch database, start the API against it, and
+Restore drill (monthly): download a dump, load it into `verdict_restore` as under Rollback, start the API against it, and
 call `/v1/loans/{loan_id}/audit/verify` for a few loans.
 
 ## Monitoring
@@ -117,11 +118,19 @@ If the rolled-back build predates the last migration, the schema must go back to
 
 ```bash
 docker compose -f deploy/compose.prod.yml --env-file deploy/.env stop api worker
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env exec -T postgres \
+  sh -c 'createdb -U "$POSTGRES_USER" verdict_restore'
 gunzip -c /var/backups/verdict-<date>.sql.gz | \
   docker compose -f deploy/compose.prod.yml --env-file deploy/.env exec -T postgres \
-  sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+  sh -c 'psql -q -1 -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d verdict_restore' &&
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env exec -T postgres \
+  sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO verdict_replaced" -c "ALTER DATABASE verdict_restore RENAME TO \"$POSTGRES_DB\""'
 docker compose -f deploy/compose.prod.yml --env-file deploy/.env start api worker
 ```
+
+The dump goes into a new database, and the swap happens only if it loaded without an error. The replaced data stays as
+`verdict_replaced` until you drop it. Never load a dump into the live database: its tables already exist, so nothing is
+replaced, and `psql` still reports success.
 
 Verify a rollback the same way as a deploy: `/readyz`, `/healthz/worker`, then
 `GET /v1/loans/{loan_id}/audit/verify` on a loan created before the change. If the audit chain verifies from its

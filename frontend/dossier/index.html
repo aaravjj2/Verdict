@@ -64,7 +64,7 @@
             <li>Property: synthetic reference SYN-PROP-0495; no real address.</li>
             <li>Underwriting review flag: DTI 40.00% to 43.43% against the 43% demo threshold. Review only, not an eligibility or approval decision.</li>
             <li>Compliance: Box A zero-tolerance breach $495.00; 10% bucket excess $120.00; lender cure held $615.00 ($495 + $120 = $615); APR 7.1163% to 7.1288%; finance-charge understatement $495.00, separate and never netted.</li>
-            <li>Closing: LE v1, CD v2, v2 HELD, v3 REVIEW_READY, READY_FOR_EXTERNAL_REVIEW. Pending correction proposal intent_hash 8a18a8fd7bbb…49caa8af, expires 2026-12-03T18:00:00Z, approver != proposer.</li>
+            <li>Closing: LE v1, CD v2, v2 HELD, v3 REVIEW_READY, READY_FOR_EXTERNAL_REVIEW. Pending correction proposal intent_hash 8a18a8fd7bbb…49caa8af, expires 1 hour after the proposal, approver != proposer.</li>
           </ul>
         </div>
 
@@ -89,7 +89,7 @@
           <p class="next-action__rule">Human approver required. Proposer cannot approve.</p>
           <div class="next-action__meta">
             <div>intent_hash: <strong>8a18a8fd7bbb…49caa8af</strong></div>
-            <div>Expires: <strong>2026-12-03T18:00:00Z</strong></div>
+            <div>Expires: <strong>1 h after proposal</strong></div>
           </div>
         </div>
 
@@ -444,14 +444,14 @@
 
       <div class="parties-grid">
         <article class="party-card">
-          <div class="party-card__origin mono">ORIGIN: http://[::1]:8082</div>
+          <div class="party-card__origin mono">SEPARATE SITE · SIMULATED</div>
           <h3 class="party-card__name">Harborline Insurance</h3>
           <span class="status-badge">Awaiting evidence</span>
           <p class="party-card__meta">Scenario B (B-434) roof/binder task overdue; DTI 40.00% → 43.43% flagged for review only.</p>
         </article>
 
         <article class="party-card">
-          <div class="party-card__origin mono">ORIGIN: http://[::1]:8083</div>
+          <div class="party-card__origin mono">SEPARATE SITE · SIMULATED</div>
           <h3 class="party-card__name">Keystone Title &amp; Escrow</h3>
           <span class="status-badge status-badge--jade">Executed</span>
           <p class="party-card__meta">Confirmed county recording schedule for M-495 ($120.00 10% bucket excess); Scenario D fixture isolated.</p>

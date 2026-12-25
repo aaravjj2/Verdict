@@ -245,8 +245,12 @@ def list_members(ctx, after, limit):
 
 
 def change_member(ctx, principal_id, role, active, revoke_sessions):
+    from . import tasks
+
     with ctx.db.tx() as conn:
         require_admin(conn, ctx)
+        if active is False:
+            tasks.lock_open_request_loans(conn, ctx, principal_id)
         member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
         if role is not None and (role not in STAFF_ROLES or member["role"] not in STAFF_ROLES):
             raise Invalid("counterparty role is fixed to the evidence request")
@@ -270,6 +274,8 @@ def change_member(ctx, principal_id, role, active, revoke_sessions):
             execute(conn, """UPDATE workspace_invitation SET revoked_at = :n WHERE tenant_id = :t AND principal_id = :p
                             AND accepted_at IS NULL AND revoked_at IS NULL""",
                     n=clock.iso(), t=ctx.tenant_id, p=principal_id)
+        if not target_active and member["role"] in tasks.PEER_ROLES:
+            tasks.close_open_requests(conn, ctx, principal_id)
         receipt = record(conn, ctx.db, ctx.tenant_id, ctx.principal.ref(), "organization.member_updated",
                          {"principal_id": principal_id, "role": target_role, "active": target_active,
                           "sessions_revoked": bool(changed or revoke_sessions)}, ctx.correlation_id)

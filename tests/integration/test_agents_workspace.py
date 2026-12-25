@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -266,18 +267,60 @@ def test_mcp_endpoint_with_official_client(env):
                 async with streamable_http_client("http://127.0.0.1/mcp", http_client=http) as streams:
                     async with ClientSession(streams[0], streams[1]) as s:
                         await s.initialize()
-                        tools = {t.name for t in (await s.list_tools()).tools}
+                        tools = {t.name: t.input_schema for t in (await s.list_tools()).tools}
                         res = await s.call_tool("list_open_findings", {"loan_id": "loan-demo-001"})
                         bad = await s.call_tool("verify_audit_receipt", {"loan_id": "loan-demo-001"})
-                        return tools, res, bad
+                        # The case is at version 2, so this outdated proposal ends the run.
+                        last = await s.call_tool("create_correction_proposal", {
+                            "loan_id": "loan-demo-001", "action_type": "CORRECTION", "expected_version": 1, "reason": "outdated",
+                            "ops": [{"op": "set_cure_credit", "amount_minor": 61500}]})
+                        return tools, res, bad, last
 
-    tools, res, bad = anyio.run(main)
-    assert tools == {"get_loan_summary", "list_open_findings", "create_correction_proposal"}
+    tools, res, bad, last = anyio.run(main)
+    assert set(tools) == {"get_loan_summary", "list_open_findings", "create_correction_proposal"}
+    # The tool list alone tells an outside agent which loan the run is for, and that amounts are cents.
+    assert all(s["properties"]["loan_id"]["enum"] == ["loan-demo-001"] for s in tools.values())
+    assert "SYN-A-0001" in tools["get_loan_summary"]["properties"]["loan_id"]["description"]
+    assert "cents" in json.dumps(tools["create_correction_proposal"])
+    assert "run_ended" not in json.loads(res.content[0].text) and "run_ended" not in json.loads(bad.content[0].text)
+    assert last.is_error and json.loads(last.content[0].text)["run_ended"].startswith("This run has ended (STALE)")
     payload = json.loads(res.content[0].text)
     assert payload["status"] == "SUCCEEDED" and payload["result"]["amounts"]["trid_cure_minor"] == 61500
     assert bad.is_error and json.loads(bad.content[0].text)["error_code"] == "CAPABILITY_NOT_APPROVED"
     inv = env.client.get(f"/v1/agent-runs/{run['run_id']}", headers=CLOSER).json()["invocations"]
-    assert [i["tool"] for i in inv] == ["list_open_findings", "verify_audit_receipt"]
+    assert [i["tool"] for i in inv] == ["list_open_findings", "verify_audit_receipt", "create_correction_proposal"]
+
+
+def test_mcp_says_a_run_has_ended_only_to_the_holder_of_its_token(env):
+    from mortgage.api import mcp_server
+    from mortgage.db import clock
+    from mortgage.errors import Unauthenticated
+
+    def refusal(token):
+        with pytest.raises(Unauthenticated) as caught:
+            mcp_server.authenticate_http(env.db, {"authorization": f"Bearer {token}"}, demo_mode=True)
+        return caught.value
+
+    stopped, late = start_run(env), start_run(env)
+    assert env.client.post(f"/v1/agent-runs/{stopped['run_id']}/cancel", headers=CLOSER, json={"reason": "stop"}).status_code == 200
+    assert refusal(stopped["run_token"]).code == "RUN_ENDED" and "(CANCELLED)" in refusal(stopped["run_token"]).message
+    guess = refusal(stopped["run_token"][:-1] + "~")
+    assert guess.code == "UNAUTHENTICATED" and "ended" not in guess.message
+    clock.offset = timedelta(days=2)
+    try:
+        assert "(DEADLINE_EXCEEDED)" in refusal(late["run_token"]).message
+    finally:
+        clock.offset = timedelta(0)
+
+
+def test_preparing_a_request_nobody_can_receive_says_what_to_do(env, monkeypatch):
+    from mortgage.services import queries
+
+    args = {"loan_id": "loan-demo-002", "kind": "INSURANCE_BINDER"}
+    assert "Call create_counterparty_task" in call(env, start_run(env, loan="loan-demo-002"), "prepare_evidence_request", args)["result"]["note"]
+    monkeypatch.setattr(queries, "directory", lambda conn, p: {"counterparties": []})
+    note = call(env, start_run(env, loan="loan-demo-002"), "prepare_evidence_request", args)["result"]["note"]
+    assert "create_counterparty_task" not in note and "invite an insurer" in note
 
 
 

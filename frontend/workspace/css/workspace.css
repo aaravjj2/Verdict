@@ -601,6 +601,8 @@ body.simple .tech { display: none !important; }
 .finding-choice strong { flex: 1 0 100%; }
 .finding-choice:hover, .finding-choice[aria-pressed="true"] { background: var(--surface-3); border-color: var(--brass); }
 .finding-inspector { display: grid; gap: 8px; justify-items: start; overflow-wrap: anywhere; }
+.finding-inspector .kv { grid-template-columns: minmax(0, 1fr) max-content; column-gap: 10px; justify-self: stretch; }
+.finding-inspector .kv dt { margin-top: 0; }
 .finding-inspector p { margin: 0; }
 .evidence-refs { padding-inline-start: 1.2em; font: 400 .75rem/1.5 var(--mono); }
 .examine-fees .table-wrap { margin: 0; }

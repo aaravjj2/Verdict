@@ -23,7 +23,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from ..canonical import canonical_json, domain_hash
-from ..db import Settings, all_rows, clock, dumps, insert, loads, new_id, one
+from ..db import Settings, all_rows, clock, dumps, insert, new_id, one
 from ..errors import Conflict, Forbidden, Invalid, NotFound
 from ..policy.firewall import authorize, authorize_loan
 from . import audit, events
@@ -291,6 +291,8 @@ def payment_schedule(ctx: Ctx, loan_id: str, count: int) -> dict[str, Any]:
     rows = []
     for n in range(1, min(count, term) + 1):
         interest = _round_cents(Decimal(balance) * rate)
+        if n < term and pi <= interest:
+            raise Conflict("the boarded monthly payment does not cover the first month's interest", code="PAYMENT_BELOW_INTEREST")
         principal = balance if n == term else min(pi - interest, balance)
         balance -= principal
         rows.append({"n": n, "due_date": add_months(due, n - 1).isoformat(), "principal_and_interest_minor": principal + interest,
@@ -309,8 +311,3 @@ def list_accounts(ctx: Ctx) -> dict[str, Any]:
     with ctx.db.read() as conn:
         rows = all_rows(conn, "SELECT * FROM servicing_account WHERE tenant_id = :t ORDER BY created_at", t=ctx.tenant_id)
     return {"items": [account_view(r) for r in rows if ctx.principal.can_see_loan(r["loan_id"])]}
-
-
-def boarding_record(conn, tenant_id: str, event_id: str) -> dict[str, Any] | None:
-    row = one(conn, "SELECT event_json FROM external_closing_event WHERE tenant_id = :t AND event_id = :e", t=tenant_id, e=event_id)
-    return loads(row["event_json"]) if row else None

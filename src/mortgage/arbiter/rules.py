@@ -3,17 +3,21 @@ business input — invalid or missing data becomes UNKNOWN (blocking)."""
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 
 from .apr import AprInputError, round_pct, solve_regular_apr
-from .types import Fee, InputError, RuleResult, Severity, Status, require_decimal, require_minor, unknown
+from .types import Fee, InputError, RuleResult, Severity, Status, one_of, require_decimal, require_minor, require_rate, section, unknown
 
 V = "1.0.0"
+V_INSURANCE = "1.0.1"  # 1.0.1: a start or closing date that is not a calendar date no longer passes
+TRID_V = "1.0.2"  # 1.0.2: an estimate someone else was to pay, or for a relabelled fee, no longer raises the borrower's ten-percent cap
 
 
 def _parse_fees(disclosure: dict[str, Any] | None, label: str) -> list[Fee]:
-    if disclosure is None:
+    if not isinstance(disclosure, dict):
         raise InputError(f"{label} disclosure not present")
     fees = disclosure.get("fees")
     if not isinstance(fees, list):
@@ -65,19 +69,19 @@ def _merge_classification(baseline: list[Fee], actual: list[Fee]) -> tuple[dict[
 
 def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[RuleResult]:
     """Returns [TRID_ZERO, TRID_TEN, TRID_CURE]."""
-    disclosures = snapshot.get("disclosures") or {}
+    disclosures = section(snapshot, "disclosures")
     try:
         baseline = _parse_fees(disclosures.get("le"), "le")
         actual = _parse_fees(disclosures.get("cd"), "cd")
     except InputError as exc:
-        return [unknown(r, V, f"cannot reconcile: {exc}") for r in ("TRID_ZERO", "TRID_TEN", "TRID_CURE")]
+        return [unknown(r, TRID_V, f"cannot reconcile: {exc}") for r in ("TRID_ZERO", "TRID_TEN", "TRID_CURE")]
 
     incomplete = [(f"le.{f.fee_key}", f.missing_classification()) for f in baseline if f.missing_classification()]
     incomplete += [(f"cd.{f.fee_key}", f.missing_classification()) for f in actual if f.missing_classification()]
     if incomplete:
         reason = "unclassified fees: " + "; ".join(f"{k} missing {','.join(m)}" for k, m in incomplete)
         refs = [k for k, _ in incomplete]
-        return [unknown(r, V, reason, refs=refs) for r in ("TRID_ZERO", "TRID_TEN", "TRID_CURE")]
+        return [unknown(r, TRID_V, reason, refs=refs) for r in ("TRID_ZERO", "TRID_TEN", "TRID_CURE")]
 
     base_by_key = {f.fee_key: f for f in baseline}
     # The strictest classification declared for a fee key drives both tolerance buckets.
@@ -91,19 +95,30 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
         if category[f.fee_key] != "ZERO" or payer[f.fee_key] != "BORROWER":
             continue
         b = base_by_key.get(f.fee_key)
-        b_amt = b.amount_minor if (b and payer[b.fee_key] == "BORROWER") else 0
+        # Use the LE's own payer for the borrower baseline while keeping the merged payer on the CD side.
+        b_amt = b.amount_minor if (b and b.payer == "BORROWER") else 0
         excess = max(f.amount_minor - b_amt, 0)
         zero_total += excess
         zero_lines.append({"fee_key": f.fee_key, "baseline_minor": b_amt, "actual_minor": f.amount_minor, "excess_minor": excess})
     zero_status = Status.FAIL if zero_total > 0 else Status.PASS
 
-    # 10% aggregate: sum eligible baseline vs actual; excess = max(actual - 1.10*baseline, 0)
+    # 10% aggregate: sum eligible baseline vs actual; excess = max(actual - 1.10*baseline, 0).
+    # An estimate for a service the Closing Disclosure does not charge is left out of the baseline, or it would
+    # make room for increases elsewhere (Regulation Z, comment 19(e)(3)(ii)-5). So is one that someone other than
+    # the borrower was to pay: as under zero tolerance, moving that cost onto the borrower is an increase.
+    # A fee that only the Closing Disclosure calls a ten-percent fee makes room for itself, never for the others.
     tol = require_decimal(params.get("ten_percent_tolerance", "0.10"), "ten_percent_tolerance")
-    ten_base = sum(f.amount_minor for f in baseline if category[f.fee_key] == "TEN_PERCENT" and payer[f.fee_key] == "BORROWER")
+    charged = {f.fee_key: f.amount_minor for f in actual}
+    ten_estimates = [f for f in baseline if category[f.fee_key] == "TEN_PERCENT" and f.payer == "BORROWER"]
+    ten_base = sum(f.amount_minor for f in ten_estimates if f.fee_key in charged)
     ten_actual = sum(f.amount_minor for f in actual if category[f.fee_key] == "TEN_PERCENT" and payer[f.fee_key] == "BORROWER")
     with localcontext() as ctx:
         ctx.prec = 40
-        cap = Decimal(ten_base) * (Decimal(1) + tol)
+        cap = Decimal(0)
+        for f in ten_estimates:
+            if f.fee_key in charged:
+                room = Decimal(f.amount_minor) * (Decimal(1) + tol)
+                cap += room if f.tolerance_category == "TEN_PERCENT" else min(room, Decimal(charged[f.fee_key]))
         ten_excess_unrounded = max(Decimal(ten_actual) - cap, Decimal(0))
     ten_excess = _cents(ten_excess_unrounded)
     ten_status = Status.FAIL if ten_excess > 0 else Status.PASS
@@ -113,7 +128,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
     try:
         credit = require_minor(credit_raw, "cure_credit_minor")
     except InputError as exc:
-        return [unknown(r, V, str(exc)) for r in ("TRID_ZERO", "TRID_TEN", "TRID_CURE")]
+        return [unknown(r, TRID_V, str(exc)) for r in ("TRID_ZERO", "TRID_TEN", "TRID_CURE")]
     cured = credit >= required
     shortfall = max(required - credit, 0)
 
@@ -121,7 +136,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
         blocking = status is Status.FAIL and not cured
         return RuleResult(
             rule_id=rule_id,
-            rule_version=V,
+            rule_version=TRID_V,
             status=status,
             severity=Severity.BLOCKING if blocking else Severity.INFO,
             blocking=blocking,
@@ -143,6 +158,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
         f"10% aggregate: actual {ten_actual} vs cap {cap.normalize():f} minor units",
         {
             "baseline_total_minor": ten_base,
+            "estimates_not_charged": [f.fee_key for f in ten_estimates if f.fee_key not in charged],
             "actual_total_minor": ten_actual,
             "tolerance": f"{tol}",
             "cap_minor_unrounded": f"{cap:f}",
@@ -153,7 +169,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
     )
     cure = RuleResult(
         rule_id="TRID_CURE",
-        rule_version=V,
+        rule_version=TRID_V,
         status=Status.PASS if cured else Status.FAIL,
         severity=Severity.INFO if cured else Severity.BLOCKING,
         blocking=not cured,
@@ -170,7 +186,7 @@ def reconcile_trid(snapshot: dict[str, Any], params: dict[str, Any]) -> list[Rul
 
 
 def _terms(snapshot: dict[str, Any]) -> tuple[int, int, int]:
-    loan = snapshot.get("loan") or {}
+    loan = section(snapshot, "loan")
     if loan.get("payment_frequency") != "MONTHLY":
         raise InputError("unsupported payment frequency (only regular MONTHLY supported)")
     if loan.get("schedule_type", "REGULAR") != "REGULAR":
@@ -198,7 +214,7 @@ def prepaid_finance_charges(fees: list[Fee]) -> tuple[int, list[str]]:
 
 def computed_terms(snapshot: dict[str, Any], which: str = "cd") -> dict[str, Any]:
     principal, payment, n = _terms(snapshot)
-    fees = _parse_fees((snapshot.get("disclosures") or {}).get(which), which)
+    fees = _parse_fees(section(snapshot, "disclosures").get(which), which)
     prepaid, keys = prepaid_finance_charges(fees)
     af = principal - prepaid
     if af <= 0:
@@ -221,7 +237,7 @@ def computed_terms(snapshot: dict[str, Any], which: str = "cd") -> dict[str, Any
 def check_apr(snapshot: dict[str, Any], params: dict[str, Any]) -> tuple[RuleResult, dict[str, Any] | None]:
     try:
         t = computed_terms(snapshot, "cd")
-        disclosed = require_decimal(((snapshot["disclosures"]["cd"] or {}).get("disclosed") or {}).get("apr_pct"), "cd.disclosed.apr_pct")
+        disclosed = require_rate(section(section(section(snapshot, "disclosures"), "cd"), "disclosed").get("apr_pct"), "cd.disclosed.apr_pct")
         tolerance = require_decimal(params["apr_tolerance_pp"], "apr_tolerance_pp")
     except (InputError, AprInputError, KeyError, TypeError) as exc:
         return unknown("APR_REGULAR", V, f"APR check not evaluable: {exc}"), None
@@ -269,24 +285,30 @@ def check_finance_charge(snapshot: dict[str, Any], params: dict[str, Any], terms
     try:
         if terms is None:
             terms = computed_terms(snapshot, "cd")
-        disclosed = require_minor(((snapshot["disclosures"]["cd"] or {}).get("disclosed") or {}).get("finance_charge_minor"), "cd.disclosed.finance_charge_minor")
+        printed = section(section(section(snapshot, "disclosures"), "cd"), "disclosed")
+        disclosed = require_minor(printed.get("finance_charge_minor"), "cd.disclosed.finance_charge_minor")
+        financed = require_minor(printed.get("amount_financed_minor"), "cd.disclosed.amount_financed_minor")
         threshold = require_minor(params["finance_charge_understatement_threshold_minor"], "threshold")
     except (InputError, AprInputError, KeyError, TypeError) as exc:
         return unknown("FINANCE_CHARGE", V, f"finance charge not evaluable: {exc}")
     computed = terms["finance_charge_minor"]
     understatement = computed - disclosed
     # Treated as accurate if not understated by more than the threshold; overstatement is not a failure.
-    fail = understatement > threshold
+    # The amount financed shares that treatment only as far as the finance charge explains it (12 CFR 1026.38(o)(2)):
+    # it must match the loan's own figure, or what is left of the payments after the disclosed finance charge.
+    financed_error = min(abs(financed - terms["amount_financed_minor"]), abs(financed - (terms["total_of_payments_minor"] - disclosed)))
+    fail = understatement > threshold or financed_error > threshold
     return RuleResult(
         rule_id="FINANCE_CHARGE",
         rule_version=V,
         status=Status.FAIL if fail else Status.PASS,
         severity=Severity.BLOCKING if fail else Severity.INFO,
         blocking=fail,
-        summary=f"Disclosed finance charge {disclosed} vs computed {computed}; understatement {max(understatement, 0)}",
+        summary=f"Disclosed finance charge {disclosed} vs computed {computed}; understatement {max(understatement, 0)}"
+                + (f"; disclosed amount financed {financed} vs computed {terms['amount_financed_minor']}" if financed_error > threshold else ""),
         amount_minor=max(understatement, 0),
         applicability={"applicable": True, "reason": "fixture threshold; actual §1026.38(o)(2) context requires validation"},
-        inputs={"disclosed_finance_charge_minor": disclosed, "threshold_minor": threshold},
+        inputs={"disclosed_finance_charge_minor": disclosed, "disclosed_amount_financed_minor": financed, "threshold_minor": threshold},
         intermediates={
             "total_of_payments_minor": terms["total_of_payments_minor"],
             "amount_financed_minor": terms["amount_financed_minor"],
@@ -294,36 +316,44 @@ def check_finance_charge(snapshot: dict[str, Any], params: dict[str, Any], terms
             "prepaid_finance_charge_fees": terms["prepaid_finance_charge_fees"],
             "computed_finance_charge_minor": computed,
             "understatement_minor": understatement,
-            "comparison": "FAIL iff understatement > threshold",
+            "amount_financed_error_minor": financed_error,
+            "comparison": "FAIL iff understatement > threshold or amount financed error > threshold",
         },
-        evidence_refs=["cd.disclosed.finance_charge_minor"] + [f"cd.fees.{k}" for k in terms["prepaid_finance_charge_fees"]],
+        evidence_refs=["cd.disclosed.finance_charge_minor", "cd.disclosed.amount_financed_minor"] + [f"cd.fees.{k}" for k in terms["prepaid_finance_charge_fees"]],
     )
 
 
 # --------------------------------------------------------------------------- insurance / DTI
 
 
+def _is_date(value: Any) -> bool:
+    try:
+        return isinstance(value, str) and bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)) and bool(date.fromisoformat(value))
+    except ValueError:
+        return False
+
+
 def check_hazard_insurance(snapshot: dict[str, Any]) -> RuleResult:
     rid = "HAZARD_INSURANCE"
     req = snapshot.get("insurance_requirement")
     if not isinstance(req, dict) or "required" not in req:
-        return unknown(rid, V, "insurance requirement not classified")
+        return unknown(rid, V_INSURANCE, "insurance requirement not classified")
     if req["required"] is False:
-        return RuleResult(rid, V, Status.NOT_APPLICABLE, Severity.INFO, False, "Hazard insurance not required by classified loan facts",
+        return RuleResult(rid, V_INSURANCE, Status.NOT_APPLICABLE, Severity.INFO, False, "Hazard insurance not required by classified loan facts",
                           applicability={"applicable": False, "reason": "insurance_requirement.required=false"})
-    ev = (snapshot.get("evidence") or {}).get("insurance")
+    ev = section(section(snapshot, "evidence"), "insurance")
     if not ev:
-        return unknown(rid, V, "required hazard insurance evidence missing")
-    fields = ev.get("fields") or {}
+        return unknown(rid, V_INSURANCE, "required hazard insurance evidence missing")
+    fields = section(ev, "fields")
     refs = [f"evidence.insurance:{ev.get('source_ref', 'unknown')}"]
-    loan = snapshot.get("loan") or {}
+    loan = section(snapshot, "loan")
     try:
         principal = require_minor(loan.get("principal_minor"), "principal_minor")
         status = fields.get("binder_status")
-        if status not in {"BOUND", "EXCEPTION", "PENDING", "CANCELLED"}:
+        if not one_of(status, {"BOUND", "EXCEPTION", "PENDING", "CANCELLED"}):
             raise InputError(f"unsupported binder_status {status!r}")
     except InputError as exc:
-        return unknown(rid, V, f"insurance evidence invalid: {exc}", refs=refs)
+        return unknown(rid, V_INSURANCE, f"insurance evidence invalid: {exc}", refs=refs)
     problems = []
     if status != "BOUND":
         problems.append(f"binder status {status}")
@@ -335,14 +365,17 @@ def check_hazard_insurance(snapshot: dict[str, Any]) -> RuleResult:
         if cov < principal:
             problems.append(f"coverage {cov} below required {principal}")
     elif status == "BOUND":
-        return unknown(rid, V, "coverage amount missing for bound policy", refs=refs)
+        return unknown(rid, V_INSURANCE, "coverage amount missing for bound policy", refs=refs)
     eff = fields.get("effective_date")
     closing = loan.get("closing_date")
-    if status == "BOUND" and isinstance(eff, str) and isinstance(closing, str) and eff > closing:
+    dated = _is_date(eff) and _is_date(closing)
+    if status == "BOUND" and not problems and not dated:
+        return unknown(rid, V_INSURANCE, f"{'closing' if _is_date(eff) else 'start'} date missing for bound policy", refs=refs)
+    if status == "BOUND" and dated and eff > closing:
         problems.append(f"effective date {eff} after closing {closing}")
     fail = bool(problems)
     return RuleResult(
-        rid, V, Status.FAIL if fail else Status.PASS, Severity.BLOCKING if fail else Severity.INFO, fail,
+        rid, V_INSURANCE, Status.FAIL if fail else Status.PASS, Severity.BLOCKING if fail else Severity.INFO, fail,
         ("Coverage evidence failed: " + "; ".join(problems)) if fail else "Bound coverage meets fixture requirement",
         applicability={"applicable": True, "reason": "insurance_requirement.required=true"},
         inputs={"binder_status": status, "coverage_amount_minor": cov, "required_coverage_minor": principal},
@@ -359,6 +392,8 @@ def check_dti_sensitivity(snapshot: dict[str, Any], params: dict[str, Any]) -> R
         return RuleResult(rid, V, Status.NOT_APPLICABLE, Severity.INFO, False, "No DTI sensitivity inputs supplied for this loan",
                           applicability={"applicable": False, "reason": "dti_inputs absent; optional review check"})
     try:
+        if not isinstance(d, dict):
+            raise InputError("dti_inputs must be a group of fields")
         income = require_minor(d.get("gross_monthly_income_minor"), "gross_monthly_income_minor")
         oblig = require_minor(d.get("monthly_obligations_minor"), "monthly_obligations_minor")
         inc = require_minor(d.get("insurance_increase_minor", 0), "insurance_increase_minor")

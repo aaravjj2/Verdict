@@ -20,13 +20,15 @@ from typing import Any
 
 from pypdf import PdfReader, apply_configuration
 
-PARSER_VERSION = "verdict-standard-disclosure-v2"
+PARSER_VERSION = "verdict-standard-disclosure-v3"
 EXTRACTION_METHOD = "pdf_text_extract"
 
 MAX_BYTES = 1_000_000
 MAX_PAGES = 15
 MAX_TEXT = 64_000
 MAX_STREAM = 512_000
+# Embedded fonts and images are larger than page text, so decoded streams get more room than MAX_STREAM.
+MAX_DECODED = 8_000_000
 
 # Root-level active content that makes a PDF unsafe to parse.
 ROOT_BLOCKED = {"/OpenAction", "/AA", "/Names", "/AcroForm", "/Collection", "/AF"}
@@ -110,6 +112,11 @@ def _money(value: str | None) -> int | None:
 
 _MONEY_VALUE = r"(?<![\d.,$])((?:[+\-]\s*)?\$[0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9.,])"
 _RATE_VALUE = r"([0-9]+(?:\.[0-9]+)?%)(?![0-9])"
+_DASH = "-–—−"
+# "From / To Borrower" beside cash to close: the marked box says who is paid.
+_MARK = "xX☒☑✓✔"
+_BOX = rf"((?:[☐{_MARK}]|\[\s*[{_MARK}]?\s*\])\s*)?"
+_CASH_DIRECTION = re.compile(rf"{_BOX}\bFrom\b\s*{_BOX}\bTo\b\s*{_BOX}\bBorrower\b", re.IGNORECASE)
 # A different row label means the first number after it is not this row's value.
 _CALC_ROW_BREAK = re.compile(
     r"(?:Loan\s+Amount|Sale\s+Price|Closing\s+Costs|Cash\s+to\s+Close|"
@@ -150,6 +157,22 @@ def _calculation_value(label: str, value_pattern: str, lines_by_page: list[list[
     return None
 
 
+def _months(value: str) -> int:
+    """'30 years' or '29 years 6 months' as months."""
+    years, months = (re.findall(r"[0-9]+", value) + ["0"])[:2]
+    return int(years) * 12 + int(months)
+
+
+def _paid_to_borrower(lines_by_page: list[list[str]]) -> bool | None:
+    """Which way cash to close goes. None when the form has the two boxes and they do not say."""
+    # The form prints each box before its word. A box anywhere else makes the line unclear.
+    marks = {None if m[3] else tuple(bool(re.search(rf"[{_MARK}]", box or "")) for box in m.groups()[:2])
+             for lines in lines_by_page for line in lines for m in _CASH_DIRECTION.finditer(line)}
+    if not marks or marks == {(True, False)}:
+        return False
+    return True if marks == {(False, True)} else None
+
+
 def _financial_fields(lines_by_page: list[list[str]], *, estimate: bool) -> dict[str, Any]:
     """Keep the displayed token and physical page from the same match used to normalize it."""
     pages = ["\n".join(lines) for lines in lines_by_page]
@@ -185,7 +208,7 @@ def _financial_fields(lines_by_page: list[list[str]], *, estimate: bool) -> dict
     rate = r"([0-9]+(?:\.[0-9]+)?%)"
     capture("loan_amount_minor", r"Loan\s+Amount\s*" + money)
     capture("note_rate_pct", r"Interest\s+Rate\s+" + rate, _rate)
-    capture("loan_term_months", r"Loan\s+Term\s+([0-9]{1,3})\s*years?", lambda years: int(years) * 12)
+    capture("loan_term_months", r"Loan\s+Term\s+([0-9]{1,3}\s*(?:years?|yrs?\.?)(?:,?\s*[0-9]{1,2}\s*(?:months?|mos?\b\.?))?)", _months)
     capture("sale_price_minor", r"Sale\s+Price\s*" + money)
     calculation("apr_pct", r"Annual\s+Percentage\s+Rate\s*\(APR\)", _RATE_VALUE, _rate)
     calculation("total_interest_percentage_pct", r"Total\s+Interest\s+Percentage\s*\(TIP\)", _RATE_VALUE, _rate)
@@ -203,6 +226,13 @@ def _financial_fields(lines_by_page: list[list[str]], *, estimate: bool) -> dict
         calculation("amount_financed_minor", r"Amount\s+Financed\.", _MONEY_VALUE, flags=0)
         calculation("total_of_payments_minor", r"Total\s+of\s+Payments\.", _MONEY_VALUE)
         capture("seller_credits_minor", r"Seller\s+Credit\s+" + money)
+    cash = "estimated_cash_to_close_minor" if estimate else "cash_to_close_minor"
+    if fields[cash][0]:
+        to_borrower = _paid_to_borrower(lines_by_page)
+        if to_borrower is None:
+            fields[cash] = (None, ExtractionStatus.AMBIGUOUS)
+        elif to_borrower:
+            fields[cash] = (-fields[cash][0], ExtractionStatus.EXTRACTED)
     pp = _extract_projected_payments(lines_by_page)
     for index, name in enumerate(("principal_interest_payment_minor", "mortgage_insurance_minor", "estimated_escrow_minor")):
         if pp:
@@ -216,25 +246,33 @@ def _financial_fields(lines_by_page: list[list[str]], *, estimate: bool) -> dict
 def _extract_projected_payments(lines_by_page: list[list[str]]) -> dict[str, Any] | None:
     """Extract P&I, mortgage insurance, and escrow from the Projected Payments table.
 
-    The three labels appear together on one page, followed by three amounts on
-    the next lines. Matching them together prevents cross-label contamination.
+    The three labels appear together on one page, followed by the amounts for
+    the first years: one payment, then two lines that start with "+". A dash
+    there means none, so it must not be skipped for the next line's figure.
     """
+    amount = r"[0-9][0-9,.]*"
     for page_index, lines in enumerate(lines_by_page, 1):
         page_text = "\n".join(lines)
         m = re.search(
             r"Principal\s*&\s*Interest.*?Mortgage\s+Insurance.*?Estimated\s+Escrow.*?"
-            r"Amount can increase over time.*?"
-            r"\$([0-9][0-9,\.]*).*?\+\s*\$?([0-9][0-9,\.]*).*?\+\s*\$?([0-9][0-9,\.]*)",
+            rf"Amount can increase over time.*?\$({amount})(.*)",
             page_text, re.IGNORECASE | re.DOTALL,
         )
-        if m:
-            return {
-                "raw": m.groups(),
-                "principal_interest_payment_minor": _money(m.group(1)),
-                "mortgage_insurance_minor": _money(m.group(2)),
-                "estimated_escrow_minor": _money(m.group(3)),
-                "page": page_index,
-            }
+        if not m:
+            continue
+        # The first years come first: on the payment's own line, or first on each of the next two lines.
+        same_line, *below = [re.findall(rf"\+\s*\$?({amount}|[{_DASH}])", line) for line in m[2].split("\n")]
+        pair = same_line[:2] or [found[0] for found in below if found][:2]
+        if len(pair) < 2:
+            continue
+        insurance, escrow = (0 if raw in _DASH else _money(raw) for raw in pair)
+        return {
+            "raw": (m[1], *pair),
+            "principal_interest_payment_minor": _money(m[1]),
+            "mortgage_insurance_minor": insurance,
+            "estimated_escrow_minor": escrow,
+            "page": page_index,
+        }
     return None
 
 
@@ -242,6 +280,8 @@ def _rate(value: str | None) -> str | None:
     """Normalize a rate string like '3.875%' to a decimal string '3.875'."""
     if value is None:
         return None
+    if re.match(r"\s*[-–—−]", value):
+        return None  # a negative rate is not a rate we know how to read; dropping the sign would invent one
     cleaned = re.sub(r"[^0-9.]", "", value)
     if not cleaned:
         return None
@@ -273,20 +313,23 @@ def _first_match(pattern: str, text: str, flags: int = re.IGNORECASE) -> str | N
     return m.group(1).strip() if m.lastindex else m.group(0).strip()
 
 
-# Lines that are never fee rows: page headers/footers, identifiers, addresses.
+# Lines on a fee page that carry an amount and are not fees. Whole phrases: "Lender" alone would drop a lender's fee.
 _NON_FEE = re.compile(
     r"^(PAGE\s+\d+\s+OF\s+\d+|CLOSING\s+DISCLOSURE|LOAN\s+ESTIMATE|LOAN\s+ID|"
-    r"MIC\s*#|FILE\s*#|NMLS|ADDRESS|EMAIL|PHONE|CONTACT|QUESTIONS|BY SIGNING|"
-    r"CONFIRM\s+RECEIPT|APPLICANT|CO-APPLICANT|DATE\s+ISSUED|CLOSING\s+DATE|"
-    r"DISBURSEMENT|SETTLEMENT|PROPERTY\s+[0-9]|TRANSACTION|LOAN\s+INFORMATION|"
-    r"CLOSING\s+INFORMATION|COSTS\s+AT\s+CLOSING|Loan\s+Information|"
-    r"Closing\s+Information|Transaction\s+Information|Borrower|Seller|Lender|"
-    r"Additional Information|Other Considerations|Assumption|"
-    r"Homeowner's Insurance\s|Late Payment|Refinance|Servicing|Contract Details|"
-    r"Liability after|Tax Deductions|Total of Payments|Finance Charge\.|"
-    r"Amount Financed\.|Annual Percentage|Total Interest|Loan Calculations)",
+    r"Lender\s+Credits?\b|Seller\s+Credits?\b|Total\s+of\s+Payments|Finance\s+Charge\.|"
+    r"Amount\s+Financed\.|Annual\s+Percentage|Total\s+Interest|Loan\s+Calculations|"
+    r"TOTAL\s+(?:LOAN|OTHER|CLOSING)\s+COSTS|(?:Loan|Other|Closing)\s+Costs\s+Subtotals)",
     re.IGNORECASE,
 )
+
+
+def _loan_id(text: str) -> str | None:
+    """The loan number most pages carry. The form's own footer can run straight into the next words."""
+    found = [re.sub(r"(?:LOAN|CLOSING)$", "", value.rstrip("-_./")) for value in
+             re.findall(r"LOAN\s+ID\s*#\s*(?!MIC\b)([A-Za-z0-9][A-Za-z0-9\-_./]*)", text, re.IGNORECASE)]
+    found = [value for value in found if value]
+    return max(found, key=found.count) if found else None
+
 
 def _detect_document_type(lines_by_page: list[list[str]]) -> str | None:
     """Return 'loan_estimate' or 'closing_disclosure' if a TRID form is found."""
@@ -325,7 +368,7 @@ def _extract_loan_estimate(lines_by_page: list[list[str]]) -> dict[str, Any]:
     fields["closing_date"] = (None, ExtractionStatus.MISSING)
 
     # Loan ID
-    loan_id = _first_match(r"LOAN\s+ID\s*#\s*([A-Za-z0-9]+)", text)
+    loan_id = _loan_id(text)
     fields["loan_id"] = (loan_id, ExtractionStatus.EXTRACTED if loan_id else ExtractionStatus.MISSING)
 
     fields.update(_financial_fields(lines_by_page, estimate=True))
@@ -392,7 +435,7 @@ def _extract_closing_disclosure(lines_by_page: list[list[str]]) -> dict[str, Any
                                    ExtractionStatus.EXTRACTED if disb else ExtractionStatus.MISSING)
 
     # Loan ID
-    loan_id = _first_match(r"LOAN\s+ID\s*#\s*([A-Za-z0-9]+)", text)
+    loan_id = _loan_id(text)
     fields["loan_id"] = (loan_id, ExtractionStatus.EXTRACTED if loan_id else ExtractionStatus.MISSING)
 
     # MIC number
@@ -439,7 +482,7 @@ def _extract_closing_disclosure(lines_by_page: list[list[str]]) -> dict[str, Any
     fields["seller"] = (seller.strip() if seller else None,
                         ExtractionStatus.EXTRACTED if seller else ExtractionStatus.MISSING)
 
-    lender = _first_match(r"Lender\s+(.{1,80}?)(?=\s+Loan\s+Information|\s*$)", text)
+    lender = _first_match(r"Lender\s+(?!Credits)(.{1,80}?)(?=\s+Loan\s+Information|\s*$)", text)
     fields["lender"] = (lender.strip() if lender else None,
                         ExtractionStatus.EXTRACTED if lender else ExtractionStatus.MISSING)
 
@@ -467,10 +510,13 @@ _SECTION_HEADER = re.compile(r"^([A-I])\.\s+(.+)")
 # but are totals/rollups, not individual fees.
 _CASH_TO_CLOSE = re.compile(
     r"^([J-Z]\.\s|[A-Z]\s*\+|Total\s+Closing\s+Costs|Closing\s+Costs\s+Financed|"
-    r"Down\s*Payment|Deposit|Funds\s+for\s+Borrower|Adjustments\s+and\s+Other\s+Credits|"
+    r"Down\s*Payment|Deposit\s*$|Funds\s+for\s+Borrower|Adjustments\s+and\s+Other\s+Credits|"
     r"Estimated\s+Cash\s+to\s+Close)",
     re.IGNORECASE,
 )
+
+# The one row that lowers the total. Some forms print it without a dollar sign.
+_AGGREGATE = re.compile(rf"^(?:\d{{1,2}}\s+)?(Aggregate\s+Adjustment)\s*(([{_DASH}])?\s*\$?([0-9][0-9,]*(?:\.[0-9]{{1,2}})?))$", re.IGNORECASE)
 
 # "$17.44 per day" / "$100.83 per month" are unit prices, not the row total.
 _UNIT_PRICE_SUFFIX = re.compile(
@@ -508,41 +554,38 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
             # Payer column headers on CD page 2
             if "Borrower-Paid" in line or "Seller-Paid" in line:
                 continue
-            # Fee line
-            if current_section is None or _NON_FEE.match(line):
+            # Fee line. D and I are totals; what follows them is cash to close, not fees.
+            if current_section in (None, "D", "I") or _NON_FEE.match(line):
                 continue
-            # A text stream loses payer columns. Never choose one of several amounts.
-            all_amounts = list(re.finditer(r"\$[0-9][0-9,.]*", line))
-            amount_matches = [match for match in all_amounts
-                              if not _UNIT_PRICE_SUFFIX.match(line[match.end():])]
-            if not amount_matches:
-                continue
-            first = amount_matches[0]
-            amount = _money(first.group(0)) if len(amount_matches) == 1 else None
-            label = line[:first.start()].strip()
-            # Remove leading item numbers like "01 "
-            label = re.sub(r"^\d{1,2}\s+", "", label).strip()
-            # Remove trailing section letter remnants
-            label = re.sub(r"\s+[A-I]\s*$", "", label).strip()
-            if not label:
-                continue
-            # Skip section-header lines (label starts with "A. ", "B. ", etc.)
-            if _SECTION_HEADER.match(label):
-                continue
-            # Skip section-total and subtotal lines
-            if label.upper().startswith("TOTAL") or "SUBTOTAL" in label.upper():
-                continue
-            # Skip cash-to-close summary rows that share the fee-table page
-            if _CASH_TO_CLOSE.match(label):
-                continue
-            # Skip lines where the label looks like a page footer
-            if _NON_FEE.match(label):
-                continue
+            adjustment = _AGGREGATE.match(line)
+            if adjustment:
+                label, amount_text, minus = adjustment[1], adjustment[2], adjustment[3]
+                amount = _money(adjustment[4])
+                amount = -amount if minus and amount is not None else amount
+            else:
+                # A text stream loses payer columns. Never choose one of several amounts.
+                amounts = [match for match in re.finditer(r"\$[0-9][0-9,.]*", line)
+                           if not _UNIT_PRICE_SUFFIX.match(line[match.end():])]
+                if not amounts:
+                    continue
+                amount_text = amounts[0].group(0)
+                amount = _money(amount_text) if len(amounts) == 1 else None
+                label = line[:amounts[0].start()].strip()
+                # A dash may be a minus sign or only punctuation, so the amount is left for a person.
+                if re.search(rf"\s[{_DASH}]$", label):
+                    amount, amount_text = None, f"{label[-1]} {amount_text}"
+                    label = label[:-1].strip()
+                # Remove leading item numbers like "01 " and trailing section letter remnants
+                label = re.sub(r"^\d{1,2}\s+", "", label)
+                label = re.sub(r"\s+[A-I]\s*$", "", label).strip()
+                # Totals and cash-to-close rows share the fee-table page
+                if not label or _SECTION_HEADER.match(label) or _CASH_TO_CLOSE.match(label) or _NON_FEE.match(label):
+                    continue
             fees.append({
                 "section": current_section,
                 "label": label,
                 "amount_minor": amount,
-                "amount_text": first.group(0),
+                "amount_text": amount_text,
                 "page": page_index,
                 "payer": None,
                 "provider_choice": None,
@@ -715,12 +758,20 @@ def main() -> None:
     import sys
     import json
 
+    if sys.platform.startswith("linux"):
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024,) * 2)
+        resource.setrlimit(resource.RLIMIT_CPU, (5, 6))
     try:
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
         if not 0 < len(data) <= MAX_BYTES:
             result = {"reason": UNSUPPORTED, "rejected": False}
         else:
-            result = parse(data)
+            with apply_configuration(maximum_declared_stream_length=MAX_BYTES, array_based_stream_maximum_output_length=MAX_DECODED,
+                                     zlib_maximum_output_length=MAX_DECODED, lzw_maximum_output_length=MAX_DECODED,
+                                     run_length_maximum_output_length=MAX_DECODED, brotli_maximum_output_length=MAX_DECODED):
+                result = parse(data)
     except Exception:
         result = {"reason": UNSUPPORTED, "rejected": False}
     sys.stdout.write(json.dumps(result))

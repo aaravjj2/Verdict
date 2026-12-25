@@ -1,5 +1,6 @@
 // The title company's own page: who is signed in, the fee revision tasks assigned to this title company,
 // and the evidence it can submit for each. Exports the page object for the assistant.
+import { initAskLender } from "./ask-lender.js";
 import { SITE } from "./config.js";
 import { PortalStore } from "./store.js";
 
@@ -32,8 +33,9 @@ export class App {
   paintWho() {
     const session = PortalStore.session();
     this.who.replaceChildren();
+    document.querySelector("#staff").hidden = !session;
     if (!session) {
-      this.who.append(el("span", "Not signed in. In this sandbox, open this site from the lender workspace while acting as the title company; the workspace hands this site its own title-company credential.", "muted"));
+      this.who.append(el("span", "Staff are signed in from the lender's workspace.", "muted"));
       return;
     }
     const out = el("button", "Sign out", "secondary");
@@ -121,4 +123,5 @@ export class App {
 App.page = new App();
 if (document.querySelector("#tasks")) {
   App.page.start();
+  initAskLender();
 }

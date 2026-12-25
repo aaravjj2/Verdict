@@ -6,10 +6,6 @@ export const store = {
   me: null,
   organization: null,
   mode: "connecting", // connecting | live | unavailable | signed-out
-  theme: "editorial",
-  system: "a",
-  capabilityNote: "",
-  draft: {}, // in-memory only: survives an expired-session re-auth in this tab
   lastError: null,
 
   set(patch) {
@@ -29,49 +25,11 @@ export const store = {
   },
 };
 
-export function themeFromUrl() {
-  const value = new URLSearchParams(location.search).get("theme");
-  return ["editorial", "architectural", "precision"].includes(value) ? value : null;
-}
-
-export function applyTheme(theme) {
-  const next = ["editorial", "architectural", "precision"].includes(theme) ? theme : "editorial";
-  document.documentElement.dataset.theme = next;
-  store.theme = next;
-  try {
-    const url = new URL(location.href);
-    if (next === "editorial") url.searchParams.delete("theme");
-    else url.searchParams.set("theme", next);
-    history.replaceState(history.state, "", url);
-  } catch { /* file:// or sandboxed context */ }
-}
-
-export function systemFromUrl() {
-  const value = new URLSearchParams(location.search).get("system");
-  return ["a", "b", "c"].includes(value) ? value : null;
-}
-
-// A layout system selects its natural typographic identity, so the three systems
-// read as three products rather than three colour schemes. An explicit ?theme=
-// still wins for review purposes.
-export function applySystem(system, { keepTheme = false } = {}) {
-  const next = ["a", "b", "c"].includes(system) ? system : "a";
-  document.documentElement.dataset.system = next;
-  store.system = next;
-  if (!keepTheme) applyTheme({ a: "editorial", b: "precision", c: "architectural" }[next]);
-  try {
-    const url = new URL(location.href);
-    if (next === "a") url.searchParams.delete("system");
-    else url.searchParams.set("system", next);
-    history.replaceState(history.state, "", url);
-  } catch { /* file:// or sandboxed context */ }
-}
-
 export async function loadSession() {
   try {
     const me = await api.me();
     store.set({ me, mode: "live", lastError: null });
-    // Only roles that may read the organisation ask for it; a predictable 403
+    // Only roles that may read the organization ask for it; a predictable 403
     // would otherwise show up as console noise on every visit.
     if ((me.actions || []).includes("organization.read") || me.role === "org_admin") {
       try {
@@ -99,16 +57,5 @@ export async function signOut() {
       if (name && name.startsWith("verdict.evidence-review.setup")) sessionStorage.removeItem(name);
     }
   } catch { /* storage can be unavailable; the in-memory setup is scoped per principal */ }
-  store.set({ me: null, organization: null, mode: "signed-out", draft: {} });
-}
-
-// Field-level draft preservation: a recoverable failure must never blank a form.
-export function saveDraft(key, values) {
-  store.draft[key] = { ...values, at: Date.now() };
-}
-export function readDraft(key) {
-  return store.draft[key] || null;
-}
-export function clearDraft(key) {
-  delete store.draft[key];
+  store.set({ me: null, organization: null, mode: "signed-out" });
 }

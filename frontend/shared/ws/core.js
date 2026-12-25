@@ -2,7 +2,7 @@
  *
  * One functional core: the same API client, session, permission set and
  * contracts as the accepted Round 9 application. What differs between the two
- * candidates is composition, not behaviour.
+ * candidates is composition, not behavior.
  *
  * The frontend never recomputes authoritative financial values. Differences,
  * cures and tolerances are read from the evaluation payload; the only
@@ -34,6 +34,10 @@ export async function taskReceipt(taskId, submissionId, receiptUrl = null) {
 export const comp = document.documentElement.dataset.composition === "ledger" ? "ledger" : "instrument";
 
 export const me = () => store.me || {};
+/** Who did it, from an audit reference such as "principal:…" or "agent:…:run_…". */
+export const actorName = (ref, none = "") => !ref ? none : String(ref).includes("system") ? "System"
+  : String(ref).startsWith("agent:") ? "An agent"
+    : String(ref).includes(me().principal_id || "∅") ? "You" : "Another account";
 export const role = () => me().role || "";
 export const principal = () => me().principal_id || "";
 export const actions = () => me().actions || [];
@@ -46,7 +50,7 @@ export const canDecide = () => role() === "approver" || can("proposal.decide");
 export const canManage = () => isAdmin() || can("organization.manage");
 export const canAudit = () => can("audit.read") || canLoans();
 
-export const roleLabel = () => ({
+export const roleName = (value) => ({
   org_admin: "Administrator",
   closer: "Closing specialist",
   approver: "Independent approver",
@@ -54,7 +58,8 @@ export const roleLabel = () => ({
   counterparty: "Counterparty",
   insurance_peer: "Insurer",
   title_peer: "Title agent",
-}[role()] || titleCase(role() || "Member"));
+}[value] || titleCase(value || "Member"));
+export const roleLabel = () => roleName(role());
 
 const NAV = [
   ["overview", "Overview"],
@@ -79,7 +84,7 @@ export function nav() {
   };
   return NAV.filter(([id]) => allowed[id]).map(([id, label], i) => ({
     id,
-    label: id === "overview" && isAdmin() ? "Organisation" : id === "settings" ? "People & access" : label,
+    label: id === "overview" && isAdmin() ? "Organization" : id === "settings" ? "People & access" : label,
     index: String(i + 1).padStart(2, "0"),
   }));
 }
@@ -101,7 +106,7 @@ export function mountShell() {
   const rail = `
     <aside class="rail" aria-label="Workspace">
       <a class="rail__brand" href="#/overview"><span>V</span><b>Verdict</b></a>
-      <nav class="rail__nav">${navMarkup({ rail: true })}</nav>
+      <nav class="rail__nav" aria-label="Workspace rail">${navMarkup({ rail: true })}</nav>
       <div class="rail__foot">
         <span class="rail__who">${esc(me().display_name || "Member")}</span>
         <span class="rail__role">${esc(roleLabel())}</span>
@@ -126,7 +131,7 @@ export function mountShell() {
       </div>
       <nav class="mast__nav" aria-label="Workspace">${navMarkup({ rail: false })}</nav>
     </header>`;
-  const colophon = `<footer class="colophon"><span>Local synthetic workspace</span><span>No funds are released by Verdict</span><span>Every decision is receipted</span></footer>`;
+  const colophon = `<footer class="colophon"><span>Synthetic workspace</span><span>No funds are released by Verdict</span><span>Every decision is receipted</span></footer>`;
 
   const root = document.getElementById("app");
   root.innerHTML = `
@@ -159,6 +164,20 @@ export const view = () => document.getElementById("view");
 export function paint(html) {
   const node = view();
   if (node) node.innerHTML = html;
+}
+
+/** Remembers a control so the same one can be found after its screen was redrawn. Numbers are ignored
+ * in its own name, because amounts and versions are what a redraw changes. */
+export function bookmark(node) {
+  const name = (item) => {
+    const own = item.matches("details") ? item.querySelector("summary") : item;
+    const around = item.parentElement?.closest("article, li, tr, section");
+    return `${(own?.getAttribute("aria-label") || item.name || own?.textContent || "").replace(/\d+/g, "").trim()}|${around?.textContent.trim().slice(0, 60) || ""}`;
+  };
+  const wanted = name(node);
+  const same = () => [...(view()?.querySelectorAll(node.tagName) || [])].filter((item) => name(item) === wanted);
+  const at = same().indexOf(node);
+  return () => (at < 0 ? null : same()[at] || null);
 }
 
 const ROUTE_TITLES = {
@@ -219,16 +238,22 @@ export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many
 
 /* ── data ───────────────────────────────────────────────────────────────── */
 
+/** For a part of a screen this account may not read. Any other failure is an error, never "nothing recorded". */
+export const optional = (fallback) => (error) => {
+  if ([403, 404].includes(error.status)) return fallback;
+  throw error;
+};
+
 export async function loanBundle(id) {
   const loan = await api.loan(id);
   const [evaluation, tasksPage, proposalsPage, auditPage, artifactsPage] = await Promise.all([
-    loan.latest_evaluation_id ? api.evaluation(loan.latest_evaluation_id).catch(() => null) : Promise.resolve(null),
-    api.tasks(id).catch(() => ({ items: [] })),
-    api.proposals(id).catch(() => ({ items: [] })),
-    api.audit(id).catch(() => ({ items: [] })),
+    loan.latest_evaluation_id ? api.evaluation(loan.latest_evaluation_id).catch(optional(null)) : Promise.resolve(null),
+    api.tasks(id).catch(optional({ items: [] })),
+    api.proposals(id).catch(optional({ items: [] })),
+    api.audit(id).catch(optional({ items: [] })),
     // Intake history is the server's own record of every upload attempt; it is
     // read only when a case is open, and a missing read never invents one.
-    api.artifacts(id).catch(() => ({ items: [] })),
+    api.artifacts(id).catch(optional({ items: [] })),
   ]);
   return {
     loan,
@@ -260,17 +285,6 @@ export function feeRows(loan) {
     }
   }
   return [...rows.values()];
-}
-
-/** The server's own per-fee calculation, keyed by fee_key. */
-export function movementIndex(evaluation) {
-  const index = new Map();
-  for (const finding of evaluation?.findings || []) {
-    for (const line of finding.intermediates?.lines || []) {
-      if (!index.has(line.fee_key)) index.set(line.fee_key, { ...line, rule_id: finding.rule_id, finding_id: finding.finding_id });
-    }
-  }
-  return index;
 }
 
 export const isStale = (proposal, loan) => Number(proposal?.expected_version) !== Number(loan?.version);
@@ -305,9 +319,15 @@ export function relatedTask(tasks, finding) {
   return tasks.find((task) => task.finding_id && task.finding_id === finding.finding_id) || null;
 }
 
+const UNCHECKED = { TRID_ZERO: "Fees that may not rise", TRID_TEN: "The ten-percent fees", TRID_CURE: "The borrower's credit",
+  APR_REGULAR: "The APR", FINANCE_CHARGE: "The finance charge" };
+/** The finance-charge check can fail on either figure; only one of them is an understatement. */
+export const understated = (finding) => finding?.amount_minor > (finding?.inputs?.threshold_minor ?? 0);
+
 /** A plain-language line for a finding, built only from the server's own
  * per-fee lines. It never replaces the server summary, which stays available. */
 export function findingHeadline(finding, loan) {
+  if (finding.status === "UNKNOWN" && UNCHECKED[finding.rule_id]) return `${UNCHECKED[finding.rule_id]} could not be checked: information is missing`;
   const moved = (finding.intermediates?.lines || []).filter((line) => line.excess_minor);
   if (moved.length === 1) {
     const fee = feeRows(loan).find((row) => row.key === moved[0].fee_key);
@@ -320,6 +340,8 @@ export function findingHeadline(finding, loan) {
   if (finding.rule_id === "TRID_TEN" && aggregate) {
     return `The ten-percent aggregate exceeded its cap by ${plainMoney(aggregate)}`;
   }
+  if (finding.rule_id === "TRID_ZERO" && finding.status === "PASS") return "No zero-tolerance fee went up";
+  if (finding.rule_id === "TRID_TEN" && finding.status === "PASS") return "The ten-percent aggregate is within its cap";
   if (finding.rule_id === "TRID_CURE") {
     const shortfall = finding.intermediates?.shortfall_minor ?? 0;
     const required = finding.intermediates?.required_cure_minor;
@@ -328,7 +350,9 @@ export function findingHeadline(finding, loan) {
       : `The recorded credit covers the ${plainMoney(required)} required cure`;
   }
   if (finding.rule_id === "APR_REGULAR") return finding.status === "PASS" ? "APR is within the permitted tolerance" : "APR is outside the permitted tolerance";
-  if (finding.rule_id === "FINANCE_CHARGE") return finding.status === "PASS" ? "Finance-charge understatement is within tolerance" : "Finance charge is understated beyond tolerance";
+  if (finding.rule_id === "FINANCE_CHARGE") return finding.status === "PASS" ? "Finance-charge understatement is within tolerance"
+    : understated(finding) ? "Finance charge is understated beyond tolerance"
+      : `Amount financed is disclosed as ${plainMoney(finding.inputs?.disclosed_amount_financed_minor)}; the loan's figures give ${plainMoney(finding.intermediates?.amount_financed_minor)}`;
   if (finding.rule_id === "HAZARD_INSURANCE") return hazardHeadline(finding);
   if (finding.rule_id === "DTI_SENSITIVITY" && finding.status === "NOT_APPLICABLE") return "Debt-to-income check does not apply to this file";
   return finding.summary || titleCase(String(finding.rule_id || "finding").replace(/_/g, " "));
@@ -376,11 +400,11 @@ export function toast(message, tone = "info") {
     node = document.createElement("div");
     node.id = "ws-toast";
     node.className = "toast";
-    node.setAttribute("role", "status");
-    node.setAttribute("aria-live", "polite");
     document.body.appendChild(node);
   }
   node.className = `toast is-visible toast--${tone}`;
+  node.setAttribute("role", tone === "bad" ? "alert" : "status");
+  node.setAttribute("aria-live", tone === "bad" ? "assertive" : "polite");
   node.textContent = message;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => node.classList.remove("is-visible"), 4800);
@@ -391,19 +415,33 @@ export function notice(title, body, tone = "info", extra = "") {
     <p class="notice__title">${esc(title)}</p><div class="notice__body">${body}</div>${extra}</div>`;
 }
 
+/** The sign-in page, with the way back to this screen. */
+export const signInAgain = () => `signin.html?expired=1&amp;next=${encodeURIComponent(location.hash || "#/overview")}`;
+
+// Not every place that meets an ended session has room for a notice and a link: put one on top of the screen
+// unless the screen, given a moment to show the error itself, already has it.
+globalThis.addEventListener?.("verdict:session-ended", () => setTimeout(() => {
+  if (!view() || document.querySelector('#view a[href^="signin.html"], [role="dialog"] a[href^="signin.html"]')) return;
+  view().insertAdjacentHTML("afterbegin", errorNotice({ status: 401 }));
+}, 400));
+
 export function errorNotice(error, { retry = "" } = {}) {
   const status = error?.status;
   if (status === 0) {
     return notice("Workspace unavailable", "<p>The browser could not reach the API on this origin. Nothing was saved.</p>", "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
   }
   if (status === 401) {
-    return notice("Session ended", "<p>The server ended this session. Sign in again; unsent fields in this page are kept until you leave.</p>", "warn", `<a class="btn" href="signin.html?expired=1">Sign in again</a>`);
+    return notice("Session ended", "<p>The server ended this session. Sign in again; unsent fields in this page are kept until you leave.</p>", "warn", `<a class="btn" href="${signInAgain()}">Sign in again</a>`);
   }
   if (status === 403) {
     return notice("Not permitted for this account", `<p>${esc(error.message)}</p><p class="fine">The server refused the operation; it is not hidden by this interface.</p>`, "warn");
   }
   if (status === 409) {
-    return notice("The case moved while you were working", "<p>This action was written against an older version, so the server did not apply it. Re-read the case before deciding again.</p>", "warn", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
+    const versionConflict = new Set(["STALE_VERSION", "STALE_STATE", "PROPOSAL_STALE", "EVALUATION_STALE", "CONCURRENT_WRITE", "TASK_STALE"]).has(error?.code);
+    if (versionConflict) {
+      return notice("The case moved while you were working", "<p>This action was written against an older version, so the server did not apply it. Re-read the case before deciding again.</p>", "warn", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
+    }
+    return notice("Request conflicted with current state", `<p>${esc(error?.message || "The server could not apply this request because it conflicts with current state.")}</p>${error?.correlation ? `<p class="fine">Reference ${esc(error.correlation)}</p>` : ""}`, "warn", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
   }
   return notice("That request did not complete", `<p>${esc(error?.message || "The server returned an error.")}</p>${error?.correlation ? `<p class="fine">Reference ${esc(error.correlation)}</p>` : ""}`, "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
 }
@@ -424,8 +462,18 @@ export function skeleton(rows = 4) {
 
 /* A small modal that awaits the confirm handler and reports failures inline.
  * Core's dialog closes optimistically; approval and submission must not. */
+/** After an action replaces the page: start at its top, with the heading focused so it is also announced. */
+export function showTop() {
+  window.scrollTo(0, 0);
+  const heading = document.querySelector("main h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
 export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false }) {
   const previous = document.activeElement;
+  const again = previous && bookmark(previous);
   const wrapper = document.createElement("div");
   wrapper.className = "sheet-backdrop";
   wrapper.innerHTML = `
@@ -442,10 +490,13 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   document.body.appendChild(wrapper);
   const dialog = wrapper.querySelector(".sheet");
   const focusables = () => [...wrapper.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')];
+  // Back, or any move to another screen, must not leave this dialog over it.
+  const onLeave = () => close();
   const close = (reason = "dismiss") => {
     wrapper.remove();
+    window.removeEventListener("hashchange", onLeave);
     document.removeEventListener("keydown", onKey);
-    if (previous?.focus) previous.focus();
+    (previous?.isConnected ? previous : again?.())?.focus?.();
     if (reason === "cancel") onCancel?.();
   };
   function onKey(event) {
@@ -461,6 +512,7 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
   document.addEventListener("keydown", onKey);
+  window.addEventListener("hashchange", onLeave);
   wrapper.addEventListener("click", (event) => {
     if (event.target === wrapper) close("cancel");
     if (event.target.closest("[data-close]")) close("cancel");
@@ -492,11 +544,6 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   return { close, dialog };
 }
 
-/* Retained for callers that only need a confirmation with no write. */
-export function confirmSheet(title, body, confirm, onConfirm) {
-  return sheet({ title, body: `<p>${esc(body)}</p>`, confirm, onConfirm });
-}
-
 export function tabRow(items, active, hrefBase) {
   return `<nav class="tabs" aria-label="Sections">${items.map(([id, label, count]) => `
     <a href="${hrefBase}/${id}" class="tab"${id === active ? ' aria-current="page"' : ""}>${esc(label)}${count != null ? `<span class="tab__n">${esc(count)}</span>` : ""}</a>`).join("")}</nav>`;
@@ -515,12 +562,4 @@ export async function busy(button, work) {
     button.textContent = label;
   }
 }
-
-export const debounce = (fn, ms = 240) => {
-  let timer;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
-  };
-};
 /* Round 14 unified product candidate. The accepted Round 11 core is copied here; edits stay isolated. */

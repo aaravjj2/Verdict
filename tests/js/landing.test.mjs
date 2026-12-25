@@ -1,0 +1,183 @@
+// Unit tests for the landing page sample case checker and static page invariants.
+// Run: node --test tests/js/landing.test.mjs
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import { buildCaseCheck, formatCents } from "../../frontend/lib/case-check.js";
+
+const ROOT = new URL("../../", import.meta.url);
+const readText = (rel) => readFile(new URL(rel, ROOT), "utf8");
+
+function heldPayload() {
+  return {
+    case_ref: "SYN-DEMO-0001",
+    capability: "explain_tolerance_findings",
+    data: {
+      case_ref: "SYN-DEMO-0001",
+      evaluation_id: "eval-283b9a2c09cc96c9",
+      evaluation_status: "HELD",
+      amounts: {
+        finance_charge_understatement_minor: 49500,
+        trid_cure_minor: 61500,
+        trid_cure_shortfall_minor: 61500,
+      },
+      findings: [
+        { finding_id: "fnd-1", rule_id: "TRID_ZERO", status: "FAIL", amount_minor: 49500, summary: "49500 minor units" },
+        { finding_id: "fnd-2", rule_id: "TRID_TEN", status: "FAIL", amount_minor: 12000, summary: "12000 minor units" },
+        { finding_id: "fnd-3", rule_id: "TRID_CURE", status: "FAIL", amount_minor: 61500, summary: "61500 minor units" },
+        { finding_id: "fnd-4", rule_id: "APR_REGULAR", status: "PASS", amount_minor: null, summary: "ok" },
+      ],
+    },
+  };
+}
+
+function allText(result) {
+  return [
+    ...result.rows.flatMap((r) => [r.label, r.value]),
+    result.note,
+    result.link?.label,
+  ].filter(Boolean).join(" ");
+}
+
+test("buildCaseCheck turns a held case into three plain rows without codes or ids", () => {
+  const result = buildCaseCheck(heldPayload());
+  assert.equal(result.state, "held");
+  assert.deepEqual(
+    result.rows.map((r) => r.value),
+    ["$495.00", "$120.00", "$615.00"],
+  );
+  assert.deepEqual(result.link, { label: "Ask the agent why", href: "agent/#assistant" });
+
+  const text = allText(result);
+  assert.match(text, /held until a person decides/i);
+  assert.doesNotMatch(text, /TRID_ZERO|TRID_TEN|TRID_CURE|APR_REGULAR|FINANCE_CHARGE/);
+  assert.doesNotMatch(text, /eval-|fnd-|SYN-DEMO-0001/);
+  assert.doesNotMatch(text, /minor units/i);
+  assert.doesNotMatch(text, /!/);
+});
+
+test("buildCaseCheck shows a row only when its finding has status FAIL", () => {
+  const payload = heldPayload();
+  payload.data.findings[1].status = "PASS";
+  payload.data.findings[2].status = "PASS";
+
+  const result = buildCaseCheck(payload);
+  assert.equal(result.state, "held");
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].value, "$495.00");
+});
+
+test("buildCaseCheck reports agreement with no owed or held wording when nothing fails", () => {
+  const payload = heldPayload();
+  payload.data.amounts.trid_cure_shortfall_minor = 0;
+  for (const finding of payload.data.findings) finding.status = "PASS";
+
+  const result = buildCaseCheck(payload);
+  assert.equal(result.state, "agreed");
+  assert.deepEqual(result.rows, []);
+  assert.equal(result.link, null);
+  const text = allText(result);
+  assert.match(text, /figures agree/i);
+  assert.doesNotMatch(text, /owed|owes|held|\$/i);
+});
+
+test("buildCaseCheck rejects wrong shapes and missing evaluations without amounts", () => {
+  const badZero = heldPayload();
+  badZero.data.findings[0].amount_minor = 495.5;
+
+  const badCure = heldPayload();
+  delete badCure.data.amounts.trid_cure_shortfall_minor;
+
+  const shapes = [
+    null,
+    undefined,
+    [],
+    {},
+    { data: null },
+    { data: { evaluation_id: null, amounts: null, findings: [] } },
+    { data: { evaluation_id: "eval-1", amounts: {}, findings: "not-an-array" } },
+    { data: { evaluation_id: "eval-1", amounts: {}, findings: [{ rule_id: "TRID_ZERO" }] } },
+    badZero,
+    badCure,
+  ];
+
+  for (const shape of shapes) {
+    const result = buildCaseCheck(shape);
+    assert.equal(result.state, "error");
+    assert.deepEqual(result.rows, []);
+    assert.equal(result.link, null);
+    assert.equal(result.note, "The check did not run.");
+    assert.doesNotMatch(allText(result), /\$/);
+  }
+});
+
+test("formatCents and buildCaseCheck format large integer cents without floating-point drift", () => {
+  assert.equal(formatCents(0), "$0.00");
+  assert.equal(formatCents(5), "$0.05");
+  assert.equal(formatCents(123456), "$1,234.56");
+  assert.equal(formatCents(-505), "-$5.05");
+  assert.equal(formatCents(Number.MAX_SAFE_INTEGER), "$90,071,992,547,409.91");
+  assert.equal(formatCents(900719925474099312345n), "$9,007,199,254,740,993,123.45");
+  assert.equal(formatCents(12.34), null);
+  assert.equal(formatCents(Number.NaN), null);
+  assert.equal(formatCents("1234"), null);
+
+  const large = heldPayload();
+  large.data.findings[0].amount_minor = Number.MAX_SAFE_INTEGER;
+  large.data.amounts.trid_cure_shortfall_minor = Number.MAX_SAFE_INTEGER;
+  const result = buildCaseCheck(large);
+  assert.equal(result.state, "held");
+  assert.equal(result.rows[0].value, "$90,071,992,547,409.91");
+  assert.equal(result.rows[2].value, "$90,071,992,547,409.91");
+});
+
+test("landing page plays the film once, keeps the result empty and cookie-free API call", async () => {
+  const [html, js, css] = await Promise.all([
+    readText("frontend/index.html"),
+    readText("frontend/landing.js"),
+    readText("frontend/landing.css"),
+  ]);
+
+  assert.match(html, /<video[^>]*id="film"[^>]*preload="none"/);
+  assert.doesNotMatch(html, /<video[^>]*\bposter=/);
+  assert.match(html, /<div id="case-result"[^>]*role="status"[^>]*><\/div>/);
+  assert.match(html, /<div class="hero__controls"[^>]*\bhidden\b/);
+  assert.match(html, /href="#instrument"/);
+  assert.match(html, /href="app\.html"/);
+  assert.match(html, /href="intro3d\/"/);
+  assert.match(html, /href="agent\/"/);
+  assert.match(html, /href="signin\.html\?tab=invite"/);
+  assert.doesNotMatch(html, /\$495\.00|\$120\.00|\$615\.00/);
+
+  assert.match(js, /film-seen/); // the film opens a visit once
+  assert.match(js, /credentials:\s*"omit"/);
+  assert.match(js, /explain_tolerance_findings/);
+  assert.match(js, /watchBtn\.focus\(\)/);
+
+  assert.match(css, /@media \(scripting: none\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.doesNotMatch(css, /hero__index|\.archive/);
+});
+
+test("fees that could not be checked are never called agreeing", () => {
+  const fee = (rule_id, status) => ({ rule_id, status, amount_minor: null });
+  const answer = (...findings) => buildCaseCheck({ data: { evaluation_id: "e", amounts: {}, findings } });
+  const passed = ["TRID_ZERO", "TRID_TEN", "TRID_CURE"].map((rule) => fee(rule, "PASS"));
+  assert.equal(answer(...passed).state, "agreed");
+  assert.equal(answer(...passed.slice(1), fee("TRID_ZERO", "UNKNOWN")).state, "error");
+  assert.equal(answer(...passed.slice(1)).state, "error", "a check that is missing did not pass");
+});
+
+test("every film states its average bitrate, which WebKit needs to play it", async () => {
+  for (const file of [
+    "frontend/media/film/desktop.mp4", "frontend/media/film/mobile.mp4",
+    "frontend/dossier/assets/film/desktop.mp4", "frontend/dossier/assets/film/mobile.mp4",
+  ]) {
+    const bytes = await readFile(new URL(file, ROOT));
+    const box = bytes.indexOf("btrt");
+    assert.ok(box > 0, `${file} has no bitrate box`);
+    assert.ok(bytes.readUInt32BE(box + 12) > 0, `${file} says its average bitrate is 0`);
+  }
+});

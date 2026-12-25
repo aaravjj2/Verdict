@@ -1,0 +1,23 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #050607; }
+canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The wait: brass plates with real sides, turned in space. The way out appears if the scene is still not there. */
+#wait { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 46px; perspective: 700px; }
+[data-ready] #wait { display: none; }
+.plate { --deep: 26px; position: relative; margin: 0; width: 250px; height: 78px; transform-style: preserve-3d; animation: swing 5s ease-in-out infinite alternate;
+  color: #17130d; font: 600 20px/78px Georgia, serif; letter-spacing: .04em; text-align: center; text-decoration: none; }
+.plate span, .plate::before, .plate::after { position: absolute; backface-visibility: hidden; }
+.plate span { inset: 0; background: linear-gradient(115deg, #b08d52, #ecd29d 45%, #b8955a); transform: translateZ(calc(var(--deep) / 2)); }
+.plate::before, .plate::after { content: ""; top: 0; width: var(--deep); height: 100%; background: #6d5530; }
+.plate::before { left: calc(var(--deep) / -2); transform: rotateY(-90deg); }
+.plate::after { right: calc(var(--deep) / -2); transform: rotateY(90deg); }
+.plate--out { --deep: 16px; width: 190px; height: 48px; color: #f1ede4; font-size: 16px; line-height: 48px; animation: arrive .01s 8s both; transform: rotateX(9deg) rotateY(-24deg); }
+.plate--out span { background: linear-gradient(115deg, #23282a, #3b4245 45%, #262b2d); }
+.plate--out::before, .plate--out::after { background: #111415; }
+.plate--out:focus-visible { outline: 2px solid #ecd29d; outline-offset: 6px; }
+@keyframes swing { from { transform: rotateX(9deg) rotateY(-30deg); } to { transform: rotateX(9deg) rotateY(30deg); } }
+@keyframes arrive { from { visibility: hidden; } to { visibility: visible; } }
+@media (prefers-reduced-motion: reduce) {
+  .plate:not(.plate--out) { animation: none; transform: rotateX(9deg) rotateY(-24deg); }
+}

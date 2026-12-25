@@ -2,10 +2,9 @@
  * endpoints: invite, PATCH role/activation/revoke_sessions, and reset. */
 import {
   api, comp, esc, me, role, canManage, actions, titleCase, shortDate, dateTime,
-  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, busy,
+  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy,
 } from "../core.js";
 
-const ROLE_LABEL = { org_admin: "Administrator", closer: "Closing specialist", approver: "Independent approver", auditor: "Auditor" };
 const ROLES = ["closer", "approver", "auditor", "org_admin"];
 
 export async function viewSettings() {
@@ -26,20 +25,37 @@ export async function viewSettings() {
 
 const memberId = (member) => member.principal_id || member.id || member.member_id;
 
+const noList = () => `<p class="quiet">${canManage() ? "The list of people could not be read." : "Only an administrator can see the list of people."}</p>`;
+
+const hasJoined = (member) => member.registered !== false || member.active !== false;
+
+/** Only what the server will accept: someone who has not joined has no sessions and cannot be activated, a reset
+ * needs an active or invited staff account, and an insurer or title agent is asked again from the case. */
+function controls(member) {
+  const id = esc(memberId(member));
+  const joined = hasJoined(member);
+  const button = (kind, label, extra = "") => `<button class="linkish" type="button" data-${kind}="${id}" data-name="${esc(member.display_name || "")}"${extra}>${label}</button>`;
+  const peer = !ROLES.includes(member.role) ? ` data-peer` : "";
+  return [
+    !joined ? button("active", "Cancel invitation", ` data-value="false" data-invited${peer}`)
+      : button("active", member.active === false ? "Activate" : "Deactivate", ` data-value="${member.active === false}"${peer}`),
+    joined && member.active !== false ? button("revoke", "Revoke sessions") : "",
+    !peer && (!joined || member.active !== false) ? button("reset", joined ? "Reset / recover" : "New invitation code") : "",
+  ].join("\n      ");
+}
+
 function memberRows(items) {
   return items.map((member) => `<tr>
     <td data-label="Member"><span class="who">${esc(member.display_name || "Unnamed")}</span>
       <span class="fine mono">${esc(member.subject || memberId(member) || "")}</span></td>
     <td data-label="Role">
-      ${canManage() ? `<select data-role="${esc(memberId(member))}" aria-label="Role for ${esc(member.display_name || "member")}">
-        ${ROLES.map((value) => `<option value="${value}"${member.role === value ? " selected" : ""}>${esc(ROLE_LABEL[value] || value)}</option>`).join("")}
-      </select>` : esc(ROLE_LABEL[member.role] || member.role)}
+      ${canManage() && ROLES.includes(member.role) ? `<select data-role="${esc(memberId(member))}" data-name="${esc(member.display_name || "this person")}"${hasJoined(member) ? "" : " data-invited"} aria-label="Role for ${esc(member.display_name || "member")}">
+        ${ROLES.map((value) => `<option value="${value}"${member.role === value ? " selected" : ""}>${esc(roleName(value))}</option>`).join("")}
+      </select>` : esc(roleName(member.role))}
     </td>
-    <td data-label="State">${badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td>
+    <td data-label="State">${!hasJoined(member) ? badge("Not joined yet", "mute") : badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td>
     <td data-label="Actions" class="member-actions">
-      ${canManage() ? `<button class="linkish" type="button" data-active="${esc(memberId(member))}" data-value="${member.active === false ? "true" : "false"}">${member.active === false ? "Activate" : "Deactivate"}</button>
-      <button class="linkish" type="button" data-revoke="${esc(memberId(member))}">Revoke sessions</button>
-      <button class="linkish" type="button" data-reset="${esc(memberId(member))}" data-name="${esc(member.display_name || "")}">Reset / recover</button>` : `<span class="fine">Read only</span>`}
+      ${canManage() ? controls(member) : `<span class="fine">Read only</span>`}
     </td></tr>`).join("");
 }
 
@@ -55,7 +71,7 @@ function accessBlock() {
 function instrument(items, organization, members) {
   return `<div class="page people people--i">
     <header class="i-head">
-      <div><p class="kicker">${esc(organization?.name || "Organisation")} · people &amp; access</p>
+      <div><p class="kicker">${esc(organization?.name || "Organization")} · people &amp; access</p>
         <h1>Who can act, and on what.</h1>
         <p class="lede">Closing specialists prepare; independent approvers decide; auditors read. Administrators manage access and never decide a correction.</p></div>
       ${canManage() ? `<div class="i-head__act"><button class="btn btn--primary" type="button" data-invite>Invite a person</button></div>` : ""}
@@ -63,10 +79,10 @@ function instrument(items, organization, members) {
     ${members?.error ? errorNotice(members.error) : ""}
     <div class="people-grid">
       <section class="panel people-main">
-        <div class="panel__head"><h2>Staff</h2><span>${esc(plural(items.filter((m) => m.active !== false).length, "active account"))}</span></div>
+        <div class="panel__head"><h2>People</h2>${items.length ? `<span>${esc(plural(items.filter((m) => m.active !== false).length, "active account"))}</span>` : ""}</div>
         ${items.length ? `<table class="dt"><thead><tr><th>Member</th><th>Role</th><th>State</th><th>Controls</th></tr></thead>
-          <tbody>${memberRows(items)}</tbody></table>` : `<p class="quiet">No members returned.</p>`}
-        <p class="fine">Changing a role takes effect on the next server request. Revoking sessions ends existing browser sessions; it does not delete the person.</p>
+          <tbody>${memberRows(items)}</tbody></table>
+        <p class="fine">Changing a role takes effect on the next server request. Revoking sessions ends existing browser sessions; it does not delete the person. An insurer or title agent keeps the role its evidence request gave it.</p>` : noList()}
       </section>
       <aside class="people-side">
         ${canManage() ? `<section class="panel">
@@ -76,10 +92,10 @@ function instrument(items, organization, members) {
         </section>` : ""}
         ${accessBlock()}
         <section class="panel panel--quiet">
-          <p class="panel__k">Organisation</p>
+          <p class="panel__k">Organization</p>
           <dl class="corr__figs">
             <div><dt>Name</dt><dd>${esc(organization?.name || "—")}</dd></div>
-            <div><dt>Tenant</dt><dd class="mono">${esc(organization?.tenant_id || organization?.organization_id || "—")}</dd></div>
+            <div><dt>Organization ID</dt><dd class="mono">${esc(organization?.tenant_id || organization?.organization_id || "—")}</dd></div>
             <div><dt>Your role</dt><dd>${esc(roleLabel())}</dd></div>
           </dl>
         </section>
@@ -90,7 +106,7 @@ function instrument(items, organization, members) {
 
 function ledger(items, organization, members) {
   return `<div class="page people people--l">
-    <header class="l-folio"><p>Verdict · staff register</p><p>${esc(organization?.name || "Organisation")}</p></header>
+    <header class="l-folio"><p>Verdict · staff register</p><p>${esc(organization?.name || "Organization")}</p></header>
     <div class="l-lead l-lead--compact">
       <div class="l-lead__copy"><p class="kicker">Administration</p>
         <h1>The register of people, separate from the record of decisions.</h1>
@@ -104,16 +120,16 @@ function ledger(items, organization, members) {
     <section class="l-sheet">
       <div class="l-col__head"><h2>Staff register</h2><span>${canManage() ? "Editable by this administrator" : "Read only"}</span></div>
       ${items.length ? `<table class="dt dt--l"><thead><tr><th>Member</th><th>Role</th><th>State</th><th>Controls</th></tr></thead>
-        <tbody>${memberRows(items)}</tbody></table>` : `<p class="quiet">No members returned.</p>`}
+        <tbody>${memberRows(items)}</tbody></table>` : noList()}
     </section>
     <div class="l-forms">
       <section class="l-sheet">
         <h2>Issue an invitation</h2>
         <p>The code is single-use and expires. Verdict does not send it; deliver it through a trusted channel.</p>
         ${canManage() ? `<form data-invite-form class="people-form">
-          <label class="field"><span>Subject</span><input name="subject" placeholder="closer-two" required></label>
+          <label class="field"><span>User ID</span><input name="subject" placeholder="closer-two" required></label>
           <label class="field"><span>Display name</span><input name="display_name" placeholder="Synthetic Closer" required></label>
-          <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(ROLE_LABEL[value])}</option>`).join("")}</select></label>
+          <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(roleName(value))}</option>`).join("")}</select></label>
           <button class="btn btn--primary" type="submit">Create invitation</button>
         </form>` : `<p class="quiet">Only an administrator can invite.</p>`}
       </section>
@@ -148,20 +164,22 @@ function wire() {
   });
 
   document.querySelectorAll("[data-role]").forEach((select) => {
-    select.addEventListener("change", async () => {
-      const id = select.dataset.role;
-      const previous = select.dataset.previous || "";
-      select.disabled = true;
-      try {
-        await api.patchMember(id, { role: select.value });
-        toast("Role updated on the server", "ok");
-        await viewSettings();
-      } catch (error) {
-        select.value = previous || select.value;
-        select.disabled = false;
-        const row = select.closest("tr");
-        row.insertAdjacentHTML("afterend", `<tr><td colspan="4">${errorNotice(error)}</td></tr>`);
-      }
+    // The list changes under an arrow key, so nothing is sent until the person confirms.
+    select.addEventListener("change", () => {
+      const next = select.value;
+      select.value = select.dataset.previous;
+      sheet({
+        title: `Make ${select.dataset.name} ${/^[aeiou]/i.test(roleName(next)) ? "an" : "a"} ${roleName(next).toLowerCase()}?`,
+        body: `<p>Their role now is ${esc(roleName(select.dataset.previous))}. ${select.dataset.invited != null
+          ? "An invitation code they have not used stops working; give them a new one afterwards."
+          : "Their open sessions end, and the new role applies when they sign in again."}</p>`,
+        confirm: "Change role",
+        onConfirm: async () => {
+          await api.patchMember(select.dataset.role, { role: next });
+          toast("Role updated on the server", "ok");
+          await viewSettings();
+        },
+      });
     });
     select.dataset.previous = select.value;
   });
@@ -169,14 +187,20 @@ function wire() {
   document.querySelectorAll("[data-active]").forEach((button) => {
     button.addEventListener("click", () => {
       const active = button.dataset.value === "true";
+      const { invited, peer } = button.dataset;
+      const verb = active ? "Activate" : invited != null ? "Cancel invitation" : "Deactivate";
       sheet({
-        title: active ? "Activate this person?" : "Deactivate this person?",
-        body: `<p>${active ? "They will be able to sign in and use the permissions of their role." : "Their account remains in the register, but they cannot sign in. Existing sessions should be revoked separately."}</p>`,
-        confirm: active ? "Activate" : "Deactivate",
+        title: invited != null ? `Cancel the invitation for ${button.dataset.name || "this person"}?` : `${verb} ${button.dataset.name || "this person"}?`,
+        body: `<p>${active ? "They will be able to sign in and use the permissions of their role."
+          : invited != null ? "Their code stops working. They stay in the register."
+            : "Their account stays in the register. Their open sessions end now and they cannot sign in."}</p>
+          ${peer == null ? "" : `<p>${active ? "A request that was closed stays closed; the closing team can send a new one from the case."
+            : "Any request still waiting for them is closed, and the closing team can send a new one from the case."}</p>`}`,
+        confirm: verb,
         tone: active ? "primary" : "danger",
         onConfirm: async () => {
           await api.patchMember(button.dataset.active, { active });
-          toast(active ? "Member activated" : "Member deactivated", "ok");
+          toast(active ? "Member activated" : invited != null ? "Invitation cancelled" : "Member deactivated", "ok");
           await viewSettings();
         },
       });
@@ -219,16 +243,16 @@ function inviteSheet() {
   sheet({
     title: "Invite a person",
     body: `<p>The server issues a single-use code. Deliver it yourself; nothing is emailed by this workspace.</p>
-      <label class="field"><span>Subject</span><input name="subject" placeholder="closer-two" autocomplete="off"></label>
+      <label class="field"><span>User ID</span><input name="subject" placeholder="closer-two" autocomplete="off"></label>
       <label class="field"><span>Display name</span><input name="display_name" placeholder="Synthetic Closer" autocomplete="off"></label>
-      <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(ROLE_LABEL[value])}</option>`).join("")}</select></label>
-      <p class="fine">A person holds one role per organisation. The administrator role manages access and cannot decide a correction.</p>`,
+      <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(roleName(value))}</option>`).join("")}</select></label>
+      <p class="fine">A person holds one role per organization. The administrator role manages access and cannot decide a correction.</p>`,
     confirm: "Create invitation",
     onConfirm: async ({ dialog }) => {
       const subject = dialog.querySelector('[name="subject"]').value.trim();
       const display_name = dialog.querySelector('[name="display_name"]').value.trim();
       const roleValue = dialog.querySelector('[name="role"]').value;
-      if (!subject || !display_name) throw new Error("A subject and display name are required.");
+      if (!subject || !display_name) throw new Error("A user ID and display name are required.");
       const result = await api.inviteMember({ subject, display_name, role: roleValue });
       showCode("Invitation created", result, display_name, roleValue, subject);
     },
@@ -241,10 +265,10 @@ function showCode(title, result, name, roleValue = "", subjectValue = "") {
     body: `<p>Give this single-use code to ${esc(name || "the person")} through a trusted channel. It is not delivered by Verdict and will not be shown again.</p>
       <p class="invite-code mono">${esc(result.invitation_code || "—")}</p>
       <dl class="corr__figs">
-        <div><dt>Subject</dt><dd class="mono">${esc(result.subject || subjectValue || "—")}</dd></div>
-        <div><dt>Role</dt><dd>${esc(ROLE_LABEL[result.role || roleValue] || result.role || roleValue || "—")}</dd></div>
+        <div><dt>User ID</dt><dd class="mono">${esc(result.subject || subjectValue || "—")}</dd></div>
+        <div><dt>Role</dt><dd>${esc(roleName(result.role || roleValue))}</dd></div>
         <div><dt>Expires</dt><dd>${esc(result.expires_at ? dateTime(result.expires_at) : "at most 24 hours")}</dd></div>
-        <div><dt>Tenant</dt><dd class="mono">${esc(result.tenant_id || "—")}</dd></div>
+        <div><dt>Organization ID</dt><dd class="mono">${esc(result.tenant_id || "—")}</dd></div>
       </dl>
       <p class="fine">The person accepts it on the sign-in page, choosing their own passphrase.</p>`,
     confirm: "I have recorded the code",

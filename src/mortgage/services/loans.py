@@ -184,6 +184,7 @@ def new_version(
     if n != 1:
         raise Conflict("loan version changed concurrently", code="STALE_VERSION")
     stale_pending_proposals(conn, ctx, loan_id, v, f"loan advanced to version {v} ({cause})")
+    _carry_or_close_requests(conn, ctx, loan_id, v, snapshot)
     events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="readiness.changed", loan_version=v,
                 actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, causation_id=causation_id,
                 payload={"readiness": "COLLECTING", "cause": cause})
@@ -191,6 +192,36 @@ def new_version(
         events.enqueue_job(conn, tenant_id=ctx.tenant_id, kind="evaluate_loan", payload={"loan_id": loan_id, "version": v},
                            dedupe_key=f"evaluate:{ctx.tenant_id}:{loan_id}:{v}", correlation_id=ctx.correlation_id)
     return v
+
+
+def _asked_about(task: dict[str, Any], snapshot: dict[str, Any]) -> Any:
+    """The part of the case an evidence request is about. While it is unchanged, an answer still fits the case."""
+    if task["kind"] == "INSURANCE_BINDER":
+        loan = snapshot.get("loan") or {}
+        return [loan.get("principal_minor"), loan.get("closing_date"), snapshot.get("insurance_requirement")]
+    fees = ((snapshot.get("disclosures") or {}).get("cd") or {}).get("fees", [])
+    return [fee for fee in fees if task["invited_fee_key"] in (None, fee["fee_key"])]
+
+
+def _carry_or_close_requests(conn: Connection, ctx: Ctx, loan_id: str, version: int, snapshot: dict[str, Any]) -> None:
+    """Caller holds the loan lock. An open request moves to the new version, or closes now if its question changed,
+    so nobody waits for, or fills in, a request whose answer would be refused."""
+    now = clock.iso()
+    for task in all_rows(conn, "SELECT * FROM task WHERE tenant_id = :t AND loan_id = :l AND state IN ('CREATED', 'INVITED')",
+                         t=ctx.tenant_id, l=loan_id):
+        asked = get_version(conn, ctx.tenant_id, loan_id, task["expected_version"])["snapshot"]
+        if _asked_about(task, asked) == _asked_about(task, snapshot):
+            execute(conn, "UPDATE task SET expected_version = :v, updated_at = :n WHERE tenant_id = :t AND task_id = :k",
+                    v=version, n=now, t=ctx.tenant_id, k=task["task_id"])
+            continue
+        execute(conn, "UPDATE task SET state = 'EXPIRED', updated_at = :n WHERE tenant_id = :t AND task_id = :k",
+                n=now, t=ctx.tenant_id, k=task["task_id"])
+        env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="task.expired", actor_ref=ctx.principal.ref(),
+                           correlation_id=ctx.correlation_id,
+                           details={"task_id": task["task_id"], "loan_version": version, "reason": "the case changed what this request asked about"})
+        events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="task.expired", loan_version=version,
+                    actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, causation_id=env["event_id"],
+                    payload={"task_id": task["task_id"]})
 
 
 def stale_pending_proposals(conn: Connection, ctx: Ctx, loan_id: str, version: int, reason: str) -> None:

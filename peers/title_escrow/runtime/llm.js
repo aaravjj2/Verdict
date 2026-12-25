@@ -3,6 +3,7 @@
 
 import { assertModelForRouter, normalizeModelName } from "./model.js";
 import { ProviderError } from "./provider-error.js";
+import { ProviderHttpError } from "./provider-http-error.js";
 
 function hostOf(url) {
   try { return new URL(url).host; } catch { return url || "?"; }
@@ -138,7 +139,14 @@ export class LlmClient {
           this.trace?.update(span, { httpStatus: resp.status });
           throw new Error(txt.slice(0, 300));
         }
-        throw new Error(`LLM HTTP ${resp.status}: ${txt.slice(0, 300)}`);
+        // The visitor gets a short message that says what to do. The trace keeps the
+        // provider's reply, without the visitor's key if the provider repeats it.
+        const httpError = ProviderHttpError.fromReply(resp.status, txt, this.baseUrl, this.apiKey);
+        this.trace?.update(span, {
+          httpStatus: resp.status,
+          responseText: httpError.body,
+        });
+        throw httpError;
       }
 
       const routeKind = resp.headers.get("X-Nsdeploy-LLM-Route") || "";
@@ -157,10 +165,12 @@ export class LlmClient {
       return result;
     } catch (err) {
       const friendlyError = ProviderError.friendly(err, this.baseUrl);
-      if (err?.name === "AbortError" && signal?.aborted) {
+      // Trace a stopped call by why its signal stopped it, whatever error the client gave:
+      // steering stops it with an AbortError, the message's deadline with a TimeoutError.
+      if (signal?.aborted && signal.reason?.name === "AbortError") {
         this.trace?.end(span, { status: "steered", interrupted: true });
       } else {
-        this.trace?.fail(span, friendlyError);
+        this.trace?.fail(span, signal?.aborted ? signal.reason : friendlyError);
       }
       throw friendlyError;
     }
@@ -177,7 +187,10 @@ export class LlmClient {
     const dec = new TextDecoder();
     let buf = "";
     let content = "";
-    const toolCalls = []; // assembled by index
+    const toolCalls = []; // one slot per call: its index when free, otherwise the next one
+    // byIndex: each index (null for none) -> the slot its latest piece went to.
+    // byId: each call id -> its slot.
+    const slots = { byIndex: new Map(), byId: new Map() };
     let finishReason = null;
     let usage = null;
     let model = null;
@@ -197,7 +210,7 @@ export class LlmClient {
       }
       if (delta.tool_calls) {
         for (const tc of delta.tool_calls) {
-          const idx = LlmClient.toolCallSlot(toolCalls, tc);
+          const idx = LlmClient.toolCallSlot(toolCalls, tc, slots);
           if (!toolCalls[idx]) toolCalls[idx] = { id: tc.id, type: "function", function: { name: "", arguments: "" } };
           if (tc.id) toolCalls[idx].id = tc.id;
           if (tc.function?.name) toolCalls[idx].function.name += tc.function.name;
@@ -234,24 +247,47 @@ export class LlmClient {
       signal?.removeEventListener("abort", cancel);
     }
 
+    // A call with no arguments can arrive as ""; send it back as valid JSON.
+    for (const t of toolCalls) if (t && !t.function.arguments.trim()) t.function.arguments = "{}";
+
     return { content, toolCalls: toolCalls.filter(Boolean), finishReason, usage, model };
   }
 
   /**
    * Return the slot in toolCalls that one streamed tool-call piece belongs to.
    *
-   * Most routers number each call with index. Gemini sends each call whole and with no
-   * index, so a piece with a new id starts a new call.
+   * A piece with the id of a call already started continues that call, even when pieces
+   * of two calls interleave. Otherwise the piece goes to the current call at its index.
+   * Most routers number each call and send its id on the first piece. Some routers
+   * (LiteLLM, MLflow, older Ollama) number every call 0, so a new id starts a new call.
+   * Gemini sends no index (or index null), sometimes with an empty id, so with no index a
+   * second function name starts a new call too. A new call takes the slot its index names
+   * when that slot is free, so calls keep the router's order even if they start out of order.
    *
    * :param toolCalls: The calls put together so far, one per slot.
    * :param piece: One entry of a chunk's delta.tool_calls.
+   * :param slots: This stream's lookups, updated here. byIndex maps each index (null for
+   *     pieces with no index) to the slot its latest piece went to, and byId maps each call
+   *     id to its slot, so no lookup scans toolCalls.
    * :return: The slot number.
    */
-  static toolCallSlot(toolCalls, piece) {
-    if (Number.isInteger(piece.index)) return piece.index;
-    const last = toolCalls.length - 1;
-    // A piece with no id, or the same id, continues the call before it.
-    if (last >= 0 && (!piece.id || piece.id === toolCalls[last]?.id)) return last;
-    return toolCalls.length;
+  static toolCallSlot(toolCalls, piece, slots) {
+    const index = Number.isInteger(piece.index) ? piece.index : null;
+    let slot = piece.id ? slots.byId.get(piece.id) : undefined;
+    if (slot === undefined) {
+      slot = slots.byIndex.get(index);
+      const call = slot === undefined ? undefined : toolCalls[slot];
+      // A new id starts a new call. With no index, so does a second name: numbered pieces
+      // may split a name, but a call with no index sends its name once.
+      const secondName = index === null && piece.function?.name && call?.function?.name;
+      if (!call || (piece.id && call.id) || secondName) {
+        // A reused index, or no index, puts the new call at the end.
+        slot = index !== null && !toolCalls[index] ? index : toolCalls.length;
+      }
+    }
+    slots.byIndex.set(index, slot);
+    // The caller gives the call this id, so later pieces with it find the call here.
+    if (piece.id) slots.byId.set(piece.id, slot);
+    return slot;
   }
 }

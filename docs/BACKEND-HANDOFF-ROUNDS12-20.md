@@ -119,5 +119,5 @@ older evaluation for history. `is_current` on the evaluation tells you which one
 | `STALE_VERSION` | 409 | `expected_version` is no longer current; re-read the case |
 | `PROPOSAL_STALE` | 409 | the proposal's version or evaluation no longer matches |
 | `TASK_NOT_OPEN` | 409 | the task was already answered, or is expired |
-| `TASK_STALE` | 409 | the task was issued for an older loan version; reissue it |
+| `TASK_STALE` | 409 | the loan changed what the task asked about; reissue it |
 | `ARTIFACT_MALFORMED` / `ARTIFACT_MIME` / `ARTIFACT_SIZE` | 422 | intake refused the upload before storing it |

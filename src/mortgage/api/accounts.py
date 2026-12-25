@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.security import APIKeyCookie
 from pydantic import Field, SecretStr
 
+from .. import showcase
 from ..contracts import AuditReceipt, EvidenceRequestOrigin, Strict
 from ..db import Database, clock
 from ..errors import Forbidden, Invalid, Unauthenticated
@@ -170,7 +171,8 @@ def router(db: Database, context):
     def auth_attempt(request: Request):
         guard_browser_write(request)
         guard_account_selection(db, request)
-        accounts.admit_authentication(db, request.client.host if request.client else "unknown")
+        seeding = showcase.seeding_visit(request.app.state.cp.settings, request.headers.get("X-Verdict-Seeder"))
+        accounts.admit_authentication(db, seeding or (request.client.host if request.client else "unknown"))
 
     @routes.get("/session/status")
     def session_status(request: Request) -> dict[str, bool]:

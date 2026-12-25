@@ -155,7 +155,11 @@ def _admit_session_conn(conn: Connection, settings: Settings, client: str) -> da
     now = clock.now()
     minute = clock.iso(now.replace(second=0, microsecond=0))
     hour = clock.iso(now.replace(minute=0, second=0, microsecond=0))
-    windows = ((f"session:client:{token_digest(client)[:16]}", minute, settings.session_creation_per_minute, "per minute from this client"),
+    who = token_digest(client)[:16]
+    # Places are held for hours, so one client that never stops asking gets an eighth of the hour's admissions.
+    share = max(settings.sessions_per_hour // 8, settings.session_creation_per_minute)
+    windows = ((f"session:client:{who}", minute, settings.session_creation_per_minute, "per minute from this client"),
+               (f"session:client-hour:{who}", hour, share, "per hour from this client"),
                ("session:all", hour, settings.sessions_per_hour, "per hour"))
     for bucket, start, limit, label in windows:
         if limit <= 0:
@@ -173,7 +177,7 @@ def _admit_session_conn(conn: Connection, settings: Settings, client: str) -> da
 
 def admit_session(db: Database, settings: Settings, client: str) -> None:
     """Public session creation limits, counted in the database so every API process shares them:
-    per client per minute, for everyone per hour, and the number of unexpired sessions. The client
+    per client per minute and per hour, for everyone per hour, and the number of unexpired sessions. The client
     address is stored only as a truncated digest. A refused attempt is not counted."""
     with db.tx() as conn:
         _admit_session_conn(conn, settings, client)

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 
-from tests.conftest import APPROVER, AUDITOR, CLOSER, INSURER, TITLE
+from tests.conftest import APPROVER, AUDITOR, CLOSER, FIX, INSURER, TITLE
 
 
 def correction_ops(ev: dict) -> list[dict]:
@@ -214,8 +215,8 @@ def test_scenario_c_untrusted_wire_instruction_blocked(env):
 # ------------------------------------------------------------------ Regression ($1,261 → $800)
 
 
-def _title_revision(env) -> str:
-    task = env.client.post("/v1/loans/loan-demo-004/tasks", headers=CLOSER, json={
+def _title_revision(env, loan_id: str = "loan-demo-004") -> str:
+    task = env.client.post(f"/v1/loans/{loan_id}/tasks", headers=CLOSER, json={
         "kind": "TITLE_FEE_REVISION", "assignee_principal_id": "title-tom"}).json()
     r = env.client.post(f"/v1/tasks/{task['task_id']}/submissions", headers=TITLE,
                         json={"fields": {"fee_key": "title_settlement_fee", "amount_minor": 80000, "reason": "corrected invoice"}})
@@ -245,3 +246,117 @@ def test_regression_title_fee_pending_reject_approve(env):
     bad = [{**op[0], "amount_minor": 70000}]
     r = env.propose("loan-demo-004", bad, expect=403)
     assert any("NO_VALIDATED_SUBMISSION" in x or "AMOUNT_DIFFERS" in x for x in r["details"]["reasons"])
+
+
+def test_a_fee_change_is_settled_before_the_credit_and_the_terms(env):
+    """The credit and the disclosed terms come from an evaluation of the old fees, so they wait for the new one."""
+    before = load_cd(env)["computed"]["required_cure_minor"]
+    sub = _title_revision(env, "loan-demo-001")
+
+    def preview():
+        return env.client.get("/v1/loans/loan-demo-001/correction-preview", headers=CLOSER).json()
+
+    first = preview()
+    assert [op["op"] for op in first["suggested_ops"]] == ["set_fee_amount"] and first["policy_preview"]["allowed"]
+    assert "worked out again" in first["note"]
+    fee = first["suggested_ops"][0]
+    assert fee["source_submission_id"] == sub
+
+    # A proposal made by hand cannot mix them either.
+    old_credit = {"op": "set_cure_credit", "amount_minor": 1_000_000}
+    for ops in ([fee, old_credit], [old_credit, fee]):
+        r = env.propose("loan-demo-001", ops, expect=403)
+        assert "FEE_CHANGE_NEEDS_A_NEW_EVALUATION_FIRST" in r["details"]["reasons"]
+
+    env.decide(env.propose("loan-demo-001", [fee]), "APPROVE", key="fee-1")
+    env.worker.run_until_idle()
+    second = preview()
+    credit, terms = second["suggested_ops"]
+    owed = env.evaluate("loan-demo-001")["amounts"]["trid_cure_minor"]
+    assert credit == {"op": "set_cure_credit", "amount_minor": owed} and 0 < owed < before
+    assert terms["op"] == "set_disclosed_terms"
+    env.decide(env.propose("loan-demo-001", second["suggested_ops"]), "APPROVE", key="credit-1")
+    env.worker.run_until_idle()
+    assert env.loan("loan-demo-001")["snapshot"]["cure_credit_minor"] == owed
+    assert env.loan("loan-demo-001")["readiness"] == "REVIEW_READY"
+
+
+def test_a_rejected_fee_change_does_not_hold_up_the_credit(env):
+    """The approver keeps the fee as it stands, so the closer is offered the credit for that fee; a new answer reopens it."""
+    owed = load_cd(env)["computed"]["required_cure_minor"]
+    _title_revision(env, "loan-demo-001")
+
+    def preview():
+        return env.client.get("/v1/loans/loan-demo-001/correction-preview", headers=CLOSER).json()
+
+    env.decide(env.propose("loan-demo-001", preview()["suggested_ops"]), "REJECT", key="keep-fee")
+    after = preview()
+    assert [op["op"] for op in after["suggested_ops"]] == ["set_cure_credit", "set_disclosed_terms"]
+    assert after["suggested_ops"][0]["amount_minor"] == owed
+    assert "declined" in after["note"]
+
+    _title_revision(env, "loan-demo-001")  # the title company answers again
+    assert [op["op"] for op in preview()["suggested_ops"]] == ["set_fee_amount"]
+
+
+def _ask(env, kind: str, who: str) -> str:
+    r = env.client.post("/v1/loans/loan-demo-001/tasks", headers=CLOSER, json={"kind": kind, "assignee_principal_id": who})
+    assert r.status_code == 201, r.text
+    return r.json()["task_id"]
+
+
+BINDER = {"binder_status": "BOUND", "coverage_amount_minor": 45000000, "annual_premium_minor": 145000, "effective_date": "2026-11-01"}
+
+
+def test_two_requests_can_be_open_at_once(env):
+    """One counterparty's answer, or an approved correction, does not close a request about something else."""
+    load_cd(env)
+    title, insurer = _ask(env, "TITLE_FEE_REVISION", "title-tom"), _ask(env, "INSURANCE_BINDER", "insurer-ivy")
+    r = env.client.post(f"/v1/tasks/{title}/submissions", headers=TITLE, json={"fields": {"fee_key": "title_settlement_fee", "amount_minor": 80000}})
+    assert r.status_code == 201, r.text
+    env.worker.run_until_idle()
+    ops = env.client.get("/v1/loans/loan-demo-001/correction-preview", headers=CLOSER).json()["suggested_ops"]
+    env.decide(env.propose("loan-demo-001", ops), "APPROVE", key="fee-2")
+    env.worker.run_until_idle()
+    r = env.client.post(f"/v1/tasks/{insurer}/submissions", headers=INSURER, json={"fields": BINDER})
+    assert r.status_code == 201 and r.json()["state"] == "VALIDATED", r.text
+    assert env.loan("loan-demo-001")["snapshot"]["evidence"]["insurance"]["task_id"] == insurer
+    assert env.loan("loan-demo-001")["snapshot"]["evidence"]["fee_revisions"]["title_settlement_fee"]["task_id"] == title
+
+
+def test_a_request_closes_when_the_fees_it_asks_about_change(env):
+    """The title company is told at once, instead of filling in a form that can never be accepted."""
+    title, insurer = _ask(env, "TITLE_FEE_REVISION", "title-tom"), _ask(env, "INSURANCE_BINDER", "insurer-ivy")
+    load_cd(env)
+    state = {t["task_id"]: t["state"] for t in env.client.get("/v1/loans/loan-demo-001/tasks", headers=CLOSER).json()["items"]}
+    assert state == {title: "EXPIRED", insurer: "INVITED"}
+    assert env.client.get(f"/v1/tasks/{title}", headers=TITLE).json()["state"] == "EXPIRED"
+    late = env.client.post(f"/v1/tasks/{title}/submissions", headers=TITLE, json={"fields": {"fee_key": "title_settlement_fee", "amount_minor": 80000}})
+    assert late.status_code == 409 and late.json()["code"] == "TASK_STALE"
+    events = [e for e in env.client.get("/v1/loans/loan-demo-001/audit", headers=AUDITOR).json()["items"] if e["event_type"] == "task.expired"]
+    assert len(events) == 1
+
+
+def test_a_disclosure_that_cannot_replace_the_one_on_the_case_is_refused(env):
+    """An earlier revision, an empty fee list or a meaningless issue date must not clear the fee checks."""
+    doc = json.loads((FIX / "scenario_a" / "closing_disclosure.json").read_text())
+
+    def send(**changes):
+        body = {**doc, "closing_disclosure": {**doc["closing_disclosure"], **changes}}
+        r = env.client.post("/v1/loans/loan-demo-001/artifacts", headers=CLOSER, json={
+            "kind": "closing_disclosure", "mime": "application/json", "filename": "cd.json",
+            "content_base64": base64.b64encode(json.dumps(body).encode()).decode()})
+        assert r.status_code == 202, r.text
+        env.worker.run_until_idle()
+        items = env.client.get("/v1/loans/loan-demo-001/artifacts", headers=CLOSER).json()["items"]
+        return next(a for a in items if a["artifact_id"] == r.json()["artifact_id"])
+
+    assert send(revision=2)["state"] == "APPLIED"
+    held = env.loan("loan-demo-001")
+    for changes, reason in (({"revision": 1}, "revision 2"), ({"revision": 3, "fees": []}, "no fees"), ({"revision": 3, "issued_on": "soon"}, "issue date"),
+                            ({"revision": 3, "issued_on": "20261208"}, "issue date")):
+        got = send(**changes)
+        assert got["state"] == "REJECTED" and reason in got["reason"], got
+    after = env.loan("loan-demo-001")
+    assert after["version"] == held["version"] and after["latest_evaluation_id"] == held["latest_evaluation_id"]
+    assert send(revision=2, issued_on="2026-12-09")["state"] == "APPLIED"  # the same revision, sent again with a correction

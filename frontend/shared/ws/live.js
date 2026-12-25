@@ -10,17 +10,21 @@
  * with jittered backoff. After a successful resume the screen re-reads the case,
  * because an event gap is a reason to refetch, not to trust the last view.
  */
-import { api } from "../../lib/api.js";
+import { api, sessionEnded } from "../../lib/api.js";
 
 /* Named SSE events do not reach `onmessage`, so each published type is bound. */
 const EVENT_TYPES = [
-  "loan.created", "finding.created", "evidence.received", "evidence.requeued",
+  "loan.created", "loan.draft_updated", "finding.created", "evidence.received", "evidence.requeued", "evidence.claim_reviewed",
+  "artifact.quarantined", "artifact.requeued", "artifact.field_confirmed", "document.received", "discrepancy.linked",
+  "question.created", "question.status_changed", "explanation.received", "offer.received", "offer.selected",
   "evaluation.completed", "proposal.created", "proposal.stale", "proposal.expired",
   "decision.recorded", "commit.applied", "delivery.uncertain", "task.created",
   "task.invited", "task.submitted", "task.validated", "task.rejected", "task.expired",
-  "task.access_revoked", "policy.blocked", "readiness.changed",
-  "boarding.closing_confirmed", "servicing.relationship_activated",
+  "task.access_invited", "task.access_revoked", "policy.blocked", "readiness.changed",
+  "boarding.closing_confirmed", "servicing.relationship_activated", "servicing.account_activated",
 ];
+/* The server ends every stream after 25 seconds. One that is still open later has lost its line without being told. */
+const SILENT_AFTER = 33000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -30,6 +34,7 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
   let attempt = 0;
   let stopped = false;
   let timer = null;
+  let silence = null;
   let state = "connecting";
   let hasOpened = false;
   let pending = Promise.resolve();
@@ -55,6 +60,7 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
   }
 
   function teardown() {
+    clearTimeout(silence);
     if (!source) return;
     source.onopen = null;
     source.onerror = null;
@@ -70,6 +76,12 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
     status(attempt === 1 ? "reconnecting" : "offline", attempt > 1 ? `Retry ${attempt} in ${Math.round(delay / 1000)}s` : "Reconnecting");
     clearTimeout(timer);
     timer = setTimeout(connect, delay);
+    // EventSource hides why it failed. An ended session never comes back by retrying, so ask once.
+    if (attempt === 2) api.sessionStatus().then(({ signed_in }) => {
+      if (signed_in || stopped) return;
+      stop();
+      sessionEnded();
+    }).catch(() => {});
   }
 
   function connect() {
@@ -78,12 +90,13 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
     teardown();
     status(hasOpened ? "reconnecting" : "connecting");
     try {
-      source = new EventSource(api.eventsUrl(loanId, lastCursor));
+      source = new EventSource(api.eventsUrl(loanId, lastCursor), { withCredentials: true });
     } catch {
       schedule();
       return;
     }
     attach(source);
+    silence = setTimeout(lost, SILENT_AFTER);
     source.onopen = () => {
       const resumed = hasOpened && attempt > 0;
       attempt = 0;
@@ -91,14 +104,29 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
       status("live");
       if (resumed) onResume?.({ cursor: lastCursor });
     };
-    source.onerror = () => {
-      // Close deliberately: reopening ourselves at the latest cursor is the
-      // only way to guarantee no replay and no missed commit.
-      teardown();
-      schedule();
-    };
+    // Close deliberately: reopening ourselves at the latest cursor is the
+    // only way to guarantee no replay and no missed commit.
+    source.onerror = lost;
   }
 
+  function lost() {
+    if (stopped) return;
+    teardown();
+    schedule();
+  }
+
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    globalThis.removeEventListener?.("offline", lost);
+    globalThis.removeEventListener?.("online", connect);
+    teardown();
+    state = "stopped";
+    onStatus?.({ state: "stopped", cursor: lastCursor });
+  }
+
+  globalThis.addEventListener?.("offline", lost);
+  globalThis.addEventListener?.("online", connect);
   connect();
 
   return {
@@ -108,13 +136,7 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
       const value = next == null ? null : Number(next);
       if (value != null && Number.isFinite(value) && (lastCursor == null || value > lastCursor)) lastCursor = value;
     },
-    stop() {
-      stopped = true;
-      clearTimeout(timer);
-      teardown();
-      state = "stopped";
-      onStatus?.({ state: "stopped", cursor: lastCursor });
-    },
+    stop,
     async settle() { await pending; },
   };
 }

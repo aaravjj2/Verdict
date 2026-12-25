@@ -6,10 +6,7 @@ __pycache__/
 .ruff_cache/
 node_modules/
 var/
-<<<<<<< HEAD
 .serena/
-=======
->>>>>>> origin/release/verdict-r18
 .env
 .env.*
 keys.env
@@ -18,8 +15,6 @@ keys.env
 *.db-wal
 *.db-shm
 *.log
-<<<<<<< HEAD
-=======
 dist/
->>>>>>> origin/release/verdict-r18
 deploy/showcase.env
+.vercel

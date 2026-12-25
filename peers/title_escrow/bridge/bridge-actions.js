@@ -39,7 +39,7 @@ class BridgeActions {
   static async requirements() {
     const body = await PortalStore.requirements();
     return { title_company: "Keystone Title & Escrow (simulated)", kind: body.kind, fields: body.fields,
-      how_to_answer: "Call website_submit_fee_revision with the task_id. Keystone's own staff check and send it in Keystone's window." };
+      how_to_answer: "To answer a task, call website_submit_fee_revision with its task_id. Keystone's own staff check and send it in Keystone's window." };
   }
 }
 

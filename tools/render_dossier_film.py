@@ -68,9 +68,14 @@ def build(args, name, width, height):
         chrome.close()
         for tag,index in [('start',0),('settled',9*FPS-1)]:
             (args.out / f'{name}-{tag}.jpg').write_bytes((frames / f'frame-{index:03}.jpg').read_bytes())
-        subprocess.run([args.ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate',str(FPS),
+        encoded = frames / 'encoded.mp4'
+        ffmpeg = [args.ffmpeg,'-hide_banner','-loglevel','error','-y']
+        subprocess.run([*ffmpeg,'-framerate',str(FPS),
                         '-i',str(frames/'frame-%03d.jpg'),'-an','-c:v','libx264','-preset','fast',
-                        '-crf','21','-pix_fmt','yuv420p','-movflags','+faststart',str(args.out/f'{name}.mp4')],check=True)
+                        '-crf','21','-pix_fmt','yuv420p',str(encoded)],check=True)
+        # The first pass writes an average bitrate of 0 and WebKit can stall on that; copying fills it in.
+        subprocess.run([*ffmpeg,'-i',str(encoded),'-c','copy','-movflags','+faststart',
+                        str(args.out/f'{name}.mp4')],check=True)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

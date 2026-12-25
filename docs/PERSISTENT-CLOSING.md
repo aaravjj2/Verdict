@@ -42,7 +42,7 @@ For a separate worker, set `EMBED_WORKER=false` and run `uv run --locked python 
 | Closer | `POST /v1/loans/{id}/evaluations` | Send the current `expected_version`. Returned findings, amounts, APR, and receipt identify the deterministic evaluation. |
 | Closer or approved agent | `POST /v1/loans/{id}/tasks` or the equivalent agent capability | Request evidence from an eligible assignee. Supply a stable idempotency key for retries. |
 | Assigned counterparty | `POST /v1/tasks/{id}/submissions` | Submit the requested fields using the assignee bearer and idempotency key. |
-| Closer or approved agent | `POST /v1/loans/{id}/proposals` or the equivalent agent capability | Draft a correction against the preview's version and evaluation ID. Use an idempotency key. |
+| Closer or approved agent | `POST /v1/loans/{id}/proposals` or the equivalent agent capability | Draft a correction against the preview's version and evaluation ID. Use an idempotency key. When a counterparty has revised a fee, the preview suggests that fee alone; ask again after it is approved and evaluated to get the credit and terms. |
 | Independent approver | `POST /v1/proposals/{id}/decisions` | Review the stored proposal. Send the intent hash, current version, decision, and idempotency key. |
 | Closer and approver | Propose and approve `READY_FOR_EXTERNAL_REVIEW` | Read the new loan state and its receipt. `release_allowed` remains false. |
 | Approver or auditor | `GET /v1/loans/{id}/audit` and `GET /v1/loans/{id}/audit/verify` | Retrieve receipts and verify the chain. |
@@ -59,7 +59,7 @@ The loan detail `workflow` object is authoritative: it reports the stage, the ne
 
 An authorized closer can create a loan-scoped run with `inference.mode=external_model`, explicit consent, and these five capabilities: `get_loan_summary`, `list_open_findings`, `get_evidence_field`, `preview_financial_correction`, and `create_correction_proposal`. With the issued run bearer, read `GET /v1/agent-runs/{run_id}/model-contract` for the permitted tool schemas, deadline, remaining steps, invocation URL, and stop conditions.
 
-The client can call the existing HTTP invocation route or discover and invoke the tools over MCP. The client supplies its own approved inference provider. Financial amounts come from deterministic receipts. Model-run writes stop once a correction proposal commits, leaving the decision to a separate eligible person. Offline automation remains available through its deterministic route.
+The client can call the existing HTTP invocation route or discover and invoke the tools over MCP. Over MCP, the tool list names the one loan the run is for and states that amounts are whole cents. When a run ends, the reply that ended it and every later refusal say so and why; a new run is then needed. The client supplies its own approved inference provider. Financial amounts come from deterministic receipts. Model-run writes stop once a correction proposal commits, leaving the decision to a separate eligible person. Offline automation remains available through its deterministic route.
 
 Keep one idempotency key per write. If a task or proposal commits before its invocation receipt persists, repeating the same request can return a verified `DOMAIN_COMMIT` receipt without repeating the operation. A recorded timeout keeps its original receipt and can include later confirmation. Outcomes without confirmation remain unknown. Check the run and loan records before authorizing another write.
 

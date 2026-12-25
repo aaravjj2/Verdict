@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from ..canonical import DOMAIN_REQUEST, domain_hash
-from ..db import clock, dumps, execute, insert, loads, new_id, one
+from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, Invalid, NotFound
 from sqlalchemy.exc import IntegrityError
 from ..policy.firewall import TASK_KIND_ROLE, authorize, authorize_loan
@@ -280,6 +280,72 @@ def submission_receipt(conn, ctx: Ctx, task_id: str, submission_id: str) -> dict
     return receipt
 
 
+def _end_access(conn, ctx: Ctx, loan: dict[str, Any], t: dict[str, Any], reason: str | None) -> dict[str, Any]:
+    """Close one request to its counterparty. Caller holds the loan and task locks and has authorized the act."""
+    task_id, peer = t["task_id"], t["assignee_principal_id"]
+    member = one(conn, "SELECT active, task_scope_id FROM membership WHERE tenant_id = :t AND principal_id = :p"
+                 + ctx.db.for_update(), t=ctx.tenant_id, p=peer)
+    submissions = one(conn, "SELECT COUNT(*) AS n FROM task_submission WHERE tenant_id = :t AND task_id = :k",
+                      t=ctx.tenant_id, k=task_id)["n"]
+    now = clock.iso()
+    already = t["access_revoked_at"] is not None
+    dedicated = member is not None and member["task_scope_id"] == task_id
+    sessions_revoked = invitations_revoked = 0
+    envelope = None
+    if not already:
+        execute(conn, "UPDATE task SET state = 'EXPIRED', access_revoked_at = :n, updated_at = :n "
+                      "WHERE tenant_id = :t AND task_id = :k", n=now, t=ctx.tenant_id, k=task_id)
+        if dedicated:
+            execute(conn, "UPDATE membership SET active = 0 WHERE tenant_id = :t AND principal_id = :p",
+                    t=ctx.tenant_id, p=peer)
+            sessions_revoked = execute(conn, """UPDATE credential SET revoked = 1 WHERE tenant_id = :t AND principal_id = :p
+                                                AND kind = 'session' AND revoked = 0""", t=ctx.tenant_id, p=peer)
+            invitations_revoked = execute(conn, """UPDATE workspace_invitation SET revoked_at = :n WHERE tenant_id = :t
+                                                    AND principal_id = :p AND accepted_at IS NULL AND revoked_at IS NULL""",
+                                           n=now, t=ctx.tenant_id, p=peer)
+        envelope = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=t["loan_id"],
+                                event_type="task.access_revoked", actor_ref=ctx.principal.ref(),
+                                correlation_id=ctx.correlation_id,
+                                details={"task_id": task_id, "principal_id": peer, "prior_state": t["state"],
+                                         "reason": reason, "membership_deactivated": dedicated,
+                                         "sessions_revoked": sessions_revoked,
+                                         "invitations_revoked": invitations_revoked, "submissions_preserved": submissions})
+        events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=t["loan_id"], event_type="task.access_revoked",
+                    loan_version=loan["current_version"], actor_ref=ctx.principal.ref(),
+                    correlation_id=ctx.correlation_id, causation_id=envelope["event_id"],
+                    payload={"task_id": task_id, "principal_id": peer})
+    return {
+        "task_id": task_id, "principal_id": peer, "state": "EXPIRED",
+        "access_revoked_at": t["access_revoked_at"] or (None if already else now),
+        "revoked": True, "already_revoked": already, "membership_deactivated": dedicated,
+        "sessions_revoked": sessions_revoked, "invitations_revoked": invitations_revoked,
+        "submissions_preserved": submissions, "reason": reason,
+        "audit_receipt": audit.receipt(envelope) if envelope else None,
+    }
+
+
+def _open_requests(conn, ctx: Ctx, principal_id: str) -> list[dict[str, Any]]:
+    return all_rows(conn, """SELECT task_id, loan_id FROM task WHERE tenant_id = :t AND assignee_principal_id = :p
+                             AND state IN ('CREATED', 'INVITED') ORDER BY loan_id, task_id""", t=ctx.tenant_id, p=principal_id)
+
+
+def lock_open_request_loans(conn, ctx: Ctx, principal_id: str) -> None:
+    """`revoke_access` locks the loan before the membership. Taking them the other way round can deadlock with it."""
+    for loan_id in dict.fromkeys(row["loan_id"] for row in _open_requests(conn, ctx, principal_id)):
+        lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+
+
+def close_open_requests(conn, ctx: Ctx, principal_id: str) -> None:
+    """An administrator deactivated this counterparty: nobody can answer their open requests any more, so close
+    them now instead of letting the closing team wait until they lapse. Caller has authorized the administrator
+    and called `lock_open_request_loans` before it locked the membership."""
+    for row in _open_requests(conn, ctx, principal_id):
+        loan = lock_loan(conn, ctx.db, ctx.tenant_id, row["loan_id"])
+        t = one(conn, "SELECT * FROM task WHERE tenant_id = :t AND task_id = :k" + ctx.db.for_update(), t=ctx.tenant_id, k=row["task_id"])
+        if t["state"] in ("CREATED", "INVITED"):
+            _end_access(conn, ctx, loan, t, "an administrator deactivated this counterparty")
+
+
 def revoke_access(ctx: Ctx, task_id: str, reason: str | None = None) -> dict[str, Any]:
     """Administratively end a counterparty's access to one evidence request, keeping every record.
 
@@ -303,46 +369,7 @@ def revoke_access(ctx: Ctx, task_id: str, reason: str | None = None) -> dict[str
         authorize_loan(ctx.principal, "task.revoke_access", head["loan_id"])
         t = one(conn, "SELECT * FROM task WHERE tenant_id = :t AND task_id = :k" + ctx.db.for_update(),
                 t=ctx.tenant_id, k=task_id)
-        peer = t["assignee_principal_id"]
-        member = one(conn, "SELECT active, task_scope_id FROM membership WHERE tenant_id = :t AND principal_id = :p"
-                     + ctx.db.for_update(), t=ctx.tenant_id, p=peer)
-        submissions = one(conn, "SELECT COUNT(*) AS n FROM task_submission WHERE tenant_id = :t AND task_id = :k",
-                          t=ctx.tenant_id, k=task_id)["n"]
-        now = clock.iso()
-        already = t["access_revoked_at"] is not None
-        dedicated = member is not None and member["task_scope_id"] == task_id
-        sessions_revoked = invitations_revoked = 0
-        envelope = None
-        if not already:
-            execute(conn, "UPDATE task SET state = 'EXPIRED', access_revoked_at = :n, updated_at = :n "
-                          "WHERE tenant_id = :t AND task_id = :k", n=now, t=ctx.tenant_id, k=task_id)
-            if dedicated:
-                execute(conn, "UPDATE membership SET active = 0 WHERE tenant_id = :t AND principal_id = :p",
-                        t=ctx.tenant_id, p=peer)
-                sessions_revoked = execute(conn, """UPDATE credential SET revoked = 1 WHERE tenant_id = :t AND principal_id = :p
-                                                    AND kind = 'session' AND revoked = 0""", t=ctx.tenant_id, p=peer)
-                invitations_revoked = execute(conn, """UPDATE workspace_invitation SET revoked_at = :n WHERE tenant_id = :t
-                                                        AND principal_id = :p AND accepted_at IS NULL AND revoked_at IS NULL""",
-                                               n=now, t=ctx.tenant_id, p=peer)
-            envelope = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=t["loan_id"],
-                                    event_type="task.access_revoked", actor_ref=ctx.principal.ref(),
-                                    correlation_id=ctx.correlation_id,
-                                    details={"task_id": task_id, "principal_id": peer, "prior_state": t["state"],
-                                             "reason": reason, "membership_deactivated": dedicated,
-                                             "sessions_revoked": sessions_revoked,
-                                             "invitations_revoked": invitations_revoked, "submissions_preserved": submissions})
-            events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=t["loan_id"], event_type="task.access_revoked",
-                        loan_version=loan["current_version"], actor_ref=ctx.principal.ref(),
-                        correlation_id=ctx.correlation_id, causation_id=envelope["event_id"],
-                        payload={"task_id": task_id, "principal_id": peer})
-        return {
-            "task_id": task_id, "principal_id": peer, "state": "EXPIRED",
-            "access_revoked_at": t["access_revoked_at"] or (None if already else now),
-            "revoked": True, "already_revoked": already, "membership_deactivated": dedicated,
-            "sessions_revoked": sessions_revoked, "invitations_revoked": invitations_revoked,
-            "submissions_preserved": submissions, "reason": reason,
-            "audit_receipt": audit.receipt(envelope) if envelope else None,
-        }
+        return _end_access(conn, ctx, loan, t, reason)
 
 
 def get_task(ctx: Ctx, task_id: str) -> dict[str, Any]:
@@ -393,6 +420,8 @@ def _semantic_check(kind: str, fields: dict[str, Any], snapshot: dict[str, Any])
                 reasons.append("effective_date must be YYYY-MM-DD")
         if fields["binder_status"] == "BOUND" and not fields.get("coverage_amount_minor"):
             reasons.append("bound binder requires coverage_amount_minor")
+        if fields["binder_status"] == "BOUND" and "effective_date" not in fields:
+            reasons.append("bound binder requires effective_date")
     if kind == "TITLE_FEE_REVISION":
         cd = (snapshot.get("disclosures") or {}).get("cd") or {}
         if fields["fee_key"] not in {f["fee_key"] for f in cd.get("fees", [])}:
@@ -421,6 +450,9 @@ def submit(ctx: Ctx, task_id: str, body: dict[str, Any], idem_key: str | None) -
             prior = idempotency.lookup(conn, ctx, idem_key, req_hash)
             if prior:
                 return prior
+        if t["state"] == "EXPIRED" and clock.iso() <= t["expires_at"]:
+            # Closed early by a new loan version that changed what this request asked about.
+            raise Conflict("task must be reissued for the current loan version", code="TASK_STALE")
         if t["state"] != "INVITED":
             raise Conflict(f"task is {t['state']}; duplicate or late submission ignored", code="TASK_NOT_OPEN", details={"state": t["state"]})
         fields = _schema_check(t["kind"], body.get("fields"))
@@ -446,6 +478,8 @@ def submit(ctx: Ctx, task_id: str, body: dict[str, Any], idem_key: str | None) -
                                input_hashes=[domain_hash(DOMAIN_REQUEST, fields)],
                                details={"task_id": task_id, "submission_id": sub_id, "transitions": ["SUBMITTED", state], "reasons": reasons})
             applied_version = None
+            # Answered before the new version is written, so that version does not move this request along.
+            execute(conn, "UPDATE task SET state = :s, updated_at = :n WHERE tenant_id = :t AND task_id = :k", s=state, n=now, t=ctx.tenant_id, k=task_id)
             if state == "VALIDATED":
                 snap = copy.deepcopy(ver["snapshot"])
                 evidence = snap.setdefault("evidence", {})
@@ -460,7 +494,6 @@ def submit(ctx: Ctx, task_id: str, body: dict[str, Any], idem_key: str | None) -
             insert(conn, "task_submission", {"tenant_id": ctx.tenant_id, "submission_id": sub_id, "task_id": task_id,
                                              "submitted_by": ctx.principal.principal_id, "fields_json": dumps(fields), "state": state,
                                              "reasons_json": dumps(reasons), "applied_version": applied_version, "created_at": now})
-            execute(conn, "UPDATE task SET state = :s, updated_at = :n WHERE tenant_id = :t AND task_id = :k", s=state, n=now, t=ctx.tenant_id, k=task_id)
             v = applied_version or loan["current_version"]
             for ev in ("task.submitted", f"task.{state.lower()}") + (("evidence.received",) if applied_version else ()):
                 events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=t["loan_id"], event_type=ev, loan_version=v,

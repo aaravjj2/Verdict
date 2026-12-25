@@ -379,10 +379,10 @@ class ProposalOp(Strict):
     (and set_payment_destination, which the policy firewall always blocks in the MVP)."""
 
     op: Literal["set_cure_credit", "set_disclosed_terms", "set_fee_amount", "set_payment_destination"]
-    amount_minor: int | None = None
-    apr_pct: str | None = None
-    finance_charge_minor: int | None = None
-    amount_financed_minor: int | None = None
+    amount_minor: int | None = Field(default=None, description="Whole cents: 61500 is $615.00.")
+    apr_pct: str | None = Field(default=None, description="Percent as text, for example \"7.1288\".")
+    finance_charge_minor: int | None = Field(default=None, description="Whole cents.")
+    amount_financed_minor: int | None = Field(default=None, description="Whole cents.")
     disclosure: Literal["cd"] | None = None
     fee_key: str | None = None
     source_submission_id: str | None = None

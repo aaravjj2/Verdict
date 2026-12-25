@@ -173,7 +173,8 @@ def regulatory_accuracy(findings: list[dict[str, Any]]) -> dict[str, Any]:
             "within_tolerance": fc["status"] == "PASS" if evaluable else None,
             "correction_required": fc["status"] == "FAIL" if evaluable else None,
             "consequence": ("Understatement within tolerance: treated as accurate." if fc["status"] == "PASS"
-                            else "Understated beyond tolerance: correct the disclosure; this alone does not restart the waiting period."
+                            else ("Understated beyond tolerance" if (fc.get("amount_minor") or 0) > (inp.get("threshold_minor") or 0)
+                             else "The amount financed is wrong") + ": correct the disclosure; this alone does not restart the waiting period."
                             if fc["status"] == "FAIL" else "Not evaluable."),
             "citations": ["12 CFR 1026.18(d)(1)", "12 CFR 1026.38(o)(2)"],
             "computed_minor": i.get("computed_finance_charge_minor"), "disclosed_minor": inp.get("disclosed_finance_charge_minor"),

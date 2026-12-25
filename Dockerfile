@@ -13,7 +13,7 @@ COPY db ./db
 COPY fixtures ./fixtures
 COPY frontend ./frontend
 COPY peers ./peers
-COPY tools/render_deployment.py tools/upload_backup.py tools/healthcheck.py ./tools/
+COPY tools/render_deployment.py tools/serve_peers.py tools/upload_backup.py tools/healthcheck.py ./tools/
 COPY README.md ./
 RUN uv sync --locked --no-dev --extra postgres --extra s3
 
@@ -30,6 +30,7 @@ EXPOSE 8000
 # report a healthy server as permanently unhealthy. tools/healthcheck.py derives it from TRUSTED_HOSTS.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["python", "tools/healthcheck.py"]
+# --lifespan on: a server whose worker or tools could not start stops, instead of answering without them.
 # --proxy-headers so rate limits and logs see the visitor, trusting only the Caddy container on the compose network.
 CMD ["uvicorn", "mortgage.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", \
-     "--proxy-headers", "--forwarded-allow-ips", "*"]
+     "--lifespan", "on", "--proxy-headers", "--forwarded-allow-ips", "*"]

@@ -1,26 +1,25 @@
-/* Audit and decision history. Read-only: search authorised cases, inspect a
+/* Audit and decision history. Read-only: search authorized cases, inspect a
  * case's chain, verify it with the server, read decisions and evidence. */
 import {
-  api, comp, esc, can, loanBundle, money, plainMoney, shortDate, dateTime, titleCase, me,
-  badge, toneFor, paint, skeleton, errorNotice, wireRetry, notice, plural, statusBadge, loading, busy,
+  api, comp, esc, can, loanBundle, optional, money, plainMoney, shortDate, dateTime, titleCase,
+  badge, toneFor, paint, skeleton, errorNotice, wireRetry, notice, plural, statusBadge, loading, busy, actorName,
 } from "../core.js";
-import { taskName } from "../presentation.js";
+import { taskName, eventTitle } from "../presentation.js";
 
 const state = { q: "", selected: null };
-const actorLabel = (ref) => !ref ? "Server" : String(ref).includes("system") ? "System" : String(ref).includes(me()?.principal_id || "∅") ? "You" : "Another identity";
-const eventLabel = (type) => titleCase(String(type || "").replace(/[._]/g, " "));
 
 export async function viewActivity() {
   paint(skeleton(5));
   try {
     const [loansPage, dashboard] = await Promise.all([
-      api.loans({ q: state.q, limit: 24 }).catch(() => ({ items: [] })),
-      api.dashboard().catch(() => ({ recent_events: [] })),
+      api.portfolio({ q: state.q, limit: 500 }).catch(optional({ items: [] })),
+      api.dashboard().catch(optional({ recent_events: [] })),
     ]);
     const loans = loansPage.items || [];
+    state.more = Boolean(loansPage.next_cursor);
     if (state.selected && !loans.some((loan) => loan.loan_id === state.selected)) state.selected = null;
     let detail = null;
-    if (state.selected) detail = await loanBundle(state.selected).catch(() => null);
+    if (state.selected) detail = await loanBundle(state.selected).catch(optional(null));
     paint(comp === "ledger" ? ledger(loans, dashboard, detail) : instrument(loans, dashboard, detail));
     wire();
   } catch (error) {
@@ -31,7 +30,7 @@ export async function viewActivity() {
 
 function searchBar(ledger = false) {
   return `<form class="filters${ledger ? " filters--ledger" : ""}" role="search" data-search>
-    <label class="filters__q"><span class="kicker">Search authorised cases</span>
+    <label class="filters__q"><span class="kicker">Search authorized cases</span>
       <input type="search" name="q" value="${esc(state.q)}" placeholder="Case reference" aria-label="Search cases"></label>
     <button class="btn" type="submit">Search</button>
     ${state.q ? `<button class="btn btn--quiet" type="button" data-clear>Clear</button>` : ""}
@@ -53,16 +52,16 @@ function instrument(loans, dashboard, detail) {
   return `<div class="page audit audit--i">
     <header class="i-head">
       <div><p class="kicker">Audit · read-only</p><h1>Activity</h1>
-        <p class="lede">Search an authorised case, read its decision history, inspect evidence and ask the server to verify the chain.</p></div>
+        <p class="lede">Search an authorized case, read its decision history, inspect evidence and ask the server to verify the chain.</p></div>
     </header>
     ${searchBar()}
     <div class="audit-grid">
       <aside class="panel audit-index">
-        <div class="panel__head"><h2>Cases</h2><span>${esc(plural(loans.length, "result"))}</span></div>
+        <div class="panel__head"><h2>Cases</h2><span>${state.more ? "First " : ""}${esc(plural(loans.length, "result"))}</span></div>
         ${caseList(loans)}
-        <p class="fine">You see only the cases the server authorises for this account.</p>
+        <p class="fine">You see only the cases the server authorizes for this account.${state.more ? " Search by reference to find the others." : ""}</p>
       </aside>
-      <main class="audit-record">${detail ? record(detail) : overviewRecord(dashboard)}</main>
+      <div class="audit-record">${detail ? record(detail) : overviewRecord(dashboard, loans)}</div>
     </div>
   </div>`;
 }
@@ -74,25 +73,26 @@ function ledger(loans, dashboard, detail) {
       <div class="l-lead__copy"><p class="kicker">Audit</p><h1>The record is the product.</h1>
         <p class="deck">Every decision, submission and correction leaves a receipt. The server verifies the hash-linked
           chain; this page reports what it returns and never certifies it on its own.</p></div>
-      <aside class="l-lead__figs"><p><span>Cases authorised</span><strong>${esc(loans.length)}</strong></p>
+      <aside class="l-lead__figs"><p><span>Cases authorized</span><strong>${esc(loans.length)}${state.more ? "+" : ""}</strong></p>
         <p><span>Your access</span><strong class="num--sm">Read only</strong></p></aside>
     </div>
     ${searchBar(true)}
-    ${detail ? record(detail, true) : `<section class="l-sheet">${overviewRecord(dashboard, true)}</section>`}
+    ${detail ? record(detail, true) : `<section class="l-sheet">${overviewRecord(dashboard, loans, true)}</section>`}
     <section class="l-sheet"><div class="l-col__head"><h2>Case index</h2><span>Select to read</span></div>${caseList(loans, true)}</section>
   </div>`;
 }
 
-function overviewRecord(dashboard, ledger = false) {
+function overviewRecord(dashboard, loans, ledger = false) {
+  const refs = new Map(loans.map((loan) => [loan.loan_id, loan.external_ref]));
   const events = dashboard.recent_events || [];
   return `<${ledger ? "div" : "section"} class="panel audit-empty">
-    <p class="panel__k">Organisation record</p>
-    <h2>Select a case to read its chain.</h2>
-    <p class="quiet">Recent events across authorised cases, newest first.</p>
+    <p class="panel__k">Organization record</p>
+    <h2>Recent events</h2>
+    <p class="quiet">Newest first, across the cases you may see. Choose a case to read its full history.</p>
     ${events.length ? `<ul class="event-list">${events.slice(0, 12).map((event) => `<li>
       <time>${esc(dateTime(event.occurred_at))}</time>
-      <span>${esc(eventLabel(event.event_type))}</span>
-      <span class="fine">${esc(event.external_ref || actorLabel(event.actor_ref))}</span></li>`).join("")}</ul>`
+      <span>${esc(eventTitle(event.event_type))}</span>
+      <span class="fine">${esc([refs.get(event.loan_id), actorName(event.actor_ref, "Server")].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>`
       : `<p class="quiet">No events are visible to this account.</p>`}
   </${ledger ? "div" : "section"}>`;
 }
@@ -124,7 +124,7 @@ function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger 
           <div><dt>Required cure</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_minor))}</dd></div>
           <div><dt>Shortfall</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_shortfall_minor ?? 0))}</dd></div>
           <div><dt>Finance-charge understatement</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.finance_charge_understatement_minor ?? 0))}</dd></div>
-          <div><dt>APR disclosed / computed</dt><dd class="num num--sm">${esc(evaluation?.apr?.original_pct || "—")}% / ${esc(evaluation?.apr?.computed_pct || "—")}%</dd></div>
+          <div><dt>APR disclosed / computed</dt><dd class="num num--sm">${evaluation?.apr?.original_pct ? `${esc(evaluation.apr.original_pct)}% / ${esc(evaluation.apr.computed_pct || "—")}%` : "—"}</dd></div>
         </dl>
       </section>
       <section>
@@ -140,8 +140,8 @@ function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger 
       <p class="panel__k">Audit chain · ${esc(plural(events.length, "event"))}</p>
       ${events.length ? `<ol class="timeline">${events.map((event) => `<li>
         <div class="timeline__meta"><span class="mono">#${esc(event.seq)}</span><time>${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time></div>
-        <div class="timeline__body"><h3>${esc(eventLabel(event.event_type))}</h3>
-          <p class="fine">${esc(actorLabel(event.actor_ref))} · loan version ${esc(event.loan_version ?? "—")}</p>
+        <div class="timeline__body"><h3>${esc(eventTitle(event.event_type))}</h3>
+          <p class="fine">${esc(actorName(event.actor_ref, "Server"))}${event.loan_version == null ? "" : ` · loan version ${esc(event.loan_version)}`}</p>
           <details class="tech"><summary>Receipt</summary><pre>${esc(JSON.stringify(event, null, 2))}</pre></details></div>
       </li>`).join("")}</ol>` : `<p class="quiet">No events.</p>`}
     </section>
@@ -158,6 +158,10 @@ function wire() {
   document.querySelector("[data-clear]")?.addEventListener("click", () => {
     state.q = ""; state.selected = null; viewActivity();
   });
+  // The list was drawn again: bring the chosen case back into its view without moving the page.
+  const list = document.querySelector(".audit-index .audit-list");
+  const chosen = list?.querySelector(".is-selected");
+  if (chosen) list.scrollTop = chosen.offsetTop - list.offsetTop - list.clientHeight / 2;
   document.querySelectorAll("[data-case]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selected = button.dataset.case;

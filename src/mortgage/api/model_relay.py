@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from ..config import normalize_valid_origin
 from ..errors import Forbidden, Invalid
+from ..policy.firewall import authorize
 from ..services.loans import Ctx
 
 MAX_RELAY_BODY = 512 * 1024
@@ -82,12 +83,14 @@ def router(ctx):
     def relay_models(base: str = Query(min_length=8, max_length=300), c: Ctx = Depends(ctx),
                      provider_key: str | None = Header(default=None, alias="X-Provider-Key")) -> JSONResponse:
         """List a provider's models through the allowlisted relay. The key is forwarded, not stored."""
+        authorize(c.principal, "agent.run")
         return _forward("GET", _target(base, c.settings.model_router_origins, SUFFIX["models"]), _key(provider_key), None)
 
     @routes.post("/chat/completions")
     async def relay_chat(request: Request, base: str = Query(min_length=8, max_length=300), c: Ctx = Depends(ctx),
                          provider_key: str | None = Header(default=None, alias="X-Provider-Key")) -> JSONResponse:
         """Forward one OpenAI-compatible chat request. The key is forwarded, not stored or logged."""
+        authorize(c.principal, "agent.run")
         body = await request.body()
         if len(body) > MAX_RELAY_BODY:
             raise Invalid("relay request too large", code="RELAY_BODY_TOO_LARGE")

@@ -1,7 +1,7 @@
 /* The operational case frame: identity, status, one action, case-state
  * disclosure and tabs. Pure presentation; the screen owns state and routing. */
 import {
-  comp, esc, findingHeadline, plainMoney, percent, plural, readinessLabel,
+  comp, esc, findingHeadline, understated, plainMoney, percent, plural, readinessLabel,
   shortDate, tabRow, titleCase, toneFor,
 } from "../core.js";
 import { journeyMarkup, nextActionView, stageCopy } from "../guidance.js";
@@ -99,7 +99,7 @@ export function frame(data, tab) {
     covered.add("TRID_CURE");
     named.push(`${plainMoney(amounts.trid_cure_shortfall_minor)} credit still due`);
   }
-  if (amounts.finance_charge_understatement_minor) {
+  if (understated(blocking.find((f) => f.rule_id === "FINANCE_CHARGE"))) {
     covered.add("FINANCE_CHARGE");
     named.push(`${plainMoney(amounts.finance_charge_understatement_minor)} finance charge understated (separate)`);
   }

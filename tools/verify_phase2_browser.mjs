@@ -7,7 +7,7 @@
 // No provider key and no paid service is used. Chrome and playwright-core are host
 // tools, not project dependencies.
 //
-// Prerequisites: serve_demo.py --port 8010, serve_peers.py --standalone,
+// Prerequisites: serve_demo.py --port 8010, serve_peers.py,
 //                scripted_router.py --port 8790.
 //   CHROME_PATH=/path/chrome PLAYWRIGHT_CORE=/path/playwright-core \
 //     node tools/verify_phase2_browser.mjs

@@ -261,6 +261,18 @@ def test_a_cancelled_waiting_run_is_never_resumed(env):
     assert resume(env, run)["status"] == "CANCELLED"
 
 
+def test_a_run_whose_time_has_passed_no_longer_waits_or_asks(env):
+    asking = offline_run(env, "loan-demo-002")
+    assert advance(env, asking)["status"] == "NEEDS_CONFIRMATION"
+    waiting = waiting_for_binder(env)
+    clock.offset += timedelta(hours=2)
+    for run in (waiting, asking):
+        seen = state(env, run)
+        assert (seen["status"], seen["pending"], seen["waiting"]) == ("AUTHORIZATION_ENDED", None, None)
+        assert "still stands" in seen["message"]
+    assert writes(env, asking) == []
+
+
 def test_automatic_resumes_are_bounded(env):
     run = waiting_for_binder(env)
     submit_binder(env, run)

@@ -410,7 +410,7 @@ TASK_REQUIREMENTS = {
                           "description": "Binder state reported by the insurer."},
         "coverage_amount_minor": {"type": "integer", "required": False, "description": "Dwelling coverage in cents. Required when BOUND."},
         "annual_premium_minor": {"type": "integer", "required": False, "description": "Annual premium in cents."},
-        "effective_date": {"type": "string", "required": False, "description": "Policy effective date, YYYY-MM-DD."},
+        "effective_date": {"type": "string", "required": False, "description": "Policy effective date, YYYY-MM-DD. Required when BOUND."},
         "open_exception": {"type": "string|null", "required": False, "description": "Open underwriting exception code, or null if none."},
     },
     "TITLE_FEE_REVISION": {

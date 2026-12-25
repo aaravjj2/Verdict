@@ -77,7 +77,8 @@ test("the insurer publishes its own manifest, network and evidence capability fr
   }
   const manifest = await json("peers/hazard_insurance/agent-manifest.json");
   assert.equal(manifest.networks[0].name, "hazard_insurance_desk");
-  assert.equal(manifest.allowed_peers.length, 0, "the insurer contacts nobody itself");
+  assert.equal(manifest.allowed_peers.length, 1, "the insurer may contact the lender and nobody else");
+  assert.ok(JSON.stringify(manifest.allowed_peers).includes(LENDER));
   for (const capability of ["get_binder_evidence", "list_binder_requests"]) {
     assert.ok(manifest.actions.agentTools.includes(capability), capability);
   }

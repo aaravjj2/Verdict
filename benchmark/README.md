@@ -43,7 +43,9 @@ source document and the transformation applied. Variants cover:
 
 `expected/` contains manually established expected values per document, used
 for benchmark evaluation. Values are extracted by hand from the rendered PDFs,
-not by the parser under test, to keep the benchmark independent.
+not by the parser under test, to keep the benchmark independent. Two values for
+`le_fixed_rate_sample.pdf` were wrong and were corrected on 2026-12-24 to what
+the form prints: loan ID 123456789 and monthly mortgage insurance $82.
 
 ## Held-out subset
 

@@ -20,27 +20,29 @@
  *   9. Upload revised document
  */
 
-import { api, esc, me, money, paint, percent, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { samplePdf } from "../sample-pdf.js";
+import { api, esc, me, money, paint, percent, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
 import { disclosureRows } from "./disclosure-studio.js";
 import { revisionMovement } from "./revision-comparison.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
 
 const STEPS = [
-  { id: "1", label: "Upload Loan Estimate", title: "Step 1 · Upload your Loan Estimate" },
-  { id: "2", label: "Review extracted terms", title: "Step 2 · Review the extracted terms" },
-  { id: "3", label: "Confirm fields", title: "Step 3 · Confirm or correct fields" },
-  { id: "4", label: "Upload second document", title: "Step 4 · Upload a document to compare" },
-  { id: "5", label: "Compare documents", title: "Step 5 · Compare the two documents" },
-  { id: "6", label: "Review differences", title: "Step 6 · Review financial differences" },
-  { id: "7", label: "Questions for lender", title: "Step 7 · Questions for your lender" },
-  { id: "8", label: "Save discrepancies", title: "Step 8 · Save unresolved discrepancies" },
-  { id: "9", label: "Upload revised document", title: "Step 9 · Upload a revised document" },
+  { id: "1", label: "Upload Loan Estimate", title: "Upload your Loan Estimate" },
+  { id: "2", label: "Review extracted terms", title: "Review the extracted terms" },
+  { id: "3", label: "Confirm fields", title: "Confirm or correct fields" },
+  { id: "4", label: "Upload second document", title: "Upload a document to compare" },
+  { id: "5", label: "Compare documents", title: "Compare the two documents" },
+  { id: "6", label: "Review differences", title: "Review financial differences" },
+  { id: "7", label: "Questions for lender", title: "Questions for your lender" },
+  { id: "8", label: "Save discrepancies", title: "Save unresolved discrepancies" },
+  { id: "9", label: "Upload revised document", title: "Upload a revised document" },
 ];
 
 const stepIndex = (id) => STEPS.findIndex((s) => s.id === id);
 
 const newVerification = () => ({
   step: "1",
+  furthest: 0, // the last step reached: any step up to it can be opened again
   loanId: null,
   doc1ArtifactId: null,
   doc2ArtifactId: null,
@@ -86,24 +88,31 @@ function rememberComparison(comparison) {
   } catch {}
 }
 
-const stepNode = (id) => {
-  const idx = stepIndex(id);
-  return STEPS[idx];
-};
-
 const progressPct = () => Math.round(((stepIndex(state.step) + 1) / STEPS.length) * 100);
 
 const pointerOf = (f) => f.source_region?.json_pointer || "";
 
 const displayValue = (v, pointer) => {
   if (v == null) return '<span class="quiet">Missing</span>';
+  if (pointer.endsWith("cash_to_close_minor") && v < 0) return `${money(-v)} paid to you`;
   if (pointer.endsWith("_minor") && Number.isSafeInteger(v)) return money(v);
   if (pointer.endsWith("_pct")) return esc(percent(v));
   return esc(String(v));
 };
 
-const fieldLabel = (pointer) => pointer === "/apr_pct" ? "APR" : pointer.split("/").filter(Boolean)
+const fieldPath = (pointer) => pointer.replace(/^\/(loan_estimate|closing_disclosure)(\/disclosed)?(?=\/)/, "");
+const fieldLabel = (pointer) => fieldPath(pointer) === "/apr_pct" ? "APR" : fieldPath(pointer).split("/").filter(Boolean)
   .map((part) => titleCase(part.replace(/_(minor|pct)$/, ""))).join(" · ");
+
+const rowLabel = (row) => row.label || fieldLabel(row.json_pointer);
+
+/* What a person can question: changed fields, and fees that only the second document charges. */
+const feeAmount = (row) => row.label && row.json_pointer.endsWith("/amount_minor");
+const questionable = ({ changed, added }) => [...changed, ...added
+  .filter(feeAmount)
+  .map(({ json_pointer, label, value, extraction_status }) =>
+    ({ json_pointer, label, before: null, after: value, before_status: null, after_status: extraction_status }))];
+const isNewFee = (row) => row.before == null && row.before_status == null;
 
 function correctionValue(value, pointer) {
   if (!value) throw new Error("Enter the corrected value.");
@@ -175,9 +184,14 @@ function retryNotice(error) {
   return errorNotice(error, { retry: "Try again" });
 }
 
+/** A step that loaded late must not draw over the one opened since. */
+const stillOn = (verification, step) => state === verification && state.step === step && location.hash.startsWith("#/verify");
+
+let shownStep = "";
 const paintPage = (bodyHtml) => {
   // A slow request must never repaint Verify over another screen the person moved to.
   if (!location.hash.startsWith("#/verify")) return;
+  state.furthest = Math.max(state.furthest, stepIndex(state.step));
   const pct = progressPct();
   const current = STEPS.find((s) => s.id === state.step);
   paint(`
@@ -186,7 +200,7 @@ const paintPage = (bodyHtml) => {
         <div class="i-head__copy">
           <p class="kicker">Verdict Verify</p>
           <h1>${esc(current.title)}</h1>
-          <p class="lede">Step ${stepIndex(state.step) + 1} of ${STEPS.length} &middot; ${esc(current.label)}</p>
+          <p class="lede">Step ${stepIndex(state.step) + 1} of ${STEPS.length}</p>
         </div>
         <div class="i-head__act">
           <div class="progress" style="--p:${pct}%">
@@ -195,29 +209,31 @@ const paintPage = (bodyHtml) => {
           </div>
         </div>
       </header>
-      <nav class="verify__steps">
+      <nav class="verify__steps" aria-label="Steps">
         ${STEPS.map((s, i) => {
-          const done = stepIndex(s.id) < stepIndex(state.step);
           const active = s.id === state.step;
-          const upcoming = stepIndex(s.id) > stepIndex(state.step);
-          return `<button class="step ${done ? "step--done" : ""} ${active ? "step--active" : ""} ${upcoming ? "step--upcoming" : ""}" data-step="${esc(s.id)}" ${!active || upcoming ? "disabled" : ""}>
+          const upcoming = i > state.furthest;
+          const done = !active && !upcoming;
+          return `<button class="step ${done ? "step--done" : ""} ${active ? "step--active" : ""} ${upcoming ? "step--upcoming" : ""}" data-step="${esc(s.id)}" ${active ? 'aria-current="step"' : ""} ${upcoming ? "disabled" : ""}>
             <span class="step__num">${String(i + 1)}</span><span class="step__lbl">${esc(s.label)}</span>
           </button>`;
         }).join("")}
       </nav>
-      <main class="verify__body">${bodyHtml}</main>
+      <div class="verify__body">${bodyHtml}</div>
     </div>
   `);
   wireStepButtons();
+  if (shownStep && shownStep !== state.step) showTop();
+  shownStep = state.step;
 };
 
 const wireStepButtons = () => {
+  const nav = document.querySelector(".verify__steps"), active = nav?.querySelector(".step--active");
+  if (active) nav.scrollLeft += active.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - active.offsetWidth) / 2;
   document.querySelectorAll(".step").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.step;
-      const idx = stepIndex(id);
-      const cur = stepIndex(state.step);
-      if (idx <= cur) {
+      if (id !== state.step && stepIndex(id) <= state.furthest) {
         state.step = id;
         render();
       }
@@ -247,13 +263,67 @@ async function render() {
 
 /* ── Step 1: Create case + upload Loan Estimate ─────────────────────────── */
 
-async function uploadDisclosure(button, file, kind, complete) {
+/** Say what is wrong beside its control. It stays until the person changes that control. */
+function fieldError(input, message) {
+  const line = document.getElementById(`${input.id}-error`);
+  const set = (text) => {
+    line.textContent = text;
+    input.setAttribute("aria-invalid", String(Boolean(text)));
+  };
+  set(message);
+  input.addEventListener("input", () => set(""), { once: true });
+}
+
+function chosenPdf(input) {
+  const file = input.files[0];
+  const problem = !file ? "Choose a PDF file first."
+    : file.size > 1_000_000 ? "This file is larger than 1 MB. Choose a smaller PDF."
+      : !/\.pdf$/i.test(file.name) ? "Choose a .pdf file." : "";
+  if (!problem) return file;
+  fieldError(input, problem);
+  input.focus();
+  return null;
+}
+
+const sampleButton = (inputId) => `<button class="btn" type="button" data-sample="${inputId}">Use a synthetic sample</button>`;
+
+/** Put a sample made for this case in the file field. The person still uploads it, and it is read like any other file. */
+function wireSample(inputId, pick) {
+  document.querySelector(`[data-sample="${inputId}"]`)?.addEventListener("click", async () => {
+    const [kind, revision] = pick();
+    const input = document.getElementById(inputId);
+    let loan;
+    try {
+      loan = await api.loan(state.loanId);
+    } catch (error) {
+      if (input.isConnected) fieldError(input, error.message);
+      return;
+    }
+    if (!input.isConnected) return;
+    const files = new DataTransfer();
+    files.items.add(samplePdf(kind, revision, loan.external_ref));
+    input.files = files.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  });
+}
+
+async function uploadDisclosure(button, input, kind, complete) {
+  const file = chosenPdf(input);
+  if (!file) return;
   const active = state;
   const current = () => state === active && button.isConnected && location.hash.startsWith("#/verify");
-  const status = document.createElement("p");
+  const actions = button.closest(".form-actions");
+  actions.parentElement.querySelector("[data-upload-status]")?.remove();
+  const status = document.createElement("div");
+  status.dataset.uploadStatus = "";
   status.setAttribute("role", "status");
-  button.after(status);
+  actions.after(status);
   button.disabled = true;
+  const allowRetry = () => {
+    button.disabled = false;
+    if (document.activeElement === document.body) button.focus();
+  };
   status.textContent = `Uploading ${file.name}…`;
   let artifact;
   try {
@@ -261,7 +331,9 @@ async function uploadDisclosure(button, file, kind, complete) {
       kind, mime:"application/pdf", filename:file.name, content_base64:toBase64(await file.arrayBuffer()),
     });
   } catch (error) {
-    if (current()) paint(retryNotice(error));
+    if (!current()) return;
+    status.innerHTML = errorNotice(error);
+    allowRetry();
     return;
   }
   const retry = document.createElement("button");
@@ -278,12 +350,13 @@ async function uploadDisclosure(button, file, kind, complete) {
       if (!current()) return;
       const arts = await api.artifacts(active.loanId).catch(() => null);
       if (!current()) return;
-      if (!arts) break;
-      const art = arts.items.find(row => row.artifact_id === artifact.artifact_id);
+      const art = arts?.items.find(row => row.artifact_id === artifact.artifact_id);
       if (!art || (!extracted(art) && art.state !== "REJECTED")) continue;
       if (!extracted(art) || !art.field_count || art.kind !== kind) {
-        toast(art.reason || "Check the document type and use a readable disclosure PDF.", "bad");
-        return render();
+        status.remove();
+        retry.remove();
+        fieldError(input, art.reason || "Check the document type and use a readable disclosure PDF.");
+        return allowRetry();
       }
       return complete(art);
     }
@@ -298,27 +371,28 @@ async function renderStep1() {
   const resume = savedComparison(key);
   paintPage(`
     <section class="panel verify__panel">
-      <div class="panel__head"><h2>1. Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
+      <div class="panel__head"><h2>Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
       <div class="panel__body">
         <p class="quiet">Use synthetic documents in this workspace. Create a case to compare what the documents say and prepare questions for your lender.</p>
         ${resume ? `<p><button class="btn" id="verify-resume" type="button">Resume previous comparison</button></p>
           <p id="verify-resume-error" role="alert"></p>` : ""}
         <form class="form-grid" id="verify-step1-form" novalidate>
-          ${fieldRow("loan-ref", "Case reference", "SYN-VERIFY-" + Math.floor(Math.random() * 90000) + 1000, "Use synthetic documents only. Case setup uses example terms. The comparison below uses the uploaded documents.")}
+          ${fieldRow("loan-ref", "Case reference", `SYN-VERIFY-${Math.floor(Math.random() * 900000) + 100000}`, "Use synthetic documents only. Case setup uses example terms. The comparison below uses the uploaded documents.")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-create-loan" type="button">Create case</button>
+            <button class="btn btn--primary" id="verify-create-loan" type="submit">Create case</button>
           </div>
         </form>
       </div>
     </section>
     ${state.loanId ? `
     <section class="panel verify__panel verify__panel--highlight">
-      <div class="panel__head"><h2>2. Upload your Loan Estimate</h2><span>Upload a digitally generated, selectable-text Loan Estimate PDF.</span></div>
+      <div class="panel__head"><h2>Upload your Loan Estimate</h2><span>Upload a digitally generated, selectable-text Loan Estimate PDF.</span></div>
       <div class="panel__body">
         <form class="form-grid" id="verify-upload-le" novalidate>
           ${fieldRow("le-file", "Loan Estimate PDF", "", "Select a .pdf file (max 1 MB). Scanned documents are not supported.", "file")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-upload-le-btn" type="button">Upload Loan Estimate</button>
+            <button class="btn btn--primary" id="verify-upload-le-btn" type="button">Upload Loan Estimate</button>
+            ${sampleButton("le-file")}
           </div>
         </form>
         <p class="quiet quiet--small">Supported: digitally generated Loan Estimate PDFs with selectable text. Scans and image-only PDFs are not supported.</p>
@@ -329,15 +403,16 @@ async function renderStep1() {
 
   document.getElementById("verify-resume")?.addEventListener("click", (event) => resumeComparison(resume, key, event.currentTarget));
   document.getElementById("verify-create-loan")?.addEventListener("click", async (event) => {
+    event.preventDefault();
     const button = event.currentTarget;
-    if (button.disabled) return;
-    button.disabled = true;
-    const ref = document.getElementById("loan-ref").value.trim();
-    if (!ref || !ref.startsWith("SYN-")) {
-      toast("Reference must begin with SYN-", "bad");
-      button.disabled = false;
+    const input = document.getElementById("loan-ref");
+    const ref = input.value.trim();
+    if (!ref.startsWith("SYN-")) {
+      fieldError(input, "The reference must begin with SYN-.");
+      input.focus();
       return;
     }
+    button.disabled = true;
     try {
       const result = await api.createLoan({
         external_ref: ref,
@@ -351,31 +426,42 @@ async function renderStep1() {
       });
       state = { ...newVerification(), loanId: result.loan_id };
       rememberComparison(null);
-      toast("Case created: " + esc(ref), "ok");
+      toast("Case created: " + ref, "ok");
       render();
     } catch (error) {
-      paint(retryNotice(error));
+      if (!button.isConnected) return;
+      fieldError(input, error.message);
+      button.disabled = false;
+      input.focus();
     }
   });
 
-  document.getElementById("verify-upload-le-btn")?.addEventListener("click", async () => {
+  wireSample("le-file", () => ["loan_estimate", 1]);
+  document.getElementById("verify-upload-le-btn")?.addEventListener("click", async (event) => {
     const input = document.getElementById("le-file");
-    if (!input.files.length) { toast("Choose a PDF file first", "bad"); return; }
-    const file = input.files[0];
-    if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
-    if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
-
-    await uploadDisclosure(event.currentTarget, file, "loan_estimate", art => {
-      state.doc1ArtifactId = art.artifact_id;
-      state.doc1Fields = null;
-      state.doc1ViewUrl = null;
-      state.step = "2";
+    await uploadDisclosure(event.currentTarget, input, "loan_estimate", art => {
+      // Everything after this step was about the earlier document. Written questions are kept.
+      state = { ...newVerification(), loanId: state.loanId, questions: state.questions, doc1ArtifactId: art.artifact_id, step: "2" };
       return render();
     });
   });
 }
 
 /* ── Step 2: Review extracted terms ─────────────────────────────────────── */
+
+/** Read the first document's fields once. False when they could not be read or the person has moved on. */
+async function loadFirstDocument(step) {
+  const verification = state;
+  if (verification.doc1Fields) return true;
+  try {
+    const { fields, view_url } = await api.evidence(verification.doc1ArtifactId);
+    Object.assign(verification, { doc1Fields: fields, doc1ViewUrl: view_url });
+  } catch (error) {
+    if (stillOn(verification, step)) paint(retryNotice(error));
+    return false;
+  }
+  return stillOn(verification, step);
+}
 
 async function renderStep2() {
   if (!state.doc1ArtifactId) {
@@ -384,16 +470,7 @@ async function renderStep2() {
     return;
   }
 
-  if (!state.doc1Fields) {
-    try {
-      const ev = await api.evidence(state.doc1ArtifactId);
-      state.doc1Fields = ev.fields;
-      state.doc1ViewUrl = ev.view_url;
-    } catch (error) {
-      paint(retryNotice(error));
-      return;
-    }
-  }
+  if (!await loadFirstDocument("2")) return;
 
   const scalarFields = state.doc1Fields.filter((f) =>
     !pointerOf(f).startsWith("/loan_estimate/fees/")
@@ -444,7 +521,7 @@ async function renderStep2() {
       </div>
     </section>
     <div class="form-actions">
-      <button class="btn btn-primary" id="verify-continue-step2" type="button">Continue to confirm fields</button>
+      <button class="btn btn--primary" id="verify-continue-step2" type="button">Continue to confirm fields</button>
     </div>
   `);
 
@@ -457,15 +534,7 @@ async function renderStep2() {
 /* ── Step 3: Confirm fields ─────────────────────────────────────────────── */
 
 async function renderStep3() {
-  if (!state.doc1Fields) {
-    try {
-      const ev = await api.evidence(state.doc1ArtifactId);
-      state.doc1Fields = ev.fields;
-    } catch (error) {
-      paint(retryNotice(error));
-      return;
-    }
-  }
+  if (!await loadFirstDocument("3")) return;
 
   const needsAttention = state.doc1Fields.filter((f) =>
     ["ambiguous", "missing", "conflicting"].includes(f.extraction_status)
@@ -504,7 +573,7 @@ async function renderStep3() {
       </div>
     </section>
     <div class="form-actions">
-      <button class="btn btn-primary" id="verify-continue-step3" type="button">Continue to upload comparison document</button>
+      <button class="btn btn--primary" id="verify-continue-step3" type="button">Continue to upload comparison document</button>
     </div>
   `);
 
@@ -525,6 +594,7 @@ async function renderStep3() {
         await api.confirmField(verification.doc1ArtifactId, fid, { review_status: reviewStatus, normalized_value: value });
         field.review_status = reviewStatus;
         field.normalized_value = value;
+        verification.comparison = verification.revisedComparison = null; // made from the value before this change
         if (btn.isConnected && verification === state) {
           toast(correcting ? "Correction saved" : "Field confirmed", "ok");
           render();
@@ -554,7 +624,8 @@ async function renderStep4() {
           ${fieldRow("doc2-kind", "Document type", "closing_disclosure", "Choose the type of document you are uploading.", "select")}
           ${fieldRow("doc2-file", "PDF file", "", "Select a .pdf file (max 1 MB).", "file")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-upload-doc2-btn" type="button">Upload document</button>
+            <button class="btn btn--primary" id="verify-upload-doc2-btn" type="button">Upload document</button>
+            ${sampleButton("doc2-file")}
           </div>
         </form>
         <p class="quiet quiet--small">The second document can be another Loan Estimate or a Closing Disclosure. It should relate to the same loan.</p>
@@ -571,19 +642,16 @@ async function renderStep4() {
     kindSelect.value = "closing_disclosure";
   }
 
-  document.getElementById("verify-upload-doc2-btn")?.addEventListener("click", async () => {
-    const input = document.getElementById("doc2-file");
-    if (!input.files.length) { toast("Choose a PDF file first", "bad"); return; }
-    const file = input.files[0];
-    if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
-    if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
-
+  wireSample("doc2-file", () => {
     const kind = document.getElementById("doc2-kind").value;
-    await uploadDisclosure(event.currentTarget, file, kind, art => {
-      state.doc2ArtifactId = art.artifact_id;
-      state.doc2Kind = art.kind;
-      state.comparison = null;
-      state.step = "5";
+    return [kind, kind === "loan_estimate" ? 2 : 1];
+  });
+  document.getElementById("verify-upload-doc2-btn")?.addEventListener("click", async (event) => {
+    const input = document.getElementById("doc2-file");
+    const kind = document.getElementById("doc2-kind").value;
+    await uploadDisclosure(event.currentTarget, input, kind, art => {
+      Object.assign(state, { doc2ArtifactId: art.artifact_id, doc2Kind: art.kind, comparison: null, discrepancies: [],
+        revisedDocument: null, revisedComparison: null, step: "5", furthest: stepIndex("5") });
       return render();
     });
   });
@@ -626,6 +694,7 @@ async function renderStep5() {
   }
 
   const { added, removed, changed, summary } = state.comparison;
+  const newFees = questionable(state.comparison).filter(isNewFee);
 
   paintPage(`
     <section class="panel verify__panel">
@@ -637,6 +706,7 @@ async function renderStep5() {
           <div class="verify__stat"><span class="stat__num">${summary.changed}</span><span class="stat__lbl">Value or status changed</span></div>
         </div>
         <p class="fine">The forms can use different names for the same amount. A field listed on only one form does not necessarily mean a fee was added or removed. The next step pairs comparable financial figures.</p>
+        ${newFees.map((fee) => `<p><strong>${esc(rowLabel(fee))}: ${displayValue(fee.after, fee.json_pointer)}</strong> is only on document 2.</p>`).join("")}
         ${changed.length ? `
         <table class="verify__table">
           <caption>Changed fields</caption>
@@ -644,7 +714,7 @@ async function renderStep5() {
           <tbody>
           ${changed.map((c) => `
             <tr>
-              <td title="${esc(c.json_pointer)}">${esc(fieldLabel(c.json_pointer))}</td>
+              <td title="${esc(c.json_pointer)}">${esc(rowLabel(c))}</td>
               <td>${extractedCell(c.before, c.json_pointer, c.before_status)}</td>
               <td>${extractedCell(c.after, c.json_pointer, c.after_status)}</td>
             </tr>
@@ -658,7 +728,7 @@ async function renderStep5() {
           <caption>Fields only in document 2</caption>
           <tbody>
           ${added.map((a) => `
-            <tr><td title="${esc(a.json_pointer)}">${esc(fieldLabel(a.json_pointer))}</td><td>${extractedCell(a.value, a.json_pointer, a.extraction_status)}</td></tr>
+            <tr><td title="${esc(a.json_pointer)}">${esc(rowLabel(a))}</td><td>${extractedCell(a.value, a.json_pointer, a.extraction_status)}</td></tr>
           `).join("")}
           </tbody>
         </table></details>
@@ -669,7 +739,7 @@ async function renderStep5() {
           <caption>Fields only in document 1</caption>
           <tbody>
           ${removed.map((r) => `
-            <tr><td title="${esc(r.json_pointer)}">${esc(fieldLabel(r.json_pointer))}</td><td>${extractedCell(r.value, r.json_pointer, r.extraction_status)}</td></tr>
+            <tr><td title="${esc(r.json_pointer)}">${esc(rowLabel(r))}</td><td>${extractedCell(r.value, r.json_pointer, r.extraction_status)}</td></tr>
           `).join("")}
           </tbody>
         </table></details>
@@ -677,7 +747,7 @@ async function renderStep5() {
       </div>
     </section>
     <div class="form-actions">
-      <button class="btn btn-primary" id="verify-continue-step5" type="button">Review financial differences</button>
+      <button class="btn btn--primary" id="verify-continue-step5" type="button">Review financial differences</button>
     </div>
   `);
 
@@ -689,6 +759,19 @@ async function renderStep5() {
 
 /* ── Step 6: Review differences ─────────────────────────────────────────── */
 
+const cashOf = (rows) => rows.find((row) => row.name === "Cash to close");
+
+/* A negative figure is paid to the borrower, so "more" and "less" would say the opposite of what the forms say. */
+export function cashHeadline(cash) {
+  const delta = cash?.comparable ? cash.after - cash.before : null;
+  if (!Number.isSafeInteger(delta)) return "Cash to close needs confirmation";
+  if (delta === 0) return "Cash to close is unchanged";
+  if (cash.before <= 0 && cash.after <= 0) return `${money(Math.abs(delta))} ${delta < 0 ? "more" : "less"} paid to you at closing`;
+  if (cash.before < 0) return `You bring ${money(cash.after)} instead of receiving ${money(-cash.before)}`;
+  if (cash.after < 0) return `You receive ${money(-cash.after)} instead of bringing ${money(cash.before)}`;
+  return `${money(Math.abs(delta))} ${delta > 0 ? "more" : "less"} cash to close`;
+}
+
 async function showCashToClose(host, loanId, firstId, secondId) {
   try {
     const [estimate, disclosure] = await Promise.all([api.evidence(firstId), api.evidence(secondId)]);
@@ -699,16 +782,17 @@ async function showCashToClose(host, loanId, firstId, secondId) {
     }
     const rows = disclosureRows(estimate, disclosure);
     const label = disclosure.kind === "loan_estimate" ? "Second Loan Estimate" : "Closing Disclosure";
+    const received = [cashOf(rows)?.before, cashOf(rows)?.after].some(v => v < 0);
     const value = (v, format) => v == null ? "Not verified" : format === "money" ? money(v) : format === "rate" ? percent(v) : `${v} months`;
-    const cash = rows.find(row => row.name === "Cash to close");
-    const delta = cash?.comparable ? cash.after - cash.before : null;
+    const cash = cashOf(rows);
+    // A fee keeps the name the form gives it; the page's own field names join the sentence in lower case.
+    const inSentence = (row) => row.name === "APR" || "oneSide" in row ? row.name : row.name.toLowerCase();
     const questions = rows.filter(row => row.changed || !row.comparable).map(row =>
-      row.comparable ? `Why did ${(row.name === "APR" ? "APR" : row.name.toLowerCase())} change from ${value(row.before,row.format)} to ${value(row.after,row.format)}?`
-      : `Can you confirm ${(row.name === "APR" ? "APR" : row.name.toLowerCase())} on both documents?`);
+      row.comparable ? `Why did ${inSentence(row)} change from ${value(row.before,row.format)} to ${value(row.after,row.format)}?`
+      : `Can you confirm ${inSentence(row)} on both documents?`);
     host.innerHTML = `<p class="kicker">Verdict Verify · ${esc(loanId)}</p>
-      <h2>${Number.isSafeInteger(delta) ? delta === 0 ? "Cash to close is unchanged" :
-        `${esc(money(Math.abs(delta)))} ${delta > 0 ? "more" : "less"} cash to close` : "Cash to close needs confirmation"}</h2>
-      <p>Cash to close is what you bring to closing. Pending entries still need human review. Ask your lender for the final figure. Fees and credits can already be included in totals.</p>
+      <h2>${esc(cashHeadline(cash))}</h2>
+      <p>${received ? "Cash to close with a minus sign is money paid to you at closing. Without one, it is what you bring." : "Cash to close is what you bring to closing."} Pending entries still need human review. Ask your lender for the final figure. Fees and credits can already be included in totals.</p>
       <div class="sim-scroll" role="region" aria-label="Paired disclosure values" tabindex="0"><table>
       <thead><tr><th>Field</th><th>Loan Estimate</th><th>${label}</th><th>Change</th></tr></thead>
       <tbody>${rows.map((row,i) => `<tr><th>${esc(row.name)}</th>${[row.earlier,row.later].map((field,j) => {
@@ -744,20 +828,22 @@ async function renderStep6() {
     return;
   }
 
-  const { changed } = state.comparison;
+  const changed = questionable(state.comparison);
   // A financial review lists money and rate fields; document metadata is still shown, collapsed.
   const isFinancial = (pointer) => /(_minor|_pct)$/.test(pointer);
   const candidates = changed.filter(item => isFinancial(item.json_pointer));
-  const financial = candidates.filter(item => comparableChange(item) && item.before !== item.after);
-  const uncertain = candidates.filter(item => !comparableChange(item));
+  const readable = (item) => isNewFee(item) ? item.after != null : comparableChange(item);
+  const financial = candidates.filter(item => readable(item) && item.before !== item.after);
+  const uncertain = candidates.filter(item => !readable(item));
   const metadata = changed.filter((item) => !isFinancial(item.json_pointer));
   const monetary = financial.filter((item) => item.json_pointer.endsWith("_minor")
     && Number.isSafeInteger(item.before) && Number.isSafeInteger(item.after)
     && Number.isSafeInteger(item.after - item.before));
   const largest = [...monetary].sort((left, right) =>
     Math.abs(right.after - right.before) - Math.abs(left.after - left.before))[0];
-  const meaning = (pointer) => {
-    if (pointer === "/cash_to_close_minor") return "This changes what you bring to closing.";
+  const meaning = (raw) => {
+    const pointer = fieldPath(raw);
+    if (pointer === "/cash_to_close_minor") return "This changes what you bring to closing or receive.";
     if (/monthly_payment|principal_interest_payment/.test(pointer)) return "This changes your monthly payment.";
     if (pointer === "/apr_pct") return "This changes the annual cost of the loan, shown as a rate.";
     if (pointer === "/finance_charge_minor") return "This changes the total finance charge over the loan.";
@@ -774,10 +860,10 @@ async function renderStep6() {
         ${changed.length ? `
         <div class="panel verify__panel--small"><div class="panel__body">
           <p class="quiet"><strong>${esc(financial.length)} financial ${financial.length === 1 ? "field differs" : "fields differ"}.</strong>
-          ${largest ? `The largest individual amount change is ${esc(fieldLabel(largest.json_pointer))} (${esc(signedMoney(largest.after - largest.before))}).` : ""}</p>
+          ${largest ? `The largest individual amount change is ${esc(rowLabel(largest))} (${esc(signedMoney(largest.after - largest.before))}).` : ""}</p>
           <p class="fine">Amounts can overlap. For example, a fee may already be included in a total.</p>
-          ${uncertain.length ? `<p>Check the originals for ${esc(uncertain.map(c => fieldLabel(c.json_pointer)).join(", "))}. At least one value is missing or uncertain.</p>` : ""}
-          ${metadata.length ? `<details class="ea__trail"><summary>${esc(metadata.length)} document ${metadata.length === 1 ? "detail" : "details"} also changed</summary><ul>${metadata.map((item) => `<li>${esc(fieldLabel(item.json_pointer))}: ${esc(displayValue(item.before, item.json_pointer))} → ${esc(displayValue(item.after, item.json_pointer))}</li>`).join("")}</ul></details>` : ""}
+          ${uncertain.length ? `<p>Check the originals for ${esc(uncertain.map(rowLabel).join(", "))}. At least one value is missing or uncertain.</p>` : ""}
+          ${metadata.length ? `<details class="ea__trail"><summary>${esc(metadata.length)} document ${metadata.length === 1 ? "detail" : "details"} also changed</summary><ul>${metadata.map((item) => `<li>${esc(rowLabel(item))}: ${displayValue(item.before, item.json_pointer)} → ${displayValue(item.after, item.json_pointer)}</li>`).join("")}</ul></details>` : ""}
         </div></div>
         ${financial.length ? `<form class="form-grid" id="verify-differences-form" novalidate>
           ${financial.map((c) => {
@@ -789,13 +875,13 @@ async function renderStep6() {
             return `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
-                  <p class="verify__field-label" title="${esc(c.json_pointer)}">${esc(fieldLabel(c.json_pointer))}</p>
+                  <p class="verify__field-label" title="${esc(c.json_pointer)}">${esc(rowLabel(c))}</p>
                   <div class="verify__diff">
-                    <span class="verify__before">Before: ${displayValue(c.before, c.json_pointer)}</span>
+                    <span class="verify__before">Before: ${isNewFee(c) ? "Not listed" : displayValue(c.before, c.json_pointer)}</span>
                     <span class="verify__after">After: ${displayValue(c.after, c.json_pointer)}</span>
                     ${diffAmountHtml}
                   </div>
-                  <p class="fine">${esc(meaning(c.json_pointer))}</p>
+                  <p class="fine">${esc(isNewFee(c) ? "No fee by this name is on the first document." : meaning(c.json_pointer))}</p>
                   <label class="field">
                     <span>Is this difference expected?</span>
                     <select id="verify-diff-${esc(c.field_id || c.json_pointer)}">
@@ -813,7 +899,7 @@ async function renderStep6() {
       </div>
     </section>
     <div class="form-actions">
-      <button class="btn btn-primary" id="verify-continue-step6" type="button">Prepare questions for lender</button>
+      <button class="btn btn--primary" id="verify-continue-step6" type="button">Prepare questions for lender</button>
     </div>
   `);
 
@@ -823,7 +909,7 @@ async function renderStep6() {
   document.getElementById("verify-continue-step6")?.addEventListener("click", () => {
     const choices = [...document.querySelectorAll("#verify-differences-form select")];
     const prompts = financial.flatMap((item, index) => choices[index]?.value === "no"
-      ? [`Can you explain the change in ${fieldLabel(item.json_pointer)}?`] : []);
+      ? [isNewFee(item) ? `Why is ${rowLabel(item)} on the second document only?` : `Can you explain the change in ${rowLabel(item)}?`] : []);
     state.questions = [...new Set([...(state.questions || "").split("\n").filter(Boolean), ...prompts])].join("\n");
     state.step = "7";
     render();
@@ -838,9 +924,9 @@ async function renderStep7() {
       <div class="panel__head"><h2>Questions for your lender</h2><span>Write down any questions you want to ask your lender about the documents or the differences.</span></div>
       <div class="panel__body">
         <form class="form-grid" id="verify-questions-form" novalidate>
-          ${fieldRow("verify-questions", "Your questions", state.questions || "", "For example: &ldquo;Why did the origination fee increase?&rdquo; or &ldquo;Can you explain the cash to close difference?&rdquo;", "textarea")}
+          ${fieldRow("verify-questions", "Your questions", state.questions || "", "For example: “Why did the origination fee increase?” or “Can you explain the cash to close difference?”", "textarea")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-save-questions" type="button">Save questions</button>
+            <button class="btn btn--primary" id="verify-save-questions" type="button">Save questions</button>
             <button class="btn" id="verify-skip-questions" type="button">Continue to discrepancies</button>
           </div>
         </form>
@@ -848,6 +934,7 @@ async function renderStep7() {
     </section>
   `);
 
+  document.getElementById("verify-questions").addEventListener("input", (event) => { state.questions = event.target.value; });
   document.getElementById("verify-skip-questions")?.addEventListener("click", () => {
     state.step = "8";
     render();
@@ -855,20 +942,30 @@ async function renderStep7() {
   document.getElementById("verify-save-questions")?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
     if (button.disabled) return;
-    button.disabled = true;
     const input = document.getElementById("verify-questions");
-    const text = input?.value.trim() || "";
+    const text = input.value.trim();
+    if (!text) {
+      fieldError(input, "Write a question first, or continue without one.");
+      input.focus();
+      return;
+    }
+    if (text === state.savedQuestion) {
+      state.step = "8";
+      render();
+      return;
+    }
+    button.disabled = true;
     state.questions = text;
     try {
-      const question = await api.createQuestion(state.loanId, {
+      await api.createQuestion(state.loanId, {
         explanation: "Question recorded by the consumer during the verify workflow.",
         question_text: text,
         status: "question_prepared",
       });
-      state.questionId = question.question_id;
+      state.savedQuestion = text;
       toast("Questions saved", "ok");
     } catch (error) {
-      toast("Failed to save questions", "bad");
+      fieldError(input, error.message);
       button.disabled = false;
       return;
     }
@@ -880,7 +977,12 @@ async function renderStep7() {
 /* ── Step 8: Save discrepancies ─────────────────────────────────────────── */
 
 async function renderStep8(draft = "", message = "") {
-  const changed = state.comparison?.changed || [];
+  if (!state.comparison) {
+    state.step = "5";
+    render();
+    return;
+  }
+  const changed = questionable(state.comparison);
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Save unresolved discrepancies</h2><span>Link each question to the field you reviewed in the comparison document.</span></div>
@@ -890,13 +992,13 @@ async function renderStep8(draft = "", message = "") {
             <span>Changed field</span>
             <select id="verify-discrepancy-field" aria-describedby="verify-discrepancy-values">
               <option value="">Choose a field</option>
-              ${changed.map((change) => `<option value="${esc(change.json_pointer)}">${esc(fieldLabel(change.json_pointer))}</option>`).join("")}
+              ${changed.map((change) => `<option value="${esc(change.json_pointer)}">${esc(rowLabel(change))}</option>`).join("")}
             </select>
           </label>
           <p id="verify-discrepancy-values" aria-live="polite"></p>
           ${fieldRow("verify-discrepancy", "Describe the discrepancy", draft, "Describe what differs between the documents and why it matters.", "textarea")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-save-discrepancy" type="submit">Save discrepancy</button>
+            <button class="btn btn--primary" id="verify-save-discrepancy" type="submit">Save discrepancy</button>
           </div>
         </form>` : '<p class="quiet">No changed fields are available to link. You can continue to revised documents.</p>'}
         <p id="verify-discrepancy-error" role="alert">${esc(message)}</p>
@@ -906,7 +1008,7 @@ async function renderStep8(draft = "", message = "") {
           <ul>
             ${state.discrepancies.map(({ question, change }) => `<li data-discrepancy-id="${esc(question.discrepancy.discrepancy_id)}">
               <div>
-                <strong>${esc(fieldLabel(change.json_pointer))}</strong>
+                <strong>${esc(rowLabel(change))}</strong>
                 <p>${displayValue(change.before, change.json_pointer)} → ${displayValue(change.after, change.json_pointer)}</p>
                 <p>${esc(question.question_text)}</p>
               </div>
@@ -917,7 +1019,7 @@ async function renderStep8(draft = "", message = "") {
       </div>
     </section>
     <div class="form-actions">
-      <button class="btn btn-primary" id="verify-continue-step8" type="button">Upload revised document</button>
+      <button class="btn btn--primary" id="verify-continue-step8" type="button">Upload revised document</button>
     </div>
   `);
 
@@ -952,7 +1054,7 @@ async function renderStep8(draft = "", message = "") {
       ]);
       const field = source.fields.find((candidate) => pointerOf(candidate) === change.json_pointer
         && !["restricted", "npi"].includes(candidate.taint?.sensitivity));
-      const latestChange = latest.changed.find((candidate) => candidate.json_pointer === change.json_pointer);
+      const latestChange = questionable(latest).find((candidate) => candidate.json_pointer === change.json_pointer);
       if (!field || source.loan_id !== loanId || source.artifact_id !== doc2ArtifactId
           || JSON.stringify(latestChange) !== JSON.stringify(change)
           || JSON.stringify(field.normalized_value) !== JSON.stringify(change.after)
@@ -1013,7 +1115,8 @@ async function renderStep9(comparePending = false) {
           ${fieldRow("revised-kind", "Document type", "loan_estimate", "What type of revised document are you uploading?", "select")}
           ${fieldRow("revised-file", "Revised PDF", "", "Select a .pdf file (max 1 MB).", "file")}
           <div class="form-actions">
-            <button class="btn btn-primary" id="verify-upload-revised-btn" type="button">Upload revised document</button>
+            <button class="btn btn--primary" id="verify-upload-revised-btn" type="button">Upload revised document</button>
+            ${sampleButton("revised-file")}
           </div>
         </form>
         ${verification.revisedDocument ? `<p id="verify-revision-status" role="status"></p>
@@ -1048,20 +1151,19 @@ async function renderStep9(comparePending = false) {
     if (state.doc2Kind) kindSelect.value = state.doc2Kind;
   }
 
-  document.getElementById("verify-upload-revised-btn")?.addEventListener("click", async () => {
+  wireSample("revised-file", () => {
+    const kind = document.getElementById("revised-kind").value;
+    return [kind, kind === "loan_estimate" && state.doc2Kind === "loan_estimate" ? 3 : 2];
+  });
+  document.getElementById("verify-upload-revised-btn")?.addEventListener("click", async (event) => {
     const input = document.getElementById("revised-file");
-    if (!input.files.length) { toast("Choose a PDF file first", "bad"); return; }
-    const file = input.files[0];
-    if (file.size > 1_000_000) { toast("File is larger than 1 MB", "bad"); return; }
-    if (!/\.pdf$/i.test(file.name)) { toast("Choose a .pdf file", "bad"); return; }
-
     const kind = document.getElementById("revised-kind").value;
     const baseline = kind === state.doc2Kind ? state.doc2ArtifactId : kind === "loan_estimate" ? state.doc1ArtifactId : null;
     if (!baseline) {
-      toast("Upload the earlier document of this type before comparing a revision.", "warn");
+      fieldError(input, "Upload the earlier document of this type before comparing a revision.");
       return;
     }
-    await uploadDisclosure(event.currentTarget, file, kind, art => {
+    await uploadDisclosure(event.currentTarget, input, kind, art => {
       verification.revisedDocument = {baseline, artifactId:art.artifact_id, kind};
       verification.revisedComparison = null;
       return renderStep9(true);
@@ -1069,7 +1171,7 @@ async function renderStep9(comparePending = false) {
   });
 
   if (state.revisedComparison) {
-    const { changed, summary } = state.revisedComparison;
+    const { changed, removed, summary } = state.revisedComparison;
     const documentLabel = state.revisedDocument.kind === "closing_disclosure" ? "Closing Disclosure" : "Loan Estimate";
     paintPage(`
       <section class="panel verify__panel">
@@ -1080,19 +1182,21 @@ async function renderStep9(comparePending = false) {
             <div class="verify__stat"><span class="stat__num">${summary.added}</span> <span class="stat__lbl">Added fields</span></div>
             <div class="verify__stat"><span class="stat__num">${summary.removed}</span> <span class="stat__lbl">Removed fields</span></div>
           </div>
+          ${removed.filter(feeAmount).map((fee) => `<p><strong>${esc(rowLabel(fee))}: ${displayValue(fee.value, fee.json_pointer)}</strong> is no longer listed.</p>`).join("")}
           ${changed.length ? `<table class="verify__table">
             <caption>Changes in the revised ${documentLabel}</caption>
             <thead><tr><th>Changed field</th><th>Earlier</th><th>Revised</th></tr></thead>
-            <tbody>${changed.map((change) => `<tr><td>${esc(fieldLabel(change.json_pointer))}</td>
+            <tbody>${changed.map((change) => `<tr><td>${esc(rowLabel(change))}</td>
               <td>${extractedCell(change.before, change.json_pointer, change.before_status)}</td><td>${extractedCell(change.after, change.json_pointer, change.after_status)}</td></tr>`).join("")}</tbody>
           </table>` : "<p>No comparable fields changed.</p>"}
           <p class="quiet">Missing values are not zero. Ask for confirmation before treating a discrepancy as resolved.</p>
         </div>
       </section>
       <div class="form-actions">
-        <button class="btn btn-primary" id="verify-finish" type="button">Finish verification</button>
+        <button class="btn btn--primary" id="verify-finish" type="button">Finish verification</button>
       </div>
     `);
+    showTop();
     document.getElementById("verify-finish")?.addEventListener("click", () => {
       toast("Verification complete. Thank you for using Verdict Verify.", "ok");
       state = newVerification();
@@ -1109,8 +1213,9 @@ function fieldRow(id, label, value, hint, type = "text") {
   if (type === "textarea") {
     return `<label class="field" for="${id}">
       <span>${esc(label)}</span>
-      <textarea id="${id}" name="${id}" aria-describedby="${id}-hint">${esc(value)}</textarea>
+      <textarea id="${id}" name="${id}" aria-describedby="${id}-hint ${id}-error">${esc(value)}</textarea>
       <span class="hint" id="${id}-hint">${esc(hint)}</span>
+      <span class="error" id="${id}-error" role="alert"></span>
     </label>`;
   }
   if (type === "select") {
@@ -1122,7 +1227,8 @@ function fieldRow(id, label, value, hint, type = "text") {
   }
   return `<label class="field" for="${id}">
     <span>${esc(label)}</span>
-    <input id="${id}" name="${id}" type="${type}" value="${esc(value)}" aria-describedby="${id}-hint">
+    <input id="${id}" name="${id}" type="${type}" value="${esc(value)}" aria-describedby="${id}-hint ${id}-error">
     <span class="hint" id="${id}-hint">${esc(hint)}</span>
+    <span class="error" id="${id}-error" role="alert"></span>
   </label>`;
 }

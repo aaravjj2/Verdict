@@ -8,6 +8,13 @@ session for a person of *that* tenant only.
 
 No passphrase is published or stored. Each persona's passphrase is derived from VIEW_URL_SECRET and
 the visit id, which is also why a showcase deployment must set that secret explicitly.
+
+The public /agent/ page has no visit, so it reads one more organization, seeded the same way when the
+server starts and replaced every few hours, before its requests lapse and its history grows. Nobody holds its
+cookie: it can be read through /v1/public and never entered or changed.
+
+Seeding takes several seconds, so a few organizations are seeded before anyone asks ("spares"). A spare is a
+visit without a ``demo_session`` row; claiming it inserts that row, whose key lets only one visitor win.
 """
 from __future__ import annotations
 
@@ -15,20 +22,27 @@ import hashlib
 import hmac
 import secrets
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection
+from sqlalchemy.exc import IntegrityError
 
 from . import demo_workspace, organizations
-from .db import Database, Settings, clock, dumps, execute, insert, loads, new_id, one
+from .db import Database, Settings, all_rows, clock, dumps, execute, insert, loads, new_id, one
 from .errors import NotFound, Unauthenticated
+from .logs import log
 from .services import accounts, sessions
 
 VISIT_COOKIE = "verdict_visit"
 VISIT_TTL = timedelta(hours=8)
 SEED_DEADLINE = timedelta(minutes=5)
+FAILED_SHOWN = timedelta(seconds=30)
 ORGANIZATION = demo_workspace.ORGANIZATION
+PUBLIC_RETRY_SECONDS = 60
+SPARES = 3
+SPARE_LIFE = timedelta(hours=6)  # its dates and history should still look recent to whoever gets it; public cases too
+SPARE_CHECK_SECONDS = 3
 _SEEDING: set[str] = set()
 _SEEDING_LOCK = threading.Lock()
 
@@ -46,6 +60,24 @@ def _people(settings: Settings, visit_id: str) -> list[dict[str, Any]]:
     return people
 
 
+def seeder_pass(settings: Settings, visit_id: str) -> str:
+    """Proves that a sign-in comes from this server's own seeder. Sent only to SHOWCASE_SEED_BASE."""
+    return f"{visit_id}.{_passphrase(settings, visit_id, 'seeder')}"
+
+
+def seeding_visit(settings: Settings, value: str | None) -> str | None:
+    """The name the login limiter counts a seeder's sign-ins under, or None for everybody else.
+
+    Every seeder signs in from the server's own address, so together they would use up that address's
+    limit. Each visit is counted alone instead; the limit itself stays in force.
+    """
+    visit_id = (value or "").partition(".")[0]
+    if not settings.showcase_mode or not visit_id \
+            or not hmac.compare_digest(value.encode(), seeder_pass(settings, visit_id).encode()):
+        return None
+    return f"seeder:{visit_id}"
+
+
 def find(db: Database, token: str | None) -> dict[str, Any] | None:
     if not token:
         return None
@@ -53,25 +85,41 @@ def find(db: Database, token: str | None) -> dict[str, Any] | None:
         return one(conn, "SELECT * FROM showcase_visit WHERE token_hash = :h", h=sessions.token_digest(token))
 
 
+def _new_organization(db: Database, settings: Settings, visit_id: str) -> dict[str, Any]:
+    """An empty organization and the manifest the seeder needs to fill it."""
+    tenant_id = organizations.initialize(db, ORGANIZATION)["tenant_id"]
+    admin = accounts.bootstrap_admin(db, tenant_id, "admin", "Avery Administrator")
+    return {"version": demo_workspace.MANIFEST_VERSION, "status": "preparing", "organization": ORGANIZATION,
+            "tenant_id": tenant_id, "admin_invitation": admin["invitation_code"],
+            "people": _people(settings, visit_id), "seeder": seeder_pass(settings, visit_id), "personas": [], "cases": []}
+
+
+def _insert_visit(conn: Connection, visit_id: str, tenant_id: str, token: str, expires: datetime) -> None:
+    insert(conn, "showcase_visit", {"visit_id": visit_id, "tenant_id": tenant_id, "token_hash": sessions.token_digest(token),
+                                    "status": "preparing", "manifest_json": None, "error": None,
+                                    "created_at": clock.iso(), "expires_at": clock.iso(expires)})
+
+
+def _take_place(conn: Connection, visit_id: str, tenant_id: str, expires: datetime) -> None:
+    """The same row type the sandbox uses: the worker retires it, and the per-tenant quotas apply."""
+    insert(conn, "demo_session", {"session_id": visit_id, "tenant_id": tenant_id, "created_at": clock.iso(),
+                                  "expires_at": clock.iso(expires)})
+
+
 def create_visit(db: Database, settings: Settings, client: str) -> tuple[dict[str, Any], str]:
-    """Admit a visitor with the sandbox limits, give them their own organization, and start seeding."""
+    """Admit a visitor with the sandbox limits and give them their own organization: a spare, or a new one."""
     sessions.admit_session(db, settings, client)
     token = "visit_" + secrets.token_urlsafe(32)
+    expires = clock.now() + VISIT_TTL
+    claimed = _claim_spare(db, token, expires)
+    if claimed is not None:
+        return one_fresh(db, claimed), token
     visit_id = new_id("visit")
-    organization = organizations.initialize(db, ORGANIZATION)
-    tenant_id = organization["tenant_id"]
-    admin = accounts.bootstrap_admin(db, tenant_id, "admin", "Avery Administrator")
-    manifest = {"version": demo_workspace.MANIFEST_VERSION, "status": "preparing", "organization": ORGANIZATION,
-                "tenant_id": tenant_id, "admin_invitation": admin["invitation_code"],
-                "people": _people(settings, visit_id), "personas": [], "cases": []}
-    expires = clock.iso(clock.now() + VISIT_TTL)
+    manifest = _new_organization(db, settings, visit_id)
+    tenant_id = manifest["tenant_id"]
     with db.tx() as conn:
-        insert(conn, "showcase_visit", {"visit_id": visit_id, "tenant_id": tenant_id, "token_hash": sessions.token_digest(token),
-                                        "status": "preparing", "manifest_json": None, "error": None,
-                                        "created_at": clock.iso(), "expires_at": expires})
-        # The same row type the sandbox uses: the worker retires it, and the per-tenant quotas apply.
-        insert(conn, "demo_session", {"session_id": visit_id, "tenant_id": tenant_id, "created_at": clock.iso(),
-                                      "expires_at": expires})
+        _insert_visit(conn, visit_id, tenant_id, token, expires)
+        _take_place(conn, visit_id, tenant_id, expires)
     _start_seed(db, settings, visit_id, manifest)
     return one_fresh(db, visit_id), token
 
@@ -82,10 +130,11 @@ def one_fresh(db: Database, visit_id: str) -> dict[str, Any]:
 
 
 def current_or_new(db: Database, settings: Settings, token: str | None, client: str) -> tuple[dict[str, Any], str | None]:
-    """The visitor's own visit, or a new one. A failed, abandoned or expired visit is replaced, never resumed."""
+    """The visitor's own visit, or a new one. An abandoned or expired visit is replaced, never resumed.
+
+    A failed one expires after FAILED_SHOWN, so a page that keeps asking cannot spend everybody's admissions."""
     visit = find(db, token)
-    if visit is not None and visit["status"] != "failed" and clock.iso() < visit["expires_at"] \
-            and not _abandoned(visit):
+    if visit is not None and clock.iso() < visit["expires_at"] and not _abandoned(visit):
         return visit, None
     return create_visit(db, settings, client)
 
@@ -119,9 +168,194 @@ def enter(db: Database, settings: Settings, visit: dict[str, Any], persona_key: 
     persona = next((item for item in manifest.get("personas", []) if item.get("key") == persona_key), None)
     if persona is None:
         raise NotFound("unknown demonstration persona")
+    if persona_key == "approver":
+        _renew_lapsed_correction(db, settings, visit, manifest)
     token, identity = accounts.login(db, visit["tenant_id"], persona["subject"],
                                      _passphrase(settings, visit["visit_id"], persona_key), old_browser_token)
     return token, {**identity, "lands_on": persona.get("lands_on")}
+
+
+def _with_secrets(settings: Settings, visit_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
+    """A stored manifest plus what the seeder needs to sign in, which is derived and never stored."""
+    people = [{**p, "passphrase": _passphrase(settings, visit_id, p["key"])} for p in manifest["personas"]]
+    return {**manifest, "personas": people, "seeder": seeder_pass(settings, visit_id)}
+
+
+def _renew_lapsed_correction(db: Database, settings: Settings, visit: dict[str, Any], manifest: dict[str, Any]) -> None:
+    """A visit outlives the one-hour approval window, so the approver would otherwise find nothing to decide."""
+    loan_id = next(c["loan_id"] for c in manifest["cases"] if c["stage"] == "approval")
+    with db.read() as conn:
+        latest = one(conn, "SELECT status, expires_at FROM proposal WHERE tenant_id = :t AND loan_id = :l "
+                           "ORDER BY created_at DESC LIMIT 1", t=visit["tenant_id"], l=loan_id)
+    # The worker marks a lapsed correction EXPIRED within seconds, so most are no longer PENDING_REVIEW here.
+    if latest is None or latest["status"] not in ("PENDING_REVIEW", "EXPIRED") or latest["expires_at"] >= clock.iso():
+        return
+    base = settings.showcase_seed_base or "http://127.0.0.1:8000"
+    try:
+        demo_workspace.renew_lapsed_correction(base, settings.public_origin or base,
+                                               _with_secrets(settings, visit["visit_id"], manifest), accounts.COOKIE)
+    except Exception as error:  # entry still works; the approver sees that nothing is waiting
+        log.warning("showcase correction was not renewed: %s", error)
+
+
+def _public_prefix(settings: Settings) -> str:
+    """Fixed per VIEW_URL_SECRET, so a new secret prepares new cases."""
+    return "public_" + _passphrase(settings, "public", "cases")[:16]
+
+
+def _public_period() -> int:
+    return int(clock.now().timestamp() // SPARE_LIFE.total_seconds())
+
+
+def public_visit_id(settings: Settings) -> str:
+    """The set for the current period: every process names the same row, so only one of them seeds it."""
+    return f"{_public_prefix(settings)}_{_public_period()}"
+
+
+def public_manifest(conn: Connection, settings: Settings) -> dict[str, Any]:
+    """The shared cases /agent/ may read: the newest set that is ready, so a set stays until the next one is. Empty before the first."""
+    visit = one(conn, "SELECT manifest_json FROM showcase_visit WHERE visit_id LIKE :p AND status = 'ready' "
+                      "ORDER BY created_at DESC LIMIT 1", p=_public_prefix(settings) + "%")
+    return loads(visit["manifest_json"]) if visit else {}
+
+
+def _retire_public_cases(db: Database, settings: Settings, current: str) -> None:
+    """Sets other than the current one are over: the worker retires them like any visit."""
+    with db.read() as conn:
+        old = all_rows(conn, """SELECT visit_id, tenant_id FROM showcase_visit v WHERE v.visit_id LIKE :p AND v.visit_id <> :v
+                                AND NOT EXISTS (SELECT 1 FROM demo_session d WHERE d.session_id = v.visit_id)""",
+                       p=_public_prefix(settings) + "%", v=current)
+    for visit in old:
+        try:
+            with db.tx() as conn:
+                _take_place(conn, visit["visit_id"], visit["tenant_id"], clock.now())
+        except IntegrityError:  # another process did it
+            pass
+
+
+def prepare_public_cases(db: Database, settings: Settings) -> str:
+    """Seed the shared cases for this period, or renew their lapsed correction. Returns when to look again.
+
+    Safe to run in several processes: the row's primary key lets one of them seed, and the others look again shortly.
+    """
+    visit_id = public_visit_id(settings)
+    soon = clock.iso(clock.now() + timedelta(seconds=PUBLIC_RETRY_SECONDS))
+    visit = one_fresh(db, visit_id)
+    if visit is not None and visit["status"] == "ready":
+        base = settings.showcase_seed_base or "http://127.0.0.1:8000"
+        manifest = loads(visit["manifest_json"])
+        _retire_public_cases(db, settings, visit_id)
+        lapses = demo_workspace.renew_lapsed_correction(base, settings.public_origin or base,
+                                                        _with_secrets(settings, visit_id, manifest), accounts.COOKIE)
+        period_ends = clock.iso(datetime.fromtimestamp((_public_period() + 1) * SPARE_LIFE.total_seconds(), UTC))
+        return min(lapses or period_ends, period_ends)
+    if visit is not None:
+        if visit["status"] == "preparing" and not _abandoned(visit):
+            return soon
+        with db.tx() as conn:
+            if not execute(conn, "DELETE FROM showcase_visit WHERE visit_id = :v AND tenant_id = :t AND status <> 'ready'",
+                           v=visit_id, t=visit["tenant_id"]):
+                return soon  # it finished, or another process replaced it, in the meantime
+            _take_place(conn, new_id("visit"), visit["tenant_id"], clock.now())  # already over: the worker retires it
+    manifest = _new_organization(db, settings, visit_id)
+    try:
+        with db.tx() as conn:
+            # The token is thrown away, so no browser can ever enter this organization.
+            _insert_visit(conn, visit_id, manifest["tenant_id"], secrets.token_urlsafe(32), clock.now() + timedelta(days=3650))
+    except IntegrityError:  # another process claimed it first
+        return soon
+    _seed(settings, visit_id, manifest)
+    done = one_fresh(db, visit_id)
+    if done["status"] != "ready":
+        raise demo_workspace.SeedError(done["error"] or "seeding did not finish")
+    return clock.iso()
+
+
+def keep_public_cases(settings: Settings, stop: threading.Event) -> None:
+    """Runs beside the server for as long as it is up."""
+    database = Database(settings.database_url)
+    failures = 0
+    try:
+        while not stop.is_set():
+            try:
+                until = prepare_public_cases(database, settings)
+                failures = 0
+            except Exception as error:  # the visitors' own workspaces do not depend on this
+                failures += 1
+                log.warning("the public agent cases are not ready (attempt %d): %s", failures, error)
+                until = clock.iso(clock.now() + timedelta(seconds=min(PUBLIC_RETRY_SECONDS * failures, 600)))
+            while clock.iso() <= until and not stop.wait(15 + secrets.randbelow(15)):
+                pass  # uneven waits, so two processes seldom renew the same correction
+    finally:
+        database.engine.dispose()
+
+
+def _spares(db: Database) -> list[dict[str, Any]]:
+    """Every prepared or preparing organization that no visitor has, oldest first."""
+    with db.read() as conn:
+        return all_rows(conn, """SELECT * FROM showcase_visit v WHERE v.visit_id LIKE 'spare%'
+                                 AND NOT EXISTS (SELECT 1 FROM demo_session d WHERE d.session_id = v.visit_id)
+                                 ORDER BY v.created_at""")
+
+
+def _claim_spare(db: Database, token: str, expires: datetime) -> str | None:
+    for spare in _spares(db):
+        if spare["status"] != "ready" or clock.iso() >= spare["expires_at"]:
+            continue
+        try:
+            with db.tx() as conn:
+                _take_place(conn, spare["visit_id"], spare["tenant_id"], expires)
+                execute(conn, "UPDATE showcase_visit SET token_hash = :h, expires_at = :x WHERE visit_id = :v",
+                        h=sessions.token_digest(token), x=clock.iso(expires), v=spare["visit_id"])
+            return spare["visit_id"]
+        except IntegrityError:  # another visitor took it first
+            continue
+    return None
+
+
+def top_up_spares(db: Database, settings: Settings) -> bool:
+    """Retire spares nobody should get any more, then prepare at most one. True when it prepared one."""
+    usable = 0
+    for spare in _spares(db):
+        if spare["status"] != "failed" and clock.iso() < spare["expires_at"] and not _abandoned(spare):
+            usable += 1
+            continue
+        try:
+            with db.tx() as conn:  # a place that is already over: the worker retires it like any other
+                _take_place(conn, spare["visit_id"], spare["tenant_id"], clock.now())
+        except IntegrityError:  # claimed or retired by another process
+            pass
+    if usable >= SPARES or _SEEDING:  # a visitor who is waiting comes first
+        return False
+    visit_id = new_id("spare")
+    manifest = _new_organization(db, settings, visit_id)
+    with db.tx() as conn:
+        # The token is thrown away; the visitor who claims this organization gets a new one.
+        _insert_visit(conn, visit_id, manifest["tenant_id"], secrets.token_urlsafe(32), clock.now() + SPARE_LIFE)
+    _seed(settings, visit_id, manifest)
+    done = one_fresh(db, visit_id)
+    if done["status"] != "ready":
+        raise demo_workspace.SeedError(done["error"] or "seeding did not finish")
+    return True
+
+
+def keep_spares(settings: Settings, stop: threading.Event) -> None:
+    """Runs beside the server for as long as it is up. Without it every visitor simply waits for the seeding."""
+    database = Database(settings.database_url)
+    failures = 0
+    try:
+        while not stop.wait(SPARE_CHECK_SECONDS + min(PUBLIC_RETRY_SECONDS * failures, 600)):
+            try:
+                with database.read() as conn:
+                    if not public_manifest(conn, settings):
+                        continue  # the cases the public agent reads come first
+                top_up_spares(database, settings)
+                failures = 0
+            except Exception as error:
+                failures += 1
+                log.warning("no spare workspace was prepared (attempt %d): %s", failures, error)
+    finally:
+        database.engine.dispose()
 
 
 def set_visit_cookie(response, token: str, settings: Settings) -> None:
@@ -134,6 +368,11 @@ def _store(db: Database, visit_id: str, status: str, manifest: dict[str, Any] | 
         execute(conn, "UPDATE showcase_visit SET status = :s, manifest_json = :m, error = :e "
                       "WHERE visit_id = :v AND status = 'preparing'",
                 s=status, m=dumps(manifest) if manifest is not None else None, e=error, v=visit_id)
+        if status == "failed":
+            execute(conn, "UPDATE showcase_visit SET expires_at = :x WHERE visit_id = :v AND status = 'failed'",
+                    x=clock.iso(clock.now() + FAILED_SHOWN), v=visit_id)
+            # Its place is free again at once.
+            execute(conn, "UPDATE demo_session SET expires_at = :n WHERE session_id = :v", n=clock.iso(), v=visit_id)
 
 
 def _start_seed(db: Database, settings: Settings, visit_id: str, manifest: dict[str, Any]) -> None:

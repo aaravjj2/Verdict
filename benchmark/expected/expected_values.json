@@ -11,7 +11,7 @@
       "expected": {
         "document_type": "loan_estimate",
         "issue_date": "2013-02-15",
-        "loan_id": "1234567891330172608",
+        "loan_id": "123456789",
         "loan_amount_minor": 16200000,
         "note_rate_pct": "3.875",
         "loan_term_months": 360,
@@ -19,7 +19,7 @@
         "product": "Fixed Rate",
         "rate_lock": "yes",
         "principal_interest_payment_minor": 76178,
-        "mortgage_insurance_minor": 8235,
+        "mortgage_insurance_minor": 8200,
         "estimated_total_monthly_payment_minor": 105000,
         "estimated_closing_costs_minor": 805400,
         "estimated_cash_to_close_minor": 1605400,

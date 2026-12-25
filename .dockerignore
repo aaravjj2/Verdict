@@ -19,3 +19,5 @@ tests
 .env
 .env.*
 deploy/.env
+# The first opening film: 77 MB that no product page links to.
+frontend/v3-performance

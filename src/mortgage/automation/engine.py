@@ -47,6 +47,7 @@ WAKE_EVENTS = ("evidence.received", "evaluation.completed", "commit.applied", "d
                "proposal.expired", "task.submitted", "task.validated", "task.rejected", "task.expired", "readiness.changed")
 # A run the worker resumed this often stops being resumed automatically; the closer can still continue it.
 MAX_WORKER_RESUMES = 25
+LAPSED = "This run's time to act has passed, or its authorization ended. What it already sent or proposed still stands."
 
 
 class AutomationBusy(Exception):
@@ -432,7 +433,7 @@ def resume_waiting(db: Database, settings: Settings, tenant_id: str, run_id: str
     try:
         ctx = _as_run(db, settings, tenant_id, run_id, new_id("corr"))
     except Unauthenticated:
-        _mark(db, tenant_id, run_id, fence, "AUTHORIZATION_ENDED", "The run's credential is revoked or expired; it is not resumed.")
+        _mark(db, tenant_id, run_id, fence, "AUTHORIZATION_ENDED", LAPSED)
         return {"skipped": "authorization ended"}
     run = _check_offline_run(agents.get_run(ctx, run_id))
     try:
@@ -457,12 +458,21 @@ def decisions(ctx: Ctx, run_id: str) -> dict[str, Any]:
         rows = all_rows(conn, "SELECT * FROM automation_decision WHERE tenant_id = :t AND run_id = :r ORDER BY seq",
                         t=ctx.tenant_id, r=run_id)
         state = read_state(conn, ctx.tenant_id, run_id)
+        # A paused run keeps its last state after its time is up. Nothing can continue it, so it is not reported as waiting.
+        lapsed = False
+        if state is not None and not run["terminal"]:
+            try:
+                sessions.run_principal(conn, ctx.tenant_id, run_id)
+            except Unauthenticated:
+                lapsed = True
     durable = None
     if state is not None:
-        status = run["state"] if run["terminal"] else state["status"]
-        durable = {"status": status, "message": run["state_reason"] if run["terminal"] and run["state_reason"] else state["message"],
-                   "pending": None if run["terminal"] else loads(state["pending_json"]),
-                   "waiting": None if run["terminal"] else loads(state["waiting_json"]),
+        status = run["state"] if run["terminal"] else "AUTHORIZATION_ENDED" if lapsed else state["status"]
+        message = run["state_reason"] if run["terminal"] and run["state_reason"] else LAPSED if lapsed else state["message"]
+        over = run["terminal"] or lapsed
+        durable = {"status": status, "message": message,
+                   "pending": None if over else loads(state["pending_json"]),
+                   "waiting": None if over else loads(state["waiting_json"]),
                    "advancing": state["lease_owner"] is not None and (state["lease_expires_at"] or "") >= clock.iso(),
                    "worker_resumes": state["resumes"], "updated_at": state["updated_at"],
                    "run_state": run["state"], "steps_used": run["steps_used"], "max_steps": run["max_steps"]}

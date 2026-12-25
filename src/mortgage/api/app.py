@@ -16,6 +16,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -85,6 +86,7 @@ from . import public_site
 CORR_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_EVENT_CURSOR = 2_147_483_647
 # Files other agent sites fetch to discover and run a published network (agentic-web "Static hosting").
+STATIC_ASSET_RE = re.compile(r"^/(?!v1/).*\.(?:js|mjs|css|woff2|svg|png|jpg|webp|mp4|typeface\.json)$")
 PUBLIC_AGENT_FILE_RE = re.compile(r"(/agent-manifest\.json|\.network\.json|/links\.json|/agent-mcp\.json|"
                                   r"/\.well-known/nsdeploy\.json|/\.well-known/nsdeploy-agent\.json)$")
 SANDBOX_WORKER_CSP = "default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'"
@@ -125,7 +127,7 @@ class EdgeHeaders:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        scope = dict(scope)
+        caller, scope = scope, dict(scope)
         host = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"host"), "")
         if self.hosts is not None and request_host(host) not in self.hosts:
             if scope["type"] == "http":
@@ -153,6 +155,7 @@ class EdgeHeaders:
 
         async def edge_send(message):
             if message["type"] == "http.response.start":
+                caller["route"] = scope.get("route")  # the request log sits outside and sees only its own scope
                 headers = [(k, v) for k, v in message.get("headers", [])
                            if not (public and k.lower() == b"access-control-allow-origin")]
                 if public:
@@ -215,6 +218,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             thread = threading.Thread(target=Worker(db, settings).run_forever, kwargs={"poll_seconds": 0.5, "stop": stop},
                                       name="embedded-worker", daemon=True)
             thread.start()
+        if settings.showcase_mode:
+            from ..showcase import keep_public_cases, keep_spares
+            for target in (keep_public_cases, keep_spares):
+                threading.Thread(target=target, args=(settings, stop), name=f"showcase-{target.__name__}", daemon=True).start()
         try:
             async with mcp_manager.run():
                 yield
@@ -239,7 +246,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         redoc_url=None if settings.app_env == "production" else "/redoc",
     )
     state = State()
-    state.db, state.settings, state.store = db, settings, artifacts.open_store(settings)
+    state.db, state.settings, state.store = db, settings, artifacts.open_store(settings, db)
     app.state.cp = state
     if settings.allowed_cors_origins:
         from fastapi.middleware.cors import CORSMiddleware
@@ -249,6 +256,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                            allow_methods=["GET", "POST"] if settings.demo_mode else ["GET", "POST", "PATCH"], allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-ID"],
                            expose_headers=["X-Correlation-ID"], max_age=600)
     frontend_dirs = [d for d in (settings.frontend_overlay_dir, ROOT / "frontend") if d is not None and d.is_dir()]
+    if settings.showcase_mode and settings.serve_frontend and settings.frontend_overlay_dir is None:
+        from ..hosted_agent import write_hosted_files
+        app.state.hosted_files, hosted_dir = write_hosted_files(settings)  # kept on the app: removed with it
+        frontend_dirs.insert(0, hosted_dir)
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)  # leaves event streams, pictures and fonts alone
     app.add_middleware(EdgeHeaders, settings=settings,
                        script_hashes=tuple(sorted({h for d in frontend_dirs for h in inline_script_hashes(d)})))
     # ------------------------------------------------------------------ middleware / errors
@@ -261,7 +273,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         response = await call_next(request)
         response.headers["X-Correlation-ID"] = request.state.correlation_id
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "no-store"
+        # Scripts, fonts and media are public files: a browser may keep them but asks first. Pages and API
+        # answers are never stored, so signed-out screens cannot come back from a cache.
+        static = bool(STATIC_ASSET_RE.search(request.url.path)) and response.status_code in (200, 206, 304)
+        response.headers["Cache-Control"] = "no-cache" if static else "no-store"
         dur = (time.perf_counter() - start) * 1000
         metrics.observe("http_ms", dur)
         route = getattr(request.scope.get("route"), "path", None)
@@ -281,8 +296,16 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
-        details = [{"loc": [str(x) for x in e.get("loc", [])], "msg": e.get("msg")} for e in exc.errors()]
-        return JSONResponse(error_body(request, "INVALID", "request failed schema validation", {"errors": details}), status_code=422)
+        errors = exc.errors()
+        details = [{"loc": [str(x) for x in e.get("loc", [])], "msg": e.get("msg")} for e in errors]
+        fields = []
+        for e in errors[:3]:
+            loc = [str(x) for x in e.get("loc", [])]
+            if loc and loc[0] in ("body", "query", "path", "header", "cookie"):
+                loc = loc[1:]
+            fields.append(f"{'.'.join(loc) or 'request'}: {e.get('msg', '')}")
+        message = "request failed schema validation" + (": " + "; ".join(fields) if fields else "")
+        return JSONResponse(error_body(request, "INVALID", message, {"errors": details}), status_code=422)
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):  # pragma: no cover - defensive
@@ -455,13 +478,19 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                       t=c.tenant_id, a=artifact_id, f=field_id)
             if row is None:
                 raise NotFound("field not found")
+            if row["sensitivity"] not in ("public", "internal"):
+                raise Forbidden("this field is masked and cannot be confirmed or corrected here")
             updates: dict[str, Any] = {}
             if "review_status" in body:
+                if body["review_status"] not in ("confirmed", "corrected", "ambiguous"):
+                    raise Invalid("review_status must be confirmed, corrected or ambiguous")
                 updates["review_status"] = body["review_status"]
             if "normalized_value" in body:
                 value = body["normalized_value"]
                 if row["json_pointer"].endswith("_minor") and value is not None and (type(value) is not int or abs(value) >= 2**53):
                     raise Invalid("A monetary field requires integer cents in the supported range")
+                if type(value) not in (str, int, bool) and value != loads(row["normalized_value_json"]):
+                    raise Invalid("A corrected value must be text, an integer or true/false")
                 updates["normalized_value_json"] = dumps(value)
             if "extraction_status" in body:
                 try:
@@ -498,17 +527,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                             t=c.tenant_id, a=artifact1, b=artifact2)
         rows1 = [row for row in rows if row["artifact_id"] == artifact1]
         rows2 = [row for row in rows if row["artifact_id"] == artifact2]
-        map1 = {r["json_pointer"]: loads(r["normalized_value_json"]) for r in rows1}
-        map2 = {r["json_pointer"]: loads(r["normalized_value_json"]) for r in rows2}
-        status1 = {r["json_pointer"]: r["extraction_status"] for r in rows1}
-        status2 = {r["json_pointer"]: r["extraction_status"] for r in rows2}
-        added = [{"json_pointer": k, "value": map2[k], "extraction_status": status2[k]} for k in sorted(map2) if k not in map1]
-        removed = [{"json_pointer": k, "value": map1[k], "extraction_status": status1[k]} for k in sorted(map1) if k not in map2]
-        changed = []
-        for k in sorted(set(map1) & set(map2)):
-            if map1[k] != map2[k] or status1[k] != status2[k]:
-                changed.append({"json_pointer": k, "before": map1[k], "after": map2[k],
-                                "before_status": status1[k], "after_status": status2[k]})
+        added, removed, changed = artifacts.compare_fields(rows1, rows2)
         return {
             "loan_id": loan_id,
             "artifact1": artifact1,
@@ -521,6 +540,34 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     # ------------------------------------------------------------------ transaction workspace
 
+    def _req_str(body: dict[str, Any], key: str) -> str:
+        value = body.get(key)
+        if not isinstance(value, str) or not value:
+            raise Invalid(f"{key} must be a non-empty string")
+        return value
+
+    def _opt_str(body: dict[str, Any], key: str, default: str | None = None) -> str | None:
+        value = body.get(key)
+        if value is None:
+            return default
+        if not isinstance(value, str):
+            raise Invalid(f"{key} must be a string")
+        return value
+
+    def _req_int(body: dict[str, Any], key: str) -> int:
+        value = body.get(key)
+        if type(value) is not int:
+            raise Invalid(f"{key} must be an integer")
+        return value
+
+    def _opt_int(body: dict[str, Any], key: str, default: int | None = None) -> int | None:
+        value = body.get(key)
+        if value is None:
+            return default
+        if type(value) is not int:
+            raise Invalid(f"{key} must be an integer")
+        return value
+
     @app.get("/v1/loans/{loan_id}/offers", tags=["transaction"])
     def list_offers(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """List all mortgage offers for a loan."""
@@ -531,34 +578,49 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     @app.post("/v1/loans/{loan_id}/offers", status_code=201, tags=["transaction"])
     def create_offer(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Create a new mortgage offer for a loan."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        lender_name = _req_str(body, "lender_name")
+        external_ref = _req_str(body, "external_ref")
+        note_rate_pct = _req_str(body, "note_rate_pct")
+        principal_minor = _req_int(body, "principal_minor")
+        term_months = _req_int(body, "term_months")
+        monthly_payment_minor = _req_int(body, "monthly_payment_minor")
+        upfront_costs_minor = _opt_int(body, "upfront_costs_minor", 0)
+        discount_points_pct = _opt_str(body, "discount_points_pct")
+        lender_credits_minor = _opt_int(body, "lender_credits_minor", 0)
+        down_payment_minor = _opt_int(body, "down_payment_minor", 0)
+        cash_required_at_closing_minor = _opt_int(body, "cash_required_at_closing_minor")
+        total_interest_minor = _opt_int(body, "total_interest_minor", 0)
+        total_of_payments_minor = _opt_int(body, "total_of_payments_minor", 0)
+        apr_pct = _opt_str(body, "apr_pct")
+        source_artifact_id = _opt_str(body, "source_artifact_id")
         with c.db.tx() as conn:
             return transaction.create_offer(
                 conn, c, loan_id,
-                lender_name=body["lender_name"],
-                external_ref=body["external_ref"],
-                note_rate_pct=body["note_rate_pct"],
-                principal_minor=body["principal_minor"],
-                term_months=body["term_months"],
-                monthly_payment_minor=body["monthly_payment_minor"],
-                upfront_costs_minor=body.get("upfront_costs_minor", 0),
-                discount_points_pct=body.get("discount_points_pct"),
-                lender_credits_minor=body.get("lender_credits_minor", 0),
-                down_payment_minor=body.get("down_payment_minor", 0),
-                cash_required_at_closing_minor=body.get("cash_required_at_closing_minor", 0),
-                total_interest_minor=body.get("total_interest_minor", 0),
-                total_of_payments_minor=body.get("total_of_payments_minor", 0),
-                apr_pct=body.get("apr_pct"),
-                source_artifact_id=body.get("source_artifact_id"),
+                lender_name=lender_name,
+                external_ref=external_ref,
+                note_rate_pct=note_rate_pct,
+                principal_minor=principal_minor,
+                term_months=term_months,
+                monthly_payment_minor=monthly_payment_minor,
+                upfront_costs_minor=upfront_costs_minor,
+                discount_points_pct=discount_points_pct,
+                lender_credits_minor=lender_credits_minor,
+                down_payment_minor=down_payment_minor,
+                cash_required_at_closing_minor=cash_required_at_closing_minor,
+                total_interest_minor=total_interest_minor,
+                total_of_payments_minor=total_of_payments_minor,
+                apr_pct=apr_pct,
+                source_artifact_id=source_artifact_id,
             )
 
     @app.post("/v1/loans/{loan_id}/offers/{offer_id}/select", tags=["transaction"])
     def select_offer_endpoint(loan_id: str, offer_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Select an offer as the consumer's choice."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        reason = _opt_str(body, "reason", "")
         with c.db.tx() as conn:
-            return transaction.select_offer(conn, c, loan_id, offer_id,
-                                            reason=body.get("reason", ""))
+            return transaction.select_offer(conn, c, loan_id, offer_id, reason=reason)
 
     @app.get("/v1/loans/{loan_id}/offers/selected", tags=["transaction"])
     def get_selected_offer(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
@@ -581,11 +643,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     @app.post("/v1/loans/{loan_id}/documents/history", status_code=201, tags=["transaction"])
     def add_document_history(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Add a document to the transaction's document history."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        artifact_id = _req_str(body, "artifact_id")
+        document_kind = _req_str(body, "document_kind")
+        revision = _opt_int(body, "revision")
+        issued_on = _opt_str(body, "issued_on")
         with c.db.tx() as conn:
             return transaction.add_document_to_history(
-                conn, c, loan_id, body["artifact_id"], body["document_kind"],
-                revision=body.get("revision"), issued_on=body.get("issued_on"),
+                conn, c, loan_id, artifact_id, document_kind,
+                revision=revision, issued_on=issued_on,
             )
 
     @app.get("/v1/loans/{loan_id}/questions", tags=["transaction"])
@@ -598,10 +664,18 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     @app.post("/v1/loans/{loan_id}/questions", status_code=201, tags=["transaction"])
     def create_question(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Create a financial question about a discrepancy."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        explanation = _req_str(body, "explanation")
+        question_text = _req_str(body, "question_text")
+        disputed_amount_minor = _opt_int(body, "disputed_amount_minor")
+        original_document_id = _opt_str(body, "original_document_id")
+        original_page = _opt_int(body, "original_page")
+        revised_document_id = _opt_str(body, "revised_document_id")
+        revised_page = _opt_int(body, "revised_page")
+        missing_information = _opt_str(body, "missing_information")
+        status = _opt_str(body, "status", "detected")
         link = body.get("evidence_link")
         if link is not None:
-            authorize_loan(c.principal, "loan.edit_draft", loan_id)
             if not isinstance(link, dict) or any(not isinstance(link.get(key), str) or not link[key]
                                                   for key in ("field_id", "artifact_id")):
                 raise Invalid("evidence_link requires a field_id and artifact_id")
@@ -612,15 +686,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         with c.db.tx() as conn:
             question = transaction.create_question(
                 conn, c, loan_id,
-                explanation=body["explanation"],
-                question_text=body["question_text"],
-                disputed_amount_minor=body.get("disputed_amount_minor"),
-                original_document_id=body.get("original_document_id"),
-                original_page=body.get("original_page"),
-                revised_document_id=body.get("revised_document_id"),
-                revised_page=body.get("revised_page"),
-                missing_information=body.get("missing_information"),
-                status=body.get("status", "detected"),
+                explanation=explanation,
+                question_text=question_text,
+                disputed_amount_minor=disputed_amount_minor,
+                original_document_id=original_document_id,
+                original_page=original_page,
+                revised_document_id=revised_document_id,
+                revised_page=revised_page,
+                missing_information=missing_information,
+                status=status,
             )
             if link is not None:
                 question["discrepancy"] = transaction.create_discrepancy_link(
@@ -633,34 +707,40 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     @app.patch("/v1/loans/{loan_id}/questions/{question_id}/status", tags=["transaction"])
     def update_question_status(loan_id: str, question_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Update the status of a financial question."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        status = _req_str(body, "status")
         with c.db.tx() as conn:
-            return transaction.update_question_status(conn, c, question_id, body["status"])
+            return transaction.update_question_status(conn, c, question_id, status, loan_id=loan_id)
 
     @app.get("/v1/loans/{loan_id}/questions/{question_id}/explanations", tags=["transaction"])
     def list_explanations(loan_id: str, question_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """List all lender explanations for a question."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
-            return {"items": transaction.list_explanations(conn, c.tenant_id, question_id)}
+            return {"items": transaction.list_explanations(conn, c.tenant_id, question_id, loan_id=loan_id)}
 
     @app.post("/v1/loans/{loan_id}/questions/{question_id}/explanations", status_code=201, tags=["transaction"])
     def create_explanation(loan_id: str, question_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Record a lender's explanation/response to a financial question."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        explanation_text = _req_str(body, "explanation_text")
+        evidence_ids = body.get("supporting_evidence_ids")
+        if evidence_ids is not None and (not isinstance(evidence_ids, list) or not all(isinstance(x, str) for x in evidence_ids)):
+            raise Invalid("supporting_evidence_ids must be a list of strings")
         with c.db.tx() as conn:
             return transaction.create_explanation(
                 conn, c, loan_id, question_id,
-                explanation_text=body["explanation_text"],
-                supporting_evidence_ids=body.get("supporting_evidence_ids"),
+                explanation_text=explanation_text,
+                supporting_evidence_ids=evidence_ids,
             )
 
     @app.patch("/v1/loans/{loan_id}/explanations/{explanation_id}/assess", tags=["transaction"])
     def assess_explanation(loan_id: str, explanation_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Record the user's assessment of a lender explanation."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        assessment = _req_str(body, "assessment")
         with c.db.tx() as conn:
-            return transaction.assess_explanation(conn, c, explanation_id, body["assessment"])
+            return transaction.assess_explanation(conn, c, explanation_id, assessment, loan_id=loan_id)
 
     @app.get("/v1/loans/{loan_id}/discrepancies", tags=["transaction"])
     def list_discrepancies(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
@@ -672,15 +752,21 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     @app.post("/v1/loans/{loan_id}/discrepancies", status_code=201, tags=["transaction"])
     def create_discrepancy(loan_id: str, body: dict[str, Any], c: Ctx = Depends(ctx)) -> dict[str, Any]:
         """Link a discrepancy to a specific field evidence entry."""
-        authorize_loan(c.principal, "loan.read", loan_id)
+        authorize_loan(c.principal, "loan.edit_draft", loan_id)
+        question_id = _req_str(body, "question_id")
+        field_id = _req_str(body, "field_id")
+        artifact_id = _req_str(body, "artifact_id")
+        original_value = _opt_str(body, "original_value")
+        revised_value = _opt_str(body, "revised_value")
+        difference_minor = _opt_int(body, "difference_minor")
+        discrepancy_type = _opt_str(body, "discrepancy_type", "other")
         with c.db.tx() as conn:
             return transaction.create_discrepancy_link(
-                conn, c, loan_id, body["question_id"], body["field_id"],
-                body["artifact_id"],
-                original_value=body.get("original_value"),
-                revised_value=body.get("revised_value"),
-                difference_minor=body.get("difference_minor"),
-                discrepancy_type=body.get("discrepancy_type", "other"),
+                conn, c, loan_id, question_id, field_id, artifact_id,
+                original_value=original_value,
+                revised_value=revised_value,
+                difference_minor=difference_minor,
+                discrepancy_type=discrepancy_type,
             )
 
     @app.get("/v1/loans/{loan_id}/financial-outcome", tags=["transaction"])
@@ -700,7 +786,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
-            return transaction.generate_lender_question_report(conn, c.tenant_id, loan_id)
+            return transaction.generate_lender_question_report(conn, c.tenant_id, loan_id, can_read_evidence=role_allows(c.principal, "artifact.read"))
 
     # ------------------------------------------------------------------ evaluations
 
@@ -1126,10 +1212,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         from fastapi.responses import RedirectResponse
         from fastapi.staticfiles import StaticFiles
 
-        @app.get("/", include_in_schema=False)
-        def home() -> RedirectResponse:
-            # The site opens on the 3D Closing Engine; the earlier 2D studies index stays at /index.html.
-            return RedirectResponse(settings.frontend_home, status_code=307)
+        if settings.frontend_home != "/":  # "/" is the landing page itself
+            @app.get("/", include_in_schema=False)
+            def home() -> RedirectResponse:
+                return RedirectResponse(settings.frontend_home, status_code=307)
 
         static = StaticFiles(directory=frontend_dir, html=True)
         # Files rendered for this deployment's origins (tools/render_deployment.py) take precedence over the loopback originals.

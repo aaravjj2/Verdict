@@ -1,0 +1,18 @@
+# Only what Dockerfile.vercel copies is ever uploaded: everything else, secrets and local data included, stays here.
+/*
+!/Dockerfile.vercel
+!/vercel.json
+!/.dockerignore
+!/pyproject.toml
+!/uv.lock
+!/README.md
+!/src
+!/db
+!/fixtures
+!/frontend
+/frontend/v3-performance
+__pycache__
+*.pyc
+.env*
+*.db
+*.log

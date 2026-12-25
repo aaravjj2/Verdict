@@ -37,8 +37,13 @@ const STEPS = [
   ["UPLOAD_ARTIFACT", "evidence", "Upload a document", "Upload a closing disclosure (PDF or JSON)"],
 ];
 
-function problemText(b, amounts, workflow) {
+const CHECKED = { TRID_ZERO: "The fees that may not rise", TRID_TEN: "The fees in the 10% group", TRID_CURE: "The borrower's refund",
+  FINANCE_CHARGE: "The finance charge", APR_REGULAR: "The APR" };
+
+export function problemText(b, amounts, workflow, findings = []) {
   const key = b.rule_id || b.code;
+  const finding = findings.find((f) => f.rule_id === key);
+  if (finding?.status === "UNKNOWN" && CHECKED[key]) return `${CHECKED[key]} could not be checked: information is missing.`;
   if (key === "DISCLOSURE_HOLD" || key === "REQUIRED_DISCLOSURE_UNRESOLVED") {
     // The coarse code cannot tell a refused upload from one still in flight; the fine-grained states can.
     if (workflow?.disclosure_of_record_state === "QUARANTINED") return "The closing disclosure this loan is measured against is still being processed by the worker.";
@@ -47,6 +52,9 @@ function problemText(b, amounts, workflow) {
   }
   if (key === "TRID_CURE" && amounts.trid_cure_shortfall_minor) {
     return `The borrower is owed a refund (a "cure") of ${money(amounts.trid_cure_shortfall_minor)} for fees that went up too much.`;
+  }
+  if (key === "FINANCE_CHARGE" && finding && !(finding.amount_minor > (finding.inputs?.threshold_minor ?? 0))) {
+    return `The disclosure shows an amount financed of ${money(finding.inputs?.disclosed_amount_financed_minor)}; the loan's figures give ${money(finding.intermediates?.amount_financed_minor)}.`;
   }
   if (key === "FINANCE_CHARGE" && amounts.finance_charge_understatement_minor) {
     return `The finance charge on the disclosure is understated by ${money(amounts.finance_charge_understatement_minor)} (more than the $100 allowed).`;
@@ -62,7 +70,7 @@ function nextStepsBanner(api, loan) {
     api.queue().catch(() => ({ items: [] })),
   ]).then(([ev, q]) => {
     const amounts = ev?.amounts || {};
-    const problems = loan.blocking_reasons.map((b) => problemText(b, amounts, loan.workflow));
+    const problems = loan.blocking_reasons.map((b) => problemText(b, amounts, loan.workflow, ev?.findings));
     // The workflow names the next action and who owes it. available_operations is only a capability list: a ready
     // loan still permits another upload, so it must not decide what to recommend.
     const wf = loan.workflow || {};

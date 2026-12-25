@@ -228,9 +228,9 @@ def test_concurrent_app_instances_share_rate_limit_isolate_principals_and_digest
 
 
 def test_concurrent_session_creation_is_atomic_at_capacity_and_across_hour_boundary(env):
-    # Pin 2 seconds before the next hour boundary, then cross into the new hour while sessions stay active.
+    # Pin 20 seconds before the next hour boundary, then cross into the new hour while sessions stay active.
     now = clock.now()
-    clock.offset += now.replace(minute=59, second=58, microsecond=0) + timedelta(hours=1) - now
+    clock.offset += now.replace(minute=59, second=40, microsecond=0) + timedelta(hours=1) - now
     settings = dataclasses.replace(env.settings, max_active_sessions=2, session_creation_per_minute=50, sessions_per_hour=50)
 
     dbs = [Database(settings.database_url) for _ in range(4)]
@@ -264,7 +264,7 @@ def test_concurrent_session_creation_is_atomic_at_capacity_and_across_hour_bound
         assert hourly == 2  # refused attempts rolled back in the same transaction
 
         # Cross the hour boundary (new `session:all` window row): active-session cap still blocks overflow.
-        clock.offset += timedelta(seconds=10)
+        clock.offset += timedelta(seconds=30)
         over = clients[0].post("/v1/demo/sessions")
         assert over.status_code == 429 and over.json()["code"] == "SESSION_CAPACITY"
         with env.db.read() as conn:

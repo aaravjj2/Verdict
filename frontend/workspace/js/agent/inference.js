@@ -7,9 +7,7 @@
 
 import { deleteByokProfile, loadByokStore, saveTabByokSetup, upsertByokProfile } from "../../runtime/byok.js";
 import { PEER_SITES } from "../peers.js";
-
-/** The runtime mirrors saved setups, keys included, into this host cookie on loopback hosts. */
-const KEY_COOKIE = "nsweb_byok_profiles_v1";
+import { guardKeyCookie } from "./key-cookie.js";
 
 export const PROVIDERS = [
   { id: "otari", name: "Otari (Mozilla, hosted)", router: "https://api.otari.ai/api/v1", model: "alibaba/qwen3.8-flash",
@@ -38,14 +36,7 @@ export const Inference = {
   install() {
     if (installed) return;
     installed = true;
-    const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
-    const isKeyCookie = (text) => String(text).trimStart().startsWith(`${KEY_COOKIE}=`);
-    foreignKeyCookie = cookie.get.call(document).split("; ").some(isKeyCookie);
-    Object.defineProperty(document, "cookie", {
-      configurable: true,
-      get() { return cookie.get.call(document).split("; ").filter((c) => !isKeyCookie(c)).join("; "); },
-      set(value) { if (!isKeyCookie(value)) cookie.set.call(document, value); },
-    });
+    foreignKeyCookie = guardKeyCookie();
     nativeFetch = window.fetch.bind(window);
     window.fetch = (input, init = {}) => {
       if (!Inference.isRouterRequest(input)) return nativeFetch(input, init);

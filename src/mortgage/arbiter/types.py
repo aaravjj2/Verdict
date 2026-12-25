@@ -7,6 +7,7 @@ strings at the boundary. Floats are never accepted.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -29,6 +30,7 @@ class Severity(StrEnum):
 TOLERANCE_CATEGORIES = {"ZERO", "TEN_PERCENT", "UNLIMITED"}
 PAYERS = {"BORROWER", "SELLER", "LENDER", "OTHER"}
 PROVIDER_CHOICES = {"NOT_SHOPPABLE", "SHOPPED_FROM_LIST", "BORROWER_SELECTED"}
+MAX_MINOR = 999_999_999_999  # the same limit the request schema sets on a typed amount
 
 
 class InputError(ValueError):
@@ -40,6 +42,8 @@ def require_minor(value: Any, name: str, *, allow_negative: bool = False) -> int
         raise InputError(f"{name} must be an integer amount in minor units")
     if value < 0 and not allow_negative:
         raise InputError(f"{name} must not be negative")
+    if abs(value) > MAX_MINOR:
+        raise InputError(f"{name} is larger than any supported amount")
     return value
 
 
@@ -53,6 +57,23 @@ def require_decimal(value: Any, name: str) -> Decimal:
     if not d.is_finite():
         raise InputError(f"{name} must be finite")
     return d
+
+
+def require_rate(value: Any, name: str) -> Decimal:
+    """A yearly rate as the request schema accepts it: a typed rate and one read from a document obey one rule."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,8})?", value):
+        raise InputError(f"{name} must be a percentage such as 7.1288")
+    return Decimal(value)
+
+
+def section(parent: Any, key: Any) -> dict[str, Any]:
+    """A named part of a case, or an empty one when it is missing or is not a group of fields."""
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def one_of(value: Any, allowed: set[str]) -> bool:
+    return isinstance(value, str) and value in allowed
 
 
 @dataclass(frozen=True)
@@ -70,6 +91,8 @@ class Fee:
 
     @staticmethod
     def from_dict(d: dict[str, Any]) -> "Fee":
+        if not isinstance(d, dict):
+            raise InputError("a fee must be a group of fields")
         key = d.get("fee_key")
         if not isinstance(key, str) or not key:
             raise InputError("fee_key is required")
@@ -77,13 +100,13 @@ class Fee:
         if amount is not None:
             amount = require_minor(amount, f"fee {key}.amount_minor")
         cat = d.get("tolerance_category")
-        if cat is not None and cat not in TOLERANCE_CATEGORIES:
+        if cat is not None and not one_of(cat, TOLERANCE_CATEGORIES):
             raise InputError(f"fee {key}: unsupported tolerance_category {cat!r}")
         payer = d.get("payer")
-        if payer is not None and payer not in PAYERS:
+        if payer is not None and not one_of(payer, PAYERS):
             raise InputError(f"fee {key}: unsupported payer {payer!r}")
         pc = d.get("provider_choice")
-        if pc is not None and pc not in PROVIDER_CHOICES:
+        if pc is not None and not one_of(pc, PROVIDER_CHOICES):
             raise InputError(f"fee {key}: unsupported provider_choice {pc!r}")
         fc = d.get("finance_charge")
         if fc is not None and not isinstance(fc, bool):
@@ -121,7 +144,7 @@ def normalize_disclosure(cd: Any) -> dict[str, Any]:
         value = cd["disclosed"].get(key)
         if value is not None:
             if key == "apr_pct":
-                require_decimal(value, key)
+                require_rate(value, key)
             else:
                 require_minor(value, key)
             disclosed[key] = value

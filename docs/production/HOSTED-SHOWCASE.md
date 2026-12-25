@@ -1,4 +1,10 @@
-# Hosted synthetic showcase (single origin)
+# Hosted synthetic showcase
+
+Update, 24 December 2026: an early version of this stack ran on a public address with a Let's Encrypt certificate on
+16 and 17 December. The server's address changed and that link no longer works. The current version has been run in
+containers behind Caddy with a locally made certificate, not on a public address. Backup, restore, upgrade
+and code rollback were rehearsed in containers on the same machine, without Caddy (section 7). Use a fixed address next time: a name
+that contains the IP address stops working when the address changes.
 
 Status, 6 December 2026: **deployment candidate, not deployed.** The local product is unchanged and still
 passes acceptance. The hosted path below has been rehearsed on this workstation against loopback HTTP, SQLite
@@ -24,12 +30,16 @@ single seeded workspace.
 | Layer | Mechanism |
 | --- | --- |
 | Visitor identity | HttpOnly `verdict_visit` cookie: 32 random bytes, `visit_<43 base64url>`. Its SHA-256 is the `showcase_visit.token_hash`. No visitor id is accepted from the browser body or URL. |
-| Tenant | First request creates `showcase_visit` → `organizations.initialize` → new `org-…` tenant. Every later request resolves the tenant only through that cookie. |
+| Tenant | First request claims a workspace prepared in advance (below), or creates `showcase_visit` → `organizations.initialize` → new `org-…` tenant. Every later request resolves the tenant only through that cookie. |
 | Personas | `accounts.bootstrap_admin` enrolls the synthetic people. Their passphrases are **derived**, HMAC-SHA256(`VIEW_URL_SECRET`, `showcase:<visit_id>:<persona>`)[:40], and never stored in the manifest, the response or the database. |
 | Session | `POST /v1/showcase/enter` mints the ordinary `verdict_workspace` session for that tenant through `services.accounts.login`, so cookie flags, revocation and role checks are the production ones. |
 | Admission and quotas | `sessions.admit_session` (per-source, per-hour, active-session caps) and `services.quotas` run unchanged; each visit has one `demo_session` row like any sandbox session. |
 | Seeding | The existing synthetic seeder runs over HTTP against this API (`demo_workspace.seed_workspace_http`), so the cases, disclosures, evidence request, binder, correction and approval are the real product objects, all inside the visitor's tenant. |
 | Expiry | Visit TTL 8 h; expired or failed visits are replaced by a new organization on the next request. A visit stuck in `preparing` for 5 minutes (process restart) is replaced. The worker's `sweep_sessions` deactivates expired memberships and deletes their credentials. |
+| Public agent page | `/agent/` has no visit, so it reads one more organization that the server seeds at start and replaces every six hours, keeping the old set until the new one is ready (`showcase.keep_public_cases`; a few seconds, and several API processes share it). Its cookie token is thrown away: `/v1/public` can read it and nobody can enter or change it. Its waiting correction is renewed each hour. |
+| Ready in advance | Three seeded workspaces wait for the next visitors (`showcase.keep_spares`, `DECISIONS.md` D25), so most visitors can enter at once. A spare is a visit without a `demo_session` row; claiming it inserts the row, and the row's key lets only one visitor win. Admission limits come first. A spare nobody took is retired after 6 hours. |
+| Agent files | `/agent/` offers partner sites only when `TITLE_ORIGIN` and `INSURANCE_ORIGIN` are both set. Otherwise the manifest, the network and the page name none (`hosted_agent.py`). |
+| Many visitors at once | The seeder signs people in from the server's own address. Its requests carry a pass derived from `VIEW_URL_SECRET` (`showcase.seeder_pass`), so the login limit of 30 a minute counts each visit alone instead of all of them together; without a valid pass the limit is per client address as before. A failed visit is shown for 30 seconds before a reload replaces it. |
 | Demo routes | `GET /v1/demo/workspace` and `POST /v1/showcase/enter` only ever read the caller's own visit row. There is no route that takes a tenant id, visit id or user id. |
 
 `release_allowed` is a server-side property of the seeded loans and stays `false`; the showcase does not touch
@@ -52,6 +62,12 @@ and still covered by the Content-Security-Policy rules. Nothing about origin val
 security is relaxed. The separate-site integration deployment (`deploy/compose.prod.yml`, three origins) is
 unchanged and remains the path for the real peer-agent topology; the showcase simply does not require it.
 
+**The two partner sites are optional but worth having:** without them no visitor sees one site ask another.
+`--profile partners` serves both from the same host as static files, in a container that gets only the three public
+addresses: no secrets, no database. They need two more DNS names beside the showcase's own, such as
+`demo.example.com`, `insurer.example.com` and `title.example.com` (a name under `demo.example.com` is refused).
+Checked on one machine on 2026-12-24 with Caddy, HTTPS from its own local authority and PostgreSQL: both directions work.
+
 ## 4. Hosting requirements
 
 | Resource | Requirement |
@@ -60,7 +76,8 @@ unchanged and remains the path for the real peer-agent topology; the showcase si
 | Network | 80 and 443 reachable (or 443 only, if a proxy you already run forwards to `127.0.0.1:8000`); PostgreSQL never published |
 | Name | One DNS name with an A/AAAA record pointed at the host, if Caddy issues the certificate |
 | Secrets | `POSTGRES_PASSWORD`, `VIEW_URL_SECRET` (32+ random characters), optional `METRICS_TOKEN` |
-| Not needed | Mail, object storage, payments, a second or third domain, a model-router key |
+| Recommended | Two more DNS names at the same host for the partner sites (section 3) |
+| Not needed | Mail, object storage, payments, another domain, a model-router key |
 
 Approximate cost at current list prices: one 2 GB VPS (about USD 12–24/month) and, if you want a distinct name,
 one domain. Nothing has been purchased.
@@ -71,8 +88,9 @@ one domain. Nothing has been purchased.
 git clone https://github.com/aaravjj2/Verdict.git /opt/verdict && cd /opt/verdict
 git checkout <reviewed commit>
 cp deploy/showcase.env.example deploy/showcase.env
-# set SHOWCASE_HOST, ACME_EMAIL, PUBLIC_ORIGIN (https://<host>), TRUSTED_HOSTS, POSTGRES_PASSWORD, VIEW_URL_SECRET
-docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env --profile tls up -d --build
+# set SHOWCASE_HOST, ACME_EMAIL, PUBLIC_ORIGIN (https://<host>), TRUSTED_HOSTS, POSTGRES_PASSWORD, VIEW_URL_SECRET,
+# and INSURANCE_ORIGIN and TITLE_ORIGIN for the partner sites (without them, leave out "--profile partners")
+docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env --profile tls --profile partners up -d --build
 docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env ps
 ```
 
@@ -116,12 +134,32 @@ older image runs against a newer database without its showcase features; nothing
 
 ## 7. Backup and restore
 
+Back up:
+
 ```bash
 docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env exec -T postgres \
-  pg_dump -U verdict verdict | gzip > verdict-$(date +%F).sql.gz
-# restore into a scratch database, then point a copy of the API at it
-gunzip -c verdict-2026-12-06.sql.gz | docker compose ... exec -T postgres psql -U verdict -d verdict_restore
+  pg_dump --no-owner -U verdict verdict | gzip > verdict-$(date +%F).sql.gz
 ```
+
+Prove the backup by restoring it into a new database beside the live one. It stops at the first error:
+
+```bash
+docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env exec -T postgres createdb -U verdict verdict_restore
+gunzip -c verdict-$(date +%F).sql.gz | docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env \
+  exec -T postgres psql -q -1 -v ON_ERROR_STOP=1 -U verdict -d verdict_restore
+```
+
+To go back to it, swap the two. The replaced data stays as `verdict_replaced` until you drop it:
+
+```bash
+docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env stop api worker
+docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env exec -T postgres psql -v ON_ERROR_STOP=1 -U verdict -d postgres \
+  -c 'ALTER DATABASE verdict RENAME TO verdict_replaced' -c 'ALTER DATABASE verdict_restore RENAME TO verdict'
+docker compose -f deploy/compose.showcase.yml --env-file deploy/showcase.env start api worker
+```
+
+Never load a dump into the live database: its tables already exist, so nothing is replaced, and `psql` still reports
+success.
 
 The `appdata` volume holds quarantined artifacts; back it up with the database or accept that uploads are
 synthetic and let the volume reset. The PostgreSQL volume is the only durable state that matters.
@@ -137,7 +175,8 @@ synthetic and let the volume reset. The PostgreSQL volume is the only durable st
 | Quotas and cleanup | Every visit takes a `demo_session` row, so `sessions.admit_session` caps and `sweep_sessions` retire it; `services/quotas` is unchanged | covered by existing quota/sweeper tests, exercised by the test fixture |
 | Segregation of duties | Seeded closer prepares, seeded approver decides; the assisted correction is created by the seeder through the same endpoints | passed in the rehearsal (`lands_on` approver, four seeded cases) |
 | Container build, migrations, PostgreSQL, API+worker, proxy, restart | CI job `showcase` builds the Compose stack, waits for `/readyz`, runs the two-visitor rehearsal and prints worker liveness. Caddy/TLS is documented, not exercised in CI | CI |
-| Public HTTPS, DNS, backup/restore drill | Owner side, after approval | not run |
+| Backup, restore, upgrade and code rollback | Section 7 as written, on a local container copy, 24 December 2026 | passed |
+| Public HTTPS, DNS | Owner side, after approval | not run for this version |
 
 ## 9. Known limits
 

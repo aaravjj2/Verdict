@@ -1,6 +1,0 @@
-== exported (should be VALID)
-VALID    loan-demo-001  events=7  head=1a7e75bb87b4675b...
-
-== tampered (should be INVALID)
-INVALID  loan-demo-001  (1 problem(s))
-  - event #4 (evaluation.completed): hash mismatch, content was altered

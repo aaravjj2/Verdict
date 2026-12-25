@@ -22,10 +22,10 @@ if (!params.has("code") && params.get("tab") !== "invite") {
 }
 
 const NOTICES = {
-  expired: ["notice--warn", "Your session ended", "The server ended the session after inactivity. Sign in again to continue."],
-  signedout: ["notice--ok", "Signed out", "This session was revoked on the server. Nothing remains in the page."],
+  expired: ["notice--warn", "Your session ended", "You were signed out after a time without activity. Sign in again to continue."],
+  signedout: ["notice--ok", "Signed out", "Your session has ended and cannot be used again."],
   invite_expired: ["notice--warn", "That invitation has expired", "Invitations last at most 24 hours. Ask your administrator for a replacement."],
-  invitation_required: ["notice--warn", "An invitation is needed", "Verdict has no self-service registration. Open the invitation your organisation sent."],
+  invitation_required: ["notice--warn", "An invitation is needed", "You cannot register here. Open the invitation your organization sent."],
 };
 if (params.get("expired")) {
   const [tone, title, body] = NOTICES.expired;
@@ -52,8 +52,8 @@ function switchTab(name) {
   document.getElementById("panel-title").textContent = chosen === "invite" ? "Accept an invitation" : "Sign in";
   document.getElementById("panel-eyebrow").textContent = chosen === "invite" ? "Invitation · single use" : "Workspace access";
   document.getElementById("panel-lede").textContent = chosen === "invite"
-    ? "Paste the single-use code your administrator or closing team issued. Accepting it starts a session; a counterparty lands on the one request assigned to that account."
-    : "Use the organisation identifier, subject and passphrase issued to you. The browser receives a session cookie; no identity is stored in the page.";
+    ? "Paste the single-use code you were given by your administrator or the closing team. It signs you in."
+    : "Use the organization ID, user ID and passphrase you were given.";
   document.getElementById("tab-invite").setAttribute("aria-selected", String(chosen === "invite"));
   document.getElementById("tab-signin").setAttribute("aria-selected", String(chosen === "signin"));
 }
@@ -115,8 +115,8 @@ document.getElementById("signin-form").addEventListener("submit", async (event) 
   ["tenant", "subject", "passphrase"].forEach((id) => setError(id, ""));
   box.innerHTML = "";
   let invalid = false;
-  if (!tenant) { setError("tenant", "Enter the organisation identifier from your invitation."); invalid = true; }
-  if (!subject) { setError("subject", "Enter the subject your administrator assigned."); invalid = true; }
+  if (!tenant) { setError("tenant", "Enter the organization ID from your invitation."); invalid = true; }
+  if (!subject) { setError("subject", "Enter the user ID your administrator gave you."); invalid = true; }
   if (passphrase.length < 15) { setError("passphrase", "A passphrase is at least 15 characters."); invalid = true; }
   if (invalid) {
     form.querySelector('[aria-invalid="true"]')?.focus();
@@ -131,13 +131,13 @@ document.getElementById("signin-form").addEventListener("submit", async (event) 
     restore();
     if (error.status === 401) {
       box.innerHTML = `<div class="notice notice--danger"><h3>Those details were not accepted</h3>
-        <p>The organisation, subject or passphrase did not match. The passphrase is case sensitive. Nothing was saved.</p></div>`;
+        <p>The organization ID, user ID or passphrase did not match. The passphrase is case sensitive. Nothing was saved.</p></div>`;
     } else if (error.status === 403) {
       box.innerHTML = `<div class="notice notice--danger"><h3>This browser origin is not allowed</h3><p>${escapeText(error.message)}</p></div>`;
     } else if (error.status === 0) {
       box.innerHTML = `<div class="notice notice--danger"><h3>Local workspace unavailable</h3><p>No response from the API on this origin. Start the local workspace, then retry.</p></div>`;
     } else if (error.status === 429) {
-      box.innerHTML = `<div class="notice notice--warn"><h3>Too many attempts</h3><p>The server is rate limiting sign-in. Wait a minute, then retry.</p></div>`;
+      box.innerHTML = `<div class="notice notice--warn"><h3>Too many attempts</h3><p>Sign-in is paused for a moment. Wait a minute, then retry.</p></div>`;
     } else {
       box.innerHTML = `<div class="notice notice--danger"><h3>Sign-in failed</h3><p>${escapeText(error.message)}</p></div>`;
     }

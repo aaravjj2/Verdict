@@ -310,7 +310,8 @@ def test_the_counterparty_never_reads_an_internal_loan_revision(world):
     issued = invite(world, loan_id, "INSURANCE_BINDER", "k-version")
     peer = accept(world, issued["invitation_code"])
     submitted = read(peer.post(f"/v1/tasks/{issued['task_id']}/submissions", headers=browser({"Idempotency-Key": "v-1"}),
-                               json={"fields": {"binder_status": "BOUND", "coverage_amount_minor": 25000000}}), 201)
+                               json={"fields": {"binder_status": "BOUND", "coverage_amount_minor": 25000000,
+                                                "effective_date": "2026-11-01"}}), 201)
     assert "evidence_applied_to_version" not in submitted
 
     detail = read(peer.get(f"/v1/tasks/{issued['task_id']}"))

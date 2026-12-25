@@ -144,7 +144,8 @@ def grant_consent(ctx: Ctx, account_id: str, body: dict[str, Any]) -> dict[str, 
     with ctx.db.tx() as conn:
         acct = _account(conn, ctx, account_id, lock=True)
         now = clock.iso()
-        if acct["do_not_contact"] and body["category"] != "RECORDING":
+        released = bool(acct["do_not_contact"]) and body["category"] != "RECORDING"
+        if released:
             # Only the borrower can lift a do-not-contact request, and only through a channel they started.
             if not (body.get("releases_do_not_contact") and body["source"] in ("INBOUND_CALL", "WRITTEN", "PORTAL")):
                 raise PolicyDenied("the borrower asked not to be contacted; new consent needs the borrower's own release",
@@ -157,7 +158,7 @@ def grant_consent(ctx: Ctx, account_id: str, body: dict[str, Any]) -> dict[str, 
         insert(conn, "consent_record", consent)
         _audit(conn, ctx, acct["loan_id"], "servicing.consent.granted",
                {"consent_id": consent["consent_id"], "channel": consent["channel"], "category": consent["category"], "source": consent["source"],
-                "released_do_not_contact": bool(acct["do_not_contact"])})
+                "released_do_not_contact": released})
     return _consent_view(consent)
 
 
@@ -385,10 +386,16 @@ def request_callback(ctx: Ctx, body: dict[str, Any], idem_key: str | None) -> tu
             c = _case(conn, ctx, case_id)
             if c["servicing_account_id"] != acct["servicing_account_id"]:
                 raise Invalid("case belongs to a different account")
+            if c["status"] == "CLOSED":
+                raise Conflict("this case is closed", code="CASE_CLOSED")
             used = one(conn, """SELECT COUNT(*) AS n FROM callback_request WHERE tenant_id = :t AND case_id = :c
                                 AND status IN ('SCHEDULED', 'COMPLETED')""", t=ctx.tenant_id, c=case_id)["n"]
             if used >= MAX_CALLBACKS_PER_CASE:
                 raise Conflict(f"at most {MAX_CALLBACKS_PER_CASE} callbacks per case", code="RETRY_CAP_REACHED")
+        elif one(conn, """SELECT COUNT(*) AS n FROM callback_request WHERE tenant_id = :t AND servicing_account_id = :a
+                          AND case_id IS NULL AND status = 'SCHEDULED'""",
+                 t=ctx.tenant_id, a=acct["servicing_account_id"])["n"] >= MAX_CALLBACKS_PER_CASE:
+            raise Conflict(f"at most {MAX_CALLBACKS_PER_CASE} scheduled callbacks without a case", code="RETRY_CAP_REACHED")
         try:
             when = clock.parse(body["scheduled_for_utc"])
         except ValueError as exc:

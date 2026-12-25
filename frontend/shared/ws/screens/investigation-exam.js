@@ -2,7 +2,7 @@
  * table and server arithmetic panels, evidence/calculation inspector, and the
  * examination composition. The screen owns state, routing and event wiring. */
 import {
-  badge, canDecide, comp, esc, feeRows, findingHeadline, percent, plainMoney,
+  badge, canDecide, comp, esc, feeRows, findingHeadline, understated, percent, plainMoney,
   plural, relatedTask, signedMoney, shortDate, titleCase, toneFor,
 } from "../core.js";
 import { actionLabel, taskName } from "../presentation.js";
@@ -20,7 +20,7 @@ const RULE_TITLE = {
 
 export const ruleTitle = (rule) => RULE_TITLE[rule] || titleCase(String(rule || "Finding").replace(/_/g, " "));
 
-/* Which comparison the centre pane shows: the selected finding's own lines, or every fee on both
+/* Which comparison the center pane shows: the selected finding's own lines, or every fee on both
  * documents. The reader's choice survives live repaints and finding changes. */
 let examView = "finding";
 export const setExamView = (view) => { examView = view === "fees" ? "fees" : "finding"; };
@@ -172,11 +172,14 @@ function explainSteps(finding, data) {
   if (finding.rule_id === "TRID_ZERO" && detail.lines) {
     steps = detail.lines.map((line) => line.excess_minor
       ? `${feeLabel(data, line.fee_key)}: estimated ${plainMoney(line.baseline_minor)}, disclosed ${plainMoney(line.actual_minor)}. Zero tolerance allows no increase, so the excess is ${signedMoney(line.excess_minor)}.`
-      : `${feeLabel(data, line.fee_key)}: ${plainMoney(line.baseline_minor)} on both documents. No excess.`);
+      : line.actual_minor === line.baseline_minor
+        ? `${feeLabel(data, line.fee_key)}: ${plainMoney(line.baseline_minor)} on both documents. No excess.`
+        : `${feeLabel(data, line.fee_key)}: estimated ${plainMoney(line.baseline_minor)}, disclosed ${plainMoney(line.actual_minor)}. A decrease is no excess, and it does not offset an increase elsewhere.`);
     steps.push(`Category excess, as the server totals it: ${plainMoney(detail.total_excess_minor)}.`);
   } else if (finding.rule_id === "TRID_TEN" && detail.actual_total_minor != null) {
+    const left = (detail.estimates_not_charged || []).map((key) => feeLabel(data, key)).join(", ");
     steps = [
-      `Baseline: the ten-percent fees on the Loan Estimate total ${plainMoney(detail.baseline_total_minor)}.`,
+      `Baseline: the ten-percent fees on the Loan Estimate total ${plainMoney(detail.baseline_total_minor)}.${left ? ` Estimated but not charged on the Closing Disclosure, so left out: ${left}.` : ""}`,
       `Cap: baseline plus ${Math.round(Number(detail.tolerance) * 100)}% is ${plainMoney(Number(detail.cap_minor_unrounded))} (server value ${detail.cap_minor_unrounded}).`,
       `Disclosed: the same fees on the Closing Disclosure total ${plainMoney(detail.actual_total_minor)}.`,
       `Excess over the cap: ${signedMoney(detail.excess_minor)}. Rounding: ${detail.rounding || "as reported"}.`,
@@ -201,6 +204,7 @@ function explainSteps(finding, data) {
       `Prepaid finance charges (${(detail.prepaid_finance_charge_fees || []).map((key) => feeLabel(data, key)).join(", ")}): ${plainMoney(detail.prepaid_finance_charge_minor)}.`,
       `Amount financed ${plainMoney(detail.amount_financed_minor)}; total of payments ${plainMoney(detail.total_of_payments_minor)}; computed finance charge ${plainMoney(detail.computed_finance_charge_minor)}.`,
       `Disclosed finance charge: ${plainMoney(data.loan.snapshot?.disclosures?.cd?.disclosed?.finance_charge_minor)}. Understatement: ${plainMoney(detail.understatement_minor)}.`,
+      `Disclosed amount financed: ${plainMoney(finding.inputs?.disclosed_amount_financed_minor)}.${detail.amount_financed_error_minor ? ` The finance charge does not explain ${plainMoney(detail.amount_financed_error_minor)} of the difference.` : ""}`,
       `Tolerance: ${plainMoney(charge.tolerance_minor)}. ${detail.comparison || ""}. ${charge.consequence || ""}`,
     ];
   } else if (finding.rule_id === "HAZARD_INSURANCE") {
@@ -278,7 +282,8 @@ function aggregatePanel(finding, data) {
 function regulatoryPanel(data, finding) {
   const accuracy = data.evaluation?.regulatory_accuracy || {};
   const detail = finding.rule_id === "APR_REGULAR" ? accuracy.apr : finding.rule_id === "FINANCE_CHARGE" ? accuracy.finance_charge : null;
-  const summary = detail?.understatement_minor != null
+  const summary = finding.rule_id === "FINANCE_CHARGE" && finding.status === "FAIL" && !understated(finding) ? `${findingHeadline(finding, data.loan)}.`
+    : detail?.understatement_minor != null
     ? `The disclosed finance charge understates the server's computed amount by ${plainMoney(detail.understatement_minor)}.`
     : finding.summary || "The server reported this check without a fee line calculation.";
   return `<div class="reg">
@@ -362,6 +367,7 @@ function inspectPanel(data, selected, actions, evaluation) {
   // resolves (`next_action` wins over `next_action_for_role`) is that one and
   // this principal may take it. Guard on the same expression, not the role field.
   const headerHasRequest = headerRequestControl(data.loan.workflow);
+  const offered = (finding.blocking && actions.prepare) || (actions.request && !headerHasRequest) || actions.ready;
 
   return `<aside class="inspect" aria-label="Evidence and action for the selected finding">
     <div class="inspect__head">
@@ -384,7 +390,7 @@ function inspectPanel(data, selected, actions, evaluation) {
       ${actions.decide || actions.pending && canDecide() ? `<a class="btn" href="#/approvals">Open approvals</a>` : ""}
       ${actions.reconcile ? `<button class="btn btn--quiet" type="button" data-action="reconcile">Re-run reconciliation</button>` : ""}
       <div id="action-status" role="status" aria-live="polite"></div>
-      <p class="fine">${actions.actionable ? "You may propose. The server refuses a decision from the proposer." : actions.pending ? "A proposal is pending. A different account must decide it." : canDecide() ? "Decisions are made in Approvals against the proposal's own version and hash." : "No action is assigned to this account on this version."}</p>
+      <p class="fine">${actions.actionable ? "You may propose. The server refuses a decision from the proposer." : actions.pending ? "A proposal is pending. A different account must decide it." : canDecide() ? "Decisions are made in Approvals against the proposal's own version and hash." : offered ? "The case is waiting on someone else. You may still take this step now." : "No action is assigned to this account on this version."}</p>
     </section>
   </aside>`;
 }

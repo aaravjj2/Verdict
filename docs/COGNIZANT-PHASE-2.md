@@ -8,8 +8,8 @@ All data is synthetic. The Three.js experience, the landing page and the financi
 * **Separately served synthetic insurer.** `peers/hazard_insurance` keeps its own manifest
   (`agent-manifest.json`), network (`hazard_insurance_desk.network.json`), actions and bridge.
   `tools/serve_peers.py` now serves each peer on its own origin (`http://localhost:8082` for
-  Harborline, `http://[::1]:8083` for Keystone Title) with `--standalone` (Python static server
-  with CORS and `no-store`) when the upstream agentic-web checkout is absent. The lender workspace
+  Harborline, `http://[::1]:8083` for Keystone Title), a Python static server
+  with CORS and `no-store`. The lender workspace
   stays on `http://127.0.0.1:8010`. These are different origins, host names and ports.
 * **Scoped, consented contact.** Desktop and mobile browser QA shows the workspace asks its human
   before it records a counterparty task, then shows the runtime consent card for Harborline with
@@ -48,7 +48,7 @@ All data is synthetic. The Three.js experience, the landing page and the financi
 | `peers/hazard_insurance/index.html` | Show the insurer's synthetic policy records, including the unresolved one |
 | `peers/hazard_insurance/js/portal.js` | Paint policy records and fail-closed status |
 | `peers/hazard_insurance/js/store.js` | Use the evidence gate before offering evidence fields |
-| `tools/serve_peers.py` | Add `--standalone` Python static peer server with CORS |
+| `tools/serve_peers.py` | Python static peer server with CORS |
 | `tests/js/phase2_interop.test.mjs` | New Phase Two JS tests (5) |
 | `tools/verify_phase2_browser.mjs` | Real-browser desktop/mobile verifier with screenshots and video |
 | `evidence/interop/phase2-browser/` | Screenshots, `phase2-browser.json`, desktop and mobile WebM clips |

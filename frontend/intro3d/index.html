@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>The line that was never promised · Verdict</title>
+  <meta name="description" content="A three-dimensional introduction to Verdict: one unpromised fee, from the moment it appears to the moment the record is made right.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="intro.css">
+  <link rel="preload" as="fetch" crossorigin href="fonts/gentilis_regular.typeface.json">
+  <link rel="preload" as="fetch" crossorigin href="fonts/gentilis_bold.typeface.json">
+  <link rel="preload" as="fetch" crossorigin href="fonts/figures_mono.typeface.json">
+  <link rel="modulepreload" href="main.js">
+  <link rel="modulepreload" href="vendor/three.module.min.js">
+  <link rel="modulepreload" href="vendor/loaders/FontLoader.js">
+  <link rel="modulepreload" href="vendor/geometries/TextGeometry.js">
+  <link rel="modulepreload" href="vendor/geometries/RoundedBoxGeometry.js">
+  <link rel="modulepreload" href="vendor/environments/RoomEnvironment.js">
+  <link rel="modulepreload" href="vendor/postprocessing/EffectComposer.js">
+  <link rel="modulepreload" href="vendor/postprocessing/RenderPass.js">
+  <link rel="modulepreload" href="vendor/postprocessing/UnrealBloomPass.js">
+  <link rel="modulepreload" href="vendor/postprocessing/OutputPass.js">
+  <link rel="modulepreload" href="vendor/postprocessing/Pass.js">
+  <link rel="modulepreload" href="vendor/postprocessing/ShaderPass.js">
+  <link rel="modulepreload" href="vendor/postprocessing/MaskPass.js">
+  <link rel="modulepreload" href="vendor/shaders/CopyShader.js">
+  <link rel="modulepreload" href="vendor/shaders/LuminosityHighPassShader.js">
+  <link rel="modulepreload" href="vendor/shaders/OutputShader.js">
+</head>
+<body>
+<main>
+  <canvas id="stage" role="application" tabindex="0"
+    aria-label="Animated 3D story about Verdict. Space pauses, Escape skips to the end, Enter opens the workspace."></canvas>
+  <!-- Screen readers get the story as text; nothing here is drawn. -->
+  <h1 class="sr-only">Verdict, a story about one changed fee</h1>
+  <div class="sr-only" id="story" aria-live="polite"></div>
+  <!-- Two solid plates until the scene is ready. No script draws them, so they also show when one fails. -->
+  <div id="wait">
+    <p class="plate" role="status"><span>Setting the scene</span></p>
+    <a class="plate plate--out" href="../index.html"><span>Go to Verdict</span></a>
+  </div>
+</main>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
