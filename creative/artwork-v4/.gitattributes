@@ -1,4 +1,0 @@
-# Keep checksummed source and license bytes stable across checkout platforms.
-assets-cc0/** -text
-fonts/** -text
-direction-*/*.py -text

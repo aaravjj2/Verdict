@@ -1,4 +1,0 @@
-# Changes in this new isolated production pass
-
-Read V4 `closing-engine-v4.blend`, V5.1/V5.2 cinematic source + local CC0, round-1-c01 source, ART-DIRECTION-BRIEF, Calibrated Ledger/FRMS read-only. Did not modify/overwrite any prior artwork or other workspace. Output `mortgage-closing-instrument-production.blend`; original `.blend1` only output backup inside new directory. 
-Changed/added: conservative microbevels; retained V4 professional detail; removed hidden/unlinked `StudioTable`; reduced `Base_DatumPlinth`; physical evidence curves; named roles; independent human/funding; `Cycles OptiX`; local PBR/HDRI; AgX; `export_yup`; `export_apply`; packed; `EXT_meshopt_compression`; named `01..04`; actual full/portrait + top/macro renders; 48-frame motion; calibrated Three.js JSON; measured glTF Y-up + world bounds; `M-495` factual overlay in preview/docs; no UI changes; no production acceptance. See `PROVENANCE.md`, `DEFECTS.md`, `artifact-manifest.json`.

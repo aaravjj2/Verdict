@@ -1,3 +1,0 @@
-/* Candidate 2 loads the V04 identity stylesheet directly, so identity fixes propagate.
-   Candidate-specific overrides belong below this import. */
-@import url("../../v04/styles.css");
