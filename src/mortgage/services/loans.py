@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, bindparam, text
+from sqlalchemy import Connection, String, bindparam, text
 
 from ..canonical import DOMAIN_SNAPSHOT, domain_hash
 from ..db import Database, Settings, all_rows, clock, dumps, execute, insert, loads, one
@@ -362,7 +362,7 @@ def split_proposals(p: Principal, loan: dict, proposals: list[dict], *, disclosu
 def page_rows(conn: Connection, sql: str, tenant_id: str, ids: list[str]):
     if not ids:
         return []
-    query = text(sql).bindparams(bindparam("ids", expanding=True))
+    query = text(sql).bindparams(bindparam("ids", expanding=True, type_=String))
     return [dict(row) for row in conn.execute(query, {"t": tenant_id, "ids": ids}).mappings()]
 
 
@@ -424,7 +424,7 @@ def loan_filters(p: Principal, *, readiness=None, search=None):
 def run_loan_query(conn, sql, params):
     statement = text(sql)
     if "scope" in params:
-        statement = statement.bindparams(bindparam("scope", expanding=True))
+        statement = statement.bindparams(bindparam("scope", expanding=True, type_=String))
     return conn.execute(statement, params).mappings()
 
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Connection, bindparam, text
+from sqlalchemy import Connection, String, bindparam, text
 
 from ..canonical import sha256_bytes
 from ..db import all_rows, clock, loads, one
@@ -151,7 +151,7 @@ def dashboard(conn: Connection, p: Principal) -> dict[str, Any]:
     scope_all = "*" in p.loan_scope
     run_query = text(f"""SELECT run_id, loan_id, agent_kind, network_name, state, steps_used, max_steps, created_at, updated_at
                       FROM agent_run WHERE tenant_id = :t AND (loan_id IN :ids{' OR loan_id IS NULL' if scope_all else ''})
-                      ORDER BY created_at DESC LIMIT 10""").bindparams(bindparam("ids", expanding=True))
+                      ORDER BY created_at DESC LIMIT 10""").bindparams(bindparam("ids", expanding=True, type_=String))
     runs = [dict(row) for row in conn.execute(run_query, {"t": p.tenant_id, "ids": ids}).mappings()]
     cures = [{"loan_id": i["loan_id"], "external_ref": i["external_ref"], "required_cure_minor": i["required_cure_minor"],
               "cure_shortfall_minor": i["cure_shortfall_minor"], "cure_credit_minor": i["cure_credit_minor"], "version": i["version"]}
@@ -400,7 +400,7 @@ def assigned_tasks(conn: Connection, p: Principal) -> dict[str, Any]:
                         JOIN membership m ON m.tenant_id = t.tenant_id AND m.principal_id = t.assignee_principal_id
                         WHERE t.tenant_id = :t AND t.kind IN :kinds AND t.access_revoked_at IS NULL
                           AND (t.assignee_principal_id = :p OR (m.active = 1 AND m.role = :role AND m.organization_id = :org))
-                        ORDER BY t.created_at DESC, t.task_id LIMIT :n""").bindparams(bindparam("kinds", expanding=True))
+                        ORDER BY t.created_at DESC, t.task_id LIMIT :n""").bindparams(bindparam("kinds", expanding=True, type_=String))
         ids = [row["task_id"] for row in conn.execute(query, {"t": p.tenant_id, "kinds": kinds, "p": p.principal_id,
                                                               "role": p.role, "org": p.organization_id,
                                                               "n": ASSIGNED_TASKS_WINDOW}).mappings()]

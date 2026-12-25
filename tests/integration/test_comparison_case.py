@@ -131,3 +131,12 @@ def test_purpose_is_validated_and_defaults_to_closing(workspace):
     assert create(env, who, "SYN-BAD-2", purpose="COMPARISON", loan_estimate=estimate).status_code == 422
     ordinary = create(env, who, "SYN-PLAIN-1").json()
     assert ordinary["readiness"] == "COLLECTING" and ordinary["workflow"]["stage"] == "LOAN_ESTIMATE_REQUIRED"
+
+
+def test_a_workspace_without_cases_opens(workspace):
+    # PostgreSQL refuses an empty list whose type nobody named.
+    env, who = workspace
+    for person in who.values():
+        for path in ("/v1/dashboard", "/v1/loans", "/v1/approvals"):
+            response = env.client.get(path, headers=person)
+            assert response.status_code == 200, (path, response.text)

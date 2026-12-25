@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Connection, bindparam, text
+from sqlalchemy import Connection, String, bindparam, text
 from sqlalchemy.exc import IntegrityError
 
 from ..canonical import DOMAIN_INTENT, DOMAIN_REQUEST, domain_hash
@@ -47,7 +47,7 @@ def _field_lookup(conn: Connection, tenant_id: str, loan_id: str, ops: list[dict
         text("""SELECT fe.field_id, fe.integrity, fe.sensitivity FROM field_evidence fe
                 JOIN artifact a ON a.tenant_id = fe.tenant_id AND a.artifact_id = fe.artifact_id
                 WHERE fe.tenant_id = :t AND fe.field_id IN :ids AND a.loan_id = :l""")
-        .bindparams(bindparam("ids", expanding=True)),
+        .bindparams(bindparam("ids", expanding=True, type_=String)),
         {"t": tenant_id, "ids": ids, "l": loan_id},
     ).mappings()
     return {row["field_id"]: dict(row) for row in rows}
