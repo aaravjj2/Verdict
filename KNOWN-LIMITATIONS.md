@@ -18,7 +18,9 @@ Read this before relying on Verdict. Last checked against the code and test runs
 ## The public agent
 
 * **Only free AI models have been tried.** Since 25 December 2026 the chat has answered with real models through Kilo's
-  free service, which needs no key. Kilo picks the model, so answers differ from one time to the next, and it allows
+  free service, which needs no key. The page asks for one fast model while Kilo offers it, and else lets
+  Kilo choose; an answer then took up to 85 seconds. Answers differ from one time to the next, and one of them named a
+  wrong amount, which the page marked. Kilo allows
   about 200 requests an hour from one internet connection; one question uses about seven. Paid providers have
   not been tried. The guided check needs no model.
 * **The check of amounts has limits.** Under each answer, `/agent/` says whether every dollar amount and decimal rate is
