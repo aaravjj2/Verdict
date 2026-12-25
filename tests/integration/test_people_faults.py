@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from mortgage import organizations
 from mortgage.api.app import create_app
 from mortgage.db import Database, Settings, clock, dumps, insert
+from mortgage.errors import RateLimited
 from mortgage.services import accounts
 
 ORIGIN = {"Origin": "http://127.0.0.1", "X-Verdict-Request": "1"}
@@ -142,3 +144,15 @@ def test_a_showcase_persona_keeps_its_one_click_entry(org):
     other = f"/v1/organization/members/{org.ids['auditor']}"
     assert org.client.post(other + "/reset", headers=admin).status_code == 201
     assert org.client.patch(other, headers=admin, json={"active": False}).status_code == 200
+
+
+def test_people_signing_in_at_the_same_moment_wait_their_turn():
+    with ThreadPoolExecutor(12) as pool:
+        assert len(set(pool.map(lambda _: accounts.digest_password("a synthetic passphrase", "00" * 16), range(12)))) == 1
+
+
+def test_a_sign_in_is_still_refused_when_the_wait_is_too_long(monkeypatch):
+    monkeypatch.setattr(accounts, "_PASSWORD_SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(accounts, "PASSWORD_WAIT_SECONDS", 0.01)
+    with accounts._PASSWORD_SLOTS, pytest.raises(RateLimited):
+        accounts.digest_password("a synthetic passphrase", "00" * 16)

@@ -17,6 +17,7 @@ STAFF_ROLES = ("org_admin", "closer", "approver", "auditor")
 COOKIE = "verdict_workspace"
 SESSION_SECONDS = 8 * 3600
 _PASSWORD_SLOTS = BoundedSemaphore(4)
+PASSWORD_WAIT_SECONDS = 3  # one check takes about 0.1 s, so a room signing in together waits instead of being refused
 INVITATION_TTL = timedelta(hours=24)
 ORG_CHAIN = "organization"
 
@@ -26,7 +27,7 @@ def subject_key(tenant_id, subject):
 
 
 def digest_password(password, salt):
-    if not _PASSWORD_SLOTS.acquire(blocking=False):
+    if not _PASSWORD_SLOTS.acquire(timeout=PASSWORD_WAIT_SECONDS):
         raise RateLimited("authentication is busy")
     try:
         return scrypt(password.encode("utf-8"), salt=bytes.fromhex(salt), n=2**15,
