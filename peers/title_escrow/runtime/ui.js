@@ -20,7 +20,7 @@ import {
   selectByokProfile,
   upsertByokProfile,
 } from "./byok.js";
-import { effectiveModel, isPlaceholderModel, normalizeModelName } from "./model.js";
+import { effectiveModel, isPlaceholderModel, isPublishedModel, normalizeModelName } from "./model.js";
 import { normalizePresentation } from "./cruse.js";
 import { PRESENTATION_CSS, renderMarkdown, renderRichComponent } from "./cruse-render.js";
 import { createTurnStatusController } from "./turn-status.js";
@@ -64,7 +64,8 @@ export const API_KEY_PROVIDERS = [
     keyUrl: "https://aistudio.google.com/apikey",
     router: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "models/gemini-3.8-flash",
-    keyPrefixes: ["AIza"],
+    // AI Studio now creates "AQ." keys; keys made earlier start with "AIza".
+    keyPrefixes: ["AIza", "AQ."],
     accessNote: "Free tier",
   },
   {
@@ -246,6 +247,9 @@ fieldset.ns-w-row{min-width:0;margin:0;padding:0;border:0}
 .ns-inputbar[data-turn-active="true"] .ns-input{box-shadow:0 0 0 2px color-mix(in srgb,var(--ns-primary,#2563eb) 12%,transparent)}
 .ns-send.ns-send-steering{background:var(--ns-accent,var(--ns-primary,#2563eb))}
 .ns-msg.user.ns-steering-message{outline:1px solid color-mix(in srgb,currentColor 35%,transparent);outline-offset:-3px}
+.ns-msg.bot.ns-private-note{border:1px dashed var(--ns-border,#c8c8c8);background:transparent}
+.ns-private-note strong{display:block;font-size:13px;margin-bottom:4px}
+.ns-private-note .ns-private-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;letter-spacing:.03em}
 .ns-right{display:flex;flex-direction:column;gap:12px;min-height:0}
 .ns-graph{border:1px solid var(--ns-border,#e2e2e2);border-radius:10px;padding:10px;font-size:13px}
 .ns-graph h3,.ns-log h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ns-muted,#888)}
@@ -652,7 +656,8 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
     input.value = "";
     addBubble(msgs, "user", text);
     currentBot = null;
-    const stream = engine.streamTurn(text, { interaction, slyData: { backend_token: "demo-customer-token-123" } });
+    // The engine adds the private context it keeps for this chat.
+    const stream = engine.streamTurn(text, { interaction });
     activeTurnStream = stream;
     setTurnInputState(true);
     try {
@@ -670,6 +675,7 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
       renderMarkdown(currentBot, clean);
       if (!clean) currentBot.remove();
       renderPresentation(msgs, result.presentation, runUserTurn, result.turnId);
+      renderPrivateNote(msgs, result.privateData);
       requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
     } catch (err) {
       turnStatusController.clear();
@@ -1353,7 +1359,7 @@ export function mountApp(root, { engine, trace, manifest, connect = null }) {
       refreshHint();
     }
     const availableModels = await fetchAvailableModels(router, key);
-    if (!availableModels?.length || availableModels.includes(model)) return true;
+    if (!availableModels?.length || isPublishedModel(model, availableModels)) return true;
 
     const shown = availableModels.slice(0, 6);
     const remainder = availableModels.length - shown.length;
@@ -1523,6 +1529,27 @@ function addBubble(msgs, cls, text) {
   msgs.appendChild(el);
   msgs.scrollTop = msgs.scrollHeight;
   return el;
+}
+
+// Show the visitor the private context this turn kept or changed, such as a booking
+// code. The agents never see it: it is sly_data, kept by the engine for this chat.
+// Plain text only, since a partner site wrote the values.
+function renderPrivateNote(msgs, changes) {
+  if (!Array.isArray(changes) || !changes.length) return;
+  const note = addBubble(msgs, "bot", "");
+  note.classList.add("ns-private-note");
+  const heading = document.createElement("strong");
+  heading.textContent = "Private to you. The assistant can't see this.";
+  note.append(heading);
+  for (const change of changes) {
+    const line = document.createElement("div");
+    const label = String(change.key).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+    const value = document.createElement("span");
+    value.className = "ns-private-value";
+    value.textContent = typeof change.value === "string" ? change.value : JSON.stringify(change.value);
+    line.append(`${label}: `, value);
+    note.append(line);
+  }
 }
 
 // --- CRUSE generative-UI: parse a fenced ```cruse-ui {json}``` block ---------
@@ -1812,7 +1839,7 @@ function rowLabel(ev) {
 
 function detailJson(ev) {
   const keep = {};
-  for (const k of ["fetchedUrls", "requestPayload", "args", "result", "presentation", "issues", "invocation", "headers", "toolNames", "usage", "responsePreview", "preview", "errors", "warnings", "peers", "error", "httpStatus", "url", "method", "endpoint", "routerHost", "mock"]) {
+  for (const k of ["fetchedUrls", "requestPayload", "args", "result", "presentation", "issues", "invocation", "headers", "toolNames", "usage", "responsePreview", "preview", "errors", "warnings", "peers", "error", "httpStatus", "responseText", "url", "method", "endpoint", "routerHost", "mock"]) {
     if (ev[k] !== undefined) keep[k] = ev[k];
   }
   return Object.keys(keep).length ? JSON.stringify(keep, null, 2) : "";

@@ -7,12 +7,9 @@
 import {
   api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
-  plural, proposalChanges, loanBundle, busy, statusBadge, findingHeadline,
+  plural, proposalChanges, loanBundle, busy, statusBadge, findingHeadline, actorName,
 } from "../core.js";
-import { changeLabel, changeValue, changesTable } from "../presentation.js";
-
-/* A committed value on the case, read from the server snapshot by the change's own path. */
-const snapshotValue = (loan, path) => String(path || "").split(".").reduce((node, key) => (node == null ? undefined : node[key]), loan?.snapshot);
+import { changeLabel, changeValue, changesTable, snapshotValue } from "../presentation.js";
 
 /* Values at three moments, all server-reported: when the proposal was written, on the case now,
  * and what the proposal would set. Applied values exist only after approval and are shown then. */
@@ -36,10 +33,12 @@ function valuesTable(proposal, loan) {
     Proposed values are the server's own preview of the typed operations. Nothing is applied until the decision succeeds.</p>`;
 }
 
-const state = { selected: null, items: [], refs: new Map(), flash: "" };
+const state = { selected: null, items: [], flash: null };
 let decisionRequest = 0;
 
-export async function viewApprovals(loanId) {
+/* `flash` is the decision this person just recorded: { headline, html }. Any other visit starts without one. */
+export async function viewApprovals(loanId, flash = null) {
+  state.flash = flash;
   if (!canDecide()) {
     paint(`<div class="page appr"><header class="i-head"><div><p class="kicker">Independent approval</p><h1>Approvals</h1></div></header>
       <div class="quiet quiet--box"><p>Approvals are not available to this account.</p>
@@ -48,16 +47,11 @@ export async function viewApprovals(loanId) {
   }
   paint(skeleton(4));
   try {
-    const [page, loanPage] = await Promise.all([
-      api.approvals(),
-      api.loans({ limit: 50 }).catch(() => ({ items: [] })),
-    ]);
-    const refs = new Map((loanPage.items || []).map((loan) => [loan.loan_id, loan.external_ref]));
+    const page = await api.approvals();
     /* A proposal written against an older version is still shown, marked stale:
      * hiding it would make the queue disagree with the record. */
     const items = (page.items || []).filter((item) => /^(PENDING|STALE)/.test(String(item.status || "")));
     state.items = items;
-    state.refs = refs;
     if (!items.length) {
       state.selected = null;
       paint(emptyPage());
@@ -75,7 +69,7 @@ export async function viewApprovals(loanId) {
     await render();
   } catch (error) {
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
-    wireRetry(() => viewApprovals(loanId));
+    wireRetry(() => viewApprovals(loanId, flash));
   }
 }
 
@@ -83,10 +77,10 @@ function emptyPage() {
   if (comp === "ledger") {
     return `<div class="page appr appr--l">
       <header class="l-folio"><p>Verdict · decisions</p><p>No pending proposals</p></header>
-      ${state.flash ? `<div id="appr-flash">${state.flash}</div>` : ""}
+      ${state.flash ? `<div id="appr-flash">${state.flash.html}</div>` : ""}
       <div class="l-lead">
         <div class="l-lead__copy"><p class="kicker">Independent approval</p>
-          <h1>No proposal is waiting for a decision.</h1>
+          <h1>${state.flash ? esc(state.flash.headline) : "No proposal is waiting for a decision."}</h1>
           <p class="deck">A proposal appears here when a closer submits a correction against the current case version.
             You see its financial effect and evidence; you cannot draft it, and the proposer cannot decide it.</p>
           <a class="btn" href="#/loans">Read the portfolio</a></div>
@@ -97,15 +91,15 @@ function emptyPage() {
     </div>`;
   }
   return `<div class="page appr appr--i">
-    <header class="i-head"><div><p class="kicker">Independent approval</p><h1>No proposal is waiting.</h1>
-      <p class="lede">A proposal appears when a closer submits a correction against the current version. You decide it; you do not draft it.</p></div></header>
-    ${state.flash ? `<div id="appr-flash">${state.flash}</div>` : ""}
+    <header class="i-head"><div><p class="kicker">Independent approval</p><h1>${state.flash ? esc(state.flash.headline) : "No proposal is waiting."}</h1>
+      <p class="lede">${state.flash ? "Nothing else is waiting for you." : "A proposal appears here when a closer submits a correction. You decide it; you do not draft it."}</p></div></header>
+    ${state.flash ? `<div id="appr-flash">${state.flash.html}</div>` : ""}
     <div class="appr-empty">
       <div class="quiet quiet--box"><p>The queue is clear.</p><p class="fine">Read the portfolio or the audit record while you wait.</p>
         <a class="btn" href="#/loans">Open portfolio</a></div>
       <aside class="appr-empty__note">
         <p class="panel__k">The independent check</p>
-        <p>One identity prepares the correction; another decides it. The server checks the proposal's version, intent hash and eligibility before it records anything.</p>
+        <p>One person prepares the correction; a different person decides it. The server checks that the case has not changed since, and that you may decide, before it records anything.</p>
         <p class="fine">Approval applies the operation and advances the case. Rejection records a reason and changes no figure. Neither releases funds.</p>
       </aside>
     </div>
@@ -121,7 +115,7 @@ async function render() {
 function queueList(ledger = false) {
   return `<div class="appr-queue${ledger ? " appr-queue--l" : ""}">
     ${state.items.map((item) => `<button type="button" class="appr-item${item.proposal_id === state.selected ? " is-selected" : ""}" data-select="${esc(item.proposal_id)}" aria-pressed="${item.proposal_id === state.selected}">
-      <span class="appr-item__ref">${esc(state.refs.get(item.loan_id) || "Case")}</span>
+      <span class="appr-item__ref">${esc(item.external_ref || "Case")}</span>
       <span class="appr-item__what">${esc(titleCase(item.action_type))} <span class="fine">v${esc(item.expected_version)}</span></span>
       <span class="appr-item__state">${badge(titleCase(item.status || ""), toneFor(item.status))}</span>
     </button>`).join("")}
@@ -130,7 +124,7 @@ function queueList(ledger = false) {
 
 function instrumentLayout() {
   return `<div class="page appr appr--i">
-    ${state.flash ? `<div id="appr-flash">${state.flash}</div>` : ""}
+    ${state.flash ? `<div id="appr-flash">${state.flash.html}</div>` : ""}
     <header class="i-head">
       <div><p class="kicker">Decisions · ${esc(plural(state.items.length, "proposal"))}</p>
         <h1>Independent approval</h1>
@@ -149,7 +143,7 @@ function instrumentLayout() {
 
 function ledgerLayout() {
   return `<div class="page appr appr--l">
-    ${state.flash ? `<div id="appr-flash">${state.flash}</div>` : ""}
+    ${state.flash ? `<div id="appr-flash">${state.flash.html}</div>` : ""}
     <header class="l-folio"><p>Verdict · decisions</p><p>${esc(plural(state.items.length, "pending proposal"))}</p></header>
     <div class="l-lead l-lead--compact">
       <div class="l-lead__copy"><p class="kicker">Independent approval</p>
@@ -171,7 +165,7 @@ function wireQueue() {
   document.querySelectorAll("[data-select]").forEach((button) => {
     button.addEventListener("click", async () => {
       state.selected = button.dataset.select;
-      state.flash = "";
+      state.flash = null;
       document.querySelectorAll("[data-select]").forEach((other) => {
         const chosen = other.dataset.select === state.selected;
         other.classList.toggle("is-selected", chosen);
@@ -224,6 +218,11 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
   const amounts = evaluation?.amounts || {};
   const apr = evaluation?.apr || {};
   const shortfall = amounts.trid_cure_shortfall_minor;
+  const ops = proposal.intent?.ops || [];
+  const credit = ops.find((op) => op.op === "set_cure_credit")?.amount_minor;
+  // A fee change in the same proposal can move the required credit, so only a credit on its own is compared.
+  const excess = stale || amounts.trid_cure_minor == null || ops.some((op) => op.op === "set_fee_amount")
+    ? 0 : credit - amounts.trid_cure_minor;
   const submitted = tasks.flatMap((task) => (task.submissions || []).map((submission) => ({ task, submission })));
 
   const evidence = `
@@ -258,7 +257,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
         <div><dt>Proposal version</dt><dd>v${esc(proposal.expected_version)}</dd></div>
         <div><dt>Case version now</dt><dd${stale ? ' class="num--bad"' : ""}>v${esc(loan.version)}</dd></div>
         <div><dt>Intent expires</dt><dd>${esc(proposal.intent?.expires_at ? dateTime(proposal.intent.expires_at) : "—")}</dd></div>
-        <div><dt>Proposed by</dt><dd>${mine ? "You" : "Another identity"} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
+        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposal.intent?.proposed_by, "Another account"))} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
       </dl>
       ${eligible ? notice("Eligible for your decision", "<p>The server lists this proposal as eligible for your decision.</p>", "ok")
         : notice("Decision unavailable", `<p>${esc(blockerMessage)}</p>`, "warn")}
@@ -310,6 +309,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
             <td data-label="Current" class="num">${esc(change.before)}</td>
             <td data-label="Proposed" class="num dec__after">${esc(change.after)}</td></tr>`).join("")}</tbody></table>`
           : `<p class="quiet">This proposal contains no financial operation. It asks for readiness confirmation only.</p>`)}
+        ${excess > 0 ? notice("Check the credit", `<p>This credit is ${esc(plainMoney(excess))} more than the ${esc(plainMoney(amounts.trid_cure_minor))} required.</p>`, "warn") : ""}
       </section>
       ${evidence}
       ${eligibility}
@@ -398,14 +398,15 @@ function wireDecision(proposal, { loan }) {
           : current
             ? `The server applied it as v${esc(version)} and re-examined that version: ${esc(readinessLabel(current.status))}.${held.length ? ` Still held by: ${held.map(esc).join("; ")}.` : ""}`
             : `The server applied it as v${esc(version)}. Its re-examination has not finished; the case shows the result when it does.`;
-        state.flash = notice("Decision recorded by the server", `<p>${esc(titleCase(result.proposal_status || result.disposition || "APPROVED"))} on ${esc(loan.external_ref || "the case")}. ${outcome}</p>
+        const html = notice("Decision recorded by the server", `<p>${esc(titleCase(result.proposal_status || result.disposition || "APPROVED"))} on ${esc(loan.external_ref || "the case")}. ${outcome}</p>
           ${changesTable(proposal.preview?.changes || [], { caption: "Approved and applied values", before: "Before approval", after: "Approved" })}
           ${decisionReceipt(result.audit_receipt, proposal.loan_id)}
           <p class="fine">Release stays outside Verdict.</p>
           ${version ? `<p><a href="#/loans/${esc(proposal.loan_id)}/examine">Open ${esc(loan.external_ref || "the case")} at v${esc(version)} →</a></p>` : ""}`, "ok");
         toast("Decision recorded on the server", "ok");
         state.selected = null;
-        await viewApprovals();
+        const ref = loan.external_ref || "The case";
+        await viewApprovals(undefined, { headline: readinessDecision ? `${ref} is confirmed ready.` : `${ref}: correction approved.`, html });
       },
     });
   });
@@ -434,12 +435,12 @@ function wireDecision(proposal, { loan }) {
           expected_state_digest: proposal.expected_state_digest || null,
           reason_code,
         });
-        state.flash = notice("Proposal rejected by the server", `<p>The decision is recorded as ${esc(titleCase(result.proposal_status || result.disposition || "REJECTED"))} with reason ${esc(result.reason_code || reason_code)}. No figure changed.</p>
+        const html = notice("Proposal rejected by the server", `<p>The decision is recorded as ${esc(titleCase(result.proposal_status || result.disposition || "REJECTED"))} with reason ${esc(result.reason_code || reason_code)}. No figure changed.</p>
           ${decisionReceipt(result.audit_receipt, proposal.loan_id)}
           <p class="fine">The proposer must prepare a new proposal against the current version.</p>`, "warn");
         toast("Rejection recorded on the server", "warn");
         state.selected = null;
-        await viewApprovals();
+        await viewApprovals(undefined, { headline: `${loan.external_ref || "The case"}: proposal rejected.`, html });
       },
     });
   });

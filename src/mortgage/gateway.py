@@ -202,7 +202,7 @@ EVIDENCE_RULE = {"INSURANCE_BINDER": "HAZARD_INSURANCE", "TITLE_FEE_REVISION": N
 
 def prepare_evidence_request(c: Ctx, a: EvidenceRequestArgs) -> dict[str, Any]:
     authorize_loan(c.principal, "task.create", a.loan_id)
-    role = {"INSURANCE_BINDER": "insurance_peer", "TITLE_FEE_REVISION": "title_peer"}[a.kind]
+    role, who = {"INSURANCE_BINDER": ("insurance_peer", "an insurer"), "TITLE_FEE_REVISION": ("title_peer", "a title agent")}[a.kind]
     with c.db.read() as conn:
         view = loan_view(conn, c.principal, get_loan_row(conn, c.tenant_id, a.loan_id))
         finding = None
@@ -213,7 +213,9 @@ def prepare_evidence_request(c: Ctx, a: EvidenceRequestArgs) -> dict[str, Any]:
         people = [p for p in queries.directory(conn, c.principal)["counterparties"] if p["role"] == role]
     return {"loan_id": a.loan_id, "version": view["version"], "kind": a.kind, "requirements": queries.task_requirements(a.kind)["fields"],
             "eligible_assignees": [{"principal_id": p["principal_id"], "organization_id": p["organization_id"], "display_name": p["display_name"]} for p in people],
-            "finding_id": finding, "note": "Nothing was sent. Call create_counterparty_task to issue the scoped request."}
+            "finding_id": finding,
+            "note": "Nothing was sent. Call create_counterparty_task to issue the scoped request." if people else
+                    f"Nothing was sent, and nobody here can receive this request. A closing specialist has to invite {who} from the case."}
 
 
 def create_counterparty_task(c: Ctx, a: CreateTaskArgs) -> dict[str, Any]:
@@ -245,24 +247,36 @@ def preview_financial_correction(c: Ctx, a: LoanArgs) -> dict[str, Any]:
         pack = packs.get_pack(conn, ev["rule_pack_id"]) if ev["rule_pack_id"] else None
         comp = ev["computed"] or {}
         ops: list[dict[str, Any]] = []
-        if comp.get("required_cure_minor"):
-            ops.append({"op": "set_cure_credit", "amount_minor": comp["required_cure_minor"]})
-        fc = next((f for f in ev["findings"] if f["rule_id"] == "FINANCE_CHARGE"), None)
-        apr = next((f for f in ev["findings"] if f["rule_id"] == "APR_REGULAR"), None)
-        if comp and ((fc and fc["status"] == "FAIL") or (apr and apr["status"] == "FAIL")):
-            ops.append({"op": "set_disclosed_terms", "apr_pct": comp["apr_pct"], "finance_charge_minor": comp["finance_charge_minor"],
-                        "amount_financed_minor": comp["amount_financed_minor"]})
+        # An approver who rejected a counterparty's amount keeps the fee as it stands; only a new answer raises it again.
+        declined = {op.get("source_submission_id") for row in all_rows(
+            conn, "SELECT intent_json FROM proposal WHERE tenant_id = :t AND loan_id = :l AND action_type = 'CORRECTION' AND status = 'REJECTED'",
+            t=c.tenant_id, l=a.loan_id) for op in loads(row["intent_json"])["ops"] if op["op"] == "set_fee_amount"}
+        kept = False
         for key, rev in ((ver["snapshot"].get("evidence") or {}).get("fee_revisions") or {}).items():
             cd_fee = next((f for f in ((ver["snapshot"].get("disclosures") or {}).get("cd") or {}).get("fees", []) if f["fee_key"] == key), None)
             if cd_fee and rev["fields"].get("amount_minor") != cd_fee["amount_minor"]:
+                if rev["submission_id"] in declined:
+                    kept = True
+                    continue
                 ops.append({"op": "set_fee_amount", "disclosure": "cd", "fee_key": key, "amount_minor": rev["fields"]["amount_minor"],
                             "source_submission_id": rev["submission_id"]})
+        # The credit and the terms were computed from the fees as they stand, so a fee change goes first and is evaluated on its own.
+        fee_change = bool(ops)
+        if not fee_change and comp.get("required_cure_minor"):
+            ops.append({"op": "set_cure_credit", "amount_minor": comp["required_cure_minor"]})
+        fc = next((f for f in ev["findings"] if f["rule_id"] == "FINANCE_CHARGE"), None)
+        apr = next((f for f in ev["findings"] if f["rule_id"] == "APR_REGULAR"), None)
+        if not fee_change and comp and ((fc and fc["status"] == "FAIL") or (apr and apr["status"] == "FAIL")):
+            ops.append({"op": "set_disclosed_terms", "apr_pct": comp["apr_pct"], "finance_charge_minor": comp["finance_charge_minor"],
+                        "amount_financed_minor": comp["amount_financed_minor"]})
         check = check_proposal(action_type="CORRECTION", ops=ops, snapshot=ver["snapshot"],
                                evaluation={"result": {"status": ev["status"], "computed": ev["computed"]}}, rule_pack=pack,
                                field_lookup={}) if ops else None
     return {"loan_id": a.loan_id, "expected_version": loan["current_version"], "evaluation_id": ev["evaluation_id"], "suggested_ops": ops,
             "policy_preview": {"allowed": check.allowed, "reasons": check.reasons, "changes": check.preview.get("changes", [])} if check else None,
-            "note": "Preview only; nothing was stored. A human approver must approve any proposal before committed values change."}
+            "note": "Preview only; nothing was stored. A human approver must approve any proposal before committed values change."
+                    + (" Any cure credit and corrected terms are worked out again from the new fee once this change is approved." if fee_change else "")
+                    + (" An approver declined a revised fee, so the fee stays as disclosed unless the counterparty answers again." if kept else "")}
 
 
 def create_correction_proposal(c: Ctx, a: ProposalArgs) -> dict[str, Any]:

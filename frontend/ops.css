@@ -46,7 +46,8 @@
 }
 .ops-figures {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* A column grows to hold its amount: $66,084.00 ran into the next one. */
+  grid-template-columns: repeat(5, minmax(min-content, 1fr));
   border-left: 1px solid var(--line);
   min-width: 0;
 }
@@ -61,9 +62,7 @@
   min-height: 2.5em;
   overflow-wrap: break-word;
   color: #a49a89;
-  font-family: var(--mono);
   font-size: 11px;
-  letter-spacing: .04em;
   line-height: 1.25;
 }
 .ops-figure > strong {
@@ -79,7 +78,7 @@
   font-variant-numeric: tabular-nums;
 }
 /* The computed APR sits under the disclosed one, so a narrow column never clips it. */
-.ops-figure > strong em { display: block; margin-top: 5px; color: #958b7c; font-style: normal; font-size: .56em; letter-spacing: 0; }
+.ops-figure > strong em { display: block; margin-top: 5px; color: #958b7c; font-style: normal; font-size: 11px; line-height: 1.25; letter-spacing: 0; white-space: normal; }
 .ops-figure.is-bad > strong { color: var(--bad); }
 .ops-figure.is-ok > strong { color: var(--ok); }
 
@@ -362,12 +361,14 @@
 
 /* Below 1400 the five-column comparison needs the width more than the
  * inspector needs the rail. The inspector follows the table instead of clipping
- * the Tolerance column. */
+ * the Tolerance column. The index does not stick here: it would slide over the
+ * inspector below it. */
 @media (max-width: 1400px) {
   .inv--ops #inv-body[data-tab="examine"] { height: auto; min-height: 0; align-items: start; }
   .inv--ops #inv-body[data-tab="examine"] { grid-template-columns: 264px minmax(0, 1fr); }
+  .inv--ops #inv-body[data-tab="examine"] > .inspect { grid-column: 1 / -1; }
+  .inv--ops #inv-body[data-tab="examine"] > .finding-index,
   .inv--ops #inv-body[data-tab="examine"] > .inspect {
-    grid-column: 1 / -1;
     position: static;
     max-height: none;
     overflow: visible;
@@ -391,7 +392,7 @@
     scrollbar-color: rgba(199, 165, 106, .34) transparent;
     scroll-snap-type: x proximity;
   }
-  .ops-figure { flex: 0 0 126px; padding: 8px 11px 9px; scroll-snap-align: start; border-right: 1px solid var(--line); }
+  .ops-figure { flex: 0 0 auto; min-width: 126px; padding: 8px 11px 9px; scroll-snap-align: start; border-right: 1px solid var(--line); }
   .ops-figure > span { font-size: 11px; }
   .ops-figure > strong { font-size: 17px; }
   .ops-why { -webkit-line-clamp: 3; }
@@ -577,6 +578,7 @@
   font-size: 11.5px;
   line-height: 1.5;
 }
+.req__revoked + p { margin-top: 12px; }
 .req--revoked .req__head h3 { color: #b7ab99; }
 .receipt__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .receipt__actions .btn { min-height: 32px; padding: 5px 10px; font-size: 11px; }
@@ -644,7 +646,7 @@
 .borrower-brief :is(p,li) { line-height:1.55; max-width:78ch; margin:10px 0; }
 .borrower-brief table { width:100%; border-collapse:collapse; margin-block:12px; font:14px var(--mono); }
 .borrower-brief :is(th,td) { text-align:right; border-bottom:1px solid var(--line); padding:11px 6px; white-space:nowrap; }
-.borrower-brief th:first-child { text-align:left; font:500 15px var(--sans); }
+.borrower-brief th:first-child { text-align:left; white-space:normal; font:500 15px var(--sans); }
 .borrower-brief td:last-child { background:rgba(189,150,74,.1); }
 .borrower-brief small { display:block; color:var(--muted); font-size:11px; margin-top:5px; }
 @media(max-width:1100px) {
@@ -731,7 +733,7 @@
 @media(max-width:950px){
  .case-steps {grid-template-columns:1fr 1fr 1fr;margin-bottom:8px}
  .case-steps div {align-content:start;flex-direction:column;gap:0;padding:4px 3px}
- .case-steps a {font-size:12px;padding:4px 0}
+ .case-steps a {font-size:12px;padding:5px 0}
  .case-steps .step-title {font-size:19px}
  .inv--ops .ops-figure {padding:6px 8px}
  .inv--ops .ops-figure > span {min-height:0;margin-bottom:2px}

@@ -1,4 +1,4 @@
-import { api } from "./lib/api.js";
+import { api, maybeSignedIn } from "./lib/api.js";
 import "./lib/demo-link.js";
 
 const film = document.getElementById("film");
@@ -10,6 +10,10 @@ const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 let startup;
 let visitorControlledFilm = false;
 
+// The film hides the page while it plays, so it opens the visit once: not again on reload or Back.
+const SEEN = "verdict.film-seen";
+const seen = () => { try { return sessionStorage.getItem(SEEN) === "1"; } catch { return false; } };
+
 function paint() {
   const playing = !film.paused && !film.ended;
   toggle.textContent = playing ? "Pause" : "Play";
@@ -19,6 +23,7 @@ function paint() {
 function settle() {
   clearTimeout(startup);
   document.body.dataset.intro = "settled";
+  try { sessionStorage.setItem(SEEN, "1"); } catch { /* storage may be off */ }
   film.pause();
   paint();
 }
@@ -27,6 +32,7 @@ function play({ restart = false } = {}) {
   if (reduced.matches) return settle();
   if (restart) film.currentTime = 0;
   document.body.dataset.intro = "playing";
+  if (restart) window.scrollTo({ top: 0, behavior: "instant" });
   clearTimeout(startup);
   startup = setTimeout(settle, 6000);
   film.play().catch(settle);
@@ -61,6 +67,6 @@ document.addEventListener("keydown", (event) => { if (event.key === "Escape") se
 reduced.addEventListener?.("change", () => { if (reduced.matches) settle(); });
 
 if (matchMedia("(max-width: 700px)").matches) film.poster = "dossier/assets/film/mobile-start.jpg";
-if (location.hash || reduced.matches) settle();
+if (location.hash || reduced.matches || seen()) settle();
 else play();
-session();
+if (maybeSignedIn()) session();

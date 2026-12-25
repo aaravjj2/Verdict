@@ -55,6 +55,15 @@ def main() -> None:
         report["visitors"] = [{"tenant_id": a["tenant_id"], "cases": [c["external_ref"] for c in a["cases"]]},
                               {"tenant_id": b["tenant_id"], "cases": [c["external_ref"] for c in b["cases"]]}]
 
+        # /agent/ reads one shared set of cases, prepared once when the server starts.
+        deadline = time.monotonic() + args.timeout
+        while not (shared := first.get("/v1/public/cases").json()["items"]) and time.monotonic() < deadline:
+            time.sleep(1)
+        assert [c["case_ref"] for c in shared] == [c["external_ref"] for c in a["cases"]], shared
+        peers = first.get("/agent/agent-manifest.json").json()["allowed_peers"]
+        assert not [p for p in peers if "localhost" in p or "[::1]" in p], f"local partner sites published: {peers}"
+        report["public_cases"] = len(shared)
+
         enter(first, base, "closer")
         me = first.get("/v1/me").json()
         assert me["tenant_id"] == a["tenant_id"] and me["role"] == "closer", me

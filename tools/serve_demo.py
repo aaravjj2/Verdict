@@ -6,7 +6,7 @@ been uploaded, quarantined, ingested and evaluated through the real services, so
 V3 page opens on live backend state (version 2, HELD, $615 cure).
 
 Usage: uv run python tools/serve_demo.py [--port 8000] [--new-run]
-Then open http://127.0.0.1:8000/v3/
+Then open http://127.0.0.1:8000/
 """
 
 from __future__ import annotations

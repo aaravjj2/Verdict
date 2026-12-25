@@ -26,14 +26,17 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi.staticfiles import StaticFiles
 
 from mortgage.api.app import create_app
-from mortgage.db import ROOT, Database, Settings
+from mortgage.db import ROOT, Database, Settings, clock
 
 
 def load_dotenv(path: Path) -> None:
@@ -100,6 +103,27 @@ def reset_demo_directory(data: Path) -> None:
     shutil.rmtree(data)
 
 
+def start_demo_partners(public_origin: str) -> TemporaryDirectory | None:
+    """Serve the simulated insurer and title company too, so the public agent has someone to ask.
+
+    Skipped when the operator names partner sites, or when the lender does not use the one loopback name
+    the partners leave free: the three must be separate sites. Returns the directory to keep while serving."""
+    if any(os.environ.get(name) for name in ("INSURANCE_ORIGIN", "TITLE_ORIGIN", "FRONTEND_OVERLAY_DIR")):
+        return None
+    if urlsplit(public_origin).hostname != "127.0.0.1":
+        print("demo: partner sites not started; they need the demonstration on 127.0.0.1", file=sys.stderr)
+        return None
+    from serve_peers import start_for
+    try:
+        holder, env = start_for(public_origin)
+    except OSError as error:  # no IPv6, for example: everything but asking a partner still works
+        print(f"demo: partner sites not started: {error}", file=sys.stderr)
+        return None
+    os.environ.update(env)
+    print(f"demo: simulated partner sites at {env['INSURANCE_ORIGIN']} and {env['TITLE_ORIGIN']}")
+    return holder
+
+
 def start_demo_seeding(settings: Settings, port: int, *, worker_running: bool) -> None:
     """Provision the synthetic organization now; seed its people and cases over HTTP once the API answers."""
     from mortgage import demo_workspace
@@ -109,20 +133,38 @@ def start_demo_seeding(settings: Settings, port: int, *, worker_running: bool) -
     db.migrate()
     manifest = demo_workspace.provision(db, manifest_path)
     db.engine.dispose()
-    if manifest.get("status") == "ready":
+    ready = manifest.get("status") == "ready"
+    if ready:
         print(f"demo: synthetic workspace ready · sign in at {settings.public_origin}/signin.html")
-        return
-    if not worker_running:
+    elif not worker_running:
         print("demo: seeding needs the worker; start it yourself (python -m mortgage.worker.main)", file=sys.stderr)
 
-    def seed() -> None:
+    base = f"http://127.0.0.1:{port}"
+
+    def keep_correction_waiting() -> None:
+        """A correction lapses an hour after it is proposed; keep one waiting until a person decides it."""
         try:
-            demo_workspace.seed_over_http(f"http://127.0.0.1:{port}", settings.public_origin, manifest_path)
+            demo_workspace.wait_until_healthy(base, host=urlsplit(settings.public_origin).netloc)
+            while until := demo_workspace.renew_lapsed_correction(base, settings.public_origin,
+                                                                  demo_workspace.read_manifest(manifest_path)):
+                while clock.iso() <= until:  # short sleeps: a laptop that slept catches up on waking
+                    time.sleep(15)
+        except Exception as error:  # the demonstration still works; only this case needs a new proposal
+            print(f"demo: the waiting correction is no longer renewed: {error}", file=sys.stderr)
+
+    def seed() -> None:
+        if ready:
+            keep_correction_waiting()
+            return
+        try:
+            demo_workspace.seed_over_http(base, settings.public_origin, manifest_path)
             print(f"demo: sign in at {settings.public_origin}/signin.html and choose a synthetic role")
         except Exception as error:  # the server stays up; the sign-in page reports the failure
             current = demo_workspace.read_manifest(manifest_path) or {}
             demo_workspace.write_manifest(manifest_path, {**current, "status": "failed", "error": str(error)})
             print(f"demo: seeding failed: {error}", file=sys.stderr)
+            return
+        keep_correction_waiting()
 
     threading.Thread(target=seed, name="demo-seed", daemon=True).start()
 
@@ -144,6 +186,7 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     load_dotenv(Path(os.environ.get("ENV_FILE", ROOT / ".env")))
+    partners = None
     if args.showcase and args.demo:
         raise SystemExit("--demo and --showcase are separate deployments; choose one")
     if not args.demo and os.environ.get("SYNTHETIC_DEMO_MANIFEST", "").strip():
@@ -187,6 +230,7 @@ def main(argv: list[str] | None = None) -> None:
         os.environ.update(DEMO_MODE="false", APP_ENV="local", DATABASE_URL=f"sqlite:///{data / 'verdict.db'}",
                           ARTIFACT_DIR=str(data / "artifacts"), SYNTHETIC_DEMO_MANIFEST=str(data / "demo.json"))
         os.environ.setdefault("STATIC_DEMO_TOKENS", "false")
+        partners = start_demo_partners(os.environ.get("PUBLIC_ORIGIN") or f"http://{args.host}:{args.port}")
     elif args.data is not None:
         data = args.data
         os.environ.setdefault("DATABASE_URL", f"sqlite:///{data / 'verdict.db'}")
@@ -242,6 +286,8 @@ def main(argv: list[str] | None = None) -> None:
                 worker.wait(timeout=15)
             except subprocess.TimeoutExpired:  # the worker is lease-based; a hard stop is safe, state is durable
                 worker.kill()
+        if partners is not None:
+            partners.cleanup()
 
 
 if __name__ == "__main__":

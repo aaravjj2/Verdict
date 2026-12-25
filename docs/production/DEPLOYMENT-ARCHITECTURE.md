@@ -1,4 +1,7 @@
-# Public HTTPS deployment (prepared, not deployed)
+# Public HTTPS deployment
+
+Update, 24 December 2026: the hosted showcase has since run in public for about a day; see `HOSTED-SHOWCASE.md`. The
+status below is from 1 December.
 
 Status, 1 December 2026 (M5): **nothing is deployed, and deployment is not authorized.** The configuration, startup commands and health checks below are ready and tested locally (loopback HTTP, SQLite, real Chrome). They are **not** verified on public HTTPS, on PostgreSQL, or behind a real proxy. No hosting account is configured on this workstation, and none was purchased or activated.
 
@@ -57,13 +60,13 @@ In addition, with `APP_ENV=production`:
 | `TITLE_ORIGIN`, `INSURANCE_ORIGIN` | unset | The two counterparty sites. They are granted CORS automatically |
 | `TRUSTED_HOSTS` | `127.0.0.1,localhost,[::1],testserver` | Host headers the API answers. Anything else gets 421 `UNTRUSTED_HOST`. The MCP transport uses the same list |
 | `CORS_ORIGINS` | none | Extra exact origins allowed to call the API (the counterparties are already included). Credentials are never allowed |
-| `MODEL_ROUTER_ORIGINS` | Otari (3), OpenRouter, OpenAI, Anthropic, Google, Groq | The routers the workspace may contact (`connect-src`). A router not listed here does not work, by design |
+| `MODEL_ROUTER_ORIGINS` | Otari (3), OpenRouter, OpenAI, Anthropic, Google, Groq, Free-Pi | The routers the workspace may contact (`connect-src`). A router not listed here does not work, by design |
 | `PARTNER_ORIGINS` | none | Other agentic-web sites whose published networks the workspace may fetch or frame. Not granted CORS |
 | `CSP_MODE` | `enforce` | `enforce`, `report-only` or `off` (local only) |
 | `HSTS` | `true` in production | `Strict-Transport-Security: max-age=31536000` |
 | `SERVE_FRONTEND` | `false` | Serve the workspace and the film from the API process |
 | `FRONTEND_OVERLAY_DIR` | unset | Rendered files with the deployment's origins, served in front of `frontend/` (see section 3) |
-| `FRONTEND_HOME` | `/dossier/` | Where `/` redirects: the public homepage, which plays the Verdict dossier intro |
+| `FRONTEND_HOME` | `/dossier/`; `/` in the hosted showcase | Where `/` redirects. `/` itself opens the landing page, which links to the public agent, the 3D introduction and the workspace |
 | `EMBED_WORKER` | `false` | Run the worker inside the API process (single-process SQLite only) |
 | `RATE_LIMIT_PER_MINUTE` | `600` | Per credential, per API process |
 | `SESSION_CREATION_PER_MINUTE` | `20` | New sessions per client address per minute, shared by all processes |
@@ -84,7 +87,7 @@ uv run python tools/render_deployment.py --out /srv/mortgage/rendered   # reads 
 
 It produces three directories:
 
-- `lender/`: an overlay for the API. Point `FRONTEND_OVERLAY_DIR` at it. It contains the coordinator's manifest, network (JSON and HOCON) and `js/peers.js`.
+- `lender/`: an overlay for the API. Point `FRONTEND_OVERLAY_DIR` at it. It contains the coordinator's manifest, network (JSON and HOCON) and `js/peers.js`, and the public desk's (`/agent/`) manifest and network.
 - `insurance/` and `title/`: the complete counterparty sites, whose `js/config.js` and bridge caller lists name the lender origin.
 
 The render fails if any local origin remains or a JSON file no longer parses. The partner checks (`build_network.mjs --check`, `check_partner.mjs`) must then be run against the HTTPS origins. That has not been done, because there are none yet.

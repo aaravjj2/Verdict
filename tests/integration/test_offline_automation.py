@@ -123,13 +123,15 @@ def make_loan(env, loan_id, snapshot):
     return loan_id
 
 
-def bump_version(env, loan_id, cause="test.concurrent_edit"):
+def bump_version(env, loan_id, cause="test.concurrent_edit", closing_date=None):
     """A concurrent, legitimate change to the loan (another person's evidence) that moves its version."""
     ctx = admin_ctx(env)
     with env.db.tx() as conn:
         loan = lock_loan(conn, env.db, ctx.tenant_id, loan_id)
         snap = copy.deepcopy(get_version(conn, ctx.tenant_id, loan_id, loan["current_version"])["snapshot"])
         snap.setdefault("evidence", {}).setdefault("notes", []).append(cause)
+        if closing_date:
+            snap["loan"]["closing_date"] = closing_date
         return new_version(conn, ctx, loan_id, snap, cause=cause)
 
 
@@ -301,12 +303,16 @@ def test_expired_task_is_reissued(env):
 def test_task_left_behind_by_a_new_version_is_reissued_for_the_current_version(env):
     run = offline_run(env, "loan-demo-002")
     task = _binder_task(env, run)
-    v = bump_version(env, "loan-demo-002")
+    v = bump_version(env, "loan-demo-002")  # someone else's change: the insurer's question is the same
+    env.worker.run_until_idle()
+    waiting = advance(env, run)
+    assert waiting["pending"] is None and task in json.dumps(waiting)
+    v = bump_version(env, "loan-demo-002", closing_date="2027-02-01")
     env.worker.run_until_idle()
     stale = env.client.post(f"/v1/tasks/{task}/submissions", headers=INSURER, json={"fields": {"binder_status": "BOUND", "coverage_amount_minor": 42000000}})
     assert stale.status_code == 409 and stale.json()["code"] == "TASK_STALE"
     out = advance(env, run)
-    assert out["pending"]["rule"] == "TASK.REISSUE" and f"now v{v}" in out["pending"]["rationale"] and "TASK_STALE" in out["pending"]["rationale"]
+    assert out["pending"]["rule"] == "TASK.REISSUE" and "the case changed" in " ".join(out["pending"]["rationale"].split()), out
 
 
 def test_repeated_failures_escalate_instead_of_asking_forever(env):
@@ -504,3 +510,17 @@ def test_decision_log_is_visible_to_the_authorizer_and_not_to_other_sessions(env
     with env.db.read() as conn:
         row = one(conn, "SELECT COUNT(*) AS n FROM automation_decision WHERE run_id = :r", r=run["run_id"])
     assert row["n"] == len(log["items"])
+
+
+def test_a_fee_change_the_approver_declined_does_not_stop_the_review(env):
+    """Nothing else is wrong with this loan, so a new run goes on to the external review instead of asking a person to look at the fee."""
+    task = env.client.post("/v1/loans/loan-demo-004/tasks", headers=CLOSER, json={"kind": "TITLE_FEE_REVISION", "assignee_principal_id": "title-tom"}).json()
+    sub = env.client.post(f"/v1/tasks/{task['task_id']}/submissions", headers=TITLE,
+                          json={"fields": {"fee_key": "title_settlement_fee", "amount_minor": 80000, "reason": "corrected invoice"}})
+    assert sub.json()["state"] == "VALIDATED", sub.text
+    env.worker.run_until_idle()
+    ops = env.client.get("/v1/loans/loan-demo-004/correction-preview", headers=CLOSER).json()["suggested_ops"]
+    assert [op["op"] for op in ops] == ["set_fee_amount"]
+    env.decide(env.propose("loan-demo-004", ops), "REJECT", key="keep-fee")
+    out = advance(env, offline_run(env, "loan-demo-004"))
+    assert out["pending"] and out["pending"]["arguments"]["action_type"] == "READY_FOR_EXTERNAL_REVIEW", out

@@ -78,6 +78,18 @@ def test_loan_estimate_is_evidence_only_and_the_disclosure_pdf_applies(env):
     assert cd_fields["/closing_disclosure/fees/5/amount_minor"]["normalized_value"] == 170000
     assert env.loan(loan["loan_id"], who=closer)["version"] == 2
 
+    # The two forms number their fees differently: a fee is compared with itself, never with its neighbour.
+    compared = env.client.get(f"/v1/loans/{loan['loan_id']}/documents/compare", headers=closer, params={
+        "artifact1": estimate["artifact_id"], "artifact2": disclosure["artifact_id"]}).json()
+    money = [(row["label"], row["before"], row["after"]) for row in compared["changed"] if row["json_pointer"].endswith("_minor")]
+    assert money == [("Title – lender's title policy · Amount", 150000, 170000), ("Title – settlement agent fee · Amount", 90000, 108000)]
+    assert {row["json_pointer"] for row in compared["changed"]} == {
+        "/closing_disclosure/issued_on", "/closing_disclosure/fees/5/amount_minor", "/closing_disclosure/fees/6/amount_minor"}
+    assert {row["label"].split(" · ")[0] for row in compared["added"]} == {"Processing fee (new on CD)"}
+    assert [row["value"] for row in compared["added"] if row["json_pointer"].endswith("/amount_minor")] == [49500]
+    assert compared["removed"] == []
+    assert compared["summary"] == {"added": len(compared["added"]), "removed": 0, "changed": 3}
+
     current = env.loan(loan["loan_id"], who=closer)
     response = env.client.post(f"/v1/loans/{loan['loan_id']}/evaluations",
                                headers=closer, json={"expected_version": current["version"]})

@@ -49,16 +49,17 @@ function routeFor(item) {
   return `#/loans/${encodeURIComponent(item.loan_id)}/${tab}`;
 }
 
+/* A failed read rejects: fillLive then says the case could not be read, instead of reporting an empty record. */
 async function readCase(item) {
   const loan = await api.loan(item.loan_id);
   const workflow = loan.workflow || {};
   const [evaluation, tasks, proposals] = await Promise.all([
-    loan.latest_evaluation_id ? api.evaluation(loan.latest_evaluation_id).catch(() => null) : null,
-    api.tasks(item.loan_id).then((page) => page.items || []).catch(() => []),
-    api.proposals(item.loan_id).then((page) => page.items || []).catch(() => []),
+    loan.latest_evaluation_id ? api.evaluation(loan.latest_evaluation_id) : null,
+    api.tasks(item.loan_id).then((page) => page.items || []),
+    api.proposals(item.loan_id).then((page) => page.items || []),
   ]);
   const preview = workflow.next_action_for_role === "PROPOSE_CORRECTION"
-    ? await api.correctionPreview(item.loan_id).catch(() => null) : null;
+    ? await api.correctionPreview(item.loan_id) : null;
   return { loan, workflow, evaluation, tasks, proposals, preview };
 }
 

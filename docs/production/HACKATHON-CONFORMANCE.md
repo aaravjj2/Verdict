@@ -9,13 +9,13 @@ Reference application only. No commercial validation, customers or LOS integrati
 | agentic-web repository (spec, `skills/agentify-website`, examples) | `1bf8022e00ad86284caf13094799be49f0708112` (2026-11-30) | Apache-2.0 | `var/upstream/agentic-web` |
 | Minimum Viable Specification for a Worldwide Agentic Web | MVP Profile 0.3, 18 Nov 2026 (`docs/worldwide_agentic_web_mvp_spec.md` at `a0ceda3`, unchanged at `1bf8022`); discussion #54 treats 0.2 submissions as equivalent. Profile 0.2 (`fd872b9`, 10 Nov) differs only editorially: the version line, two links (SharePoint → GitHub) and three typos. No normative clause changed, so one test set covers both | Apache-2.0 | same |
 | nsdeploy | `71b5037746a5b40e8c096a098e2ecaf8ad1f6adf` (2026-11-24) | Apache-2.0 | `var/upstream/nsdeploy` |
-| Browser runtime used by all three sites | the skill's `runtime/` at `1bf8022`, copied unchanged into `frontend/workspace/runtime`, `peers/*/runtime` | Apache-2.0 (`runtime/LICENSE.txt`) | — |
+| Browser runtime | the skill's `runtime/`, copied unchanged: `1bf8022` in `frontend/workspace/runtime`; `b33d11b` in `frontend/agent/runtime` and, since 2026-12-24, `peers/*/runtime` (`DECISIONS.md` D23) | Apache-2.0 (`runtime/LICENSE.txt`) | — |
 
 **Offline Automation is outside this matrix.** The keyless default (D18 in `DECISIONS.md`) is a deterministic rules engine on the lender's control plane. It loads no agent network, calls no partner site and makes no model request, so it is not an agentic-web execution and no row below relies on it. Every agentic-web result here comes from AI-assisted mode: the browser runtime, the coordinator network and partner sites, on the scripted router or the runtime's mock.
 
 **No official validator is published.** Nothing here claims an official validator passed. The checks below are the skill's own scripts (`build_network.mjs --check`, `check_partner.mjs`), our tests, and real-Chrome runs.
 
-**Our three sites agreeing is not proof of interoperability.** All three run the same runtime copy and were written by the same team. We have since tested against Cognizant's own reference sites (next section). Their sites and networks were written independently, but **the runtime code is not independent**: their pages and ours run the same skill runtime. No independently implemented runtime has been tested.
+**Our three sites agreeing is not proof of interoperability.** All three run copies of the same runtime and were written by the same team. We have since tested against Cognizant's own reference sites (next section). Their sites and networks were written independently, but **the runtime code is not independent**: their pages and ours run the same skill runtime. No independently implemented runtime has been tested.
 
 ## Reference interop: Cognizant's sites
 
@@ -50,12 +50,26 @@ These sites would not run as-is on upstream nsdeploy `71b5037`.
 
 The spec has no section named "Stage One". This matrix counts as **Stage One** the spec's §6 "MVP Interoperability Checks" plus the §2–§5 MUSTs those checks exercise. **Optional** means §7 extensions and the parts the spec marks optional, such as coded-tool bundles and digests.
 
+## Where a visitor can see it
+
+Most rows of the matrix below were first shown on `/workspace/`, which no page links to. The pages a visitor does reach show the same checks. Rows marked "Stack" or "Local" were seen in Chromium on 24 December 2026, on one machine. "Stack" is the container setup over HTTPS with three separate host names; "Local" is `tools/serve.py --demo`, with each site on its own local address. The AI model was a scripted stand-in throughout.
+
+| Spec §6 check | Page | Seen |
+|---|---|---|
+| Two or more agents, a manifest, public files | `/agent/` (three agents) and both partner sites | Local: Cognizant's site checker passes on all three. It skips the real model request without a key, and it was not run on the stack, whose certificate is locally made |
+| The site's default router and a real model | `/agent/`, AI model settings | **Not shown.** No provider key yet |
+| An internal agent uses a grounded capability | `/agent/`: the front agent asks a specialist, which reads the server | Stack: the answer quotes the server's amounts, and the page checks them |
+| After approval, run a named partner network | `/agent/` asks the insurer; each partner site asks Verdict | Stack: after **Allow**, the other site's agent answers. Local: after **Decline**, no request is made |
+| The partner never gets the key | all three sites | Stack: the key went to the model provider's address only |
+| Private context stays home | the consent card | By its code, the card shows the first 140 characters of the question. That the question holds no case details is an instruction to the model, not something the page enforces |
+| Invalid, cyclic, over-budget or refused partners stop | no page; `tests/js/interop.test.mjs`, `tests/js/spec_profile.test.mjs` | Tests pass |
+
 ## Stage One
 
 | Requirement | Source (spec 0.3 @ `1bf8022`) | Path | Test procedure | Observed result | Limitation |
 |---|---|---|---|---|---|
 | Publish a network of two or more agents and a manifest | §6 bullet 1, §2.1, §3.3 | `frontend/workspace/closing_coordinator.hocon` → `.network.json`, `agent-manifest.json`, `links.json`, `.well-known/` | `node build_network.mjs <hocon> --check` for all 3 networks (`evidence/agents/conformance-checks.txt`) | Lender: 4 agents (front + 3 specialists), files up to date. Peers: 1 agent each, up to date | Served over **http on loopback**, not "an ordinary HTTPS web host" |
-| Manifest and network retrievable cross-origin with CORS | §3.3, §3.4 | `EdgeHeaders` in `src/mortgage/api/app.py`; `serve_site.mjs` for the peers | `check_partner.mjs` against all three origins (`evidence/agents/check_partner.txt`); pytest `test_public_agent_files_are_world_readable_and_the_api_is_not` | All OK; public files `ACAO: *`; the API gives ACAO only to the configured peer origins | — |
+| Manifest and network retrievable cross-origin with CORS | §3.3, §3.4 | `EdgeHeaders` in `src/mortgage/api/app.py`; `tools/serve_peers.py` for the peers | `check_partner.mjs` against all three origins (`evidence/agents/check_partner.txt`); pytest `test_public_agent_files_are_world_readable_and_the_api_is_not` | All OK; public files `ACAO: *`; the API gives ACAO only to the configured peer origins | — |
 | Public artifact requests carry no private credentials | §3.4 | `EdgeHeaders` (drops Cookie); browser leak checks | `verify_agents_browser.py` `leak_checks`; pytest `test_edge_strips_cookies_before_any_route` | No requests to the peers carried Authorization, Cookie, run token or test key (last run: 166 requests to the peer origins on desktop, 86 on mobile) | — |
 | Run in the browser with the site's default router and model | §6 bullet 2, §4 | manifest `llm_router` = Otari `https://api.otari.ai/api/v1`; model `alibaba/qwen3.8-flash` | Live run with a real key | **Not demonstrated.** No usable inference credential is available (blocker B1) | Only the deterministic scripted router has been exercised |
 | BYOK: user selects router, model and key | §4 | the workspace's AI model panel (`js/agent/model-setup.js`: provider, router, model, key, "Test connection", "Use this setup", "Forget saved keys") | `verify_agents_browser.py` `configure_inference` with the scripted router and a placeholder key; `verify_live_inference.py` free stage against real Otari and OpenRouter with invalid keys | Selection works and requests go only to the chosen router. Both real providers refuse a bad key with 401, and the panel reports it | No real key yet: the router has only been the **test router, not a model** |
@@ -109,7 +123,7 @@ Not tested here, and why:
 
 ## Deviations from the skill's site template
 
-- **Key-cookie guard on all three of our sites.** On loopback hosts the runtime mirrors BYOK profiles, keys included, into the host cookie `nsweb_byok_profiles_v1`. Cookies ignore ports, so every app on that host can read the key. The lender (`js/agent/inference.js`) and both peers (`peers/*/js/key-cookie.js`) block that cookie before the runtime loads: the page can neither write nor read it. Cognizant's sites don't have the guard; level 2 above shows their page writing the cookie and our Harborline page not seeing it.
+- **Key-cookie guard on every page that loads the runtime.** On loopback hosts the runtime mirrors BYOK profiles, keys included, into the host cookie `nsweb_byok_profiles_v1`. Cookies ignore ports, so every app on that host can read the key. The lender workspace, the public `/agent/` page (both `workspace/js/agent/key-cookie.js`) and both peers (`peers/*/js/key-cookie.js`) block that cookie before the runtime loads: the page can neither write nor read it. Cognizant's sites don't have the guard; level 2 above shows their page writing the cookie and our Harborline page not seeing it.
 - **Spec guard on the lender** (above).
 - **The workspace's own AI model panel** in the Agents tab, which hides the runtime's settings panel there. It adds a free connection test, a separate opt-in paid tool-call test, tab-only storage by default, and in-flight cancellation.
 

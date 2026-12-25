@@ -2700,6 +2700,7 @@
                 "type": "null"
               }
             ],
+            "description": "Whole cents.",
             "title": "Amount Financed Minor"
           },
           "amount_minor": {
@@ -2711,6 +2712,7 @@
                 "type": "null"
               }
             ],
+            "description": "Whole cents: 61500 is $615.00.",
             "title": "Amount Minor"
           },
           "apr_pct": {
@@ -2722,6 +2724,7 @@
                 "type": "null"
               }
             ],
+            "description": "Percent as text, for example \"7.1288\".",
             "title": "Apr Pct"
           },
           "disclosure": {
@@ -2756,6 +2759,7 @@
                 "type": "null"
               }
             ],
+            "description": "Whole cents.",
             "title": "Finance Charge Minor"
           },
           "op": {

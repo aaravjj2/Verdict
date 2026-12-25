@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from serve_workspace import build_app  # noqa: E402
 
 PASS = "synthetic-passphrase-2026"
-CHROME = os.environ.get("MORTGAGE_CHROME", "C:/Program Files/Google/Chrome/Application/chrome.exe")
+CHROME = os.environ.get("MORTGAGE_CHROME") or None  # None: the browser `playwright install chromium` provides
 VIEWPORTS = {"desktop": (1440, 900), "laptop": (1280, 800), "tablet": (768, 1024), "phone": (390, 844)}
 
 # Every presentation string the drivers depend on. A UI change is adapted here, once.
@@ -66,6 +66,8 @@ class Server:
     def __init__(self, settings: Settings, port: int = 0):
         self.settings = settings
         sock = socket.socket()
+        # Linux frees the port for a restart only if the earlier listener allowed reuse too.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))
         self.port = sock.getsockname()[1]
         self.base = f"http://127.0.0.1:{self.port}"

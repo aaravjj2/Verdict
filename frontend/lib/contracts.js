@@ -27,17 +27,6 @@ export const PAYERS = Object.freeze({
   OTHER: "Other",
 });
 
-export const ARTIFACT_KINDS = Object.freeze({
-  closing_disclosure: "Closing Disclosure",
-  title_notice: "Title notice",
-});
-
-export const PROPOSAL_ACTIONS = Object.freeze({
-  CORRECTION: "Correction",
-  READY_FOR_EXTERNAL_REVIEW: "Ready for external review",
-  CHANGE_PAYMENT_DESTINATION: "Change payment destination",
-});
-
 export const DECISION_REASON_CODES = Object.freeze({
   VERIFIED_CORRECTION: "Verified correction",
   EVIDENCE_INSUFFICIENT: "Evidence insufficient",
@@ -68,8 +57,6 @@ export const TASK_KINDS = Object.freeze({
     },
   },
 });
-
-export const FIELD_TYPES = Object.freeze({ string: "string", int: "integer", date: "date" });
 
 /* The Loan Estimate baseline the wizard discloses. The server validates every
  * classification, so these come from the same sets above rather than literals. */

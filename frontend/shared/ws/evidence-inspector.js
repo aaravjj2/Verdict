@@ -3,7 +3,7 @@
  *
  * Source coordinates are used only when the server recorded them. PDFs open at the
  * recorded page with the browser's own viewer; no coordinate overlay is fabricated. */
-import { api, apiUrl, badge, esc, plainMoney, plural, sheet, titleCase } from "./core.js";
+import { api, apiUrl, badge, esc, plainMoney, plural, sheet, titleCase, toast } from "./core.js";
 
 const sensitive = (field) => ["restricted", "npi"].includes(field?.taint?.sensitivity);
 let inspectorRequest = 0;
@@ -53,6 +53,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
   try {
     evidence = await api.evidence(artifactId);
   } catch {
+    if (request === inspectorRequest) toast("The original source could not be opened. Try again.", "bad");
     return null;
   }
   if (loanId && evidence.loan_id && evidence.loan_id !== loanId) return null;

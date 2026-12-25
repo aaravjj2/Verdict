@@ -298,3 +298,14 @@ def test_proposal_idempotent_create(env):
     a = env.propose("loan-demo-001", correction_ops(ev), headers={"Idempotency-Key": "p-1"})
     b = env.propose("loan-demo-001", correction_ops(ev), headers={"Idempotency-Key": "p-1"})
     assert a["proposal_id"] == b["proposal_id"]
+
+
+def test_the_same_correction_is_not_queued_twice(env):
+    """Two tabs with the same form open send two requests, each with its own idempotency key."""
+    ops = correction_ops(load_cd(env))
+    first = env.propose("loan-demo-001", ops)
+    again = env.propose("loan-demo-001", ops, expect=409)
+    assert again["code"] == "PROPOSAL_ALREADY_WAITING"
+    env.propose("loan-demo-001", ops[:1])  # a different correction may still wait beside it
+    env.decide(first, "REJECT")
+    assert env.propose("loan-demo-001", ops)["proposal_id"] != first["proposal_id"]

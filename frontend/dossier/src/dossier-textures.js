@@ -172,18 +172,6 @@ export function makePaperBump(seed = 11) {
   return c;
 }
 
-export function makePaperEdgeMap() {
-  const c = makeCanvas(64, 64);
-  const g = c.getContext('2d');
-  g.fillStyle = '#e8e1cf';
-  g.fillRect(0, 0, 64, 64);
-  for (let y = 0; y < 64; y += 4) {
-    g.fillStyle = y % 8 === 0 ? 'rgba(130,112,76,0.22)' : 'rgba(255,255,248,0.20)';
-    g.fillRect(0, y, 64, 2);
-  }
-  return c;
-}
-
 /* ------------------------------------------------------------------ */
 /* Leather (gunmetal)                                                  */
 /* ------------------------------------------------------------------ */
@@ -483,7 +471,7 @@ export function paintPage(g, key, state, base, k = 1) {
     T(g, surface, 'intent_hash', X, 450, { size: 46, weight: 500 });
     T(g, surface, '8a18a8fd7bbb…49caa8af', X, 500, mono(46));
     T(g, surface, 'Expires', X, 556, { size: 46, weight: 500 });
-    T(g, surface, '2026-12-03T18:00:00Z', X, 606, mono(46));
+    T(g, surface, '1 h after proposal', X, 606, mono(46));
     T(g, surface, 'approver != proposer', X, 662, mono(46));
     const d = ease(state.decision || 0);
     // HELD stamp fades as the next-action slip lands
@@ -683,10 +671,6 @@ const ROUTE_NODES = [
   { x: 1760, label: ['READY_FOR_', 'EXTERNAL_REVIEW'], color: '#8fd0ea' },
 ];
 const ROUTE_Y = [200, 200, 150, 150, 200, 110];
-
-export function routeNodeCount() {
-  return ROUTE_NODES.length;
-}
 
 /** progress 0..1 across the whole route; node k lights at k/(n-1) */
 export function paintRoute(g, progress, k = 1) {

@@ -12,6 +12,7 @@
         "synthetic-sandbox"
       ],
       "sample_queries": [
+        "Is a closing waiting for a fee revision from us?",
         "Which fee revision requests are assigned to us?",
         "What fee revision would we send for this task?",
         "Submit the fee revision for this task.",
@@ -24,11 +25,13 @@
     "mock": false,
     "byok_router": "https://api.otari.ai/api/v1"
   },
-  "allowed_peers": [],
+  "allowed_peers": [
+    "http://127.0.0.1:8010"
+  ],
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Keystone calls no other site. Its bridge shares one read and one write with the lender workspace only."
+    "note": "Keystone's agent may ask one other site, the lender's public closing desk, what its sample cases still need. The visitor agrees before each contact, and the page accepts only that site's read actions. Keystone's own bridge shares one read and one write with the lender workspace only."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",

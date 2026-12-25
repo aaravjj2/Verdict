@@ -1,0 +1,144 @@
+// Ask a partner company's own site what it can send, with no AI model and no key.
+// It takes the same open route an agent does: the partner's published agent file, then its action
+// bridge, then the one read it shares. The visitor agrees first, every time.
+
+const MAX_FIELDS = 12;
+const MAX_TEXT = 200;
+
+/** The partner networks this site's own agent may ask, from its published network file. */
+export function partnersFrom(network) {
+  return Object.entries(network?.link_labels || {}).map(([url, label]) => ({
+    url, label, name: label.replace(/\s*\(.*\)$/, ""), host: new URL(url).host, base: new URL("./", url).href,
+  }));
+}
+
+/** The one action this page may call: a read that needs no arguments. Everything else is only named. */
+export function pickRead(catalog) {
+  const list = Array.isArray(catalog) ? catalog : [];
+  return {
+    read: list.find((a) => a?.effect === "read" && !a.inputSchema?.required?.length),
+    writes: list.filter((a) => a?.effect !== "read").map((a) => clip(a?.name)),
+  };
+}
+
+/** A partner's answer is another site's text: keep it short, and only ever show it as text. */
+export function fieldsFrom(value) {
+  return Object.entries(value?.fields && typeof value.fields === "object" ? value.fields : {}).slice(0, MAX_FIELDS)
+    .map(([name, about]) => ({ name: clip(name), about: clip(about?.description), required: about?.required === true }));
+}
+
+function clip(text) {
+  const s = String(text ?? "");
+  return s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s;
+}
+
+async function contact(partner) {
+  const { ActionBridgeClient, sameOriginAsset } = await import("./runtime/action-transport.js");
+  // A redirect could lead to a site the visitor did not agree to.
+  const response = await fetch(new URL("agent-manifest.json", partner.base), {
+    cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const manifest = await response.json();
+  if (manifest.actions?.version !== 1) throw new Error("no shared actions");
+  const client = new ActionBridgeClient(sameOriginAsset(partner.base, manifest.actions.bridge), partner.label);
+  try {
+    await client.connect();
+    const { read, writes } = pickRead(await client.request("catalog"));
+    if (!read) throw new Error("no shared read");
+    const value = await client.request("execute", { name: read.name, args: {}, requestId: crypto.randomUUID(), slyData: {} });
+    const fields = fieldsFrom(value);
+    if (!fields.length) throw new Error("no fields in the answer");
+    return { read: clip(read.name), writes, fields };
+  } finally {
+    client.dispose();
+  }
+}
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+
+function button(text, onClick, className = "") {
+  const node = el("button", className, text);
+  node.type = "button";
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+function askCard(partner, answer) {
+  const title = el("h3", "", `Contact ${partner.name}?`);
+  title.id = "partner-ask";
+  const card = el("div", "partner-card", title,
+    el("p", "", "This opens another company's site: ", el("code", "", partner.host), " (simulated)."),
+    el("p", "", "Question: which fields can you send as evidence? Nothing from any case is sent."),
+    el("div", "partner-actions", button("Allow once", () => answer(true)), button("Decline", () => answer(false), "ghost")));
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-labelledby", title.id);
+  card.tabIndex = -1;
+  return card;
+}
+
+function answerCard(partner, { read, writes, fields }) {
+  const steps = el("ol", "partner-route",
+    el("li", "", "Read ", el("code", "", `${partner.host}/agent-manifest.json`), ", the file it publishes for agents."),
+    el("li", "", "Opened its action bridge and called ", el("code", "", read), ", a read it shares with this site."));
+  if (writes.length) {
+    steps.append(el("li", "", "Left ", el("code", "", writes.join(", ")), " alone: it writes. This page never calls it, and never gives it to the agent."));
+  }
+  const list = el("dl", "partner-fields");
+  for (const field of fields) {
+    list.append(el("div", "", el("dt", "", el("code", "", field.name), field.required ? " (always needed)" : ""), el("dd", "", field.about)));
+  }
+  const site = el("a", "", `Open ${partner.name}'s site`);
+  site.href = partner.base;
+  return el("div", "partner-card", el("h3", "", `${partner.name} answered`), list,
+    el("h4", "", "How this page asked"), steps,
+    el("p", "", "It works the other way too: that site can ask Verdict what it is waiting for. ", site, "."));
+}
+
+/** Fill #partners on /agent/. It stays hidden when this site has no partner to ask. */
+export async function initAskPartner() {
+  const section = document.querySelector("#partners");
+  if (!section) return;
+  const buttons = section.querySelector("#partner-buttons");
+  const status = section.querySelector("#partner-status");
+  const result = section.querySelector("#partner-result");
+  let partners = [];
+  try {
+    const response = await fetch(new URL("verdict_closing_desk.network.json", import.meta.url), { cache: "no-store" });
+    partners = partnersFrom(await response.json());
+  } catch { /* the rest of the page does not need partners */ }
+  if (!partners.length) return;
+
+  const setBusy = (busy) => buttons.querySelectorAll("button").forEach((b) => { b.disabled = busy; });
+  const ask = (partner) => {
+    status.textContent = "";
+    const card = askCard(partner, async (allowed) => {
+      result.replaceChildren();
+      if (!allowed) {
+        status.textContent = `${partner.name} was not contacted.`;
+        return;
+      }
+      setBusy(true);
+      status.textContent = `Asking ${partner.name}…`;
+      try {
+        const answer = await contact(partner);
+        status.textContent = `${partner.name} answered from its own site.`;
+        result.replaceChildren(answerCard(partner, answer));
+      } catch (error) {
+        console.warn("Partner contact failed", error);
+        status.textContent = `${partner.name} did not answer. Its site may not be running. Nothing about any case was sent.`;
+      } finally {
+        setBusy(false);
+      }
+    });
+    result.replaceChildren(card);
+    card.focus();
+  };
+  buttons.replaceChildren(...partners.map((p) => button(`Ask ${p.name}`, () => ask(p))));
+  section.hidden = false;
+}

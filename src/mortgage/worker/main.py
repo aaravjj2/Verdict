@@ -46,7 +46,7 @@ class Worker:
         self.db = db
         self.settings = settings
         self.tenant_mode = "demo" if settings.demo_mode else "workspace"
-        self.store = artifacts.open_store(settings)
+        self.store = artifacts.open_store(settings, db)
         self.worker_id = worker_id or f"{socket.gethostname()}-{new_id('w')}"
         self.lease_seconds = lease_seconds
         self.adapters: dict[str, DeliveryAdapter] = adapters or {

@@ -7,30 +7,57 @@
   <title>Closing desk · Verdict public read-only agent</title>
   <meta name="description" content="A read-only public agent for synthetic mortgage closing cases. It runs in your browser on your own model key and reads Verdict's deterministic results.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="../fonts/fonts.css">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./site.js"></script>
 </head>
 <body>
   <header class="masthead">
-    <a class="brand" href="../"><span class="brand-mark" aria-hidden="true">V</span> VERDICT <span class="brand-sub">Closing control plane</span></a>
-    <nav aria-label="Site"><a href="../workspace/">Authorized workspace</a></nav>
+    <a class="brand" href="../"><span class="brand-mark" aria-hidden="true">V</span> VERDICT <span class="brand-sub">Closing integrity</span></a>
+    <nav aria-label="Site"><a href="../intro3d/">3D introduction</a> <a href="../app.html">Enter the workspace</a></nav>
   </header>
 
   <main>
     <section class="lede" aria-labelledby="page-title">
       <p class="eyebrow">Public closing desk · Synthetic cases · Read-only</p>
       <h1 id="page-title">Ask the closing file.</h1>
-      <p class="lede-copy">This page's agent runs in your browser on your own model key. Its tools read Verdict's FastAPI backend for the synthetic demonstration cases only. Every amount is the deterministic engine's stored result. It cannot change data, contact anyone, approve a proposal or release a closing.</p>
+      <p class="lede-copy">Ask what is holding up a home closing and what the lender owes the buyer. The agent looks up each answer on Verdict's server, which works out the amounts itself. It can't change a file, approve a correction or release a closing. The people and loans are made up.</p>
+      <p class="lede-copy">The guided check needs no key. To chat with the agent, use a key from your own AI provider.</p>
+      <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It asks you first, every time, and sends only the question shown on the card.</p>
       <div class="facts">
         <div class="fact">
-          <h2>Synthetic cases on this server</h2>
+          <h2>Sample cases</h2>
           <ul id="public-cases" class="case-list"><li class="note-item">Loading synthetic cases…</li></ul>
         </div>
         <div class="fact">
-          <h2>Read-only capabilities</h2>
+          <h2>What the agent can look up</h2>
           <ul id="public-capabilities" class="cap-list"><li class="note-item">Loading capabilities…</li></ul>
         </div>
       </div>
+    </section>
+
+    <section id="guided" class="guided" aria-labelledby="guided-heading">
+      <p class="eyebrow">No API key · Fixed sequence · Live server data</p>
+      <h2 id="guided-heading">Guided check</h2>
+      <p class="guided-copy">No AI model is used: fixed questions, live answers from the same tools the agent calls.</p>
+      <div class="guided-controls">
+        <div class="guided-field">
+          <label for="guided-case">Synthetic case</label>
+          <select id="guided-case" disabled></select>
+        </div>
+        <button id="guided-run" type="button" disabled>Run guided check</button>
+      </div>
+      <p id="guided-status" role="status" aria-live="polite">Loading synthetic cases…</p>
+      <ol id="guided-steps" class="guided-steps"></ol>
+    </section>
+
+    <section id="partners" class="guided" aria-labelledby="partners-heading" hidden>
+      <p class="eyebrow">No API key · Another company's site · You agree first</p>
+      <h2 id="partners-heading">Ask another company</h2>
+      <p class="guided-copy">The insurer and the title company have sites and agents of their own. Ask one what it can send. Verdict's agent takes the same route, and it must ask you each time too.</p>
+      <div id="partner-buttons" class="partner-actions"></div>
+      <p id="partner-status" class="partner-status" role="status"></p>
+      <div id="partner-result"></div>
     </section>
 
     <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
@@ -45,6 +72,11 @@
             <summary>⚙ AI model settings</summary>
             <div data-ns-slot="settings"></div>
           </details>
+        </div>
+        <div id="examples" class="examples" role="group" aria-labelledby="examples-label" hidden>
+          <p id="examples-label">Try a question</p>
+          <div id="example-buttons"></div>
+          <p id="examples-note" role="status"></p>
         </div>
         <div data-ns-slot="chat"></div>
       </div>

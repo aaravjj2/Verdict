@@ -18,12 +18,11 @@ const params = new URLSearchParams(location.search);
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
 } catch {
   location.replace("../index.html");
   throw new Error("WebGL unavailable");
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 const scene = new THREE.Scene();
@@ -39,11 +38,33 @@ const rim = new THREE.DirectionalLight(0x6f8cff, 0.9); rim.position.set(8, 3, -7
 const alarm = new THREE.PointLight(0xff3b2a, 0, 30, 1.6);
 scene.add(key, rim, alarm, new THREE.AmbientLight(0x223040, 0.6));
 
-const composer = new EffectComposer(renderer);
+// The scene is drawn into this target, not the canvas, so edge smoothing belongs here.
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.55, 0.82);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+
+/* Picture quality, best first. The loop steps down while frames arrive too slowly; it never steps back up. */
+const QUALITY = [
+  { ratio: 1.75, samples: 4, bloom: true },
+  { ratio: 1, samples: 4, bloom: true },
+  { ratio: 1, samples: 0, bloom: false },
+  { ratio: 0.6, samples: 0, bloom: false },
+];
+const SLOW_FRAME = 1 / 28; // a steady 30 a second is a capped display, such as a phone saving power, not a slow one
+let quality = 0;
+function applyQuality() {
+  const q = QUALITY[quality];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio));
+  bloom.enabled = q.bloom;
+  for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+    target.dispose();
+    target.samples = q.samples;
+  }
+  document.body.dataset.quality = String(quality);
+}
+applyQuality();
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -58,11 +79,24 @@ const metal = (color, o = {}) => new THREE.MeshStandardMaterial({ color, metalne
 const matte = (color, o = {}) => new THREE.MeshStandardMaterial({ color, metalness: 0.1, roughness: 0.7, ...o });
 const glow = (color, i = 1.4) => new THREE.MeshStandardMaterial({ color: 0x000000, emissive: color, emissiveIntensity: i });
 const box = (w, h, d, material, r = 0.06) => new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, d / 2.1, h / 2.1)), material);
+/* Many plain blocks in one draw call: [x, y, z, width, height, depth] each. */
+function blocks(material, list, geometry = new THREE.BoxGeometry(1, 1, 1)) {
+  const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+  const m = new THREE.Matrix4(), flat = new THREE.Quaternion();
+  list.forEach(([x, y, z, w, h, d], i) => mesh.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), flat, new THREE.Vector3(w, h, d))));
+  return mesh;
+}
+/* A gable or pediment: a triangle `w` wide and `h` high, `d` deep, standing on y = 0. */
+function gable(w, h, d, material) {
+  const face = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(0, h)]);
+  const geometry = new THREE.ExtrudeGeometry(face, { depth: d, bevelEnabled: false });
+  return new THREE.Mesh(geometry.translate(0, 0, -d / 2), material);
+}
 const group = (...children) => { const g = new THREE.Group(); if (children.length) g.add(...children); return g; };
 
 const loader = new FontLoader();
 const load = (name) => loader.loadAsync(new URL(`fonts/${name}.typeface.json`, import.meta.url).href);
-const [serif, serifBold, mono] = await Promise.all([load("gentilis_regular"), load("gentilis_bold"), load("droid_sans_mono_regular")]);
+const [serif, serifBold, mono] = await Promise.all([load("gentilis_regular"), load("gentilis_bold"), load("figures_mono")]);
 
 /* Extruded, centred text. Wraps at `max` world units; its group exposes `fade(0..1)`. */
 function text(str, size, { font = serif, color = IVORY, emissive = 0.55, max = Infinity, depth = size * 0.16, align = 0 } = {}) {
@@ -75,11 +109,13 @@ function text(str, size, { font = serif, color = IVORY, emissive = 0.55, max = I
     return g;
   };
   const width = (g) => g.boundingBox.max.x - g.boundingBox.min.x;
+  // Wrap by the font's own letter widths: building each trial line in 3D only to measure it took seconds.
+  const advance = (s) => [...s].reduce((sum, c) => sum + (font.data.glyphs[c] ?? font.data.glyphs["?"]).ha, 0) * size / font.data.resolution;
   const lines = [];
   let line = "";
   for (const word of str.split(" ")) {
     const next = line ? `${line} ${word}` : word;
-    if (line && width(geometry(next)) > max) { lines.push(line); line = word; } else line = next;
+    if (line && advance(next) > max) { lines.push(line); line = word; } else line = next;
   }
   lines.push(line);
   const g = group();
@@ -115,6 +151,60 @@ const dustGeometry = new THREE.BufferGeometry();
 const dust = new THREE.Points(dustGeometry, new THREE.PointsMaterial({ color: GOLD, size: 0.05, transparent: true, opacity: 0.55 }));
 world.add(dust);
 
+/* Every other home: a field of document pairs, standing to the horizon. Ours is one of them. */
+const FIELD = [];
+for (let row = 0; row < 26; row++) {
+  for (let col = -30; col <= 30; col++) {
+    FIELD.push({ x: col * 6.4 + (row % 2) * 3.2, z: -16 - row * 6.2, near: Math.hypot(col * 6.4, row * 6.2 + 16) });
+  }
+}
+const pages = new THREE.InstancedMesh(new THREE.BoxGeometry(1.7, 2.5, 0.12), metal(0x1a2129, { roughness: 0.5 }), FIELD.length * 2);
+const crowns = new THREE.InstancedMesh(new THREE.BoxGeometry(1.7, 0.05, 0.14), new THREE.MeshBasicMaterial({ color: 0xffffff }), FIELD.length * 2);
+{
+  const m = new THREE.Matrix4(), turn = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+  FIELD.forEach((f, i) => [-1, 1].forEach((side, k) => {
+    turn.setFromAxisAngle(up, -side * 0.16);
+    pages.setMatrixAt(i * 2 + k, m.compose(new THREE.Vector3(f.x + side, -9.7, f.z), turn, one));
+    crowns.setMatrixAt(i * 2 + k, m.compose(new THREE.Vector3(f.x + side, -8.42, f.z), turn, one));
+  }));
+}
+pages.frustumCulled = crowns.frustumCulled = false;
+world.add(pages, crowns);
+const tint = new THREE.Color(), DIM = new THREE.Color(0x2b2a26), LIT = new THREE.Color(GOLD);
+let paintedWave = null;
+/* `wave` is how far, in world units, the correction has spread from our file. */
+function paintField(wave) {
+  if (wave === paintedWave) return;
+  paintedWave = wave;
+  FIELD.forEach((f, i) => {
+    const front = clamp((wave - f.near) / 10);
+    tint.copy(DIM).lerp(LIT, front * 0.75 + 0.9 * front * (1 - clamp((wave - f.near) / 34)));
+    crowns.setColorAt(i * 2, tint);
+    crowns.setColorAt(i * 2 + 1, tint);
+  });
+  crowns.instanceColor.needsUpdate = true;
+}
+
+/* Our home: its windows go dark while the file is held */
+const windows = glow(0xffcf8a, 1.5);
+const house = group();
+{
+  const wall = metal(0x2a3038, { roughness: 0.5, metalness: 0.6 }), trim = new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.6 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.05, 1.3), wall);
+  body.position.y = 0.525;
+  const roof = gable(1.95, 0.8, 1.55, metal(0x151a20, { roughness: 0.45 }));
+  roof.position.y = 1.05;
+  house.add(body, roof, blocks(wall, [[0.48, 1.6, -0.2, 0.2, 0.6, 0.2], [0, 0.03, 0.1, 2.1, 0.06, 1.9]]),
+    blocks(windows, [[-0.5, 0.62, 0.66, 0.3, 0.36, 0.02], [0.5, 0.62, 0.66, 0.3, 0.36, 0.02], [0, 0.33, 0.66, 0.3, 0.6, 0.02],
+      [0, 1.33, 0.785, 0.2, 0.2, 0.02], [-0.81, 0.62, 0, 0.02, 0.36, 0.5], [0.81, 0.62, 0, 0.02, 0.36, 0.5]]));
+  for (const part of [body, roof]) {
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(part.geometry), trim);
+    edge.position.copy(part.position);
+    house.add(edge);
+  }
+}
+world.add(house);
+
 /* The two documents */
 const FEES = [
   ["Origination", "$3,500.00", "$3,500.00"],
@@ -136,9 +226,9 @@ function documentSlab(title, column) {
     const amount = fee[column];
     const bar = box(3.9, 0.84, 0.14, amount ? matte(0x1b2229) : matte(0x0a0c0e, { transparent: true, opacity: 0.5 }));
     row.add(bar);
-    const name = text(fee[0], 0.22, { color: amount ? IVORY : 0x6c6f73, align: 1 });
+    const name = text(fee[0], 0.2, { color: amount ? IVORY : 0x6c6f73, align: 1 });
     name.position.set(-1.75, 0.13, 0.09);
-    const value = text(amount || "not on estimate", amount ? 0.24 : 0.17, { font: mono, color: amount ? IVORY : 0x6c6f73, align: -1, emissive: 0.4 });
+    const value = text(amount || "not on estimate", amount ? 0.225 : 0.16, { font: mono, color: amount ? IVORY : 0x6c6f73, align: -1, emissive: 0.4 });
     value.position.set(1.75, -0.17, 0.09);
     row.add(name, value);
     row.position.set(0, 1.45 - i * 1.02, 0.18);
@@ -199,35 +289,86 @@ const total = group(text("$615.00", 1.15, { font: mono, color: 0xff8a75, emissiv
 total.children[1].position.y = -1.15;
 world.add(total);
 
-/* The outside witness */
+/* The outside witness: an institution of its own */
+const BLUE = 0x9fc6ff;
 const witness = group();
-const crystal = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05, 0), metal(0x9fc6ff, { roughness: 0.08, metalness: 1, flatShading: true }));
-const halo = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.025, 8, 80), glow(0x8fb8ff, 1.6));
+const insurer = group();
+{
+  const stone = metal(BLUE, { roughness: 0.3, metalness: 0.75 });
+  const pediment = gable(3.1, 0.75, 1.7, stone);
+  pediment.position.y = 0.78;
+  insurer.add(pediment,
+    blocks(stone, [[0, -1.15, 0, 3.5, 0.16, 2.1], [0, -0.99, 0, 3.2, 0.16, 1.85], [0, 0.67, 0, 3, 0.22, 1.65]]),
+    blocks(metal(0x33507c, { roughness: 0.45 }), [[0, -0.18, -0.15, 2.3, 1.5, 1.1]]),
+    blocks(stone, [-1.25, -0.625, 0.625, 1.25].flatMap((x) => [0.62, -0.62].map((z) => [x, -0.18, z, 0.13, 1.5, 0.13])),
+      new THREE.CylinderGeometry(0.85, 1, 1, 14)),
+    blocks(glow(0xcfe2ff, 1.5), [[0, -0.4, 0.42, 0.5, 1.05, 0.03]]));
+}
+const halo = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.025, 8, 80), glow(0x8fb8ff, 1.6));
+halo.position.y = -0.2;
 const witnessName = text("INSURER", 0.34, { font: serifBold, color: 0xbcd6ff });
-witnessName.position.y = -2.2;
-witness.add(crystal, halo, witnessName);
+witnessName.position.y = -2.1;
+witness.add(insurer, halo, witnessName);
 const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 8), glow(0x8fb8ff, 2.2));
-const binder = group(box(1.5, 1.05, 0.3, metal(0x9fc6ff, { roughness: 0.3 })), text("BINDER", 0.21, { font: serifBold, color: INK, emissive: 0 }));
-binder.children[1].position.z = 0.18;
+
+/* Its answer: a binder, stamped once it is on the file */
+const binder = group();
+const stamp = group();
+{
+  const cover = metal(BLUE, { roughness: 0.32, metalness: 0.7 });
+  const plate = text("BINDER", 0.22, { font: serifBold, color: INK, emissive: 0 });
+  plate.position.set(0.08, 0.36, 0.24);
+  const rings = blocks(metal(GOLD), [[-0.86, 0.5, 0.02, 1, 1, 1], [-0.86, -0.5, 0.02, 1, 1, 1]], new THREE.TorusGeometry(0.17, 0.035, 8, 24).rotateX(Math.PI / 2));
+  binder.add(blocks(cover, [[0, 0, 0.19, 1.8, 1.5, 0.05], [0, 0, -0.19, 1.8, 1.5, 0.05], [-0.88, 0, 0, 0.06, 1.5, 0.42]]),
+    blocks(matte(IVORY), [-0.11, -0.04, 0.03, 0.1].map((z, k) => [0.03 + k * 0.012, 0, z, 1.68, 1.38, 0.045])), rings, plate);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.07, 32).rotateX(Math.PI / 2), metal(GOLD, { emissive: GOLD, emissiveIntensity: 0.25 }));
+  const tick = matte(INK), short = box(0.07, 0.17, 0.04, tick, 0.01), long = box(0.07, 0.34, 0.04, tick, 0.01);
+  short.position.set(-0.11, -0.05, 0.05); short.rotation.z = Math.PI / 4;
+  long.position.set(0.06, 0.02, 0.05); long.rotation.z = -Math.PI / 5;
+  stamp.add(disc, short, long);
+  stamp.position.set(0.42, -0.32, 0.25);
+  binder.add(stamp);
+}
 world.add(witness, wire, binder);
 
-/* Two people, two keys */
-function keyRing(color, name) {
+/* Two people, two keys, one lock */
+function personKey(color, name) {
   const g = group();
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.2, 24, 90), metal(color, { emissive: color, emissiveIntensity: 0.08 }));
-  const inner = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.06, 12, 60), metal(color));
-  const bit = box(0.3, 1.2, 0.3, metal(color));
-  bit.position.y = 0.25;
-  const turning = group(ring, inner, bit);
+  const shine = metal(color, { emissive: color, emissiveIntensity: 0.06 });
+  // Built along +x: the bow to hold, the shaft, then the bit that enters the lock.
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.14, 18, 64), shine);
+  const eye = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 10, 40), shine);
+  bow.position.x = eye.position.x = -1.45;
+  const shaft = blocks(shine, [[0.55, 0, 0, 0.11, 2.7, 0.11], [-0.68, 0, 0, 0.2, 0.16, 0.2], [-0.42, 0, 0, 0.16, 0.1, 0.16]].map(([x, , , a, len]) => [0, -x, 0, a, len, a]),
+    new THREE.CylinderGeometry(1, 1, 1, 24));
+  shaft.rotation.z = Math.PI / 2;
+  const bit = blocks(shine, [[1.68, -0.32, 0, 0.17, 0.5, 0.12], [1.42, -0.25, 0, 0.14, 0.36, 0.12], [1.19, -0.32, 0, 0.13, 0.5, 0.12]]);
+  const turning = group(bow, eye, shaft, bit);
+  const aim = group(turning);
   const label = text(name, 0.34, { font: serifBold, color });
-  label.position.y = -2.15;
-  g.add(turning, label);
-  g.userData = { turning, ring, label };
+  g.add(aim, label);
+  g.userData = { turning, aim, shine, label };
   return g;
 }
-const closer = keyRing(GOLD, "PROPOSES");
-const approver = keyRing(IVORY, "APPROVES");
-world.add(closer, approver);
+const closer = personKey(GOLD, "PROPOSES");
+const approver = personKey(IVORY, "APPROVES");
+const lock = group();
+const lamps = [GOLD, IVORY].map((color) => new THREE.MeshStandardMaterial({ color: 0x15181c, emissive: color, emissiveIntensity: 0 }));
+{
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.06, 0.5, 48).rotateX(Math.PI / 2), metal(0x4a5562, { roughness: 0.35 }));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.07, 12, 64), metal(GOLD));
+  rim.position.z = 0.24;
+  const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.03, 24).rotateX(Math.PI / 2), matte(0x030405));
+  hole.position.set(0, 0.08, 0.26);
+  const arcs = lamps.map((material, i) => {
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.06, 10, 40, Math.PI * 0.8), material);
+    arc.rotation.z = Math.PI * (i ? -0.4 : 0.6);
+    arc.position.z = 0.26;
+    return arc;
+  });
+  lock.add(plate, rim, hole, blocks(matte(0x030405), [[0, -0.14, 0.26, 0.13, 0.36, 0.03]]), ...arcs);
+}
+world.add(closer, approver, lock);
 
 /* The record */
 const chain = group();
@@ -259,7 +400,7 @@ const CHAPTERS = [
   { at: 28, line: "So the file is held.", note: "$495 new fee, plus $120 over the ten percent cap." },
   { at: 40, line: "Proof, not promises.", note: "An outsider answers one question, and sees nothing else." },
   { at: 50, line: "No one approves their own work.", note: "One person proposes. Another decides." },
-  { at: 61, line: "Every step leaves a link.", note: "A hash-chained record anyone on the file can verify." },
+  { at: 61, line: "Every step leaves a link.", note: "A hash-chained record your team can verify." },
   { at: 70, line: "Now the record agrees.", note: "The $615 credit is recorded. Nothing is released." },
   { at: 82, line: "", note: "" },
 ];
@@ -284,7 +425,9 @@ function buildCaptions() {
   motto.position.y = portrait ? -1.9 : -2.2;
   const small = text("Synthetic demonstration. No real loan, no funds released.", 0.22, { color: 0x8c8f93, max });
   small.position.y = portrait ? -3.4 : -3.25;
-  finale = { node: group(mark, motto, small), mark, motto, small };
+  const plinth = box(portrait ? 9 : 13.6, portrait ? 3 : 2.1, 0.3, metal(0x0b0e12, { roughness: 0.5, transparent: true }), 0.1);
+  plinth.position.set(0, portrait ? -2.5 : -2.65, -0.5);
+  finale = { node: group(mark, motto, small, plinth), mark, motto, small, plinth };
   world.add(finale.node);
 }
 
@@ -310,9 +453,10 @@ const soundMark = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 12), glow(GR
 soundMark.position.set(0.5, 0, 0.09);
 sound.add(soundMark);
 const enter = button("ENTER THE WORKSPACE", () => location.assign("../signin.html"), { w: 2.5, primary: true });
+const meet = button("ASK THE PUBLIC AGENT", () => location.assign("../agent/"), { w: 2.5 });
 const replay = button("REPLAY", () => { seek(0); setPlaying(!reduced); });
 const progress = box(1, 0.018, 0.02, glow(GOLD, 1.2), 0.008);
-hud.add(skip, pause, play, nextStill, sound, enter, replay, progress);
+hud.add(skip, pause, play, nextStill, sound, enter, meet, replay, progress);
 
 const HUD_Z = 8;
 let view = { w: 1, h: 1 };
@@ -321,14 +465,15 @@ function layoutHud() {
   view.w = view.h * camera.aspect;
   const s = portrait ? Math.min(view.w / 4.6, view.h / 9) : view.h / 6.4;
   hud.position.z = -HUD_Z;
-  for (const b of [skip, pause, play, nextStill, sound, enter, replay]) b.scale.setScalar(s);
+  for (const b of [skip, pause, play, nextStill, sound, enter, meet, replay]) b.scale.setScalar(s);
   const y = -view.h / 2 + 0.34 * s;
   skip.position.set(view.w / 2 - 0.72 * s, y, 0);
   pause.position.set(-view.w / 2 + 0.72 * s, y, 0);
   play.position.copy(pause.position);
   nextStill.position.copy(pause.position);
   sound.position.set(-view.w / 2 + 2.02 * s, y, 0);
-  enter.position.set(0, y + 1.05 * s, 0);
+  enter.position.set(portrait ? 0 : -1.4 * s, y + (portrait ? 1.55 : 1.05) * s, 0);
+  meet.position.set(portrait ? 0 : 1.4 * s, y + 1.05 * s, 0);
   replay.position.set(0, y + 0.55 * s, 0);
   progress.position.set(0, -view.h / 2 + 0.06 * s, 0);
 }
@@ -358,6 +503,8 @@ canvas.addEventListener("keydown", (e) => {
     storyNode.textContent = `${list[focus].userData.label} button. Press Enter.`;
   } else if (e.key === "Enter") (buttons()[focus] || (now >= FINAL ? enter : null))?.userData.action();
 });
+// A paused or finished picture is not being redrawn, so show the new focus or state now.
+for (const type of ["keydown", "pointerup"]) canvas.addEventListener(type, () => render());
 canvas.focus();
 
 /* ── sound: synthesised, off until asked for ─────────────────────────────── */
@@ -412,11 +559,16 @@ function update(t) {
   const m = reduced ? 1 : ease(ramp(local, 0, 3.2));
   const s = Object.fromEntries(Object.keys(b).map((k) => [k, lerp(a[k], b[k], m)]));
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const dist = Math.max(s.h / 2 / tan, s.w / 2 / (tan * camera.aspect));
+  const arrive = reduced ? 0 : 1 - ease(ramp(t, 0, 6.5));    // the opening falls out of the field onto one file
+  const closing = ease(ramp(t, FINAL, FINAL + 6));
+  const dist = Math.max(s.h / 2 / tan, s.w / 2 / (tan * camera.aspect)) * (1 + arrive * 1.5);
   const yaw = s.yaw + (reduced ? 0 : Math.sin(t * 0.21) * 0.035);
-  camera.position.set(s.x + Math.sin(yaw) * dist, s.y + s.pitch * dist, Math.cos(yaw) * dist);
+  camera.position.set(s.x + Math.sin(yaw) * dist, s.y + (s.pitch + arrive * 0.42 + closing * 0.13) * dist, Math.cos(yaw) * dist);
   camera.lookAt(s.x, s.y, 0);
-  scene.fog.density = 0.2 / dist;
+  scene.fog.density = lerp(0.2 / dist, 0.0085, Math.max(arrive, closing));
+  crowns.material.color.setScalar(1 + arrive * 5);
+  pages.material.emissive.setHex(0x1c2836).multiplyScalar(arrive);
+  paintField(reduced ? (t >= 75 ? 400 : 0) : Math.round(ease(ramp(t, 76, FINAL + 7)) * 400));
   dust.rotation.y = reduced ? 0 : t * 0.012;
 
   /* documents */
@@ -440,6 +592,15 @@ function update(t) {
       row.scale.setScalar(Math.max(0.001, k));
     });
   });
+  /* the home stands below the lines that agree; it leaves while the file is held */
+  const homeIn = out(ramp(t, 1.2, 5)) * (1 - ease(ramp(t, 28, 30))) + ease(ramp(t, 73, 75));
+  const dark = ease(ramp(t, 19, 20.5)) * (1 - ease(ramp(t, 75.4, 76.6)));
+  house.visible = homeIn > 0.01 && gone < 0.98;
+  house.position.set(0, (portrait ? -8 : -3.15) - (1 - homeIn) * 5, 0.9 - gone * 70);
+  house.scale.setScalar(Math.max(0.001, homeIn) * (portrait ? 0.9 : 0.86));
+  house.rotation.y = reduced ? -0.35 : -0.35 + Math.sin(t * 0.3) * 0.15;
+  windows.emissiveIntensity = 1.5 * (1 - dark) + 0.02;
+
   world.updateMatrixWorld(true);
 
   beams.forEach((beam, r) => {
@@ -478,9 +639,13 @@ function update(t) {
   /* the hold closes, stays, then opens */
   const shut = out(ramp(t, 31, 33.2)), release = ease(ramp(t, 75.5, 79));
   hold.visible = t > 31 && release < 0.99;
-  hold.scale.setScalar(0.9 * (lerp(2.6, 1, shut) + release * 2.2));
-  if (portrait) hold.scale.y *= 1.35;
-  hold.position.set(0, -0.2, -0.9 - aside * 9);
+  // While others act it waits behind them: always centred for the camera, always below the words.
+  const behind = v3(s.x, s.y, 0).sub(camera.position);
+  const reachBack = behind.length() + 9;
+  const fit = Math.min(0.55, 0.9 * camera.aspect) * tan * reachBack / 6.55;
+  hold.scale.setScalar(lerp((portrait ? 0.9 : 0.8) * (lerp(2.6, 1, shut) + release * 2.2), fit, aside));
+  if (portrait) hold.scale.y *= lerp(1.35, 1, aside);
+  hold.position.set(0, -0.2 - (portrait ? 0 : 0.75), -0.9).lerp(behind.setLength(reachBack).add(camera.position), aside);
   teeth.rotation.z = reduced ? 0 : (shut - 1) * 1.6 + t * 0.03;
   ringB.rotation.z = -teeth.rotation.z;
   ringMaterial.emissive.set(RED).lerp(new THREE.Color(GOLD), made);
@@ -490,34 +655,41 @@ function update(t) {
 
   const sum = back(ramp(t, 33, 34.6)) * (1 - ramp(t, 39, 40));
   total.visible = sum > 0.01;
-  total.scale.setScalar(Math.max(0.001, sum) * 0.85);
-  total.position.set(0, portrait ? 0.5 : 0.35, 2.4);
+  total.scale.setScalar(Math.max(0.001, sum) * (portrait ? 0.85 : 0.74));
+  total.position.set(0, portrait ? 0.5 : -0.1, 2.4);
   /* witness */
   const w = out(ramp(t, 40.3, 42.8)) * (1 - ease(ramp(t, 49.4, 50.6)));
   witness.visible = w > 0.01;
   witness.position.set(portrait ? 0 : lerp(16, 6.2, w), portrait ? lerp(14, 3, w) : 0.4, 0);
-  crystal.rotation.set(t * 0.4, t * 0.55, 0);
+  insurer.rotation.y = -0.38 + (reduced ? 0 : Math.sin(t * 0.5) * 0.16);
   halo.rotation.x = Math.PI / 2.3 + Math.sin(t) * 0.12;
-  const dock = portrait ? v3(0, -2.4, 0.8) : v3(-2.6, 0.3, 0.8);
-  const source = witness.position.clone().add(v3(portrait ? 0 : -1.3, portrait ? -2.7 : 0, 0));
+  const dock = portrait ? v3(0, -2.4, 0.8) : v3(-0.6, 0.1, 0.8);
+  const source = witness.position.clone().add(v3(portrait ? 0 : -2.1, portrait ? -2.7 : -0.2, 0));
   const reach = out(ramp(t, 43, 44.6)) * (1 - ramp(t, 49, 49.8));
   span(wire, source, dock, reach);
   const travel = ease(ramp(t, 44.4, 47.4));
   binder.visible = t > 44.4 && t < 50.4;
   binder.position.lerpVectors(source, dock, travel);
   binder.rotation.y = (1 - travel) * Math.PI * 2;
+  stamp.scale.setScalar(Math.max(0.001, back(ramp(t, 47.4, 48.3))));
   binder.scale.setScalar(Math.max(0.001, (1 + 0.25 * back(ramp(t, 47.4, 48.4))) * (1 - ramp(t, 49.4, 50.4))));
 
-  /* two keys */
+  /* two keys: each goes in, then turns; the lock needs both */
   const kin = out(ramp(t, 50.3, 52.3)) * (1 - ease(ramp(t, 60.2, 61.4)));
+  lock.visible = kin > 0.01;
+  lock.scale.setScalar(Math.max(0.001, kin));
+  lock.position.set(0, 0.1, 0.9);
   [closer, approver].forEach((k, i) => {
     const side = i ? 1 : -1;
+    const push = ease(ramp(t, 52.4 + i * 3, 53.2 + i * 3)), turn = ease(ramp(t, 53.2 + i * 3, 54.4 + i * 3));
+    const far = lerp(14, 3.35 - push * 0.75, kin);
     k.visible = kin > 0.01;
-    k.position.set(portrait ? 0 : side * lerp(14, 3, kin), portrait ? side * -lerp(14, 2.9, kin) : 0.1, 1);
-    const turn = ease(ramp(t, 52.6 + i * 3, 54.2 + i * 3));
-    k.userData.turning.rotation.z = (1 - turn) * side * 2.2;
-    k.userData.turning.rotation.y = reduced ? 0 : Math.sin(t * 0.8 + i) * 0.18;
-    k.userData.ring.material.emissiveIntensity = 0.06 + 0.55 * turn;
+    k.position.set(portrait ? 0 : side * far, portrait ? side * -far : 0.1, 0.9);
+    k.userData.aim.rotation.z = portrait ? side * Math.PI / 2 : i ? Math.PI : 0;
+    k.userData.turning.rotation.x = (i ? Math.PI : 0) + (1 - turn) * -Math.PI / 2 * (i ? -1 : 1);
+    k.userData.label.position.set(portrait ? 2.3 : side * 1.3, portrait ? side * -1.4 : -1.35, 0);
+    k.userData.shine.emissiveIntensity = 0.05 + 0.28 * turn;
+    lamps[i].emissiveIntensity = 1.7 * turn;
   });
 
   /* chain */
@@ -545,10 +717,11 @@ function update(t) {
   const k = portrait ? Math.min(view.w / 9.4, view.h / 19) : Math.min(view.w / 20, view.h / 11.25);
   captions.forEach((cap, i) => {
     const start = CHAPTERS[i].at, end = CHAPTERS[i + 1].at;
-    const inK = out(ramp(t, start + 0.5, start + 1.9)), outK = ramp(t, end - 0.7, end);
+    const late = i ? 0 : 1.6;    // let the field be seen before the first words
+    const inK = out(ramp(t, start + 0.5 + late, start + 1.9 + late)), outK = ramp(t, end - 0.7, end);
     const alpha = t >= start && t < end ? inK * (1 - outK) : 0;
     cap.line.fade(alpha);
-    cap.note.fade(alpha * ramp(t, start + 1.6, start + 2.6));
+    cap.note.fade(alpha * ramp(t, start + 1.6 + late, start + 2.6 + late));
     cap.line.scale.setScalar(k);
     cap.note.scale.setScalar(k);
     const top = view.h / 2 - 0.45 * k;
@@ -562,12 +735,13 @@ function update(t) {
   finale.mark.position.z = (1 - out(f)) * -40;
   finale.mark.rotation.y = reduced ? 0 : Math.sin(t * 0.35) * 0.09;
   finale.mark.fade(f);
+  finale.plinth.material.opacity = ramp(t, FINAL + 1.4, FINAL + 2.6);
   finale.motto.fade(ramp(t, FINAL + 1.8, FINAL + 3));
   finale.small.fade(ramp(t, FINAL + 3, FINAL + 4));
 
   /* controls */
   const done = t >= FINAL + 3;
-  enter.visible = replay.visible = done;
+  enter.visible = meet.visible = replay.visible = done;
   skip.visible = t < FINAL;
   pause.visible = !reduced && !done && playing;
   play.visible = !reduced && !done && !playing;
@@ -576,7 +750,7 @@ function update(t) {
   progress.scale.x = Math.max(0.001, (view.w * 0.96) * clamp(t / END));
   progress.position.x = -view.w * 0.48 + progress.scale.x / 2;
   const list = buttons();
-  for (const bt of [skip, pause, play, nextStill, sound, enter, replay]) bt.position.z = list[focus] === bt ? 0.25 : 0;
+  for (const bt of [skip, pause, play, nextStill, sound, enter, meet, replay]) bt.position.z = list[focus] === bt ? 0.25 : 0;
 
   if (c !== lastChapter) {
     lastChapter = c;
@@ -614,11 +788,19 @@ if (params.has("t")) playing = false;
 resize();
 document.body.dataset.ready = "1";
 
-let last = performance.now();
+let last = performance.now(), frames = 0, slow = 0, spent = 0;
 renderer.setAnimationLoop((stamp) => {
-  const dt = Math.min(0.25, Math.max(0, (stamp - last) / 1000));
+  const gap = Math.max(0, (stamp - last) / 1000);
   last = stamp;
-  if (!playing || document.hidden) return;
-  now = Math.min(END, now + dt);
+  // At the end nothing moves, so nothing is drawn until something is asked for.
+  if (!playing || document.hidden || now >= END) { frames = slow = spent = 0; return; }
+  now = Math.min(END, now + Math.min(0.25, gap));
   render();
+  // Judge a run of frames, not one: a single stall (a shader compiling) is not a slow machine.
+  frames += 1; spent += gap;
+  if (gap > SLOW_FRAME) slow += 1;
+  if (frames < 24 && (frames < 4 || spent < 1)) return;
+  const tooSlow = slow / frames > 0.75;
+  frames = slow = spent = 0;
+  if (tooSlow && quality < QUALITY.length - 1) { quality += 1; applyQuality(); resize(); }
 });

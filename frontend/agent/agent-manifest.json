@@ -5,7 +5,7 @@
       "name": "verdict_closing_desk",
       "front_man": "closing_desk",
       "hocon": "./verdict_closing_desk.network.json",
-      "description": "Public read-only closing desk for synthetic demonstration cases: case status, scoped evidence findings, outstanding evidence requirements, deterministic tolerance findings explanation, permitted audit summary and review/authorization status.",
+      "description": "Answers questions about home closings that are on hold: what is wrong with the final bill, what the lender owes the buyer, what is still missing, and whether a person has to decide. It only reads. The people and loans are made up.",
       "tags": [
         "agentified-website",
         "mortgage-closing",
@@ -13,11 +13,12 @@
         "read-only"
       ],
       "sample_queries": [
-        "What is the status of SYN-DEMO-0001?",
-        "Why is SYN-DEMO-0001 held, and what is the cure amount?",
-        "What evidence is still outstanding on SYN-DEMO-0002?",
-        "Is any proposal on SYN-DEMO-0003 waiting for human approval?",
-        "Is the audit chain for SYN-DEMO-0001 valid?"
+        "Why is SYN-DEMO-0001 on hold, and what does the lender owe the buyer?",
+        "What is still missing on SYN-DEMO-0002?",
+        "Is a correction on SYN-DEMO-0003 waiting for a person to approve it?",
+        "Has anyone changed the history of SYN-DEMO-0001?",
+        "Where does SYN-DEMO-0004 stand right now?",
+        "What would the insurance company need to send for a binder?"
       ]
     }
   ],
@@ -26,11 +27,14 @@
     "mock": false,
     "byok_router": "https://api.otari.ai/api/v1"
   },
-  "allowed_peers": [],
+  "allowed_peers": [
+    "http://localhost:8082",
+    "http://[::1]:8083"
+  ],
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "The public closing desk contacts no partner site. It reads only this origin's public read-only synthetic endpoints."
+    "note": "The public closing desk may ask these two simulated partner sites which evidence fields they return. The visitor agrees before each contact, and the page accepts only their read actions."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",
@@ -40,7 +44,7 @@
     "reason": "The network runs in the visitor's browser. The control plane's capability MCP server at /mcp accepts only human-authorized, run-scoped credentials and is not a public facade."
   },
   "theme": {
-    "primary": "#2f5d50"
+    "primary": "#e0c28d"
   },
   "linking": {
     "protocol": "nsdeploy-link/v1",

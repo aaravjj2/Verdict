@@ -1,0 +1,6 @@
+Lettering for the 3D introduction, built by tools/make_intro_letters.py. All under the SIL Open Font License 1.1.
+
+gentilis_regular, gentilis_bold   Gentilis, Copyright (c) SIL International 2003-2008, trimmed to printable ASCII.
+                                  The full licence text is inside each file (license_description).
+figures_mono                      Outlines converted from IBM Plex Mono, Copyright 2017 IBM Corp.
+                                  Full licence text: ../../fonts/OFL-ibmplexmono.txt

@@ -9,6 +9,7 @@ import http.cookiejar
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -22,7 +23,7 @@ from fastapi.testclient import TestClient
 from mortgage.api.app import create_app
 from mortgage.config import ConfigError, validate
 from mortgage.db import ROOT, Database, Settings
-from mortgage.demo_workspace import public_view, write_manifest
+from mortgage.demo_workspace import public_view, read_manifest, renew_lapsed_correction, write_manifest
 
 sys.path.insert(0, str(ROOT / "tools"))
 from serve import reset_demo_directory  # noqa: E402
@@ -262,6 +263,29 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
         assert "Casey Closer" in trail["actor_names"].values()
         assert "Avery Administrator" not in trail["actor_names"].values()
         assert all("actor_names" not in event for event in trail["items"])
+
+        # The correction lapses an hour after it is proposed. Until someone decides, the demo submits it again.
+        def renew() -> str | None:
+            return renew_lapsed_correction(base, base, read_manifest(tmp_path / "demo" / "demo.json"))
+
+        def pending() -> list[dict]:
+            return [p for p in get(f"/v1/loans/{approval['loan_id']}/proposals")["items"] if p["status"] == "PENDING_REVIEW"]
+
+        first, = pending()
+        assert renew() == first["expires_at"] and pending() == [first]
+        lapsed = "2020-01-01T00:00:00.000000Z"
+        with sqlite3.connect(tmp_path / "demo" / "verdict.db", timeout=30) as conn:
+            conn.execute("UPDATE proposal SET expires_at = ? WHERE proposal_id = ?", (lapsed, first["proposal_id"]))
+        conn.close()
+        assert pending() == []
+        until = renew()
+        second, = pending()
+        assert second["proposal_id"] != first["proposal_id"] and second["expires_at"] == until
+        assert second["preview"] == first["preview"]
+        decision = {"decision": "REJECT", "intent_hash": second["intent_hash"], "expected_version": second["expected_version"]}
+        opener.open(urllib.request.Request(f"{base}/v1/proposals/{second['proposal_id']}/decisions", json.dumps(decision).encode(),
+                                           {**headers, "Idempotency-Key": "demo-reject-1"}))
+        assert renew() is None and pending() == []  # a person decided; the demo leaves the case alone
         insurer = next(p for p in workspace["personas"] if p["role"] == "insurance_peer")
         with httpx.Client(base_url=base, headers=headers) as peer:
             assert peer.get("/v1/session/status").json() == {"signed_in": False}

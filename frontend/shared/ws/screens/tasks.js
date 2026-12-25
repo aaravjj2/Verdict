@@ -7,6 +7,7 @@ import {
   api, comp, esc, isPeer, can, role, shortDate, titleCase,
   badge, toneFor, paint, skeleton, loading, errorNotice, wireRetry, notice, toast,
   plural, busy, me, taskReceipt,
+  showTop, signInAgain,
 } from "../core.js";
 import { taskFields } from "../../../lib/contracts.js";
 import { comparePriority } from "./portfolio.js";
@@ -34,8 +35,8 @@ export async function viewTasks() {
   paint(skeleton(4));
   try {
     const [queuePage, loansPage] = await Promise.all([
-      api.queue({ mine: true, limit: 100 }),
-      api.portfolio({ limit: 100 }),
+      api.queue({ mine: true, limit: 500 }),
+      api.portfolio({ limit: 500 }),
     ]);
     const loans = (loansPage.items || []).sort(comparePriority);
     const withRequests = loans.filter(l => l.open_task_count).concat(loans.filter(l => !l.open_task_count).slice(0, 8));
@@ -62,7 +63,7 @@ function requestTable(requests, ledger = false) {
       <a class="btn" href="#/loans">Open a case</a></div>`;
   }
   return `<table class="dt${ledger ? " dt--l" : ""}">
-    <caption class="sr-only">Evidence requests issued by this organisation</caption>
+    <caption class="sr-only">Evidence requests issued by this organization</caption>
     <thead><tr><th>Case</th><th>Request</th><th>State</th><th>Submitted</th><th>Expires</th></tr></thead>
     <tbody>${requests.map((task) => `<tr>
       <td data-label="Case"><a href="#/loans/${esc(task.loanId || task.loan_id)}/requests">${esc(task.loanRef || "Case")}</a></td>
@@ -140,7 +141,7 @@ const hints = {
   binder_status: "Bound confirms coverage. Pending means unconfirmed. Exception flags an issue. Cancelled ends coverage.",
   coverage_amount_minor: "Dwelling coverage limit in dollars, for example $450,000.00. Required when bound.",
   annual_premium_minor: "The yearly cost of this policy in dollars.",
-  effective_date: "The date coverage starts.",
+  effective_date: "The date coverage starts. Required when bound.",
   open_exception: "Describe any unresolved issue with the policy. Leave blank if none.",
   amount_minor: "Enter the corrected fee in dollars and cents.",
 };
@@ -193,7 +194,7 @@ export async function viewTask(taskId) {
   if (!task) {
     paint(`<div class="page peer">
       <header class="peer__head"><p class="kicker">Evidence request</p><h1>Nothing is assigned to this account.</h1>
-        <p class="lede">A request appears here when a closing team assigns one to your organisation. It is scoped to one case.</p></header>
+        <p class="lede">A request appears here when a closing team assigns one to your organization. It is scoped to one case.</p></header>
       ${me().peer ? "" : `<a class="btn" href="#/overview">Back to the workspace</a>`}
     </div>`);
     return;
@@ -220,8 +221,8 @@ function ended(error) {
       <section class="panel">
         <div class="panel__head"><h2>What this does not change</h2><span>Preserved</span></div>
         <p>Evidence you already submitted stays on the lender's case and in its audit record. Ending access withdraws the request; it does not erase the record or alter a lender figure.</p>
-        <p class="fine">Only this request is affected. Any other request assigned to your organisation keeps working.</p>
-        ${signedOut ? `<a class="btn btn--primary" href="signin.html?next=app.html">Sign in again</a>` : ""}
+        <p class="fine">Only this request is affected. Any other request assigned to your organization keeps working.</p>
+        ${signedOut ? `<a class="btn btn--primary" href="${signInAgain()}">Sign in again</a>` : ""}
       </section>
       <aside class="peer__side">
         <section class="panel panel--quiet">
@@ -317,9 +318,12 @@ function wirePeer(task) {
     if (hint) hint.textContent = BINDER_STATUS[status] || hints.binder_status;
     const cov = form.elements.coverage_amount_minor;
     if (!cov) return;
-    cov.required = status === "BOUND";
-    cov.labels[0].textContent = cov.required ? "Coverage amount *" : "Coverage amount";
-    cov.removeAttribute("aria-invalid");
+    for (const [node, label] of [[cov, "Coverage amount"], [form.elements.effective_date, "Effective date"]]) {
+      if (!node) continue;
+      node.required = status === "BOUND";
+      node.labels[0].textContent = node.required ? `${label} *` : label;
+      node.removeAttribute("aria-invalid");
+    }
     form.querySelector("#task-error").replaceChildren();
   };
   form.elements.binder_status?.addEventListener("change", syncCoverageRequired);
@@ -371,7 +375,12 @@ function wirePeer(task) {
         toast(result.state === "VALIDATED" ? "Evidence submitted" : "Submitted with reasons", result.state === "VALIDATED" ? "ok" : "warn");
         paint(peer(fresh));
         wirePeer(fresh);
+        showTop();
       } catch (error) {
+        if (error.code === "TASK_STALE") {
+          errorBox.innerHTML = notice("This request is closed", "<p>The case changed what this request asked about, so your answer was not recorded. Ask the closing team for a new request.</p>", "warn");
+          return;
+        }
         errorBox.innerHTML = errorNotice(error, { retry: "Try again" });
         wireRetry(() => form.requestSubmit());
       }

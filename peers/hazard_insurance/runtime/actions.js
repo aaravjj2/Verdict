@@ -60,6 +60,32 @@ export function actionBindings(component) {
 export function proposalRefs(result) {
   return (result?.presentation?.components || []).flatMap(c => actionBindings(c).map(b => b.action));
 }
+// The sly_data keys an action may read or write, from its definition's
+// slyData: {reads: [...], writes: [...]}. Missing lists are empty.
+const slyKey = /^[A-Za-z_][\w-]{0,63}$/;
+export function slyDataPolicy(policy) {
+  const lists = { reads: [], writes: [] };
+  if (policy === undefined || policy === null) return lists;
+  if (!plain(policy)) throw new Error("slyData must be an object with reads and writes.");
+  for (const kind of ["reads", "writes"]) {
+    const keys = policy[kind] ?? [];
+    if (!Array.isArray(keys) || keys.some(k => typeof k !== "string" || !slyKey.test(k) || badKeys.has(k))) throw new Error(`slyData.${kind} must list sly_data keys.`);
+    lists[kind] = [...new Set(keys)];
+  }
+  return lists;
+}
+
+// The listed keys of sly_data that have a value, and nothing else. As in neuro-san, a
+// field set to null counts as missing, so writing null changes nothing.
+export function pickSlyData(slyData, keys) {
+  const out = {};
+  if (!plain(slyData)) return out;
+  for (const key of keys || []) {
+    if (Object.hasOwn(slyData, key) && slyData[key] !== null && slyData[key] !== undefined) out[key] = slyData[key];
+  }
+  return out;
+}
+
 export function actionContext(catalog) {
   if (!catalog.length) return "\nNo browser actions are registered for this network. Forms can collect information only. Do not say availability/menu data was checked or an operation ran. Report missing integration explicitly. Validated proposals from children may still be relayed.\n";
   return `\nCRUSE browser actions (proposals only; these are NOT tool calls):\n${JSON.stringify(catalog)}\nReturn proposals in the ordinary version:1 cruse-ui components. A ready action is {kind:"action",id:"save",action:"EXACT ref",label:"Save",arguments:{...}}. A form may have submit:{actions:[{action:"EXACT ref",arguments:{knownValue:123},inputs:{argumentName:"fieldName"}}]}. inputs maps argument names to top-level form field names, not expressions. Use inputSchema for field types, enum choices and constraints. Preserve exact action references from this catalog or validated child proposals. Consolidate child/local forms and their submit.actions into one form where useful. Keep the mappings when renaming fields. An action proposal never means completion. Submission is executed by the browser after user review; only returned receipts establish results. Do not collect passwords, tokens or payment credentials in CRUSE. Never invent handlers, destinations or successful receipts.`;
@@ -68,7 +94,7 @@ export function actionContext(catalog) {
 export class ActionRegistry {
   constructor() { this.entries = new Map(); this.sequence = 0; this.discoveryIssues = []; }
   register(scope, definition, execute = definition.execute) {
-    const { name, description, inputSchema, outputSchema, effect = "write", availability = "local-only", callerOrigins = [], timeoutMs = 180000, confirmsInWindow = false } = cloneData(definition);
+    const { name, description, inputSchema, outputSchema, effect = "write", availability = "local-only", callerOrigins = [], timeoutMs = 180000, confirmsInWindow = false, slyData } = cloneData(definition);
     if (!/^[A-Za-z][\w-]{0,79}$/.test(name || "") || !description || typeof execute !== "function") throw new Error("Action requires name, description and execute function.");
     if (!["read", "write", "irreversible"].includes(effect) || !["local-only", "bridge", "top-level"].includes(availability)) throw new Error("Invalid action policy.");
     if (!Array.isArray(callerOrigins) || callerOrigins.some(o => o !== "*" && new URL(o).origin !== o)) throw new Error("callerOrigins must contain exact origins.");
@@ -80,7 +106,10 @@ export class ActionRegistry {
     if (this.entries.has(ref)) throw new Error(`Duplicate action: ${name}`);
     // confirmsInWindow: the action shows its own confirmation. Only a bridge in the site's
     // own top-level window honors it (action-transport.js).
-    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, ...scope, execute };
+    // slyData: the private sly_data keys the action reads and writes. Values pass outside
+    // the model's messages: the action gets them in its context and returns them in its
+    // result's sly_data field, which the runtime takes out before the model sees it.
+    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), ...scope, execute };
     this.entries.set(ref, entry);
     return ref;
   }
@@ -138,14 +167,23 @@ export class ActionRegistry {
       const { entry, args } = plan[i];
       const requestId = `${invocationId}:${i}`;
       const controller = new AbortController();
+      // Only the keys the action reads, which the caller put on the plan.
+      const slyData = pickSlyData(plan[i].slyData, entry.slyData.reads);
       let timer;
       try {
-        const result = cloneData(await Promise.race([
-          Promise.resolve().then(() => entry.execute(cloneData(args), { requestId, signal: controller.signal })),
+        const returned = cloneData(await Promise.race([
+          Promise.resolve().then(() => entry.execute(cloneData(args), { requestId, signal: controller.signal, slyData: cloneData(slyData) })),
           new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error("Action timed out; outcome unknown. Check the site before retrying.")); }, entry.timeoutMs); }),
         ]));
+        // The result's sly_data goes on the receipt, apart from the result the model reads.
+        let result = returned;
+        let written = null;
+        if (plain(returned) && Object.hasOwn(returned, "sly_data")) {
+          ({ sly_data: written, ...result } = returned);
+          written = pickSlyData(written, entry.slyData.writes);
+        }
         if (entry.outputSchema) validateData(entry.outputSchema, result, "result");
-        receipts.push({ action: entry.ref, requestId, status: "succeeded", result });
+        receipts.push({ action: entry.ref, requestId, status: "succeeded", result, ...(written ? { slyData: written } : {}) });
       } catch (error) {
         // The server may have committed before the connection failed. Never retry.
         receipts.push({ action: entry.ref, requestId, status: "unknown", error: String(error.message || error) });

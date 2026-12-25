@@ -1,6 +1,7 @@
 // Mounts the agent runtime inside the workspace's Agents tab (js/agent/console.js calls
 // AssistantMount.start once, then moves the mount between route renders, so a running
 // turn survives navigation). The mount markup is assistant-section.html's, built in code.
+import { watchAnswers } from "./js/agent/answers.js";
 import { binding } from "./js/agent/binding.js";
 import { Inference } from "./js/agent/inference.js";
 import { SpecGuard } from "./js/agent/spec-guard.js";
@@ -66,6 +67,7 @@ export class AssistantMount {
         ...options,
       });
       AssistantMount.engine = booted.engine;
+      watchAnswers(booted.engine);
       Inference.setRouter(() => booted.engine.userRouter?.baseUrl || booted.engine.top?.llm?.baseUrl || "");
       AssistantMount.defaultReview = booted.engine.onActionConfirm;
       booted.engine.onActionConfirm = AssistantMount.review;

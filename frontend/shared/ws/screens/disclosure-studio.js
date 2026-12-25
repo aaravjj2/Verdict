@@ -58,7 +58,7 @@ export function disclosureRows(left, right) {
   return rows.sort((x,y) => Number(y.changed || !!y.oneSide) - Number(x.changed || !!x.oneSide));
 }
 
-// Row numbers shift when a fee is added. Standard PDFs need a unique matching section and label.
+// Row numbers shift when a fee is added. Official forms need a unique matching section and name; the server says the name.
 function feeIndex(record) {
   const groups = new Map(), index = new Map();
   for (const field of record.fields) {
@@ -77,7 +77,7 @@ function feeIndex(record) {
       if (typeof key !== "string" || !key || !known(group.fee_key)) continue;
     } else {
       if (!known(group.section) || !group.section.normalized_value || !group.label?.normalized_value) continue;
-      key = `section:${group.section.normalized_value}:${group.label.normalized_value}`;
+      key = `section:${group.label.fee_name || `${group.section.normalized_value}:${group.label.normalized_value}`}`;
     }
     index.set(key, index.has(key) ? null : group);
   }
@@ -211,7 +211,7 @@ function renderComparison(host, evidence, rows, loanId, status) {
     position = 0;
     next.disabled = !differences.length;
     host.querySelector("[data-studio-empty]").hidden = Boolean(visible.length);
-    host.querySelector("[data-studio-summary]").textContent = `${visible.length} shown · ${differences.length} differences. Fees match by key or by a unique section and exact label. Unpaired amounts have no calculated change. Source links open the recorded field. Page numbers appear only when recorded.`;
+    host.querySelector("[data-studio-summary]").textContent = `${visible.length} shown · ${differences.length} differences. Fees match by key, or by section and a name used once. A minus sign on cash to close means it is paid to the borrower. Unpaired amounts have no calculated change. Source links open the recorded field. Page numbers appear only when recorded.`;
   }
   search.oninput = mode.onchange = filter;
   next.onclick = () => {

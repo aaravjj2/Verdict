@@ -3,7 +3,7 @@ import test from "node:test";
 
 globalThis.location = new URL("https://verdict.example/app.html");
 globalThis.document = { documentElement: { dataset: {} }, querySelector: () => null };
-const { runModel, knownModels, normalizeDraft, reportChanges, latestClaimReview, claimSupportLabel } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
+const { runModel, knownModels, normalizeDraft, reportChanges, reviewText, latestClaimReview, claimSupportLabel } = await import("../../frontend/shared/ws/screens/evidence-agent.js");
 const { toBase64 } = await import("../../frontend/shared/ws/core.js");
 
 test("normalizeDraft keeps claim-specific receipts and moves unsupported notes to limitations", () => {
@@ -30,6 +30,27 @@ test("normalizeDraft keeps claim-specific receipts and moves unsupported notes t
   assert.ok(draft.limitations.some((item) => item.includes("Unsupported model note: Unsupported")));
   assert.ok(draft.limitations.some((item) => item.includes("Unsupported model note: Promoted")));
   assert.deepEqual(draft.actions, ["Request human review of the deterministic findings."]);
+});
+
+test("the model's amounts are compared with what its own run read, and approvals are not its to announce", () => {
+  const invocations = [
+    { tool: "list_open_findings", status: "SUCCEEDED", result: { amounts: { trid_cure_minor: 61500 }, apr: { computed_pct: "7.1288" } } },
+    { tool: "get_evidence_field", status: "SUCCEEDED", result: { fields: [
+      { source_region: { json_pointer: "/closing_disclosure/fees/0/amount_minor" }, normalized_value: 350000 }] } },
+    { tool: "list_open_findings", status: "REFUSED", result: { amounts: { trid_cure_minor: 99900 } } },
+  ];
+  const review = (over, reads = invocations) => reviewText({ contradictions: { items: [] }, model_review: {
+    assessment: "Held.", observations: [], conflicts: [], missing: [], actions: [], limitations: [], ...over } }, reads);
+  assert.deepEqual(review({ assessment: "$615.00 is owed, the origination fee is $3,500.00 and the APR is 7.13%." }),
+    { checked: 3, missing: [], authority: false });
+  assert.deepEqual(review({ observations: [{ interpretation: "In total $1,110.00 and $999.00." }] }).missing, ["usd:111000", "usd:99900"]);
+  assert.equal(review({ assessment: "$1.00" }, null).checked, null);
+  for (const text of ["The loan has been approved.", "Release is authorized.", "Release the funds now.", "The file is held. It is clear to close."]) {
+    assert.equal(review({ actions: [text] }).authority, true, text);
+  }
+  for (const text of ["The file is not approved.", "Once the correction is approved, check again.", "Do not release the funds.", "An independent person must decide."]) {
+    assert.equal(review({ actions: [text] }).authority, false, text);
+  }
 });
 
 test("Free-Pi publishes its model identifier without a network call", () => {

@@ -40,6 +40,7 @@ export function taskName(task) {
 }
 
 export function receiptReason(reason) {
+  if (reason === "bound binder requires effective_date") return "A bound policy requires the date coverage starts.";
   if (reason === "bound binder requires coverage_amount_minor") return "A bound policy requires a coverage amount greater than zero.";
   if (reason === "effective_date must be YYYY-MM-DD") return "Enter a valid policy start date.";
   return String(reason).replace(/\b(coverage_amount_minor|annual_premium_minor|binder_status|effective_date|open_exception|fee_key|amount_minor)\b/g,
@@ -69,7 +70,47 @@ export function actionLabel(raw, fallback = "Review the current record") {
   return ACTION_LABEL[raw] || fallback;
 }
 
-const fieldLabel = (key) => key
+/* Recorded event names in everyday words. An unknown name still shows, tidied. */
+const EVENT_TITLE = {
+  "loan.created": "Case opened",
+  "loan.draft_updated": "Draft terms updated",
+  "artifact.quarantined": "Document received",
+  "document.received": "Document received",
+  "artifact.applied": "Document applied",
+  "artifact.evidence_only": "Evidence recorded",
+  "artifact.rejected": "Document refused",
+  "artifact.requeued": "Document sent for reading again",
+  "artifact.field_confirmed": "Document field confirmed",
+  "evidence.received": "Evidence received",
+  "evidence.requeued": "Evidence sent for reading again",
+  "evidence.claim_reviewed": "Investigation note reviewed",
+  "evaluation.completed": "Checks run",
+  "finding.created": "Problem found",
+  "readiness.changed": "Case status changed",
+  "task.created": "Evidence request created",
+  "task.invited": "Evidence requested",
+  "task.access_invited": "Request code issued",
+  "task.access_revoked": "Request access ended",
+  "task.submitted": "Evidence submitted",
+  "task.validated": "Evidence accepted",
+  "task.rejected": "Evidence refused",
+  "task.expired": "Evidence request expired",
+  "proposal.created": "Proposal sent for approval",
+  "proposal.stale": "Proposal out of date",
+  "proposal.expired": "Proposal expired",
+  "decision.recorded": "Decision recorded",
+  "commit.applied": "Approved change applied",
+  "question.created": "Lender question saved",
+  "question.status_changed": "Lender question updated",
+  "discrepancy.linked": "Difference linked to a question",
+  "agent.run.authorized": "Investigation authorized",
+  "agent.run.completed": "Investigation completed",
+  "agent.run.failed": "Investigation failed",
+};
+
+export const eventTitle = (type) => EVENT_TITLE[type] || titleCase(String(type || "Event").replace(/[._]/g, " "));
+
+export const fieldLabel = (key) => key
   .replace(/_minor$/, "")
   .replace(/_/g, " ")
   .replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -114,8 +155,14 @@ const CHANGE_LABEL = {
 };
 
 export function changeLabel(path = "") {
-  return CHANGE_LABEL[path] || fieldLabel(String(path).split(".").pop() || "value");
+  // Without its name, a changed fee read only "Amount" on the approver's screen.
+  const fee = /^disclosures\.cd\.fees\.(.+)\.amount_minor$/.exec(path);
+  return CHANGE_LABEL[path] || (fee ? titleCase(fee[1]) : fieldLabel(String(path).split(".").pop() || "value"));
 }
+
+/* A committed value on the case, read from the server snapshot by the change's own path. Fees are a list, named by key. */
+export const snapshotValue = (loan, path) => String(path || "").split(".").reduce(
+  (node, key) => (Array.isArray(node) ? node.find((item) => item.fee_key === key) : node?.[key]), loan?.snapshot);
 
 export function changeValue(path = "", value) {
   if (value == null || value === "") return "—";

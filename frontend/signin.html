@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Enter the instrument · Verdict</title>
+<link rel="icon" type="image/svg+xml" href="agent/favicon.svg">
+<title>Sign in · Verdict</title>
 <meta name="description" content="Sign in to the Verdict closing workspace, or accept a single-use invitation.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="access.css">
@@ -18,18 +19,18 @@
     </a>
     <div class="access__statement">
       <p class="eyebrow">Workspace · closing integrity</p>
-      <h1>The record is already<br><em>in tension.</em></h1>
-      <p>The estimate and the disclosure are on the bench. Enter to examine the difference, request only the
-        evidence the file needs, and record an independent decision. Nothing here releases funds.</p>
+      <h1>The file is held.<br><em>Find out why.</em></h1>
+      <p>Compare the estimate with the final bill, ask for the papers that are missing, and have a second
+        person approve the correction. No money moves here.</p>
       <ol class="access__route" aria-label="Access route">
         <li><span>01</span><b>Invitation</b><small>A single-use code from your administrator.</small></li>
-        <li><span>02</span><b>Workspace</b><small>Your role decides what the server permits.</small></li>
-        <li><span>03</span><b>First file</b><small>Terms, Loan Estimate, then the closing record.</small></li>
+        <li><span>02</span><b>Workspace</b><small>Your role decides what you can see and do.</small></li>
+        <li><span>03</span><b>First file</b><small>The loan terms, the estimate, then the final bill.</small></li>
       </ol>
     </div>
     <div class="access__foot">
-      <span>Local synthetic workspace</span>
-      <span>HTTP-only session<br>No funds released</span>
+      <span>Made-up people and loans</span>
+      <span>No money moves here</span>
     </div>
   </aside>
 
@@ -38,18 +39,16 @@
     <div class="access__inner">
       <p class="eyebrow" id="panel-eyebrow">Workspace access</p>
       <h1 id="panel-title">Sign in</h1>
-      <p class="access__lede" id="panel-lede">Use the organisation identifier, subject and passphrase issued to you.
-        The browser receives a session cookie; no identity is stored in the page.</p>
+      <p class="access__lede" id="panel-lede">Use the organization ID, user ID and passphrase you were given.</p>
 
       <section class="demo" id="demo-personas" aria-labelledby="demo-title" hidden>
         <p class="demo__flag"><span>Synthetic demonstration</span><span id="demo-org"></span></p>
         <h2 id="demo-title">Enter as one of the people on the file.</h2>
-        <p class="demo__lede" id="demo-lede">Four synthetic cases are already in motion. Each role sees only what the server grants it.</p>
+        <p class="demo__lede" id="demo-lede">Four sample cases are already under way. Each person sees only what their job allows.</p>
         <div id="demo-status" role="status" aria-live="polite"></div>
         <ol class="demo__people" id="demo-people"></ol>
-        <p class="demo__fine">Synthetic people, synthetic loans, sessions issued by this server. Signing in uses the
-          ordinary session endpoint; nothing here releases funds or documents.</p>
-        <p class="demo__or"><span>or use issued credentials</span></p>
+        <p class="demo__fine">The people and loans are made up. Nothing here moves money or releases a document.</p>
+        <p class="demo__or"><span>or sign in with your own account</span></p>
       </section>
 
       <div class="tabs" role="tablist" aria-label="Access method">
@@ -62,13 +61,13 @@
       <section id="pane-signin" role="tabpanel" aria-labelledby="tab-signin">
         <form id="signin-form" novalidate>
           <div class="field" id="f-tenant">
-            <label for="tenant_id">Organisation <span class="req">*</span></label>
+            <label for="tenant_id">Organization ID <span class="req">*</span></label>
             <input id="tenant_id" name="tenant_id" autocomplete="organization" aria-describedby="tenant-hint tenant-error" required>
-            <p class="hint" id="tenant-hint">On your invitation as <span class="mono">org-…</span>. It identifies the workspace, not the person.</p>
+            <p class="hint" id="tenant-hint">On your invitation as <span class="mono">org-…</span>. It names the company, not the person.</p>
             <p class="error" id="tenant-error" role="alert"></p>
           </div>
           <div class="field" id="f-subject">
-            <label for="subject">Your subject <span class="req">*</span></label>
+            <label for="subject">User ID <span class="req">*</span></label>
             <input id="subject" name="subject" autocomplete="username" aria-describedby="subject-hint subject-error" required>
             <p class="hint" id="subject-hint">The account name your administrator assigned, for example <span class="mono">closer-account</span>.</p>
             <p class="error" id="subject-error" role="alert"></p>
@@ -101,12 +100,12 @@
           <div id="invite-error" role="alert"></div>
           <button class="button button--primary" type="submit">Accept and enter the workspace</button>
         </form>
-        <p class="access__note">A counterparty invitation lands directly on the one evidence request assigned to that account.
-          The workspace is scoped by the server; this page does not choose a case.</p>
+        <p class="access__note">If you were invited to answer one request, such as an insurer sending proof of cover, you go
+          straight to that request and see nothing else.</p>
       </section>
 
       <p class="access__note"><a class="text-link" data-local-demo hidden>Try the synthetic demo</a></p>
-      <p class="access__legal">No public registration. Organisations are created by an operator; staff arrive by invitation.
+      <p class="access__legal">You cannot register here. Each company is set up by the operator, and its staff join by invitation.
         <a href="#" id="switch-link">Accept an invitation</a>.</p>
     </div>
   </main>

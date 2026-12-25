@@ -79,3 +79,19 @@ test("insurance is only named as a cause when a hazard finding actually blocks",
   assert.match(a, /insurance/i, `hazard blocker must be named: ${a}`);
   assert.doesNotMatch(b, /binder/i, `binder claimed without a hazard blocker: ${b}`);
 });
+
+test("a wrong amount financed is named as such, not as an understated finance charge", async () => {
+  const wrong = { ...finding("FINANCE_CHARGE", "Finance charge", 4000),
+    inputs: { threshold_minor: 10000, disclosed_amount_financed_minor: 0 }, intermediates: { amount_financed_minor: 40850000 } };
+  const text = sentence(frame(data([wrong], { finance_charge_understatement_minor: 4000 }), "examine"));
+  assert.match(text, /Amount financed is disclosed as \$0\.00; the loan's figures give \$408,500\.00/);
+  assert.doesNotMatch(text, /understated/);
+});
+
+test("a check that could not be done never states a result", async () => {
+  const { findingHeadline } = await import("../../frontend/shared/ws/core.js");
+  for (const rule_id of ["TRID_ZERO", "TRID_TEN", "TRID_CURE", "APR_REGULAR", "FINANCE_CHARGE"]) {
+    const text = findingHeadline({ rule_id, status: "UNKNOWN", intermediates: {}, inputs: {} }, loan());
+    assert.match(text, /could not be checked: information is missing$/);
+  }
+});

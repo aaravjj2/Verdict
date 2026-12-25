@@ -1,0 +1,30 @@
+# The hosted showcase on Vercel: one container that answers requests and runs the worker while it is awake.
+# Everything durable, uploaded files included, is in PostgreSQL: copies of this container share no disk, and an idle
+# one is stopped. See deploy/VERCEL.md. For your own server use Dockerfile and deploy/compose.showcase.yml instead.
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS build
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --extra postgres --no-install-project
+COPY src ./src
+COPY db ./db
+COPY fixtures ./fixtures
+COPY frontend ./frontend
+COPY README.md ./
+RUN uv sync --locked --no-dev --extra postgres
+
+FROM python:3.13-slim-bookworm
+RUN groupadd --system verdict && useradd --system --gid verdict --home /app --shell /usr/sbin/nologin verdict
+WORKDIR /app
+COPY --from=build --chown=verdict:verdict /app /app
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    APP_ENV=production DEMO_MODE=false SHOWCASE_MODE=true SERVE_FRONTEND=true STATIC_DEMO_TOKENS=false FRONTEND_HOME=/ \
+    EMBED_WORKER=true ARTIFACT_STORE=database ARTIFACT_DIR=/tmp/verdict/artifacts \
+    SESSION_CREATION_PER_MINUTE=6 SESSIONS_PER_HOUR=120 MAX_ACTIVE_SESSIONS=200 MAX_ARTIFACTS_PER_TENANT=25
+# The limits are those of deploy/showcase.env.example, and fewer uploads: a free database holds 1 GB and nothing is deleted.
+USER verdict
+# Vercel names the public host. Migrations take a session lock, so the direct database address is used, not the pooled one.
+CMD ["sh", "-c", "export PORT=${PORT:-80} && \
+export TRUSTED_HOSTS=${TRUSTED_HOSTS:-$VERCEL_PROJECT_PRODUCTION_URL} DATABASE_URL=${DATABASE_URL_UNPOOLED:-$DATABASE_URL} && \
+export PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-https://${TRUSTED_HOSTS%%,*}} SHOWCASE_SEED_BASE=http://127.0.0.1:$PORT && \
+exec uvicorn mortgage.api.app:app --host 0.0.0.0 --port $PORT --lifespan on --proxy-headers --forwarded-allow-ips '*'"]

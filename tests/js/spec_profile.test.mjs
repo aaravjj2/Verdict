@@ -111,7 +111,7 @@ class SpecProfileTest {
 
   // The guard must not reject any network that legitimately runs here.
   static async testGuardAcceptsEveryNetworkThatRunsHere() {
-    const sites = ["frontend/workspace", "peers/hazard_insurance", "peers/title_escrow"];
+    const sites = ["frontend/workspace", "frontend/agent", "peers/hazard_insurance", "peers/title_escrow"];
     const reference = "var/upstream/agentic-web/examples";
     for (const dir of ["guesthouse_agentified", "harbor_tours_agentified", "marrow_point_pizza_agentified"]) {
       try { await readFile(new URL(`${reference}/${dir}/agent-manifest.json`, ROOT)); sites.push(`${reference}/${dir}`); } catch { /* reference checkout absent */ }

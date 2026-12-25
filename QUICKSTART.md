@@ -25,7 +25,7 @@ shell/cache path from an earlier session is not a durable project dependency.
 
 For reproducibility, keep the checkout on the intended base revision, run `uv sync --locked`, then run
 `uv run pytest`, `node --test tests/js/*.test.mjs`, `uv run python tools/export_openapi.py --check`
-and `uv run python tools/verify_release.py` where its browser prerequisites are available. Record
+and `uv run --with playwright python tools/verify_release.py` where a browser is available (PORTABILITY.md §2). Record
 missing-path or browser-runtime blockers separately from product test failures.
 
 ## 2 · Create the first organization
@@ -45,10 +45,10 @@ Expected output (identifiers differ per run):
 ```
 
 Copy the `administrator_invitation` code. Provisioning is the only operator step; everything else
-happens through the product's screens. Use the same `DATABASE_URL` for this command and the server —
-both default to `sqlite:///./var/data/verdict.db` only when `--data` is not passed to the launcher, so
-be consistent. The simplest way to be consistent: let both read the same `.env` (see
-[.env.example](.env.example)) or pass the same `DATABASE_URL`.
+happens through the product's screens. This command and the server must
+open the same database. Without settings both use `var/mortgage.db`; with a `.env` (copy
+[.env.example](.env.example)) both use the one it names. `--data` changes the server only, so with it, give this
+command the same place: `DATABASE_URL=sqlite:///DIR/verdict.db`.
 
 ## Shortcut · the synthetic demo
 
@@ -68,8 +68,7 @@ Invitation codes are never exposed. Use the normal steps below for anything that
 
 ```bash
 uv run python tools/serve.py                    # http://127.0.0.1:8100/
-# or, with a chosen data directory and port:
-uv run python tools/serve.py --port 8100 --data var/data
+uv run python tools/serve.py --port 8200        # or on another port
 ```
 
 Expected output:
@@ -77,11 +76,13 @@ Expected output:
 ```
 worker: pid 12345 (separate process, same database)
 verdict: http://127.0.0.1:8100  (frontend /, api /v1, health /healthz, readiness /readyz)
-database: sqlite:///./var/data/verdict.db
-artifacts: var/data/artifacts
+database: sqlite:////…/var/mortgage.db
+artifacts: /…/var/artifacts
 ```
 
-`--no-worker` runs the API alone (then start `uv run python -m mortgage.worker.main` yourself).
+`--no-worker` runs the API alone. A worker you start yourself does not read `.env`, so hand it over:
+`uv run --env-file .env python -m mortgage.worker.main`. Without `DEMO_MODE=false` it looks only for work of the old
+demo mode, and uploads never finish.
 The launcher applies the migrations at startup, so there is no separate migrate command.
 
 ## 4 · Sign in
@@ -114,12 +115,14 @@ The acceptance driver performs exactly this sequence and writes screenshots to `
 curl -s http://127.0.0.1:8100/healthz          # {"status": "alive"}
 curl -s http://127.0.0.1:8100/readyz           # database, migrations, rule pack
 uv run python -m mortgage.worker.main --check  # exit 0 only if a worker heartbeat is fresh
+# with a .env: uv run --env-file .env python -m mortgage.worker.main --check
 ```
 
 ## 7 · Reset
 
-Stop the server and delete the data directory (`var/data/` by default). The next start recreates the
-database and applies the migrations; provision an organization again. Nothing outside that directory
+Stop the server and delete the database and documents: `var/mortgage.db*`, `var/artifacts/` and `var/outbox/`, or
+`var/data/` if you copied `.env.example`. The next start recreates the
+database and applies the migrations; provision an organization again. Nothing outside those places
 holds state.
 
 ## Troubleshooting

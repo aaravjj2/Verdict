@@ -16,21 +16,30 @@
   </header>
   <main>
     <p class="banner">SIMULATED title company for a synthetic sandbox. No real invoices, people or payments.</p>
-    <section class="panel" aria-labelledby="tasks-h">
-      <h2 id="tasks-h">Fee revision requests assigned to us</h2>
-      <div id="tasks"></div>
+    <section id="lender" class="panel hello" aria-labelledby="lender-h">
+      <h1 id="lender-h">Is a closing waiting for us?</h1>
+      <p>Some closings can't go ahead until Keystone sends a corrected title fee. Verdict, the lender's closing site, shares what each sample case still needs. Ask it from here: no account, AI model or key.</p>
+      <button id="lender-ask-button" type="button">Ask Verdict what it needs</button>
+      <p id="lender-status" role="status"></p>
+      <div id="lender-result"></div>
     </section>
-    <section class="panel" aria-labelledby="detail-h">
-      <h2 id="detail-h">Evidence</h2>
-      <div id="detail"><p class="muted">Choose a request.</p></div>
-    </section>
-    <section class="panel" aria-labelledby="receipts-h">
-      <h2 id="receipts-h">Submission receipts (this visit)</h2>
-      <ul id="receipts"></ul>
-    </section>
+    <div id="staff" hidden>
+      <section class="panel" aria-labelledby="tasks-h">
+        <h2 id="tasks-h">Fee revision requests assigned to us</h2>
+        <div id="tasks"></div>
+      </section>
+      <section class="panel" aria-labelledby="detail-h">
+        <h2 id="detail-h">Evidence</h2>
+        <div id="detail"><p class="muted">Choose a request.</p></div>
+      </section>
+      <section class="panel" aria-labelledby="receipts-h">
+        <h2 id="receipts-h">Submission receipts (this visit)</h2>
+        <ul id="receipts"></ul>
+      </section>
+    </div>
     <section id="assistant" class="assistant panel" aria-labelledby="assistant-heading">
       <h2 id="assistant-heading">Ask Keystone</h2>
-      <p>The Keystone assistant can list our fee revision requests and submit fee revision from our own settlement invoices.</p>
+      <p>The Keystone assistant can list our fee revision requests and submit fee revisions from our own settlement invoices. It can also ask Verdict's own agent which closings wait for us; you agree before each contact.</p>
       <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
       <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
       <div id="agent-app">

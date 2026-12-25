@@ -19,7 +19,7 @@ from sqlalchemy import Connection, bindparam, text
 from sqlalchemy.exc import IntegrityError
 
 from ..canonical import DOMAIN_INTENT, DOMAIN_REQUEST, domain_hash
-from ..db import clock, dumps, execute, insert, loads, new_id, one
+from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, DomainError, Forbidden, Invalid, NotFound, PolicyDenied, Unavailable
 from ..metrics import metrics
 from ..policy import rule_pack as packs
@@ -123,8 +123,14 @@ def create_proposal(ctx: Ctx, loan_id: str, body: dict[str, Any], idem_key: str 
         if not result.allowed:
             blocked = (result.reasons, attempted, expected_version)
         else:
-            proposal_id = new_id("prop")
             now = clock.now()
+            # Two tabs with the same form open send two requests, each with its own idempotency key.
+            waiting = all_rows(conn, "SELECT intent_json FROM proposal WHERE tenant_id = :t AND loan_id = :l AND evaluation_id = :e "
+                                     "AND action_type = :a AND created_by = :c AND status = 'PENDING_REVIEW' AND expires_at >= :n",
+                               t=ctx.tenant_id, l=loan_id, e=eval_id, a=action_type, c=ctx.principal.principal_id, n=clock.iso(now))
+            if any(loads(row["intent_json"])["ops"] == ops for row in waiting):
+                raise Conflict("You have already sent this for approval. It is waiting for a decision.", code="PROPOSAL_ALREADY_WAITING")
+            proposal_id = new_id("prop")
             ttl = int(pack.get("proposal_ttl_seconds", 3600))
             intent = {
                 "schema": "intent/v1",
@@ -276,7 +282,7 @@ def decide(ctx: Ctx, proposal_id: str, body: dict[str, Any], idem_key: str | Non
             prop = one(conn, "SELECT * FROM proposal WHERE tenant_id = :t AND proposal_id = :p" + ctx.db.for_update(), t=ctx.tenant_id, p=proposal_id)
 
             if prop["status"] != "PENDING_REVIEW":
-                raise Conflict(f"proposal is {prop['status']}", code="PROPOSAL_NOT_PENDING", details={"status": prop["status"]})
+                raise Conflict(f"This proposal is no longer waiting for a decision. It is {prop['status'].lower()}.", code="PROPOSAL_NOT_PENDING", details={"status": prop["status"]})
             if prop["created_by"] == ctx.principal.principal_id:
                 raise Forbidden("proposer cannot decide their own proposal", code="SEGREGATION_OF_DUTIES")
             intent = loads(prop["intent_json"])

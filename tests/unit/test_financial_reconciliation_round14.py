@@ -81,7 +81,7 @@ def test_finance_charge_threshold_is_inclusive():
     terms = {"finance_charge_minor": 5_000, "total_of_payments_minor": 95_000, "amount_financed_minor": 90_000,
              "prepaid_finance_charge_minor": 0, "prepaid_finance_charge_fees": []}
     def disclosed(value: int) -> dict:
-        return {"disclosures": {"cd": {"disclosed": {"finance_charge_minor": value}, "fees": []}}}
+        return {"disclosures": {"cd": {"disclosed": {"finance_charge_minor": value, "amount_financed_minor": 90_000}, "fees": []}}}
     at = check_finance_charge(disclosed(4_900), params, terms)
     assert at.status.value == "PASS" and at.amount_minor == 100, "understatement equal to the threshold is accurate"
     over = check_finance_charge(disclosed(4_899), params, terms)

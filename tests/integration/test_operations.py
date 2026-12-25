@@ -124,6 +124,18 @@ def test_untrusted_hosts_are_refused_before_any_route(env):
     assert prod.post("/mcp", headers={"Host": "evil.example"}, json={}).status_code == 421
 
 
+def test_the_request_log_names_the_route_and_never_the_address(env, monkeypatch):
+    from mortgage.api import app as app_module
+
+    lines: list[str] = []
+    monkeypatch.setattr(app_module.log, "info", lambda msg, extra=None: lines.append((extra or {}).get("path")))
+    client = client_for(env)
+    client.get("/healthz")
+    client.get("/v1/public/cases/SYN-DEMO-0001/get_case_status")
+    client.get("/v1/no-such-thing/SECRET")
+    assert lines[-3:] == ["/healthz", "/v1/public/cases/{case_ref}/{capability}", "(unmatched)"]
+
+
 def test_pages_carry_a_strict_policy_and_only_the_bridge_may_be_framed(env):
     c = client_for(env, serve_frontend=True, insurance_origin=INSURER_O, title_origin=TITLE_O, hsts=True,
                    model_router_origins=("https://openrouter.ai",), partner_origins=("http://127.0.0.1:8080",))
@@ -141,6 +153,11 @@ def test_pages_carry_a_strict_policy_and_only_the_bridge_may_be_framed(env):
     assert page.headers["referrer-policy"] == "no-referrer" and "payment=()" in page.headers["permissions-policy"]
     bridge = c.get("/workspace/bridge/action-bridge.html").headers["content-security-policy"]
     assert f"frame-ancestors 'self' {INSURER_O} http://*:8083" in bridge
+    # Any site may ask the public agent's reads, but only through that one page.
+    assert c.get("/agent/bridge/action-bridge.html").headers["content-security-policy"].endswith("frame-ancestors *")
+    for path in ("/agent/", "/agent/bridge/..%2f..%2fsignin.html", "/workspace/bridge/..%2f..%2fsignin.html"):
+        framed = c.get(path)
+        assert framed.status_code == 200 and framed.headers["content-security-policy"].endswith("frame-ancestors 'none'"), path
     # An inline script is allowed by its hash, not by 'unsafe-inline' (the film page is legacy and not shipped).
     html = (ROOT / "frontend" / "signin.html").read_text(encoding="utf-8")
     body = re.search(r"<script>(.*?)</script>", html, re.DOTALL).group(1)
@@ -291,7 +308,7 @@ def test_cleanup_waits_for_a_held_automation_lease(env):
 def test_expired_rate_windows_are_swept(env):
     sessions.admit_session(env.db, env.settings, "192.0.2.1")
     clock.offset = timedelta(hours=3)
-    assert env.worker.sweep_rate_windows() == 2
+    assert env.worker.sweep_rate_windows() == 3
 
 
 # ------------------------------------------------------------------ worker health and shutdown
@@ -384,6 +401,10 @@ def test_rendered_origins_are_served_in_front_of_the_local_files(env, tmp_path):
     assert "https://insurer.example.org" in peers_js and "localhost:8082" not in peers_js
     manifest = c.get("/workspace/agent-manifest.json").json()
     assert "https://title.example.net" in json.dumps(manifest) and "[::1]:8083" not in json.dumps(manifest)
+    agent = c.get("/agent/agent-manifest.json").json()
+    assert agent["allowed_peers"] == ["https://insurer.example.org", "https://title.example.net"]
+    desk = c.get("/agent/verdict_closing_desk.network.json").text
+    assert "https://title.example.net/title_escrow_desk" in desk and "localhost:8082" not in desk
     assert c.get("/workspace/").status_code == 200  # everything else still comes from frontend/
     assert "http://127.0.0.1:8010" in (ROOT / "peers" / "title_escrow" / "js" / "config.js").read_text(encoding="utf-8")
     title_config = (out / "title" / "js" / "config.js").read_text(encoding="utf-8")

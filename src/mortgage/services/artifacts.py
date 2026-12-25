@@ -16,6 +16,8 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
+from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -44,6 +46,7 @@ ALLOWED_MIME = {"application/json", "application/pdf"}
 KINDS = {"closing_disclosure", "loan_estimate", "title_notice"}
 EXECUTABLE_MAGIC = [b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"#!", b"PK\x03\x04"]
 PDF_ACTIVE = [b"/JavaScript", b"/JS", b"/Launch", b"/EmbeddedFile", b"/OpenAction", b"/AA", b"/XFA"]
+PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
 VIEW_TTL_SECONDS = 300
 DIGITS = re.compile(r"\d")
 
@@ -128,14 +131,40 @@ class S3ObjectStore:
         return data
 
 
+class DatabaseObjectStore:
+    """The same content-addressed store in the product's own database, for hosts whose processes share no disk."""
+
+    def __init__(self, db: Any) -> None:
+        self.db = db
+
+    def put(self, data: bytes) -> tuple[str, str]:
+        digest = sha256_bytes(data)
+        key = f"sha256/{digest[:2]}/{digest}"
+        with self.db.tx() as conn:
+            execute(conn, "INSERT INTO artifact_blob (object_key, data) VALUES (:k, :d) ON CONFLICT (object_key) DO NOTHING", k=key, d=data)
+        return digest, key
+
+    def get(self, key: str, expected_sha: str) -> bytes:
+        with self.db.read() as conn:
+            row = one(conn, "SELECT data FROM artifact_blob WHERE object_key = :k", k=key)
+        if row is None:
+            raise FileNotFoundError(key)
+        data = bytes(row["data"])
+        if sha256_bytes(data) != expected_sha:
+            raise Invalid("stored artifact failed hash verification", code="ARTIFACT_INTEGRITY")
+        return data
+
+
 def _is_not_found(exc: Exception) -> bool:
     code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", "")) if hasattr(exc, "response") else ""
     return code in ("404", "NoSuchKey", "NotFound") or isinstance(exc, (FileNotFoundError, KeyError))
 
 
-def open_store(settings: Any) -> ObjectStore | S3ObjectStore:
-    """`ARTIFACT_STORE=s3://bucket/prefix` selects S3; otherwise the local content-addressed directory."""
+def open_store(settings: Any, db: Any = None) -> ObjectStore | S3ObjectStore | DatabaseObjectStore:
+    """`ARTIFACT_STORE=s3://bucket/prefix` selects S3, `database` the database; otherwise the local content-addressed directory."""
     url = getattr(settings, "artifact_store", None)
+    if url == "database":
+        return DatabaseObjectStore(db)
     if url and url.startswith("s3://"):
         bucket, _, prefix = url[5:].partition("/")
         return S3ObjectStore(bucket, prefix, endpoint_url=settings.s3_endpoint_url, region=settings.s3_region)
@@ -149,11 +178,23 @@ def _json_object(data: bytes) -> dict[str, Any]:
             raise ValueError("duplicate JSON keys")
         return obj
 
+    def check_text(value: Any) -> None:
+        if isinstance(value, str):
+            value.encode("utf-8")  # half of a character pair is valid JSON and cannot be stored
+            if "\0" in value:
+                raise ValueError("text contains a null character")
+        elif isinstance(value, (list, dict)):
+            for item in value:
+                check_text(item)
+            if isinstance(value, dict):
+                check_text(list(value.values()))
+
     def nonfinite(_value: str) -> None:
         raise ValueError("non-finite JSON constant")
 
     try:
         obj = json.loads(data.decode("utf-8"), object_pairs_hook=fields, parse_constant=nonfinite)
+        check_text(obj)
     except (ValueError, RecursionError) as exc:
         raise Invalid("malformed or ambiguous JSON artifact", code="ARTIFACT_MALFORMED") from exc
     if not isinstance(obj, dict):
@@ -171,7 +212,9 @@ def screen(data: bytes, mime: str, max_bytes: int) -> None:
     if mime == "application/pdf":
         if not data.startswith(b"%PDF-"):
             raise Invalid("declared PDF does not have a PDF header", code="ARTIFACT_MIME_MISMATCH")
-        if any(tok in data for tok in PDF_ACTIVE):
+        # Decode ISO 32000 PDF name #xx escapes once before screening active-content tokens.
+        normalized = PDF_HEX_ESCAPE.sub(lambda m: bytes([int(m.group(1), 16)]), data)
+        if any(tok in normalized for tok in PDF_ACTIVE):
             raise Invalid("PDF active content rejected", code="ARTIFACT_ACTIVE_CONTENT")
     if mime == "application/json":
         _json_object(data)
@@ -328,6 +371,22 @@ def _extract_pdf(data: bytes) -> dict[str, Any]:
     return {"reason": reason, "rejected": bool(synthetic.get("rejected"))}
 
 
+def _cannot_govern(cd: dict[str, Any], current: dict[str, Any]) -> str | None:
+    """Why a well-formed disclosure still must not become the one the case is checked against."""
+    if not cd["fees"]:
+        return "the closing disclosure lists no fees, so there is nothing to compare with the loan estimate"
+    if "issued_on" in cd:
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", cd["issued_on"]):
+                raise ValueError
+            date.fromisoformat(cd["issued_on"])
+        except ValueError:
+            return "the issue date must be a calendar date, YYYY-MM-DD"
+    if "revision" in cd and cd["revision"] < (current.get("revision") or 0):
+        return f"the case already has revision {current['revision']} of the closing disclosure; this is revision {cd['revision']}"
+    return None
+
+
 def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
     """Idempotent: re-running after success is a no-op."""
     with ctx.db.read() as conn:
@@ -390,6 +449,11 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
             except InputError:
                 reasons.append("closing disclosure fields failed schema validation")
                 state = "REJECTED"
+            else:
+                problem = _cannot_govern(cd, (ver["snapshot"].get("disclosures") or {}).get("cd") or {})
+                if problem:
+                    reasons.append(problem)
+                    state = "REJECTED"
             if state != "REJECTED":
                 snap = copy.deepcopy(ver["snapshot"])
                 snap["disclosures"]["cd"] = {**cd, "source_artifact_id": artifact_id, "source_sha256": art["sha256"]}
@@ -490,6 +554,12 @@ def read_evidence(conn: Connection, ctx: Ctx, artifact_id: str) -> dict[str, Any
             "review_status": r["review_status"],
             "extraction_status": r["extraction_status"],
         })
+    # The name a fee is paired by when an official form gives it no key.
+    values = {f["source_region"]["json_pointer"]: f["normalized_value"] for f in fields}
+    for f in fields:
+        base, _, part = f["source_region"]["json_pointer"].rpartition("/")
+        if part == "label" and "/fees/" in base:
+            f["fee_name"] = fee_name(values.get(f"{base}/section"), f["normalized_value"])
     return {
         "artifact_id": artifact_id, "loan_id": art["loan_id"], "kind": art["kind"], "mime": art["mime"], "sha256": art["sha256"],
         "size_bytes": art["size_bytes"], "received_at": art["received_at"], "processing": proc, "fields": fields,
@@ -517,3 +587,76 @@ def content(ctx: Ctx, store: ObjectStore, artifact_id: str, exp: int, sig: str) 
             raise NotFound("artifact not found")
         authorize_loan(ctx.principal, "artifact.read", art["loan_id"])
     return store.get(art["object_key"], art["sha256"]), art["mime"]
+
+
+DOCUMENT_FIELD = re.compile(r"^/(?:loan_estimate|closing_disclosure)(/.+)$")
+FEE_FIELD = re.compile(r"^(/fees/\d+)/(\w+)$")
+
+
+def fee_name(section: Any, label: Any) -> str | None:
+    """What a fee on an official form is called, without the parts that differ between the two forms.
+
+    The Closing Disclosure adds "to <provider>" and a period; the estimate has neither. Different names stay different.
+    """
+    if not section or not label:
+        return None
+    name = re.sub(r"\([^)]*\)|\$.*|\s+to\s.*", " ", str(label).lower().replace("\u2019", "'"))
+    name = " ".join(re.sub(r"^[\d.\s]+(?=%)|\s+per month.*", " ", name).split())
+    return f"{section}:{name}" if name else None
+
+
+def _fields(rows: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """One document's fields by pointer without the document kind, and its fees by row."""
+    fields, fees = {}, {}
+    for row in rows:
+        match = DOCUMENT_FIELD.match(row["json_pointer"])
+        path = match[1] if match else row["json_pointer"]
+        fields[path] = {"json_pointer": row["json_pointer"], "value": loads(row["normalized_value_json"]),
+                        "status": row["extraction_status"], "label": None}
+        if fee := FEE_FIELD.match(path):
+            fees.setdefault(fee[1], {})[fee[2]] = fields[path]["value"]
+    for fee in fees.values():
+        fee["name"] = str(fee["fee_key"]) if fee.get("fee_key") else fee_name(fee.get("section"), fee.get("label"))
+    return fields, fees
+
+
+def _comparable(fields: dict, fees: dict, shared: set) -> dict[str, dict[str, Any]]:
+    """One document's fields by what they mean, not where they sit.
+
+    Both formats number the fees in document order, so the same fee has a different pointer on each form. A fee is
+    known by its fee_key, or by its name on an official form. Fees that share a name are told apart by the full label
+    and amount, then by everything else on the row, never by their row number.
+    """
+    seen, identity, out = Counter(), {}, {}
+    for base, fee in sorted(fees.items(), key=lambda item: dumps(item[1])):
+        name = fee["name"]
+        if name in shared:
+            name = dumps([name, fee.get("label"), fee.get("amount_minor")])
+            seen[name] += 1
+            name = f"{name}#{seen[name]}"
+        identity[base] = name
+    for path, field in fields.items():
+        if match := FEE_FIELD.match(path):
+            fee = fees[match[1]]
+            name = fee.get("label") or str(fee.get("fee_key") or "Fee").replace("_", " ")
+            field["label"] = f"{name} · {match[2].removesuffix('_minor').replace('_', ' ').capitalize()}"
+            path = f"/fees/{identity[match[1]]}/{match[2]}"
+        out[path] = field
+    return out
+
+
+def compare_fields(rows1: list[dict[str, Any]], rows2: list[dict[str, Any]]) -> tuple[list, list, list]:
+    """Fields only in the second document, only in the first, and different between them."""
+    documents = [_fields(rows1), _fields(rows2)]
+    shared = {name for _, fees in documents for name, count in Counter(fee["name"] for fee in fees.values()).items()
+              if count > 1 or name is None}
+    first, second = (_comparable(fields, fees, shared) for fields, fees in documents)
+
+    def only(mine: dict, other: dict) -> list[dict[str, Any]]:
+        return sorted(({"json_pointer": f["json_pointer"], "label": f["label"], "value": f["value"], "extraction_status": f["status"]}
+                       for path, f in mine.items() if path not in other), key=lambda f: f["json_pointer"])
+
+    changed = [{"json_pointer": b["json_pointer"], "label": b["label"], "before": a["value"], "after": b["value"],
+                "before_status": a["status"], "after_status": b["status"]}
+               for path, b in second.items() if (a := first.get(path)) and (a["value"], a["status"]) != (b["value"], b["status"])]
+    return only(second, first), only(first, second), sorted(changed, key=lambda f: f["json_pointer"])

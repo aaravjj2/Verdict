@@ -12,6 +12,7 @@ Usage (see deploy/backup.sh):
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import os
 import sys
@@ -28,7 +29,11 @@ def main() -> None:
     if not args.store or not args.store.startswith("s3://"):
         sys.exit("set BACKUP_STORE=s3://bucket/prefix")
     data = sys.stdin.buffer.read()
-    if len(data) < 64:
+    try:
+        complete = b"PostgreSQL database dump complete" in gzip.decompress(data)[-400:]
+    except (EOFError, OSError):
+        complete = False
+    if not complete:  # pg_dump writes that line last, so a dump that stopped half way does not have it
         sys.exit("refusing to upload an empty or truncated dump")
     import boto3
 

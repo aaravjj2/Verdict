@@ -66,6 +66,21 @@ eight PDF pages, and 80 fee rows. Unknown layouts, encrypted files, and scans
 need a structured export. The worker never infers missing PDF values or uses
 OCR or a model.
 
+## Forms in the official layout
+
+A Loan Estimate or Closing Disclosure in the regulator's own layout, with selectable text, can be read in **Verify
+Documents**. It is recorded as evidence for a person and never changes a case. The completed CFPB samples in
+`benchmark/source-documents/cfpb/` are used as tests (`tests/unit/test_official_forms.py`).
+
+- Fees on two forms are paired by section and name, after leaving out what only one form prints: "to <provider>",
+  text in parentheses and the monthly price. A fee whose name differs is listed under its own form, not guessed at.
+  Fees that share a name are paired only when label and amount are the same.
+- Cash to close is negative when the "To Borrower" box is marked. If the boxes are there and unclear, no value is given.
+- An amount after a dash, and a row with several amounts, are left for a person to read. The aggregate adjustment is
+  the one row read as negative.
+
+A document read by an earlier version keeps the values recorded then. Upload it to a new case to read it again.
+
 ## Which intake states hold a case (authoritative)
 
 `loans.disclosure_gate` decides, and every reader uses it: the case view, the list filter, the dashboard totals,
@@ -74,6 +89,10 @@ OCR or a model.
 The policy: **the document of record is the newest closing-disclosure upload that was not refused.** A refused
 upload is not a disclosure at all — it can neither become the document of record, nor supersede an upload that
 may still be applied, nor hide an intake that is still unresolved.
+
+A structured Closing Disclosure is also refused, with the reason shown, when it is an earlier revision than the one
+on the case, lists no fees, or has an issue date that is not a calendar date. The same revision number may be sent
+again with a correction, and a document without a revision number is still accepted.
 
 | Document of record (newest non-refused upload) | Held | Why |
 | --- | --- | --- |

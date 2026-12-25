@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import socket
 import sys
@@ -46,7 +47,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from serve import build_app  # noqa: E402  (the release launcher, not a test double)
 
 PASS = "synthetic-passphrase-2026"
-CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe"
+CHROME = os.environ.get("MORTGAGE_CHROME") or None  # None: the browser `playwright install chromium` provides
 
 
 class Server:
@@ -55,6 +56,8 @@ class Server:
     def __init__(self, settings: Settings, port: int = 0):
         self.settings = settings
         sock = socket.socket()
+        # Linux frees the port for restart() only if this first listener allows reuse too.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))
         self.port = sock.getsockname()[1]
         self.base = f"http://127.0.0.1:{self.port}"
@@ -354,6 +357,7 @@ def run(r: Run, org: str, admin_code: str) -> dict:
         closer.wait_for_selector(".sheet .invite-code", timeout=30000)
         peer_code = closer.locator(".sheet").last.locator(".invite-code").inner_text().strip()
         closer.locator(".sheet").last.locator("[data-confirm]").click()
+        closer.wait_for_timeout(500)  # the confirmed sheet is still closing
         for _ in range(3):
             if closer.locator(".sheet [data-close]").count():
                 closer.locator(".sheet [data-close]").last.click()

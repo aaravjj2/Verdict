@@ -1,98 +1,69 @@
 # Known limitations
 
-Written to be read before anyone relies on this tree. Each line distinguishes *verified here* from
-*implemented but not exercised* from *not built*.
+Read this before relying on Verdict. Last checked against the code and test runs on 2026-12-24.
 
-## Product scope
+## What it is not
 
-* **Synthetic, sandbox-only.** `release_allowed` is false in every path. No Closing Disclosure is
-  delivered to a borrower, no funds move, no external system is called. The finance engine is real
-  arithmetic; the surrounding policy is a fixture.
-* **Not legal approval.** The rule pack is the regular equal-period APR subset: TRID zero / 10% / cure,
-  fee classifications and the DTI threshold are fixture values (`demo-fixed-v1`). A legally reviewed
-  pack is required before any real use.
-* **No OCR or PDF text extraction.** Uploaded documents are screened (malformed, executable, active
-  content), stored and classified through the server's accepted sets; text is not parsed out of them.
+* **Not for real closings.** Synthetic data only. `release_allowed` is false in every code path: nothing is
+  delivered to a borrower, no money moves and no outside system is told to act.
+* **Not legal approval.** The arithmetic is real. The rules it applies (`demo-fixed-v1`: which fees may rise, the
+  10% group, the debt-to-income threshold) are a small fixture that no lawyer has reviewed.
+  Verdict is stricter than Regulation Z on the APR: it allows 0.125 points, and does not apply the further allowance of
+  12 CFR 1026.22(a)(4) and (5) for an APR that follows from an accepted finance charge.
+* **No scanned documents.** Verdict reads JSON exports, its own text PDFs and one standard Loan Estimate and Closing
+  Disclosure text layout. A scan, or a PDF it does not recognise, is kept as evidence for a person and changes no figure.
+* **Not built:** email, payments, connections to lenders' or vendors' systems, e-signature, document delivery, mobile
+  apps, translations.
 
-## Public agent site (`/agent/`, Cognizant Open Agentic Web Phase One · 2026-12-19)
+## The public agent
 
-* **Read-only and synthetic only.** `/v1/public/*` serves the six read capabilities only for the
-  synthetic demo tenant (`serve.py --demo` manifest tenant or `tenant-demo` in demo mode); with no
-  demo data configured (workspace, showcase, a manifest naming another tenant) it returns an empty
-  catalog and `404` reads. Every payload has `release_allowed: false`; nothing can be written,
-  approved, sent to a counterparty, or released.
-* **Real model request not exercised.** No provider key exists in the build environment. The
-  official checker reports `page.model` INFO (skipped, `CONFORMANCE_OTARI_API_KEY` not set); the
-  baseline workspace check failed P1 `page.runs` because the generic driver found no key field.
-  The recorded walkthrough used `tools/scripted_router.py` — a deterministic test router, not a
-  model — and is labelled as such in every reply and in `walkthrough.json`.
-* **https in the published site.** The checker warns that loopback http is for testing only; the
-  published `/agent/` site, manifest and runtime must be served over https.
-* **No MCP facade and no partners.** `agent_mcp.available` is false (the network runs in the
-  visitor's browser); `allowed_peers` is empty and the peer policy is closed.
-* **Detail and evidence.** `docs/COGNIZANT-PHASE-ONE.md`, `evidence/cognizant-phase1/`.
+* **No real AI model has been used yet.** There was no provider key. Conversations were tested with a scripted
+  stand-in, and Cognizant's checker passes with its real-model request skipped. The guided check needs no model.
+* **The check of amounts has limits.** Under each answer, `/agent/` says whether every dollar amount and decimal rate is
+  in a record the chat has read. It cannot tell whether the sentence around a true amount is right, for example if it
+  names the wrong case. It does not read whole percentages, dates, counts or amounts written in words. The Evidence
+  Review in the workspace has the same check, but its downloaded JSON does not carry the warnings, and its warning about
+  approvals only knows common English wordings. The partner sites do not have this check.
+* **The partner companies are simulated.** Harborline Insurance and Keystone Title & Escrow are separate sites with
+  their own agents, but both are part of this project.
+* **What is sent to a partner is partly an instruction.** The page enforces consent for every contact and removes
+  partner actions that write. That the question contains no case details is an instruction to the model; the visitor
+  sees the first 140 characters before agreeing.
+* **On a hosted copy** the public agent reads one shared set of cases, so a visitor's own approval does not appear there.
+  Partner contact is off unless both partner sites are hosted too; the container setup can serve them (`--profile partners`).
+* **An assisted closing run can act for at most one hour.** If the insurer or the approver answers later, the panel says
+  the run has ended and the closing specialist starts a new one. Requests and proposals already sent stay as they are.
 
-## Verification baseline
+## What has been tested
 
-* **What the test figures mean.** `uv run pytest` collects 390 tests: 389 pass and 1 is skipped
-  (it would create a directory symlink, which needs a Windows privilege this account does not hold;
-  the skip carries that reason). The run is green (exit 0) on Windows 11 with Python 3.13. The
-  acceptance driver, the workspace journey and edge-case drivers, the OpenAPI comparison and the
-  migration check also passed; their reports are in `evidence/release/`, `evidence/integration/` and
-  `evidence/edge-cases/`. A further check installed the release archive from scratch with
-  `uv sync --locked` and started it from a new data directory. Those gates are the whole of what was
-  verified.
+| Area | Tested | Not tested |
+| --- | --- | --- |
+| Browsers | On Linux, desktop and phone sizes: Chromium, Firefox 162, and WebKit 27.2, the engine Safari uses | Apple's own Safari, a real phone, the 3D introduction in Firefox or on a real graphics card (without 3D support a visitor gets the main page instead) |
+| Database | SQLite and PostgreSQL 16, full Python suite on both | Any other version |
+| Hosted setup | The container setup on one machine: read-only files, two API processes, a worker, PostgreSQL, the proxy with a locally made certificate, both partner sites. On Vercel, at a public address: the pages, the guided check, the insurer, approval by a second person, the tool connection, document uploads, a phone-sized screen | The partner sites at the public address |
+| Load and time | 40 visitors starting at once: all were ready within 55 seconds. Four days on a clock moved forward hour by hour: the public cases stayed complete. PostgreSQL, the worker and the API restarted one at a time under a visitor: each came back by itself | More than 40 at once, or days of real use. Nothing is deleted: the database grows by a few MB a day even without visitors |
+| Storage and backup | Files on local disk; backup, restore and going back to an earlier build in containers; `deploy/backup.sh` against a local S3 stand-in | A real S3 provider, uploaded documents kept in S3, backups of the document volume |
 
-## Configuration
+This version is at <https://verdict-closing.vercel.app> since 25 December 2026, on free plans. When many visitors
+arrive at once, some wait: of five at the same moment, four waited about 31 seconds.
+One internet connection can open 15 workspaces an hour (120 for everyone together); after that the page says the
+demonstration is busy and tries again by itself.
 
-* **`APP_ENV=production` does not start the released product.** The validator requires
-  `DEMO_MODE=true` in production, while the invite-only workspace needs `DEMO_MODE=false`. Verified
-  configurations are `APP_ENV=local` and `APP_ENV=staging`, behind TLS. Resolving this is a product
-  decision that was deliberately not taken here (see `PORTABILITY.md` §5).
-* **PostgreSQL is not verified.** Dialect-specific migrations and the `psycopg` extra exist; no server
-  was run in this release. Do not claim PostgreSQL compatibility.
-* **The S3 artifact adapter is not verified.** Only the local artifact directory was exercised.
+## Running it
 
-## Identity
+* **`APP_ENV=production` runs only the guided showcase or the demo.** The invite-only workspace refuses to start in
+  that mode; it runs as `APP_ENV=local`.
+* **SQLite is for one machine.** Use PostgreSQL for more than one server.
+* **Overview and Tasks read at most 500 cases.** They choose the most urgent ones from those; in an organization with
+  more, some are left out without a note. Loans loads the rest on request, and Activity says when its list is cut.
 
-* **No identity provider.** An administrator hands out single-use invitation codes (24 h). Enrolled users sign in with local passphrases. There is no MFA, automated reset, or email delivery. Sessions
-  are server-side and revocable; there is no SSO, SCIM or directory sync.
-* **No row-level security.** Tenant isolation is enforced in the service layer and tested, not by the
-  database.
+## Accounts
 
-## Platform and scale
+* People sign in with an invitation code and then a passphrase. There is no multi-factor sign-in, single sign-on,
+  password reset or email.
+* Organizations are kept apart by the server's own checks, which are tested, not by the database itself.
 
-* **Single node.** SQLite with one API process and one worker process. There is no horizontal scaling
-  on SQLite, no read replica, no shared cache.
-* **Verified on Windows 11 + Chrome only**, over loopback, with disposable SQLite databases. Linux,
-  macOS and Safari/Firefox were not exercised. The code contains no absolute paths or drive letters,
-  but that is a design property, not a test result.
-* **Backups are not verified.** `deploy/backup.sh` exists; it was not run against a real volume.
-* **Load and timing** were measured only for the 200-read API path and the pure arbiter (recorded in
-  `docs/CONSOLIDATION-REPORT.md`); there is no load test for the workspace with several concurrent users.
+## The audit record
 
-## Audit and evidence
-
-* **Tamper-evident, not WORM.** The per-loan hash chain detects modification and truncation; it does
-  not prevent it, and there are no signed external checkpoints or off-site anchors.
-* **Verification is local.** `GET /v1/loans/{id}/audit/verify` and `tools/verify_audit.py` re-walk the
-  chain in this database; nothing attests the chain to a third party.
-
-## Interface
-
-* **Static frontend.** The JavaScript modules need no build. Targeted Node tests cover API and
-  workspace invariants. Browser acceptance uses installed Chrome; there is no visual diff suite or i18n.
-* **Browser sizes.** The release driver covers desktop and the R18 driver checks 1440×900, 1280×800,
-  768×1024 and 390×844. Other browsers remain unverified.
-* **`/workspace/` is a testing fixture.** It is served by URL and linked from no product screen. It
-  exists because two acceptance drivers assert against it; removing it means removing those tests.
-* **Expected console noise.** A signed-out `401` on `/v1/me`, a `404` for `/favicon.ico`, the
-  deliberately refused `403` (segregation of duties) and the revoked-counterparty `401`. They are
-  recorded in `evidence/release/release-acceptance.json` and are not defects.
-
-## Delivery
-
-* **Nothing was deployed.** No push, no remote transfer, no platform account was touched. The Agentplace
-  process/disk/proxy behaviour is unknown (`AGENTPLACE-HANDOFF.md`).
-* **Not built:** OCR, email, payments, LOS or vendor integrations, MCP/A2A surfaces, mobile apps,
-  document delivery, e-signature, and multi-region anything.
+* **It shows tampering; it does not prevent it.** The chain reveals a changed or missing entry. Nothing outside this
+  database vouches for it, so someone who could rewrite the whole database could rebuild it.

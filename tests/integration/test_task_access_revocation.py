@@ -387,3 +387,29 @@ def test_same_idempotency_key_different_payload_is_conflicted(world):
                   headers=browser({"Idempotency-Key": "sub-mismatch"}), json=wrong)
     assert r.status_code == 409, r.text
     assert r.json()["code"] == "IDEMPOTENCY_KEY_REUSED", r.text
+
+
+def test_deactivating_a_counterparty_closes_its_open_requests(world):
+    """Otherwise the closing team waits for an answer nobody can give until the request lapses."""
+    from mortgage.services import accounts
+    admin_invite = accounts.bootstrap_admin(world["db"], world["tenant"], "admin", "Avery Administrator")
+    admin = TestClient(world["app"], base_url=ORIGIN)
+    read(admin.post("/v1/invitations/accept", headers=browser(), json={"invitation_code": admin_invite["invitation_code"], "passphrase": PASS}))
+    loan_id = make_loan(world)
+    asked = invite(world, loan_id, "INSURANCE_BINDER", "Ina Insurer", "ina")
+    other = invite(world, loan_id, "INSURANCE_BINDER", "Ira Insurer", "ira")
+
+    read(admin.patch(f"/v1/organization/members/{asked['principal_id']}", headers=browser(), json={"active": False}))
+
+    tasks = {t["task_id"]: t for t in read(world["closer_client"].get(f"/v1/loans/{loan_id}/tasks", headers=bearer(world["closer"])))["items"]}
+    assert (tasks[asked["task_id"]]["state"], tasks[asked["task_id"]]["access_revoked"]) == ("EXPIRED", True)
+    assert tasks[other["task_id"]]["state"] == "INVITED"
+    trail = read(world["closer_client"].get(f"/v1/loans/{loan_id}/audit", headers=bearer(world["closer"])))["items"]
+    ended = [e for e in trail if e["event_type"] == "task.access_revoked"]
+    assert [e["details"]["task_id"] for e in ended] == [asked["task_id"]]
+    assert "administrator" in ended[0]["details"]["reason"]
+    assert read(world["closer_client"].get(f"/v1/loans/{loan_id}/audit/verify", headers=bearer(world["closer"])))["valid"] is True
+    # Doing it again writes nothing more to the case.
+    read(admin.patch(f"/v1/organization/members/{asked['principal_id']}", headers=browser(), json={"active": False}))
+    again = read(world["closer_client"].get(f"/v1/loans/{loan_id}/audit", headers=bearer(world["closer"])))["items"]
+    assert len(again) == len(trail)

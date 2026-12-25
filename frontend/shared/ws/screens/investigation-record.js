@@ -2,15 +2,16 @@
  * corrections and audit history. The screen owns state and event wiring; these
  * tabs receive their data and the already-derived workflow actions. */
 import {
-  api, badge, busy, can, comp, dateTime, errorNotice, esc, isStale, me, notice,
+  api, badge, busy, can, comp, dateTime, errorNotice, esc, findingHeadline, isStale, me, notice,
   plainMoney, percent, plural, proposalChanges, readinessLabel, sheet, shortDate,
   titleCase, toast, toneFor,
 } from "../core.js";
-import { taskFields } from "../../../lib/contracts.js";
-import { actionLabel, actorName, changesTable, receiptMarkup, receiptReason, taskName } from "../presentation.js";
+import { DECISION_REASON_CODES, taskFields } from "../../../lib/contracts.js";
+import { actionLabel, actorName, changesTable, eventTitle, receiptMarkup, receiptReason, taskName } from "../presentation.js";
 import { disclosureGate, headerRequestControl } from "../guidance.js";
 import { revisionComparison } from "./revision-comparison.js";
 import { disclosureStudio } from "./disclosure-studio.js";
+import { ruleTitle } from "./investigation-exam.js";
 
 /* The screen owns routing; a record action that changes the case asks it to
  * re-read rather than maintaining a second copy of the case here. */
@@ -47,7 +48,7 @@ function documentPanel(doc, kind, loan) {
       <thead><tr><th>Section</th><th>Fee</th><th>Tolerance</th><th class="num">Amount</th></tr></thead>
       <tbody>${(doc.fees || []).map((fee) => `<tr>
         <td data-label="Section" class="mono">${esc(fee.section)}</td>
-        <td data-label="Fee">${esc(fee.label)}<span class="fine mono">${esc(fee.fee_key)}</span></td>
+        <td data-label="Fee">${esc(fee.label)}</td>
         <td data-label="Tolerance">${esc(String(fee.tolerance_category || "").replace(/_/g, " ").toLowerCase())}</td>
         <td data-label="Amount" class="num">${esc(plainMoney(fee.amount_minor))}</td></tr>`).join("")}</tbody>
     </table>
@@ -222,7 +223,7 @@ function submissionReceipt(task) {
     <div class="receipt__actions">${submissions.map((submission) => `<button class="btn btn--quiet" type="button"
       data-receipt="${esc(submission.receipt_url || "")}" data-task="${esc(task.task_id)}"
       data-submission="${esc(submission.submission_id || "")}">Read receipt</button>`).join("")}</div>
-    <p class="fine">Receipts are read from the server's own route, so any authorised session can reopen them.</p>`;
+    <p class="fine">Receipts are read from the server's own route, so any authorized session can reopen them.</p>`;
 }
 
 export function requests(data, actions) {
@@ -236,6 +237,9 @@ export function requests(data, actions) {
   const pending = data.tasks.filter(needsReassessment);
   const ordered = [...pending, ...data.tasks.filter((task) => !needsReassessment(task))];
   const headerHasRequest = headerRequestControl(loan.workflow);
+  // The server takes a new request at any time, so an unanswered one can be sent again whatever is still open on the case.
+  const replace = (task) => actions.ask
+    ? `<p><button type="button" class="btn" data-action="request" data-reissue="${esc(task.task_id)}">Review replacement request</button></p>` : "";
   return `<section class="reqs">
     <header class="reqs__head">
       <div><p class="kicker">Counterparty evidence</p><h2>Evidence requests and reassessment</h2>
@@ -253,16 +257,16 @@ export function requests(data, actions) {
       const review = version <= evaluatedVersion ? `reconciliation recorded at v${evaluatedVersion}`
         : needsReassessment(task) ? "reassessment pending" : "reassessment status unavailable";
       const evaluationText = version > 0 ? `Evidence applied at v${version} · ${review}` : "";
-      const replacement = data.tasks.find(other => other.kind === task.kind && ["INVITED", "VALIDATED"].includes(other.state) && other.created_at > task.created_at);
+      const replacement = data.tasks.find(other => other.kind === task.kind && other.requested_fee_key === task.requested_fee_key && ["INVITED", "VALIDATED"].includes(other.state) && other.created_at > task.created_at);
       return `<article class="req${task.access_revoked ? " req--revoked" : ""}">
       <div class="req__head">
         <div><h3>${esc(taskName(task))}</h3><p class="fine">Assigned to ${esc(task.assignee_name || (task.kind === "INSURANCE_BINDER" ? "the insurer" : "the title agent"))}</p></div>
-        <div class="req__state">${task.access_revoked ? badge("Access revoked", "bad") : badge(titleCase(task.state), toneFor(task.state))}<span class="fine">${task.access_revoked ? `revoked ${esc(shortDate(task.access_revoked_at))}` : task.state === "EXPIRED" ? `Expired ${esc(shortDate(task.expires_at))}` : ["INVITED", "CREATED"].includes(task.state) ? `Due ${esc(shortDate(task.expires_at))}` : "Closed"}</span></div>
+        <div class="req__state">${task.access_revoked ? badge("Access revoked", "bad") : badge(titleCase(task.state), toneFor(task.state))}<span class="fine">${task.access_revoked ? `revoked ${esc(shortDate(task.access_revoked_at))}` : task.state === "EXPIRED" ? (new Date(task.expires_at) > new Date() ? "Closed: the case changed" : `Expired ${esc(shortDate(task.expires_at))}`) : ["INVITED", "CREATED"].includes(task.state) ? `Due ${esc(shortDate(task.expires_at))}` : "Closed"}</span></div>
       </div>
-      ${task.access_revoked ? `<p class="req__revoked">The closing team ended this counterparty's access. Every submission below is preserved on the case and remains readable here.</p>` : ""}
+      ${task.access_revoked ? `<p class="req__revoked">This counterparty's access was ended. Every submission below is preserved on the case and remains readable here.</p>` : ""}
+      ${task.state === "EXPIRED" && !replacement ? replace(task) : ""}
       ${task.state === "REJECTED" ? `<p>${replacement ? (replacement.state === "VALIDATED" ? "Historical rejection. Later evidence was accepted." : "Historical rejection. A newer request is open.") : "The sender needs a new invitation to correct this submission."} The original receipt stays on file.</p>
-        ${actions.request && !task.access_revoked && (!task.finding_id || finding) && !replacement
-          ? `<button type="button" class="btn" data-action="request" data-reissue="${esc(task.task_id)}">Review replacement request</button>` : ""}` : ""}
+        ${!task.access_revoked && !replacement ? replace(task) : ""}` : ""}
       <details class="req__fields"><summary>Request details and review notes</summary>
         <p class="fine">Request ID <code>${esc(task.task_id)}</code> · Assignee ID <code>${esc(task.assignee_principal_id || "—")}</code></p>
         <p class="panel__k">Permitted fields</p>
@@ -292,8 +296,8 @@ export function correction(data, actions) {
   const pending = proposals.filter((proposal) => String(proposal.status).startsWith("PENDING"));
   const settled = loan.readiness === "READY_FOR_EXTERNAL_REVIEW";
   const blocking = data.findings.filter((finding) => finding.blocking);
-  const failing = data.findings.filter((finding) => finding.status === "FAIL");
-  const feeFailure = failing.some((finding) => /^(TRID_|FINANCE_CHARGE|APR_|FEE_|PREPAID_|ESCROW_)/.test(finding.rule_id));
+  // A failed fee check stops blocking once the recorded credit covers it.
+  const feeFailure = blocking.some((finding) => finding.status === "FAIL" && /^(TRID_|FINANCE_CHARGE|APR_|FEE_|PREPAID_|ESCROW_)/.test(finding.rule_id));
   const shortfall = Number(evaluation?.amounts?.trid_cure_shortfall_minor || 0);
   const noCure = !pending.length && Boolean(evaluation?.evaluation_id) && shortfall === 0 && !feeFailure;
   const evidenceOnly = noCure && blocking.length > 0;
@@ -361,7 +365,7 @@ export function correction(data, actions) {
     <aside class="corr__side">
       <section class="panel">
         <p class="panel__k">Why two people</p>
-        <p>One identity prepares the correction; another authorises it. The decision endpoint records the proposal's intent hash and expected version, so an out-of-date proposal cannot be approved.</p>
+        <p>One identity prepares the correction; another authorizes it. The decision endpoint records the proposal's intent hash and expected version, so an out-of-date proposal cannot be approved.</p>
         <p class="fine">A rejected proposal stays in the record with its reason. The case is not silently changed.</p>
       </section>
       <section class="panel">
@@ -394,18 +398,55 @@ const ASSIST_STATUS = {
   FAILED: ["Stopped", "bad"],
   BLOCKED: ["Stopped by policy", "bad"],
   STALE: ["Case changed · run stopped", "mute"],
+  AUTHORIZATION_ENDED: ["Run ended", "mute"],
+  RESUME_LIMIT: ["Paused", "mute"],
+  PROGRESS: ["Still reading the case", "info"],
 };
 const TOOL_COPY = {
   create_counterparty_task: "Send a scoped evidence request",
   create_correction_proposal: "Propose the correction for independent approval",
-  create_readiness_proposal: "Propose readiness for external review",
   calculate_closing_compliance: "Re-run the deterministic reconciliation",
 };
-/* What a person does next when the rules hand the case back, keyed by the rule that stopped. */
-const HANDOFF_NEXT = {
-  "EVIDENCE.NO_ASSIGNEE": "No standing counterparty can receive this request. Use Request evidence on the Requests tab: it issues a single-use invitation scoped to this one request.",
-  "PROPOSAL.AWAIT_DECISION": "A correction is already waiting for an independent approver. Nothing more is proposed until it is decided.",
+const READINESS = "READY_FOR_EXTERNAL_REVIEW";
+/* What each stopping rule means for the reader. The server's own sentence stays under "Rules applied". */
+const STOP_COPY = {
+  "DISCLOSURE.MISSING": "This case has no Closing Disclosure. Add the lender's on the Documents tab.",
+  "DISCLOSURE.PROCESSING": "The newest Closing Disclosure is still being read.",
+  "DISCLOSURE.UNRESOLVED": "The newest Closing Disclosure could not be applied. The Documents tab says why; add a corrected one there.",
+  "EVIDENCE.NO_ASSIGNEE": "No standing counterparty can receive this request. Use Request evidence on the Evidence requests tab: it issues a single-use invitation scoped to this one request.",
+  "TASK.ESCALATE": "This evidence was requested several times without settling the check. Contact the counterparty directly.",
+  "EVALUATION.NOT_EVALUABLE": "Some checks could not be made because information is missing. Review the disclosure on the Documents tab first.",
+  "CORRECTION.NO_OPS": "Checks still fail, but the rules have no change to suggest. A person must review the disclosure.",
+  "CORRECTION.REJECTED_BEFORE": "An approver rejected this correction. Find out what they need before sending it again.",
+  "CORRECTION.EXPIRED_REPEATEDLY": "This correction was sent more than once and nobody decided in time. Ask an approver to look at it.",
+  "REVIEW.REJECTED_BEFORE": "An approver rejected the readiness proposal. Ask what is missing before sending it again.",
+  "REVIEW.EXPIRED_REPEATEDLY": "Readiness was proposed more than once and nobody decided in time. Ask an approver to look at it.",
+  "REVIEW.REACHED": "This case is ready for external review. Releasing funds and delivering the disclosure stay outside Verdict.",
 };
+/** One plain sentence on why the run is not moving; the server's own message where there is no better one. */
+function stopText(view, data) {
+  const last = (view.decisions || []).at(-1);
+  const rule = view.waiting?.rule || last?.rule;
+  if (view.status === "AUTHORIZATION_ENDED" || /^(STEP_BUDGET_EXHAUSTED|DEADLINE_EXCEEDED)/.test(view.message))
+    return "This run can no longer act: its time or steps are used up, or its authorization ended. What it already sent or proposed still stands. A new run carries on from there.";
+  if (last?.outcome === "DECLINED") return "The prepared step was declined, so nothing was written.";
+  if (rule === "PROPOSAL.AWAIT_DECISION" && view.waiting) return (view.waiting.workflow === "external_review_readiness"
+    ? "The proposal to mark this case ready for external review" : "The correction") + " is waiting for a separate approver. Nothing more is proposed until they decide.";
+  if (rule === "TASK.AWAIT_SUBMISSION") {
+    const task = (data.tasks || []).find((item) => view.waiting?.watch?.task_ids?.includes(item.task_id));
+    if (task) return `${taskName(task)} from ${task.assignee_name || "the counterparty"}. They can answer until ${dateTime(task.expires_at)}.`;
+  }
+  return STOP_COPY[rule] || view.message;
+}
+
+/** The approver's earlier "no" to exactly this proposal, which a new run does not know about. */
+function rejectedBefore(args, data) {
+  const flat = (ops) => JSON.stringify((ops || []).map((op) => Object.entries(op).sort(([a], [b]) => (a < b ? -1 : 1))));
+  const old = data.proposals.find((item) => item.status === "REJECTED" && item.action_type === args.action_type && flat(item.intent?.ops) === flat(args.ops));
+  if (!old) return "";
+  const reason = DECISION_REASON_CODES[old.status_reason];
+  return `${actorName(old.decision?.actor_principal_id, data.actorNames)} already rejected this same proposal${reason ? ` (${reason.toLowerCase()})` : ""}. Confirm only if something has changed since.`;
+}
 const ASSIST_INFERENCE = { mode: "offline automation (deterministic rules, no model)", provider: "none", model: "none" };
 
 function assistPanel(data) {
@@ -429,7 +470,7 @@ function normalizeRun(raw, run = {}) {
     pending: state.pending ?? raw.pending ?? null,
     waiting: state.waiting ?? raw.waiting ?? null,
     decisions: raw.decisions || raw.items || [],
-    steps: raw.steps_used ?? run.steps_used,
+    steps: raw.steps_used ?? state.steps_used ?? run.steps_used,
     max: raw.max_steps ?? run.max_steps,
     authorizer: run.authorized_by,
     created: run.created_at,
@@ -438,22 +479,31 @@ function normalizeRun(raw, run = {}) {
 
 function pendingMarkup(pending, data, mine) {
   const args = pending.arguments || {};
+  const readiness = args.action_type === READINESS;
+  const warnings = (pending.warnings || []).map((warning) => (typeof warning === "string" ? warning : warning.message || JSON.stringify(warning)))
+    .filter((warning) => !warning.startsWith("Non-blocking review finding"));
   let detail = "";
-  if (pending.tool === "create_correction_proposal" && args.ops) {
+  if (readiness) {
+    const covered = data.findings.filter((finding) => finding.status === "FAIL" && !finding.blocking);
+    detail = `<p>No check blocks this case any more. A separate approver decides whether it is ready. This does not release funds.</p>
+      ${covered.length ? `<p class="fine">For the approver to see, covered by the recorded credit:</p><ul class="fine">${covered.map((finding) => `<li>${esc(findingHeadline(finding, data.loan))}</li>`).join("")}</ul>` : ""}`;
+  } else if (pending.tool === "create_correction_proposal" && args.ops) {
     const changes = proposalChanges({ intent: { ops: args.ops } }, data.loan);
-    detail = `<table class="dt dt--mini"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Would propose</th></tr></thead>
+    detail = `<p>These are the changes Verdict's rules calculate for this case.</p>
+      <table class="dt dt--mini"><thead><tr><th>Value</th><th class="num">Current</th><th class="num">Would propose</th></tr></thead>
       <tbody>${changes.map((change) => `<tr><td>${esc(change.label)}</td><td class="num">${esc(change.before)}</td><td class="num">${esc(change.after)}</td></tr>`).join("")}</tbody></table>
       <p class="fine">Confirming creates a proposal only. A different person must approve it before any figure changes.</p>`;
   } else if (pending.tool === "create_counterparty_task") {
     detail = `<dl class="corr__figs"><div><dt>Request</dt><dd>${esc(taskName({ kind: args.kind }))}</dd></div>
-      <div><dt>To</dt><dd class="mono">${esc(args.assignee_principal_id || "—")}</dd></div></dl>
+      <div><dt>To</dt><dd>${esc((data.tasks || []).find((task) => task.assignee_principal_id === args.assignee_principal_id)?.assignee_name || (args.kind === "INSURANCE_BINDER" ? "The insurer" : "The title agent"))}</dd></div></dl>
       <p class="fine">${esc(args.instructions || "")}</p>`;
   }
+  const before = pending.tool === "create_correction_proposal" ? rejectedBefore(args, data) : "";
+  if (before) warnings.unshift(before);
   return `<div class="assist__pending">
-    <p class="assist__tool">${esc(TOOL_COPY[pending.tool] || titleCase(String(pending.tool || "").replace(/_/g, " ")))}</p>
-    <p>${esc(pending.rationale || "")}</p>
-    ${detail}
-    ${(pending.warnings || []).length ? `<ul class="assist__warn">${pending.warnings.map((warning) => `<li>${esc(typeof warning === "string" ? warning : warning.message || JSON.stringify(warning))}</li>`).join("")}</ul>` : ""}
+    <p class="assist__tool">${esc(readiness ? "Propose readiness for external review" : TOOL_COPY[pending.tool] || titleCase(String(pending.tool || "").replace(/_/g, " ")))}</p>
+    ${warnings.length ? `<ul class="assist__warn">${warnings.map((warning) => `<li>${esc(warning)}</li>`).join("")}</ul>` : ""}
+    ${detail || `<p>${esc(pending.rationale || "")}</p>`}
     <p class="fine mono">Rule ${esc(pending.rule || "—")} · written against v${esc(pending.loan_version ?? data.loan.version)} · digest ${esc(String(pending.digest || "").slice(0, 12))}</p>
     ${mine ? `<div class="assist__buttons"><button class="btn btn--primary" type="button" data-assist-confirm="${esc(pending.digest)}">Confirm this step</button>
       <button class="btn btn--quiet" type="button" data-assist-decline="${esc(pending.digest)}">Decline</button></div>`
@@ -462,17 +512,13 @@ function pendingMarkup(pending, data, mine) {
 }
 
 function runMarkup(view, data) {
-  const [label, tone] = ASSIST_STATUS[view.status] || [titleCase(String(view.status || "Unknown")), "mute"];
+  const [own, tone] = ASSIST_STATUS[view.status] || [titleCase(String(view.status || "Unknown")), "mute"];
   const mine = view.authorizer ? view.authorizer === me()?.principal_id : true;
+  const label = mine ? own : own.replace("awaiting your confirmation", "awaiting confirmation").replace("Handed back to you", "Handed back to the closing team");
   const decisions = view.decisions || [];
   return `<div class="assist__run">
     <p class="assist__status">${badge(label, tone)}</p>
-    ${(() => {
-      const stopped = decisions.length ? decisions[decisions.length - 1].rule : view.waiting?.rule;
-      const next = HANDOFF_NEXT[stopped] || HANDOFF_NEXT[view.waiting?.rule];
-      return next && view.status !== "NEEDS_CONFIRMATION" ? `<p class="assist__msg"><b>Next:</b> ${esc(next)}</p>` : "";
-    })()}
-    ${view.message && view.status !== "NEEDS_CONFIRMATION" ? `<p class="fine">Server: ${esc(view.message)}</p>` : ""}
+    ${view.status !== "NEEDS_CONFIRMATION" ? `<p class="assist__msg">${esc(stopText(view, data))}</p>` : ""}
     ${view.pending && view.status === "NEEDS_CONFIRMATION" ? pendingMarkup(view.pending, data, mine) : ""}
     ${decisions.length ? `<details class="calc-steps assist__trail"><summary>Rules applied <span>${esc(plural(decisions.length, "step"))}</span></summary>
       <ol>${decisions.map((step) => `<li><b class="mono">${esc(step.rule)}</b> · ${esc(titleCase(String(step.outcome || "").replace(/_/g, " ")))}<br><span class="fine">${esc(step.rationale || "")}</span></li>`).join("")}</ol></details>` : ""}
@@ -496,24 +542,37 @@ export async function fillAssist(data) {
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     if (!runs.length) { body.innerHTML = `<p class="fine">No run has been started on this case.</p>`; return; }
     const latest = runs[0];
-    paintRun(normalizeRun(await api.automation(latest.run_id), latest));
+    const read = async () => normalizeRun(await api.automation(latest.run_id), latest);
+    let shown = await read();
+    paintRun(shown);
+    // The case reloads the moment someone answers or decides; the run follows a little later. Look again a few times.
+    for (const wait of [2000, 4000, 8000]) {
+      if (!shown.waiting) break;
+      await new Promise((done) => setTimeout(done, wait));
+      if (!document.body.contains(host) || host.dataset.assistRun) break;
+      const now = await read();
+      if (now.status !== shown.status || now.message !== shown.message) paintRun(now);
+      shown = now;
+    }
   } catch (error) {
     body.innerHTML = can("agent.read") || can("agent.run") ? errorNotice(error) : `<p class="fine">Run records are not visible to this role.</p>`;
   }
 }
 
 async function startAssist(button, data, paintRun, body) {
+  button.closest("[data-assist]").dataset.assistRun = "new";
   await busy(button, async () => {
     body.innerHTML = `<p class="fine">Reading the case with the closing rules…</p>`;
     try {
       const run = await api.createAgentRun({
         agent_kind: "closing_coordinator", loan_id: data.loan.loan_id, objective: "Advance this closing file to its next governed step",
-        network_name: "offline_automation", inference: ASSIST_INFERENCE,
+        network_name: "offline_automation", inference: ASSIST_INFERENCE, max_steps: 60, max_duration_seconds: 3600,
         consent: { granted: true, statement: "I authorize the deterministic closing coordinator to read this case and prepare steps. Every write waits for my confirmation.", origins: [] },
       });
       // The run token is deliberately dropped: the cookie session is the authorizer's credential here.
       const meta = { run_id: run.run_id, authorized_by: me()?.principal_id, created_at: run.created_at, max_steps: run.max_steps };
-      paintRun(normalizeRun(await api.resumeAutomation(run.run_id, {}), meta));
+      await api.resumeAutomation(run.run_id, {});
+      paintRun(normalizeRun(await api.automation(run.run_id), meta));
     } catch (error) {
       body.innerHTML = errorNotice(error);
     }
@@ -521,6 +580,11 @@ async function startAssist(button, data, paintRun, body) {
 }
 
 function wireAssist(host, data, view) {
+  const repaint = async () => {
+    const now = normalizeRun(await api.automation(view.run_id), { ...view, authorized_by: view.authorizer, created_at: view.created });
+    host.querySelector("[data-assist-body]").innerHTML = runMarkup(now, data);
+    wireAssist(host, data, now);
+  };
   const decide = (verb) => async (event) => {
     const button = event.currentTarget;
     await busy(button, async () => {
@@ -530,10 +594,10 @@ function wireAssist(host, data, view) {
         toast(verb === "confirm" ? (wrote ? "Step confirmed and written by the server" : "Step confirmed") : "Step declined", wrote ? "ok" : "warn");
         if (wrote) await reloadCase("correction");
         else {
-          host.querySelector("[data-assist-body]").innerHTML = runMarkup(result, data);
-          wireAssist(host, data, result);
+          await repaint();
         }
       } catch (error) {
+        if (error.code === "RUN_AUTHORIZATION_ENDED") return repaint();
         host.querySelector("[data-assist-body]").insertAdjacentHTML("beforeend", errorNotice(error));
       }
     });
@@ -548,8 +612,8 @@ function proposalPeople(proposal, names) {
   const expires = proposal.expires_at || proposal.intent?.expires_at;
   const detail = decision
     ? `${proposal.status === "APPROVED" ? "Approved" : "Rejected"} by ${actorName(decision.actor_principal_id, names)}`
-    : proposal.status === "EXPIRED" && expires ? `Expired ${shortDate(expires)}`
-    : proposal.status?.startsWith("PENDING") && expires ? `Expires ${shortDate(expires)}` : "";
+    : proposal.status === "EXPIRED" && expires ? `Expired ${dateTime(expires)}`
+    : proposal.status?.startsWith("PENDING") && expires ? `Expires ${dateTime(expires)}` : "";
   return esc(`Proposed by ${author}${detail ? " · " + detail : ""}`);
 }
 
@@ -688,8 +752,8 @@ function timelineEvent(event, loanId) {
       return { kind: "document", title: "Document refused", body: (d.reasons || []).join("; ") || "The server refused this intake.", doc };
     case "evaluation.completed": {
       const failing = d.failing_rules || [];
-      const action = failing.length ? ` · failing ${failing.join(", ")}` : " · no failing rule";
-      return { kind: "financial", title: "Deterministic reconciliation", body: `${d.status || "Evaluated"}${d.loan_version ? ` at v${d.loan_version}` : ""}${action}.`, scroll: "evals", revision: d.loan_version };
+      const action = failing.length ? `. Not cleared: ${failing.map(ruleTitle).join(", ")}` : ". Every check is clear";
+      return { kind: "financial", title: "Deterministic reconciliation", body: `${titleCase(d.status || "Evaluated")}${d.loan_version ? ` at v${d.loan_version}` : ""}${action}.`, scroll: "evals", revision: d.loan_version };
     }
     case "proposal.created":
       return { kind: "resolution", title: "Correction proposed", body: `${titleCase(String(d.action_type || "Proposal").replaceAll("_", " "))} awaiting an independent decision.`, link: `#/loans/${loanId}/correction` };
@@ -707,14 +771,14 @@ function timelineEvent(event, loanId) {
     case "agent.run.failed":
       return { kind: "investigation", title: "Investigation failed", body: d.reason || "The run ended without a saved report.", link: `#/loans/${loanId}/agent` };
     case "decision.recorded":
-      return { kind: "resolution", title: "Human decision recorded", body: `${titleCase(String(d.decision || "Decision"))} · ${String(d.reason_code || "no reason code").replaceAll("_", " ")}.`, link: `#/loans/${loanId}/correction` };
+      return { kind: "resolution", title: "Human decision recorded", body: `${titleCase(String(d.disposition || "Decision"))} · ${String(d.reason_code || "no reason code").replaceAll("_", " ")}.`, link: `#/loans/${loanId}/correction` };
     case "organization.admin_invited":
     case "organization.member_invited":
     case "organization.invitation_accepted":
     case "task.access_invited":
       return { kind: "case", title: titleCase(String(event.event_type).split(".").pop().replaceAll("_", " ")), body: "Access was granted through the workspace's invitation flow." };
     default:
-      return { kind: "audit", title: titleCase(String(event.event_type || "event").replaceAll(".", " ")), body: "" };
+      return { kind: "audit", title: eventTitle(event.event_type), body: "" };
   }
 }
 
@@ -833,7 +897,7 @@ function revokeSheet(button) {
       </dl>
       <p><b>${esc(name)}</b> can no longer be read or submitted to by that account. The request ends as <span class="mono">EXPIRED</span> and is reported as revoked, not merely lapsed.</p>
       <p>What stays: the ${esc(plural(count, "submission"))} already received, the loan and its version history, and every audit receipt. Lender staff keep reading all of it.</p>
-      <p class="fine">If the account exists only for this request, the server also deactivates it and revokes its sessions. An organisation-level counterparty keeps its other requests and stays signed in.</p>
+      <p class="fine">If the account exists only for this request, the server also deactivates it and revokes its sessions. An organization-level counterparty keeps its other requests and stays signed in.</p>
       <label class="field"><span>Reason (optional, recorded in the audit receipt)</span>
         <input name="reason" maxlength="200" placeholder="Request withdrawn by the closing team"></label>`,
     confirm: "Revoke access",

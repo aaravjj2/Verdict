@@ -3,13 +3,12 @@
 The public page runs its agent in the visitor's browser on the visitor's own model key. Its
 tools are ordinary GET requests to these routes. Reads go through the same domain services
 the authorized workspace uses, but only for the synthetic demonstration tenant, only for
-SYN- case references, and only for the six capabilities below. No write, approval, peer
+its seeded SYN- cases, and only for the six capabilities below. No write, approval, peer
 contact or money movement is reachable here.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from typing import Any, Callable
@@ -17,18 +16,20 @@ from typing import Any, Callable
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from .. import gateway
-from ..db import Database, Settings, all_rows, one
+from .. import gateway, showcase
+from ..db import Database, Settings, all_rows
+from ..demo_workspace import read_manifest
 from ..errors import DomainError
 from ..policy.firewall import Principal
 from ..services import audit, queries
 from ..services.evaluations import get_evaluation
-from ..services.loans import Ctx, get_loan_row
+from ..services.loans import DEMO_DRAFT_RUN, Ctx, get_loan_row, page_rows
 
 DEMO_TENANT = "tenant-demo"  # tools/serve_demo.py and the test suite
 PUBLIC_READER_ID = "public-reader"
 PUBLIC_CORRELATION = "public-read"
 PUBLIC_HEADERS = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "Vary": "Origin"}
+PROPOSALS_SHOWN = 10  # newest first; a long-running demonstration renews its lapsed correction every hour
 CASE_REF = re.compile(r"^SYN-[A-Z0-9]+-[0-9]{4,}$")
 TOLERANCE_RULES = ("TRID_ZERO", "TRID_TEN", "TRID_CURE", "APR_REGULAR", "FINANCE_CHARGE")
 _FLAGS = {"synthetic": True, "read_only": True, "release_allowed": False, "human_authorization_required": True}
@@ -40,35 +41,25 @@ def _json(body: dict[str, Any], status: int = 200) -> JSONResponse:
     return JSONResponse(body, status_code=status, headers=PUBLIC_HEADERS)
 
 
-def _tenant(settings: Settings) -> str | None:
-    """The one tenant whose synthetic cases are public, or None when no demo data is configured.
+def _cases(conn, settings: Settings) -> list[dict[str, Any]]:
+    """The seeded synthetic cases, or none when no demo data is configured.
 
-    `serve.py --demo` publishes through the synthetic demo manifest; `serve_demo.py` and the tests
-    use demo_mode. Showcase and ordinary workspace tenants are never public.
+    `serve.py --demo` lists them in the synthetic demo manifest; `serve_demo.py` and the tests use
+    demo_mode, which records a different run for a case a person created. The hosted showcase prepares one
+    shared set that nobody can enter. Visitors' own workspaces, ordinary tenants and cases created by a signed-in person are never public.
     """
-    if settings.showcase_mode:
-        return None
-    if settings.synthetic_demo_manifest is not None:
-        try:
-            manifest = json.loads(settings.synthetic_demo_manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        tenant = manifest.get("tenant_id") if isinstance(manifest, dict) else None
-        return tenant if isinstance(tenant, str) and tenant else None
-    return DEMO_TENANT if settings.demo_mode else None
-
-
-def _cases(conn, tenant: str) -> list[dict[str, Any]]:
-    rows = all_rows(conn, """SELECT tenant_id, loan_id, external_ref, current_version, readiness, latest_evaluation_id
-                             FROM loan WHERE tenant_id = :t ORDER BY external_ref, loan_id""", t=tenant)
+    columns = "SELECT tenant_id, loan_id, external_ref, current_version, readiness, latest_evaluation_id FROM loan"
+    if settings.showcase_mode or settings.synthetic_demo_manifest is not None:
+        manifest = (showcase.public_manifest(conn, settings) if settings.showcase_mode
+                    else read_manifest(settings.synthetic_demo_manifest)) or {}
+        rows = page_rows(conn, f"{columns} WHERE tenant_id = :t AND loan_id IN :ids ORDER BY external_ref",
+                         manifest.get("tenant_id"), [case["loan_id"] for case in manifest.get("cases", [])])
+    elif settings.demo_mode:
+        rows = all_rows(conn, f"{columns} WHERE tenant_id = :t AND run_id != :draft ORDER BY external_ref",
+                        t=DEMO_TENANT, draft=DEMO_DRAFT_RUN)
+    else:
+        rows = []
     return [r for r in rows if CASE_REF.match(r["external_ref"] or "")]
-
-
-def _find_case(conn, tenant: str, case_ref: str) -> dict[str, Any] | None:
-    if not CASE_REF.match(case_ref or ""):
-        return None
-    return one(conn, """SELECT tenant_id, loan_id, external_ref, current_version, readiness, latest_evaluation_id
-                        FROM loan WHERE tenant_id = :t AND external_ref = :r""", t=tenant, r=case_ref)
 
 
 def _ctx(db: Database, settings: Settings, loan: dict[str, Any]) -> Ctx:
@@ -220,9 +211,9 @@ def _review_status(db: Database, settings: Settings, loan: dict[str, Any]) -> di
     pending = [p for p in proposals_out if p["status"] == "PENDING_REVIEW"]
     return {
         "case_ref": loan["external_ref"], "version": row["current_version"], "readiness": row["readiness"],
-        "proposals": proposals_out, "pending_approval_count": len(pending),
+        "proposals": proposals_out[:PROPOSALS_SHOWN], "pending_approval_count": len(pending),
         "pending_approval_proposal_ids": [p["proposal_id"] for p in pending],
-        "decided_count": sum(1 for p in proposals_out if p["status"] in ("APPROVED", "REJECTED", "EXPIRED")),
+        "decided_count": sum(1 for p in proposals_out if p["status"] in ("APPROVED", "REJECTED")),
         **_FLAGS,
         "note": ("Only a separate human approver can decide a proposal. No agent may approve, reject, commit or "
                  "release funds. A pending proposal has not changed any committed value."),
@@ -268,8 +259,7 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
     @api.get("/cases")
     def list_cases() -> JSONResponse:
         with db.read() as conn:
-            tenant = _tenant(settings)
-            cases = _cases(conn, tenant) if tenant else []
+            cases = _cases(conn, settings)
         return _json({
             "synthetic": True, "read_only": True,
             "items": [{"case_ref": c["external_ref"], "version": c["current_version"], "readiness": c["readiness"],
@@ -279,8 +269,7 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
     @api.get("/capabilities")
     def list_capabilities() -> JSONResponse:
         with db.read() as conn:
-            tenant = _tenant(settings)
-            cases = _cases(conn, tenant) if tenant else []
+            cases = _cases(conn, settings)
         refs = [c["external_ref"] for c in cases]
         if not refs:
             return _json({"synthetic": True, "read_only": True, "items": [],
@@ -300,8 +289,7 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
             return _json({"code": "UNKNOWN_CAPABILITY",
                           "message": f"Unknown public read capability {capability!r}."}, 404)
         with db.read() as conn:
-            tenant = _tenant(settings)
-            loan = _find_case(conn, tenant, case_ref) if tenant else None
+            loan = next((c for c in _cases(conn, settings) if c["external_ref"] == case_ref), None)
         if loan is None:
             return _json({"code": "PUBLIC_CASE_NOT_FOUND",
                           "message": f"No synthetic public case named {case_ref!r} is available.",

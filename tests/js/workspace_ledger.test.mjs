@@ -7,13 +7,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { money, signedMoney, who } from "../../frontend/workspace/js/dom.js";
-import { dollarsInput, percent } from "../../frontend/lib/format.js";
+import { fromMinor, percent } from "../../frontend/lib/format.js";
 import {
   evaluateDecisionEligibility,
   deriveComplianceSummary,
   buildFeeComparisonRows,
   derivePartyDependencies,
 } from "../../frontend/workspace/js/views/ledger-model.js";
+import { problemText } from "../../frontend/workspace/js/views/loan.js";
 
 test("percent prints the server's recorded value without client rounding", () => {
   assert.equal(percent("7.1163"), "7.1163%");
@@ -37,7 +38,7 @@ test("money and signedMoney format integer minor units without floating-point dr
   assert.equal(money(-1), "-$0.01");
   assert.equal(money(Number.MAX_SAFE_INTEGER), "$90,071,992,547,409.91");
   assert.equal(money(Number.MIN_SAFE_INTEGER), "-$90,071,992,547,409.91");
-  assert.equal(dollarsInput(Number.MAX_SAFE_INTEGER), "90071992547409.91");
+  assert.equal(fromMinor(Number.MAX_SAFE_INTEGER), "90071992547409.91");
   assert.equal(money(null), "—");
   assert.equal(money(undefined), "—");
   assert.equal(money(Number.NaN), "—");
@@ -210,4 +211,14 @@ test("workspace ledger and decision modules preserve security, accessibility, an
 
   // Modal focus restoration in dom.js
   assert.match(domJs, /prevFocus/);
+});
+
+test("a blocker states a result only when the check gave that result", () => {
+  const fc = (status, amount_minor, extra = {}) => [{ rule_id: "FINANCE_CHARGE", status, amount_minor, ...extra }];
+  const say = (findings, amount) => problemText({ rule_id: "FINANCE_CHARGE" }, { finance_charge_understatement_minor: amount }, null, findings);
+  assert.match(say(fc("FAIL", 49500, { inputs: { threshold_minor: 10000 } }), 49500), /understated by \$495\.00/);
+  const financed = say(fc("FAIL", 4000, { inputs: { threshold_minor: 10000, disclosed_amount_financed_minor: 0 }, intermediates: { amount_financed_minor: 40850000 } }), 4000);
+  assert.equal(financed, "The disclosure shows an amount financed of $0.00; the loan's figures give $408,500.00.");
+  assert.equal(say(fc("UNKNOWN", null), null), "The finance charge could not be checked: information is missing.");
+  assert.match(problemText({ rule_id: "TRID_ZERO" }, {}, null, [{ rule_id: "TRID_ZERO", status: "UNKNOWN" }]), /could not be checked/);
 });

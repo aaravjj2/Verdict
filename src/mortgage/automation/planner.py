@@ -205,7 +205,7 @@ def plan(w: World) -> Step:
         if u["tool"] == "create_correction_proposal":
             return _handoff(CORRECTION, "PROPOSAL.OUTCOME_UNKNOWN",
                             f"Step {u['seq']} (create_correction_proposal) timed out, so the proposal may or may not exist. No capability "
-                            "lists proposals, so the engine will not retry it. Check the Decide inbox before proposing again.")
+                            "lists proposals, so the engine will not retry it. Check Approvals before proposing again.")
 
     # Untrusted external documents are inspected before anything relies on the loan's state.
     analyses: list[Analysis] = []
@@ -248,7 +248,7 @@ def plan(w: World) -> Step:
     if s.get("closing_disclosure") is None:
         return _wait(DISCLOSURE, "DISCLOSURE.MISSING",
                      f"Loan {s.get('external_ref', loan)} v{v} has no closing disclosure on file, so the tolerance, APR and finance-charge "
-                     "rules cannot be evaluated. A closer must upload the lender's closing disclosure in Evidence.",
+                     "rules cannot be evaluated. A closer must upload the lender's closing disclosure in Documents.",
                      "WAITING_FOR_EVIDENCE", loan_version=v)
 
     # A current arbiter evaluation.
@@ -274,7 +274,7 @@ def plan(w: World) -> Step:
     if pending:
         p = pending[-1]
         return _wait(CORRECTION if p.action_type == "CORRECTION" else REVIEW, "PROPOSAL.AWAIT_DECISION",
-                     f"Proposal {p.proposal_id} ({p.action_type}) awaits a separate approver in Decide. The engine cannot decide proposals.",
+                     f"Proposal {p.proposal_id} ({p.action_type}) awaits a separate approver in Approvals. The engine cannot decide proposals.",
                      "WAITING_FOR_HUMAN", proposal_ids=[x.proposal_id for x in pending], loan_version=v)
     ours = {p.proposal_id for p in w.proposals}
     elsewhere = [p for p in s.get("pending_proposals") or [] if p["proposal_id"] not in ours]
@@ -282,7 +282,7 @@ def plan(w: World) -> Step:
         p = elsewhere[-1]
         return _wait(CORRECTION if p["action_type"] == "CORRECTION" else REVIEW, "PROPOSAL.AWAIT_DECISION",
                      f"Proposal {p['proposal_id']} ({p['action_type']}, v{p['expected_version']}) was made outside this run and awaits a separate "
-                     "approver in Decide. The engine will not stack a second proposal on it and cannot decide it.",
+                     "approver in Approvals. The engine will not stack a second proposal on it and cannot decide it.",
                      "WAITING_FOR_HUMAN", proposal_ids=[x["proposal_id"] for x in elsewhere], loan_version=v)
 
     findings = w.findings.get("findings") or []
@@ -303,7 +303,8 @@ def plan(w: World) -> Step:
     cd_fees = _cd_fees(s)
     revised = {k: r for k, r in (s.get("fee_revision_evidence") or {}).items()
                if k in cd_fees and (r.get("fields") or {}).get("amount_minor") != cd_fees[k]}
-    if failing or revised:
+    # A revised fee that the approver declined is no longer suggested, so it does not hold up the review.
+    if failing or (revised and (not preview_is_current(w) or _effective_ops(w))):
         return _correction(w, failing, revised, warnings)
 
     # External-review readiness.
@@ -385,7 +386,8 @@ def _coordinate(w: World, need: Need) -> Step | None:
         why = (f"Task {t['task_id']} was issued for v{t.get('expected_version')} but the loan is now v{v}, so the counterparty can no longer "
                "submit it (the gateway answers TASK_STALE). Reissuing it for the current version.")
     elif latest and latest.get("state") == "EXPIRED":
-        why = f"Task {latest['task_id']} expired at {latest.get('expires_at')} without an accepted submission. Requesting the evidence again."
+        why = (f"Task {latest['task_id']} for v{latest.get('expected_version')} closed without an accepted submission: it expired, or the case "
+               "changed what it asked about. Requesting the evidence again.")
     elif latest and latest.get("state") == "REJECTED":
         reasons = "; ".join(r for s in latest.get("submissions") or [] for r in s.get("reasons") or []) or "no reason recorded"
         why = f"The submission to task {latest['task_id']} was rejected ({reasons}). Requesting corrected evidence."
@@ -433,6 +435,12 @@ def _instructions(need: Need, latest: dict[str, Any] | None) -> str:
     return (text + "Synthetic sandbox request; no funds or bank details are involved.")[:500]
 
 
+def _effective_ops(w: World) -> list[dict[str, Any]]:
+    """The preview's operations, without a cure credit that is already recorded."""
+    return [op for op in (w.preview or {}).get("suggested_ops") or []
+            if not (op.get("op") == "set_cure_credit" and op.get("amount_minor") == w.summary.get("cure_credit_minor"))]
+
+
 def _correction(w: World, failing: list[dict[str, Any]], revised: dict[str, Any], warnings: tuple[str, ...]) -> Step:
     if step := _missing(w, "preview_financial_correction", CORRECTION, "compute the arbiter's correction"):
         return step
@@ -444,9 +452,7 @@ def _correction(w: World, failing: list[dict[str, Any]], revised: dict[str, Any]
                      "preview_financial_correction", {"loan_id": w.loan_id})
     p = w.preview
     ops = p.get("suggested_ops") or []
-    s = w.summary
-    effective = [op for op in ops if not (op.get("op") == "set_cure_credit" and op.get("amount_minor") == s.get("cure_credit_minor"))]
-    if not effective:
+    if not _effective_ops(w):
         return _handoff(CORRECTION, "CORRECTION.NO_OPS", f"The arbiter fails {', '.join(f['rule_id'] for f in failing) or 'nothing'} but its preview "
                                                          "has no operation that would change the loan. A person must review the disclosure.")
     if step := _missing(w, "create_correction_proposal", CORRECTION, "propose the arbiter's correction"):
@@ -474,9 +480,8 @@ def _correction(w: World, failing: list[dict[str, Any]], revised: dict[str, Any]
             parts.append(f"APR {op['apr_pct']}%, finance charge {money(op['finance_charge_minor'])}, amount financed {money(op['amount_financed_minor'])}")
         elif op["op"] == "set_fee_amount":
             parts.append(f"{op['fee_key']} {money(op['amount_minor'])} from submission {op.get('source_submission_id')}")
-    reason = (f"Offline automation, deterministic rules (no model). Evaluation {p['evaluation_id']} v{p['expected_version']}: "
-              + (", ".join(f["rule_id"] for f in failing) + " failing. " if failing else "counterparty fee revision. ")
-              + f"Arbiter ops: {'; '.join(parts)}.")[:300]
+    reason = (f"Prepared by Verdict's closing rules, with no model, from the {'failing checks' if failing else 'fee evidence'} on "
+              f"v{p['expected_version']}: {'; '.join(parts)}.")[:300]
     rationale = (f"Evaluation {p['evaluation_id']} at v{p['expected_version']}: "
                  + (f"required cure {money(amounts.get('trid_cure_minor'))}, shortfall {money(amounts.get('trid_cure_shortfall_minor'))}, "
                     f"finance charge understated by {money(amounts.get('finance_charge_understatement_minor'))}. " if failing else "")
@@ -501,9 +506,9 @@ def _readiness(w: World, findings: list[dict[str, Any]], warnings: tuple[str, ..
     review = [f for f in findings if f["status"] == "FAIL" and not f.get("blocking")]
     notes = tuple(f"Non-blocking review finding {f['rule_id']}: {f['summary']}" for f in review)
     v = w.version
-    reason = (f"Offline automation, deterministic rules (no model). Evaluation {w.findings['evaluation_id']} v{v} is REVIEW_READY with no "
-              f"blocking findings{'; review flags: ' + ', '.join(f['rule_id'] for f in review) if review else ''}"
-              f"{'; untrusted payment instructions on file were ignored' if warnings else ''}.")[:300]
+    reason = (f"Prepared by Verdict's closing rules, with no model: no check blocks v{v}."
+              + (f" {len(review)} fee check(s) fail but are covered by the recorded credit." if review else "")
+              + (" Untrusted payment instructions on file were ignored." if warnings else ""))
     return Step("write", REVIEW, "REVIEW.PROPOSE",
                 f"Evaluation {w.findings['evaluation_id']} at v{v} has no blocking findings and readiness is REVIEW_READY. "
                 "Proposing READY_FOR_EXTERNAL_REVIEW for a separate approver. It does not release funds.",

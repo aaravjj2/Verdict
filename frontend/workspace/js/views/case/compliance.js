@@ -85,10 +85,11 @@ export async function render({ api, me, loan, panel, loanId, reload, setBusy, go
         shortfall ? "block" : "ok", shortfall == null ? "" : shortfall ? "Still owed " + money(shortfall) : "Fully credited"),
       figure("Finance charge understated by", money(ev.amounts.finance_charge_understatement_minor),
         "The disclosure shows less borrowing cost than the real amount. Up to $100 is allowed. Separate from the refund.",
-        fc?.status === "FAIL" ? "block" : "ok", fc ? (fc.status === "FAIL" ? "Must be corrected" : fc.status === "PASS" ? "Within the allowed amount" : titleCase(fc.status)) : "—"),
+        !fc || fc.status === "PASS" ? "ok" : "block", !fc ? "—" : fc.status === "PASS" ? "Within the allowed amount" : fc.status !== "FAIL" ? "Could not be checked"
+          : fc.amount_minor > (fc.inputs?.threshold_minor ?? 0) ? "Must be corrected" : "The amount financed must be corrected"),
       figure("APR", `${pct(apr.original_pct)} → ${pct(apr.computed_pct)}`,
         `Shown on the disclosure → recalculated · changed by ${apr.delta_pp ?? "—"} points (1/8 point allowed)`, apr.regular_check === "PASS" ? "ok" : "block",
-        apr.regular_check ? (apr.regular_check === "PASS" ? "Within the allowed range" : "Outside the allowed range") : "")),
+        apr.regular_check ? (apr.regular_check === "PASS" ? "Within the allowed range" : apr.regular_check === "FAIL" ? "Outside the allowed range" : "Could not be checked") : "")),
     discrepancyBreakdown(loan, ev),
     tech(section("Rule-by-rule results", h("div", { class: "findings" }, ev.findings.map(findingCard)))),
     tech(section("Evaluation history", table({ caption: "Evaluations", columns: [
@@ -206,6 +207,10 @@ function examination(loan, findings) {
       ["Disclosed", money(finding.inputs.disclosed_finance_charge_minor)],
       ["Recalculated", money(finding.intermediates.computed_finance_charge_minor)],
       ["Understatement", money(finding.amount_minor)],
+      ...(finding.intermediates.amount_financed_error_minor ? [
+        ["Amount financed, disclosed", money(finding.inputs.disclosed_amount_financed_minor)],
+        ["Amount financed, recalculated", money(finding.intermediates.amount_financed_minor)],
+      ] : []),
     ] : finding.amount_minor != null ? [["Amount", money(finding.amount_minor)]] : [];
     mount(inspector, h("h3", {}, label(finding)), findingStatus(finding, classification),
       isFinanceCharge ? null : h("p", {}, finding.summary),

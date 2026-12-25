@@ -13,17 +13,19 @@ existing environment values win over the file.
 | Variable | Effect | Local default |
 | --- | --- | --- |
 | `APP_ENV` | `local` / `staging` / `production`; production tightens origins and secrets | `local` |
-| `DATABASE_URL` | SQLAlchemy URL: SQLite file or `postgresql+psycopg://…` | `sqlite:///./var/data/verdict.db` |
-| `ARTIFACT_DIR` | Directory for uploaded and quarantined documents | `var/data/artifacts` |
-| `DEMO_MODE` | `true` = legacy demo identities and tokens; `false` = the invite-only workspace | `false` from the launcher |
+| `DATABASE_URL` | SQLAlchemy URL: SQLite file or `postgresql+psycopg://…` | `var/mortgage.db`; `var/data/verdict.db` with `.env.example` |
+| `ARTIFACT_DIR` | Directory for uploaded and quarantined documents | `var/artifacts`; `var/data/artifacts` with `.env.example` |
+| `DEMO_MODE` | `true` = legacy demo identities and tokens; `false` = the invite-only workspace | `false` from the launcher and `tools/provision_workspace.py`; a worker started by hand must be given it |
 | `PUBLIC_ORIGIN` | The one origin a browser write is accepted from | derived from `--host/--port` |
 | `TITLE_ORIGIN`, `INSURANCE_ORIGIN` | The two counterparty sites, when they are hosted separately | empty |
 | `TRUSTED_HOSTS` | `Host` header allowlist | loopback names |
-| `CORS_ORIGINS`, `PARTNER_ORIGINS`, `MODEL_ROUTER_ORIGINS` | Extra `connect-src` / frame sources | empty |
+| `CORS_ORIGINS`, `PARTNER_ORIGINS` | Extra `connect-src` / frame sources | empty |
+| `MODEL_ROUTER_ORIGINS` | The only AI providers the browser and the relay may contact, comma-separated. Setting it replaces the default list. For a model on the same computer, include for example `http://localhost:11434` (local use only; a production server takes HTTPS alone) | Otari (3), OpenRouter, OpenAI, Anthropic, Google, Groq, Free-Pi |
 | `VIEW_URL_SECRET` | HMAC key for short-lived artifact view links (≥32 chars in production) | empty locally |
 | `CSP_MODE`, `HSTS` | Browser policy (`enforce` / `report` / `off`) | `enforce`, `false` |
 | `SERVE_FRONTEND`, `FRONTEND_OVERLAY_DIR` | Whether the app serves `frontend/`, and an overlay directory in front of it | `false`, empty |
-| `EMBED_WORKER` | Run the worker inside the API process (SQLite single-process deployments) | `false` |
+| `EMBED_WORKER` | Run the worker inside the API process (SQLite single-process deployments, and Vercel) | `false` |
+| `ARTIFACT_STORE` | Where uploaded files go: empty for `ARTIFACT_DIR`, `database`, or `s3://bucket/prefix` | empty |
 | `RATE_LIMIT_PER_MINUTE`, `WORKER_POLL_SECONDS` | Throughput knobs | `600`, `1.0` |
 
 `HOST` and `PORT` are read by the launcher (`--host` / `--port` win).
@@ -32,9 +34,8 @@ existing environment values win over the file.
 
 * `src/` and `frontend/` contain **no absolute paths and no drive letters**. Paths come from
   `DATABASE_URL`, `ARTIFACT_DIR`, `FRONTEND_OVERLAY_DIR` and the package root, resolved at runtime.
-* The only absolute path in the tree is the Chrome executable that the two acceptance drivers open by
-  default (`tools/acceptance/journey.py`, overridable with `MORTGAGE_CHROME`; `tools/verify_release.py`
-  has the same default). It affects test tooling only — never the product.
+* The acceptance drivers use the browser that `uv run --with playwright playwright install chromium` provides, or
+  the Chrome named by `MORTGAGE_CHROME`. This affects test tooling only, never the product.
 * Hardcoded loopback names exist in exactly one place, `config.py` (`LOOPBACK_HOSTS`,
   `LOCAL_TRUSTED_HOSTS`) plus the loopback check that decides whether a session may be issued over
   plain HTTP in local mode. They are deliberate: they make `localhost`, `127.0.0.1` and `[::1]` separate
@@ -61,8 +62,8 @@ existing environment values win over the file.
 | Need | Behaviour |
 | --- | --- |
 | Long-lived HTTP process | Required. Uvicorn serves the API and the static product; there is no serverless handler. |
-| Worker process | Required for uploads, deliveries and sweeps. The launcher starts one child; on a platform with no process supervision, run `python -m mortgage.worker.main` as a second service. |
-| Persistent filesystem | Required for SQLite (`var/data/verdict.db`) and `ARTIFACT_DIR`. Both must survive a restart — the acceptance run proves state and audit head survive one. |
+| Worker process | Required for uploads, deliveries and sweeps. The launcher starts one child; on a platform with no process supervision, run `python -m mortgage.worker.main` as a second service with the same environment, `DEMO_MODE=false` included. |
+| Persistent filesystem | Required for the SQLite file and `ARTIFACT_DIR`. Both must survive a restart — the acceptance run proves state and audit head survive one. |
 | Outbound network | Not required for this release. No inference, no email, no payment, no vendor call is made. |
 | Scheduled jobs | Not required; retention and expiry are swept by the worker on its poll interval. |
 | TLS | Required for anything but loopback: the cookie is `Secure` over HTTPS, and production mode refuses plain HTTP origins. |
@@ -100,10 +101,10 @@ not changed here because it alters a security posture.
 * **SQLite** — verified. One API process and one worker, both on the same filesystem. `EMBED_WORKER=true`
   is acceptable for a single-process deployment.
 * **PostgreSQL** — the dialect-specific migrations, advisory-lock migration guard and `psycopg` extra
-  exist, and the code paths are exercised only by unit tests that do not connect to a server. **Not
-  verified in this release**: no PostgreSQL server was run. Do not claim compatibility until it is.
-* **Artifacts** — local directory only in the verified path. An S3 adapter exists behind the `s3`
-  extra; it was not exercised here.
+  exist. The full Python suite passes on PostgreSQL 16, and the hosted stack runs on it. Other versions were not
+  tried.
+* **Artifacts** — a local directory, or the database (`ARTIFACT_STORE=database`) where copies of the server share no
+  disk; both verified. An S3 adapter exists behind the `s3` extra; it was not exercised here.
 
 ## 7 · Deployment options
 

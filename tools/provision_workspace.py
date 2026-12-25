@@ -9,15 +9,22 @@ Usage: python tools/provision_workspace.py ["Synthetic closing office"]
 from __future__ import annotations
 
 import json
+import os
 import sys
+from pathlib import Path
 
-from mortgage.db import Database, Settings
+from serve import load_dotenv
+
+from mortgage.db import ROOT, Database, Settings
 from mortgage.organizations import initialize
 from mortgage.services import accounts
 
 
 def main() -> None:
     name = sys.argv[1] if len(sys.argv) > 1 else "Synthetic closing office"
+    # The same settings tools/serve.py starts with, so both open the same database.
+    load_dotenv(Path(os.environ.get("ENV_FILE", ROOT / ".env")))
+    os.environ.setdefault("DEMO_MODE", "false")
     settings = Settings.from_env()
     if settings.demo_mode:
         sys.exit("provisioning requires DEMO_MODE=false")

@@ -32,7 +32,8 @@ from mortgage.db import ROOT
 
 LOCAL = {"public": "http://127.0.0.1:8010", "insurance": "http://localhost:8082", "title": "http://[::1]:8083"}
 LENDER_FILES = ("workspace/agent-manifest.json", "workspace/closing_coordinator.network.json",
-                "workspace/closing_coordinator.hocon", "workspace/js/peers.js")
+                "workspace/closing_coordinator.hocon", "workspace/js/peers.js",
+                "agent/agent-manifest.json", "agent/verdict_closing_desk.network.json", "agent/verdict_closing_desk.hocon")
 PEER_SITES = {"insurance": ROOT / "peers" / "hazard_insurance", "title": ROOT / "peers" / "title_escrow"}
 TEXT_SUFFIXES = {".js", ".json", ".hocon", ".html", ".css", ".txt", ".webmanifest", ".mjs"}
 

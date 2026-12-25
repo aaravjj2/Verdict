@@ -2,7 +2,26 @@
 // The runtime runs in this browser on the visitor's own model key; it is copied unchanged from
 // the pinned Cognizant agentify-website skill (see runtime/README.md and LICENSE.txt).
 
+import { watchAnswers } from "../workspace/js/agent/answers.js";
+import { guardKeyCookie } from "../workspace/js/agent/key-cookie.js";
+import { SpecGuard } from "../workspace/js/agent/spec-guard.js";
+import { initAskPartner } from "./ask-partner.js";
+import { offerExamples } from "./examples.js";
+import { watchFigures } from "./figures.js";
+import { initGuidedCheck } from "./guided.js";
+import { limitPartners } from "./partners.js";
+
 const siteBase = new URL("./", import.meta.url).href;
+
+/** What each published lookup answers, for people. The tool name stays beside it for engineers. */
+const LOOKUPS = Object.freeze({
+  get_case_status: "Where a case stands",
+  list_evidence_findings: "Which checks failed",
+  list_outstanding_evidence_requirements: "What is still missing",
+  explain_tolerance_findings: "How much is wrong, and who owes it",
+  get_audit_summary: "Whether the history is intact",
+  get_review_authorization_status: "Whether a person has to decide",
+});
 
 export class AssistantMount {
   static engine = null;
@@ -18,14 +37,24 @@ export class AssistantMount {
   static async start() {
     const status = document.querySelector("#assistant-status");
     void AssistantMount.loadOverview();
+    void initGuidedCheck();
+    void initAskPartner();
     try {
+      guardKeyCookie();
       // Load the runtime here, so a missing or broken runtime is reported too.
-      const { boot } = await import("./runtime/index.js");
+      const { boot, Engine } = await import("./runtime/index.js");
+      SpecGuard.guardFetch(window, location.origin,
+        (url) => url.startsWith(AssistantMount.engine?.userRouter?.baseUrl || "\0"));
+      SpecGuard.guardCompile(Engine);
       const booted = await boot("#agent-app", {
         originUrl: siteBase,
         sandboxWorkerUrl: new URL("runtime/sandbox-worker.js", siteBase).href,
       });
       AssistantMount.engine = booted.engine;
+      limitPartners(booted.engine, location.origin, document.querySelector("#agent-app"));
+      watchAnswers(booted.engine);
+      watchFigures(booted.engine, location.origin, document.querySelector("#ns-msgs"));
+      offerExamples(booted.engine, () => AssistantMount.needsKey(booted.engine));
       status.textContent = AssistantMount.needsKey(booted.engine)
         ? "Assistant needs your AI provider key. Add it in AI model settings below. Your key stays in this browser."
         : "Assistant connected. It reads synthetic cases from this server and cannot change anything.";
@@ -85,6 +114,7 @@ export class AssistantMount {
       const li = document.createElement("li");
       const code = document.createElement("code");
       code.textContent = item.name;
+      if (LOOKUPS[item.name]) li.append(LOOKUPS[item.name]);
       li.append(code);
       return li;
     }));

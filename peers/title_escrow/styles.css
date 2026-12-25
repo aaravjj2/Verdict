@@ -7,6 +7,22 @@ header.top .muted { color: #f0dcc6; }
 .who { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 main { max-width: 980px; margin: 0 auto; padding: 16px; }
 .banner { margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--brand); border-radius: 8px; background: #fff; font-weight: 600; }
+[hidden] { display: none !important; }
+.panel.hello { padding: clamp(18px, 4vw, 36px); border-top: 4px solid var(--brand); }
+.panel.hello h1 { margin: 0 0 8px; font: 700 clamp(24px, 4vw, 34px)/1.15 Georgia, "Times New Roman", serif; text-wrap: balance; }
+.panel.hello > p { max-width: 62ch; margin: 0 0 16px; }
+.panel.hello #lender-status { margin: 12px 0 0; font-weight: 600; }
+.panel.hello #lender-status:empty { display: none; }
+.panel.hello button { min-height: 44px; }
+.ask-card { margin-top: 14px; padding: 18px; border: 1px solid var(--brand); border-radius: 10px; background: var(--bg); }
+.ask-card:focus { outline: 2px solid var(--brand); outline-offset: 2px; }
+.ask-card p { max-width: 62ch; margin: 0 0 12px; }
+.ask-card a { color: var(--brand); font-weight: 600; }
+.waiting { list-style: none; margin: 0 0 14px; padding: 0; }
+.waiting li { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.waiting strong { color: var(--brand); }
+code { font-size: 0.92em; overflow-wrap: anywhere; }
+button.plain { background: #fff; color: var(--brand); }
 .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 0 0 16px; }
 h2 { margin: 0 0 10px; font-size: 17px; }
 h3 { margin: 0 0 6px; font-size: 16px; }

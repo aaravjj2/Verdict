@@ -33,15 +33,15 @@ full baseline failure is expected and recorded, not "fixed" by weakening it.
 ### 1. Public read-only agent site at `/agent/` (`frontend/agent/`)
 
 * `agent-manifest.json` — one network `verdict_closing_desk`, front agent `closing_desk`,
-  `llm_router` = Otari BYOK router (`https://api.otari.ai/api/v1`, `mock: false`), `allowed_peers: []`,
-  `peer_policy.mode: "closed"`, `agent_mcp.available: false`, six `actions.agentTools`, action module
+  `llm_router` = Otari BYOK router (`https://api.otari.ai/api/v1`, `mock: false`), `allowed_peers` = the two
+  simulated partner sites (see "Partner contact" below), `peer_policy.mode: "closed"`, `agent_mcp.available: false`, six `actions.agentTools`, action module
   `./site-actions.js`, bridge `./bridge/action-bridge.html`. No credentials.
 * `verdict_closing_desk.hocon` → `verdict_closing_desk.network.json` — resolved by the pinned
   `build_network.mjs` (`--check` exits 0). Three authored agents (`closing_desk`,
   `evidence_reviewer`, `controls_reviewer`) plus six generated toolbox agents
-  `website_<capability>`; no partner URLs. The same build wrote `agent-mcp.json`,
-  `.well-known/nsdeploy.json`, `.well-known/nsdeploy-agent.json` and `bridge/` (the bridge shares
-  no actions).
+  `website_<capability>`. Only `closing_desk` names partner URLs. The same build wrote `agent-mcp.json`,
+  `.well-known/nsdeploy.json`, `.well-known/nsdeploy-agent.json` and `bridge/`. The bridge
+  shares the same six reads with every site (`bridge-actions.js`) and no writes; see "Other sites asking Verdict".
 * `links.json` — one network entry `verdict_closing_desk`.
 * `site-actions.js` — reads the catalog from `GET /v1/public/capabilities` and registers only the six
   allow-listed capabilities, all `effect: "read"`. Each executes
@@ -52,6 +52,49 @@ full baseline failure is expected and recorded, not "fixed" by weakening it.
   `originUrl` = `/agent/` and the runtime's sandbox worker; shows the synthetic case list and
   capability list from the public read-only endpoints. No inline script; CSP-compliant. The landing
   page, the 3D identity and `/workspace/` were not changed.
+
+### Amounts in the agent's answers (added 2026-12-24)
+
+`figures.js` compares every dollar amount and decimal rate in an answer with what the read tools returned in the same
+chat. The line under the answer says where each figure is from, or warns that it is in no record. It uses no model.
+When the AI provider sends no answer, or stops part way, the chat says so, here, in the
+workspace and on both partner sites (`workspace/js/agent/answers.js` and `peers/*/js/answers.js`, the same file).
+Limits are in `KNOWN-LIMITATIONS.md`; the reasons are in `production/DECISIONS.md` D24. Tested with a scripted stand-in
+for the model.
+
+### Partner contact (added 2026-12-24)
+
+Ask the desk what the insurer or title company must send, and `closing_desk` can ask Harborline
+Insurance or Keystone Title & Escrow (both simulated) on their own origins.
+
+* **The visitor agrees before each contact.** The card shows the site, its address and the question.
+  Nothing is requested from the partner until then. `partners.js` removes the runtime's "Always
+  allow" choice, so a second contact asks again.
+* **Reads only, enforced by the page.** A partner's bridge also shares its submit action.
+  `partners.js` never registers a partner action whose effect is not `read`, so no agent here can call it.
+* **No case data is meant to leave.** The agent's instructions forbid case references, names, amounts and
+  credentials in the question. That part is an instruction, not a code check: the visitor sees the first
+  140 characters on the card.
+* **No redirects.** The workspace's `spec-guard.js` also runs here, so a partner file that redirects to
+  another origin is refused, and a malformed partner network is rejected before any model call.
+* The partner's agent runs in the visitor's browser on the visitor's AI provider. The key is not sent to
+  the partner.
+* **The same contact without a model.** "Ask another company" (`ask-partner.js`) reads the partner's
+  `agent-manifest.json`, opens its action bridge with the runtime's own client and calls its one shared
+  read, after the visitor agrees. It never calls an action that writes.
+* Locally, `tools/serve.py --demo` starts both partner sites itself, on ports 8082 and 8083 or on spare ones,
+  with copies of their files that name this demo's address. `tools/serve_peers.py` serves the checked-in
+  files, which answer only a page at `http://127.0.0.1:8010`.
+
+### Other sites asking Verdict (added 2026-12-24)
+
+* `bridge/bridge-actions.js` shares the six reads with `callerOrigins: ["*"]`. They return only synthetic cases that
+  `/v1/public` already gives to any site (`Access-Control-Allow-Origin: *`), so nothing new is exposed.
+* `/agent/bridge/action-bridge.html` is the only page any site may frame. The match is on the whole path. Before, any
+  path containing `/bridge/` counted, so a partner origin could frame the sign-in page through an encoded `..%2f`.
+* Harborline and Keystone use it: "Ask Verdict what it needs" (`peers/*/js/ask-lender.js`), after consent, without a model.
+  Their own agents can also call Verdict's agent (`/agent/verdict_closing_desk`): the visitor agrees on a card each time,
+  and the page keeps only Verdict's read actions (`peers/*/js/partners.js`). Tested with a scripted stand-in for the model.
 
 ### 2. FastAPI public read-only surface (`src/mortgage/api/public_site.py`, wired in `api/app.py`)
 
@@ -76,8 +119,9 @@ Boundaries:
 
 * **Synthetic demo tenant only.** The tenant comes from `synthetic_demo_manifest.tenant_id`
   (`tools/serve.py --demo`) or is `tenant-demo` when `demo_mode` is on (`tools/serve_demo.py`, tests).
-  Showcase tenants, workspace tenants and a manifest naming another tenant expose nothing; no demo
-  data configured → empty cases/capabilities and `404` reads. `case_ref` must match
+  Showcase visitors' tenants (the hosted page reads one shared prepared set instead), workspace tenants and a manifest naming another tenant expose nothing; no demo
+  data configured → empty cases/capabilities and `404` reads. Only the seeded cases are public: a case
+  that a signed-in person creates in the same tenant is not listed and reads `404`. `case_ref` must match
   `^SYN-[A-Z0-9]+-[0-9]{4,}$`.
 * **Read-only projection.** Each read uses a fixed unauthenticated `public-reader` principal scoped
   to the one synthetic loan; only read handlers are called. Responses omit internal `loan_id`,
@@ -157,8 +201,7 @@ badge. The single console 404 is the runtime's `isPublishedMockRouter` probe to
   inference was made.
 * **`site.https` WARN** — loopback http only; a public deployment must serve `/agent/`, the manifest
   and the runtime over https, with `PUBLIC_ORIGIN` set to that origin.
-* **No partner / no irreversible action** — by design: `allowed_peers: []`, read-only capabilities;
-  the checker therefore has nothing to ask or contact.
+* **No irreversible action** — by design: read-only capabilities, so the checker has nothing to confirm.
 * **Local commit only** — no push, no CI run for the new commit, no deployment.
 
 ## Handoff (Free-Pi / OpenCode / Antigravity / next session)
@@ -169,9 +212,8 @@ badge. The single console 404 is the runtime's `isPublishedMockRouter` probe to
 * To close the real-model gap: set `CONFORMANCE_OTARI_API_KEY` in the runner's environment (or enter
   a visitor key in the page's AI model settings on a running `/agent/` page) and rerun the exact
   checker command above. `page.model` should become PASS; no code change is expected.
-* Deployment notes: mount the repo `frontend/` as today so `/agent/` is served as static files; do
-  not add the public agent network to `tools/render_deployment.py` local-origin rewrites (it has no
-  local origins); keep the synthetic-only tenant gate; keep https in front.
+* Deployment notes: mount the repo `frontend/` as today so `/agent/` is served as static files; the
+  partner origins in its manifest and network files are rewritten by `tools/render_deployment.py`; keep the synthetic-only tenant gate; keep https in front.
 * Phase Two (3D/cinematic work) has not started. Per the directive, run the FRMS visual process
   before touching the cinematic Three.js identity; this milestone left it untouched.
 * Data note: `tools/serve.py --demo --reset` seeds SYN-DEMO-0001/0002 at v2 HELD, SYN-DEMO-0003 at

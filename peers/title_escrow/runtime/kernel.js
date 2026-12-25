@@ -1,4 +1,5 @@
 // kernel.js — the pure, framework-free orchestration logic.
+// Changed by agentic-web. See README.md in this folder for what changed.
 //
 // This module is the browser-side reference for what the plan calls the
 // "cross-compilable kernel": config filter chain, AgentNetwork, the activation
@@ -41,21 +42,54 @@ export function redactSlyData(slyData) {
   return out;
 }
 
-// Filter sly_data to the subset an `allow` block permits to cross a boundary.
+// Filter sly_data to the subset an `allow` block permits to cross a boundary. A rule
+// takes one of neuro-san's three forms: a list of field names, a dict that maps a field
+// to true, false or a new name, or a boolean. true lets every field through. Any other
+// rule, such as false or a plain string, lets none through.
 export function filterSlyData(slyData, allowedKeys) {
   if (!slyData) return {};
-  if (!allowedKeys || allowedKeys.length === 0) return {};
-  if (allowedKeys.includes("*")) return { ...slyData };
-  const out = {};
-  for (const k of allowedKeys) if (k in slyData) out[k] = slyData[k];
-  return out;
+  if (allowedKeys === true) return { ...slyData };
+  let rules;
+  if (Array.isArray(allowedKeys)) {
+    // As in neuro-san, each entry names one field, so "*" is a field called "*", not
+    // every field. A null entry is skipped.
+    rules = [];
+    for (const key of allowedKeys) if (typeof key === "string") rules.push([key, true]);
+  } else if (isPlainObject(allowedKeys)) {
+    rules = Object.entries(allowedKeys);
+  } else {
+    return {};
+  }
+  const fields = [];
+  for (const [source, target] of rules) {
+    // Only the caller's own fields pass, and, as in neuro-san, not one with no value.
+    if (!Object.prototype.hasOwnProperty.call(slyData, source)) continue;
+    const value = slyData[source];
+    if (value === null || value === undefined) continue;
+    if (typeof target === "string") fields.push([target, value]);
+    else if (target === true) fields.push([source, value]);
+  }
+  // fromEntries adds each field as data, so a field named "__proto__" stays a field.
+  return Object.fromEntries(fields);
 }
 
+// The fields an agent may send on. As in neuro-san, a plain allow.sly_data rule counts
+// only when allow.to_downstream has no sly_data rule, even a null one.
 export function allowedDownstreamSly(agentSpec) {
-  return agentSpec?.allow?.to_downstream?.sly_data ?? null;
+  const allow = agentSpec?.allow;
+  if (!isPlainObject(allow)) return null;
+  const toDownstream = allow.to_downstream;
+  if (isPlainObject(toDownstream) && Object.prototype.hasOwnProperty.call(toDownstream, "sly_data")) {
+    return toDownstream.sly_data;
+  }
+  return allow.sly_data ?? null;
 }
 export function allowedUpstreamSly(agentSpec) {
   return agentSpec?.allow?.to_upstream?.sly_data ?? null;
+}
+// The fields an agent accepts back from a partner network it called.
+export function allowedFromDownstreamSly(agentSpec) {
+  return agentSpec?.allow?.from_downstream?.sly_data ?? null;
 }
 
 // --- external / MCP URL parsing (mirrors external_agent_parsing.py) ----------

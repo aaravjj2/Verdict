@@ -1,13 +1,16 @@
 // Mounts the assistant inside the insurer's page. Loaded by index.html.
 import { PortalStore } from "./js/store.js";
+import { watchAnswers } from "./js/answers.js";
 import { guardKeyCookie } from "./js/key-cookie.js";
+import { limitPartners } from "./js/partners.js";
+import { SpecGuard } from "./js/spec-guard.js";
 
 /**
  * Boots the browser runtime in the page's assistant section, with this site's own
  * confirmation dialog for its one irreversible action.
  */
 export class AssistantMount {
-  static GREETING = "I can list Harborline's binder requests and submit binder evidence from our own policy records. I never see the lender's loan file.";
+  static GREETING = "I can list Harborline's binder requests and submit binder evidence from our own policy records. I can also ask Verdict's agent which sample closings wait for us. I never see the lender's loan file.";
 
   static DIALOGS = {
     submit_binder_evidence: {
@@ -23,12 +26,17 @@ export class AssistantMount {
     const siteBase = new URL("./", import.meta.url).href;
     try {
       guardKeyCookie();
-      const { boot } = await import("./runtime/index.js");
+      const { boot, Engine } = await import("./runtime/index.js");
+      SpecGuard.guardFetch(window, location.origin,
+        (url) => url.startsWith(AssistantMount.engine?.userRouter?.baseUrl || "\0"));
+      SpecGuard.guardCompile(Engine);
       const booted = await boot("#agent-app", {
         originUrl: siteBase,
         sandboxWorkerUrl: new URL("runtime/sandbox-worker.js", siteBase).href,
       });
       AssistantMount.engine = booted.engine;
+      watchAnswers(booted.engine);
+      limitPartners(booted.engine, location.origin, document.querySelector("#agent-app"));
       AssistantMount.defaultReview = booted.engine.onActionConfirm;
       booted.engine.onActionConfirm = AssistantMount.review;
       const needsKey = !booted.engine.mockLLM

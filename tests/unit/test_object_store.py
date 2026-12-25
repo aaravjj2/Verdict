@@ -7,9 +7,10 @@ import io
 
 import pytest
 
-from mortgage.db import Settings
+from mortgage.config import ConfigError
+from mortgage.db import Database, Settings, execute
 from mortgage.errors import Invalid
-from mortgage.services.artifacts import ObjectStore, S3ObjectStore, open_store
+from mortgage.services.artifacts import DatabaseObjectStore, ObjectStore, S3ObjectStore, open_store
 
 
 class NotFound(Exception):
@@ -75,3 +76,36 @@ def test_open_store_selects_backend(tmp_path, monkeypatch):
     store = open_store(dataclasses.replace(base, artifact_store="s3://verdict-artifacts/prod", s3_endpoint_url="https://ewr1.vultrobjects.com"))
     assert isinstance(store, S3ObjectStore)
     assert captured == {"bucket": "verdict-artifacts", "prefix": "prod", "endpoint_url": "https://ewr1.vultrobjects.com", "region": None}
+
+
+def test_database_store_is_shared_between_processes_and_checks_what_it_reads(tmp_path, database_url):
+    url = database_url
+    settings = Settings(database_url=url, artifact_dir=tmp_path / "files", demo_mode=True, view_url_secret=b"x", artifact_store="database")
+    first, second = Database(url), Database(url)
+    first.migrate()
+    writer, reader = open_store(settings, first), open_store(settings, second)
+    assert isinstance(writer, DatabaseObjectStore)
+    data = bytes(range(256))
+    digest, key = writer.put(data)
+    assert (digest, key) == ObjectStore(tmp_path / "local").put(data) == reader.put(data)  # same content -> same row
+    assert reader.get(key, digest) == data and not (tmp_path / "files").exists()
+    with pytest.raises(FileNotFoundError):  # the same error as the local store, so a job is retried alike
+        reader.get("sha256/00/absent", digest)
+    with first.tx() as conn:
+        execute(conn, "UPDATE artifact_blob SET data = :d", d=b"tampered")
+    with pytest.raises(Invalid) as err:
+        reader.get(key, digest)
+    assert err.value.code == "ARTIFACT_INTEGRITY"
+    first.engine.dispose(), second.engine.dispose()
+
+
+def test_an_unknown_store_is_refused_rather_than_kept_on_a_local_disk(monkeypatch):
+    monkeypatch.setenv("ARTIFACT_STORE", "databse")
+    with pytest.raises(ConfigError, match="ARTIFACT_STORE"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("given", ["postgres://u:p@h/d?sslmode=require", "postgresql://u:p@h/d?sslmode=require"])
+def test_a_hosted_database_address_selects_the_installed_driver(monkeypatch, given):
+    monkeypatch.setenv("DATABASE_URL", given)
+    assert Settings.from_env().database_url == "postgresql+psycopg://u:p@h/d?sslmode=require"

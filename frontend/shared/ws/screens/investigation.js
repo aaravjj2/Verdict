@@ -14,12 +14,12 @@
  */
 import {
   api, esc, loanBundle, plainMoney, titleCase, findingHeadline,
-  paint, loading, errorNotice,
+  bookmark, paint, loading, errorNotice,
   wireRetry, sheet, toast, notice, plural,
   busy, toBase64,
 } from "../core.js";
 import { nextActionView } from "../guidance.js";
-import { actorName, changesTable, taskName } from "../presentation.js";
+import { actorName, changeLabel, changesTable, changeValue, fieldLabel, receiptReason, taskName } from "../presentation.js";
 import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamView } from "./investigation-exam.js";
 import { frame, TABS } from "./investigation-frame.js";
 import { evidenceAgent, fillEvidenceAgent } from "./evidence-agent.js";
@@ -66,6 +66,7 @@ function caseActions(data) {
     pending: data.proposals.some((proposal) => String(proposal.status || "").startsWith("PENDING")),
     prepare: may("PROPOSE_CORRECTION"),
     request: may("REQUEST_EVIDENCE"),
+    ask: may("CREATE_TASK") && data.loan.readiness !== "READY_FOR_EXTERNAL_REVIEW",
     reconcile: may("RUN_EVALUATION"),
     ready: may("PROPOSE_READY_FOR_EXTERNAL_REVIEW"),
     decide: may("DECIDE_PROPOSAL"),
@@ -161,7 +162,8 @@ async function refreshCase(attempts = 4) {
   if (context.inFlight) { context.queued = true; return; }
   context.inFlight = true;
   const loanId = state.loanId;
-  const before = signature(state.data);
+  const shown = state.data;
+  const before = signature(shown);
   let delay = 500;
   try {
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -170,7 +172,7 @@ async function refreshCase(attempts = 4) {
         if (context !== refreshContext) return;
         state.data = fresh;
         stream?.setCursor(fresh.loan.event_cursor);
-        if (signature(fresh) !== before) repaint(fresh);
+        if (signature(fresh) !== before) repaint(fresh, shown);
         live = { state: stream?.state === "live" ? "live" : live.state, cursor: stream?.cursor ?? live.cursor };
         paintLive();
         return;
@@ -195,7 +197,53 @@ async function refreshCase(attempts = 4) {
   }
 }
 
-function repaint(data) {
+/* What the reader had typed, chosen, opened or focused, put back after a redraw. Some panels fill in a moment
+ * later, so whatever is not there yet is looked for again for a few seconds. A ticked box (a consent) is not
+ * carried over to a changed case, and neither is the cursor to a button that now acts on something else. */
+function keepWork(data, shown) {
+  const body = document.getElementById("inv-body");
+  const upload = body.querySelector("[data-upload-form]");
+  const sameCase = data.loan.version === shown.loan.version;
+  const sim = sameCase && data.evaluation?.evaluation_id === shown.evaluation?.evaluation_id ? body.querySelector(".sim") : null;
+  const left = [];
+  const keep = (node, put) => left.push([bookmark(node), put]);
+  for (const node of body.querySelectorAll("details")) if (node.open) keep(node, (now) => { now.open = true; });
+  for (const node of body.querySelectorAll("input:not([type=file]), textarea, select")) {
+    if (!sameCase && node.matches("[type=checkbox], [type=radio]")) continue;
+    const changed = node.matches("select") ? [...node.options].some((option) => option.selected !== option.defaultSelected)
+      : node.value !== node.defaultValue || node.checked !== node.defaultChecked;
+    if (changed) keep(node, (now) => { now.checked = node.checked; if (!now.matches("select") || [...now.options].some((option) => option.value === node.value)) now.value = node.value; });
+  }
+  const active = document.activeElement;
+  if (active && active !== document.body && document.getElementById("view")?.contains(active)) {
+    const caret = active.matches("input, textarea") ? [active.selectionStart, active.selectionEnd] : null;
+    keep(active, (now) => {
+      if (document.activeElement !== document.body) return;
+      if (now.matches("button") && JSON.stringify(now.dataset) !== JSON.stringify(active.dataset)) return;
+      now.focus({ preventScroll: true });
+      if (caret?.[0] != null) now.setSelectionRange(...caret);
+    });
+  }
+  return () => {
+    const next = document.getElementById("inv-body");
+    if (upload) next.querySelector("[data-upload-form]")?.replaceWith(upload);
+    if (sim) next.querySelector(".sim")?.replaceWith(sim);
+    const restore = () => {
+      for (const item of [...left]) {
+        const now = item[0]();
+        if (now) { left.splice(left.indexOf(item), 1); item[1](now); }
+      }
+    };
+    restore();
+    if (!left.length) return;
+    const watch = new MutationObserver(restore);
+    watch.observe(next, { childList: true, subtree: true });
+    setTimeout(() => watch.disconnect(), 3000);
+  };
+}
+
+function repaint(data, shown) {
+  const putBack = keepWork(data, shown);
   const flow = document.querySelector(".ops-flow");
   const open = flow?.open;
   const bodyScroll = document.querySelector(".exam")?.scrollTop;
@@ -206,6 +254,7 @@ function repaint(data) {
   renderBody();
   const fresh = document.querySelector(".ops-flow");
   if (fresh && open) fresh.open = true;
+  putBack();
   if (bodyScroll && document.querySelector(".exam")) document.querySelector(".exam").scrollTop = bodyScroll;
 }
 
@@ -492,7 +541,7 @@ async function prepareCorrection(button, scenario) {
           ${changed.length ? changesTable(changed, { after: "After approval" }) : ""}</dd></div>
         <div class="corr-review__row"><dt>Supporting evidence</dt><dd>${evidence}</dd></div>
         <div class="corr-review__row"><dt>Current version</dt><dd>v${esc(state.data.loan.version)} · evaluation <span class="mono">${esc(state.data.evaluation?.evaluation_id || "—")}</span> · calculation <span class="mono">${esc(state.data.evaluation?.calc_receipt_id || "—")}</span></dd></div>
-        <div class="corr-review__row"><dt>Independent approval</dt><dd>You are preparing this proposal. A different authorised approver must decide it; the server also refuses a decision from the proposer.</dd></div>
+        <div class="corr-review__row"><dt>Independent approval</dt><dd>You are preparing this proposal. A different authorized approver must decide it; the server also refuses a decision from the proposer.</dd></div>
         <div class="corr-review__row"><dt>Resulting state</dt><dd>The proposal enters <b>PENDING_REVIEW</b>. The case does not advance and no figure changes until an independent approval is recorded.</dd></div>
       </dl>
       <label class="field"><span>Reason for the correction</span>
@@ -506,7 +555,7 @@ async function prepareCorrection(button, scenario) {
       const result = await api.createProposal(loanId, {
         action_type: "CORRECTION",
         expected_version: preview.expected_version ?? data.loan.version,
-        evaluation_id: preview.evaluation_id ?? data.loan.evaluation_id ?? null,
+        evaluation_id: preview.evaluation_id ?? data.loan.latest_evaluation_id ?? null,
         ops,
         reason,
       });
@@ -541,11 +590,16 @@ async function proposeReady(button) {
 function requestEvidence(reissue, recommended = false) {
   const { loanId, data, selected } = state;
   const { version } = data.loan;
-  const previous = data.tasks.find(t => reissue && t.task_id === reissue && t.state === "REJECTED");
+  const previous = data.tasks.find(t => reissue && t.task_id === reissue && ["REJECTED", "EXPIRED"].includes(t.state));
   const binder = recommended && data.findings.find(f => f.rule_id === "HAZARD_INSURANCE" && f.blocking);
   const finding = previous ? data.findings.find(f => f.finding_id === previous.finding_id)
     : binder || selectedFinding(data, selected);
-  const feeKey = previous ? previous.requested_fee_key || "" : (finding?.intermediates?.lines || [])[0]?.fee_key || "";
+  const fees = data.loan.snapshot?.disclosures?.cd?.fees || [];
+  const lineKeys = (finding?.intermediates?.lines || []).map((line) => line.fee_key);
+  // A title agent answers for title fees, so the list starts on one: this finding's own if it has one.
+  const titleKeys = fees.map((fee) => fee.fee_key).filter((key) => key.startsWith("title_"));
+  const feeKey = previous?.requested_fee_key || titleKeys.find((key) => lineKeys.includes(key)) || titleKeys[0] || "";
+  const titleFirst = previous ? previous.kind === "TITLE_FEE_REVISION" : lineKeys.length > 0;
   const context = previous ? previous.origin : (() => {
     try { return JSON.parse(sessionStorage.getItem("verdict-request-context") || "null"); } catch { return null; }
   })();
@@ -555,7 +609,7 @@ function requestEvidence(reissue, recommended = false) {
   const contextNote = carryContext
     ? "<p class=\"fine\">The recipient sees the evidence request. Your investigation notes and source references stay with the closing team.</p>"
     : "";
-  sheet({
+  const { dialog: form } = sheet({
     title: "Request counterparty evidence",
     body: `<p>The counterparty receives one request and only the fields the server permits. The invitation code is shown once; Verdict does not deliver it.</p>
       <p class="fine">${esc(data.loan.external_ref || loanId)} · v${esc(version)}${finding ? ` · ${esc(ruleTitle(finding.rule_id))}` : ""}</p>
@@ -563,13 +617,13 @@ function requestEvidence(reissue, recommended = false) {
       <label class="field"><span>Evidence kind</span>
         <select name="kind">
           <option value="INSURANCE_BINDER">Insurance binder</option>
-          <option value="TITLE_FEE_REVISION"${(feeKey || previous?.kind === "TITLE_FEE_REVISION") ? " selected" : ""}>Title fee revision</option>
+          <option value="TITLE_FEE_REVISION"${titleFirst ? " selected" : ""}>Title fee revision</option>
         </select></label>
       <label class="field"><span>Counterparty display name</span>
         <input name="display" value="Synthetic Counterparty" maxlength="80"></label>
-      <label class="field"><span>Fee key (title revision only)</span>
-        <input name="fee_key" value="${esc(feeKey)}" placeholder="title_lenders_policy"></label>
-      <p class="fine">A title revision requires one authorised disclosure fee key. The server validates it against the current case.</p>`,
+      <label class="field" data-fee-field${titleFirst ? "" : " hidden"}><span>Fee to revise</span>
+        <select name="fee_key">${fees.map((fee) => `<option value="${esc(fee.fee_key)}"${fee.fee_key === feeKey ? " selected" : ""}>${esc(fee.label)} · ${esc(plainMoney(fee.amount_minor))}</option>`).join("")}</select>
+        <span class="hint">From the current Closing Disclosure. The title agent can answer for this fee only.</span></label>`,
     confirm: "Create request",
     onConfirm: async ({ dialog }) => {
       if (state.loanId !== loanId || state.data.loan.version !== version || !dialog.isConnected) {
@@ -577,14 +631,14 @@ function requestEvidence(reissue, recommended = false) {
       }
       const kind = dialog.querySelector('[name="kind"]').value;
       const display_name = dialog.querySelector('[name="display"]').value.trim();
-      const key = dialog.querySelector('[name="fee_key"]').value.trim();
-      if (!display_name) throw new Error("Name the counterparty organisation.");
+      const key = dialog.querySelector('[name="fee_key"]').value;
+      if (!display_name) throw new Error("Name the counterparty organization.");
       const body = { kind, display_name };
       if (finding?.finding_id && (kind === "TITLE_FEE_REVISION" || finding.rule_id === "HAZARD_INSURANCE")) {
         body.finding_id = finding.finding_id;
       }
       if (kind === "TITLE_FEE_REVISION") {
-        if (!key) throw new Error("A title revision needs a fee key.");
+        if (!key) throw new Error("A title fee revision needs a Closing Disclosure with fees on this case.");
         body.fee_key = key;
       }
       if (carryContext) {
@@ -615,6 +669,9 @@ function requestEvidence(reissue, recommended = false) {
       /* The code sheet now sits above this one; closing this dialog releases
        * its listener and focus trap so it cannot be left covering the page. */
     },
+  });
+  form.querySelector('[name="kind"]').addEventListener("change", (event) => {
+    form.querySelector("[data-fee-field]").hidden = event.target.value !== "TITLE_FEE_REVISION";
   });
 }
 
@@ -652,24 +709,30 @@ async function downloadReview(button) {
 export function closingReview(loan, evaluation, docs, tasks, proposals, events, chain, names = {}) {
   const table = (title, columns, rows) => `<h2>${title}</h2>${rows.length ? `<table><thead><tr>
     ${columns.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>
-    ${rows.map(row=>`<tr>${row.map((v,i)=>`<td data-label="${columns[i]}">${esc(String(v ?? "—"))}</td>`).join("")}</tr>`).join("")}
+    ${rows.map(row=>`<tr>${row.map((v,i)=>`<td${/\S{40}/.test(v ?? "") ? ' class="long"' : ""} data-label="${columns[i]}">${esc(String(v ?? "—"))}</td>`).join("")}</tr>`).join("")}
     </tbody></table>` : "<p>None recorded.</p>"}`;
   const {amounts, apr, findings} = evaluation;
-  const label = key => titleCase(String(key).replaceAll("_"," ").toLowerCase());
+  const label = key => titleCase(String(key).replace(/[._]/g," "));
+  const time = (value) => String(value || "").slice(0, 19).replace("T", " ");
   const money = n => Number.isSafeInteger(n) ? plainMoney(n) : "Unavailable";
+  // What a reader without the app needs: the values, the answer and the reason, not only that something happened.
+  const because = (state, reason) => reason ? `${label(state)}: ${reason}` : label(state);
+  const changed = p => (p.preview?.changes || []).map(c => `${changeLabel(c.path)}: ${changeValue(c.path, c.before)} to ${changeValue(c.path, c.after)}`).join("; ") || "No figures";
+  const answer = s => Object.entries(s.fields || {}).filter(([, value]) => value != null && value !== "")
+    .map(([key, value]) => `${fieldLabel(key)} ${changeValue(key, value)}`).concat((s.reasons || []).map(receiptReason)).join("; ");
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
     <title>Closing review · ${esc(loan.external_ref)}</title><style>
-    body{max-width:940px;margin:auto;padding:4%;font:15px/1.5 system-ui;color:#202820;overflow-wrap:anywhere}
+    body{max-width:940px;margin:auto;padding:4%;font:15px/1.5 system-ui;color:#202820;overflow-wrap:break-word}.long,code{overflow-wrap:anywhere}
     h1,h2{font:normal 2.4em Georgia;margin:1em 0 .35em;break-after:avoid}h2{font-size:1.6em}
     b,th{color:#77501d}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
     td,th{padding:.48em;border-bottom:1px solid #ccc;vertical-align:top}tr{break-inside:avoid}
-    code{font-size:12px}@media print{body{font-size:10pt;padding:0}}@media(max-width:600px){body{font-size:14px}thead{position:absolute;clip-path:inset(100%)}tr,td,tbody{display:block}tr{margin-bottom:12px}
+    code{font-size:12px}@media print{body{font-size:10pt;padding:0}}@media(max-width:600px){body{font-size:14px}thead{position:absolute;width:1px;overflow:hidden;clip-path:inset(100%)}tr,td,tbody{display:block}tr{margin-bottom:12px}
     td{display:grid;grid-template-columns:35% minmax(0,1fr);gap:10px}td::before{content:attr(data-label);color:#75552b}}
     </style><body><b>VERDICT &nbsp; / &nbsp; CLOSING REVIEW &nbsp; / &nbsp; INTERNAL</b>
     <h1>${esc(loan.external_ref)} · Revision ${esc(loan.version)}</h1>
     <p>${esc(label(loan.readiness))} · ${findings.filter(f=>f.blocking).length} blocking findings. Funding is disabled.</p>
-    <p>Reviewed snapshot saved ${new Date().toISOString()}. Later changes require a new review.</p>
+    <p>Reviewed snapshot saved ${time(new Date().toISOString())} UTC. Later changes require a new review.</p>
     ${table("Current figures",["Measure","Recorded value"],[
       ["Required cure",money(amounts.trid_cure_minor)],["Credit recorded",money(loan.snapshot.cure_credit_minor)],
       ["Finance charge disclosed",money(loan.snapshot.disclosures?.cd?.disclosed?.finance_charge_minor)],
@@ -678,14 +741,15 @@ export function closingReview(loan, evaluation, docs, tasks, proposals, events, 
       ["Disclosed APR",apr?.original_pct == null ? null : apr.original_pct+"%"],["Computed APR",apr?.computed_pct == null ? null : apr.computed_pct+"%"]])}
     <p>Fee differences can affect multiple checks. Do not add these amounts together.</p>
     ${table("Current findings",["Check","Result","Blocks closing","Explanation"],findings.map(f=>[ruleTitle(f.rule_id),label(f.status),f.blocking?"Yes":"No",
-      f.status === "UNKNOWN" ? "Needs supporting evidence" : findingHeadline(f,loan)]))}
-    ${table("Document record",["Document","State","Applied version","Fields","SHA-256"],docs.map(d=>[label(d.kind),label(d.state),d.applied_to_version,d.field_count,d.sha256]))}
-    ${table("Evidence requests",["Request","State","Receipts"],tasks.map(t=>[label(t.kind),label(t.state),(t.submissions||[]).map(s=>s.submission_id).join(", ")||"None"]))}
-    ${table("Proposal history",["Action","Based on","Proposed by","Decision","Reviewed by","Record"],proposals.map(p=>[label(p.action_type),p.expected_version,
-      actorName(p.intent?.proposed_by || p.created_by,names),label(p.status),p.decision ? actorName(p.decision.actor_principal_id,names) : null,p.proposal_id]))}
+      f.status === "UNKNOWN" ? "Needs supporting evidence"
+        : findingHeadline(f,loan) + (f.status === "FAIL" && !f.blocking && /^TRID_/.test(f.rule_id) ? ". Covered by the recorded credit" : "")]))}
+    ${table("Document record",["Document","State","Applied version","Fields","SHA-256"],docs.map(d=>[label(d.kind),because(d.state,d.state === "REJECTED" && d.reason),d.applied_to_version,d.field_count,d.sha256]))}
+    ${table("Evidence requests",["Request","State","Answer","Receipts"],tasks.map(t=>[label(t.kind),label(t.state),(t.submissions||[]).map(answer).join(" / ")||"None",(t.submissions||[]).map(s=>s.submission_id).join(", ")||"None"]))}
+    ${table("Proposal history",["Action","Based on","Changes","Proposed by","Decision","Reviewed by","Record"],proposals.map(p=>[label(p.action_type),p.expected_version,changed(p),
+      actorName(p.intent?.proposed_by || p.created_by,names),because(p.status,p.status === "REJECTED" && p.status_reason && label(p.status_reason)),p.decision ? actorName(p.decision.actor_principal_id,names) : null,p.proposal_id]))}
     <h2>Verification</h2><p>${chain.checked} events verified. The audit chain covers recorded events. This copy is not a signed certificate.</p>
     <code>Evaluation ${esc(evaluation.evaluation_id)}<br>Result ${esc(evaluation.result_hash)}<br>Audit head ${esc(chain.head_hash)}</code>
-    ${table("Recorded events",["Sequence","Time (UTC)","Event","Actor","Receipt"],events.map(e=>[e.seq,e.occurred_at_utc,label(e.event_type),actorName(e.actor_ref,names),e.event_id]))}
+    ${table("Recorded events",["Sequence","Time (UTC)","Event","Actor","Receipt"],events.map(e=>[e.seq,time(e.occurred_at_utc),label(e.event_type),actorName(e.actor_ref,names),e.event_id]))}
     </body></html>`;
 }
 

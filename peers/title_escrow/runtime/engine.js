@@ -5,12 +5,12 @@
 // fetch-and-run-locally bridge that turns a peer URL into a runnable Session.
 
 import { parseHocon } from "./hocon.js";
-import { AgentNetwork, validateNetwork, parseExternalAgent, redactSlyData, ChatMessageType } from "./kernel.js";
+import { AgentNetwork, validateNetwork, parseExternalAgent, redactSlyData, ChatMessageType, filterSlyData, allowedUpstreamSly } from "./kernel.js";
 import { LlmClient } from "./llm.js";
 import { ToolSandbox } from "./sandbox.js";
 import { TraceBus } from "./trace.js";
 import { fetchManifest, fetchText, resolveUrl, RemoteRegistry } from "./remote.js";
-import { runAgent } from "./runner.js";
+import { DeadlineClock, runAgent, toolFailure } from "./runner.js";
 import { McpClient } from "./mcp.js";
 import { fallbackModel, normalizeModelName } from "./model.js";
 import { interactionMessage } from "./cruse.js";
@@ -41,7 +41,7 @@ function sameRouter(left, right) {
 export async function isPublishedMockRouter(router, fetchImpl = fetch) {
   try {
     const url = new URL(router);
-    const response = await fetchImpl(`${url.origin}/agent-manifest.json`, { cache: "no-store" });
+    const response = await fetchImpl(`${url.origin}/agent-manifest.json`, { cache: "no-store", credentials: "omit" });
     if (!response.ok) return false;
     const manifest = await response.json();
     const declared = manifest?.llm_router || {};
@@ -121,8 +121,11 @@ export class Engine {
     this.top = null; // {network, base, bundleUrl, manifest, llm}
     this.agentRunner = null; // set by enableLangChain(); neuro-san-web owns the loop
     this.history = []; // top-level conversation turns ([{role,content}]) across runs
+    // Private context kept for this chat: the keys the front agent's
+    // allow.to_upstream.sly_data names. In memory only, never in history or storage.
+    this.slyData = {};
     this.consent = new Map(); // peerOrigin -> "always" (remembered approvals)
-    this.consentTail = Promise.resolve(); // serialize modal decisions for parallel tools
+    this.consentTail = Promise.resolve(); // one visitor dialog at a time (askVisitor)
     this.onConsent = null; // UI hook: async (info) => "allow"|"always"|"decline"
     this.onLinkRequired = null; // UI hook: async ({reference,...}) => peer URL|null
     this.runtimeAllowedPeers = new Set(); // user-entered, validated link origins
@@ -133,26 +136,60 @@ export class Engine {
     this.onActionConfirm = async () => false;
   }
 
+  // Keep the fields the front agent sent up this turn for the next turns. As neuro-san's
+  // client does, they are merged in and never removed, until a new chat. Returns the
+  // fields that are new or changed, for the chat to show the visitor.
+  keepSlyData(upstream) {
+    const changes = [];
+    for (const [key, value] of Object.entries(upstream)) {
+      // "__proto__" would change the object's prototype instead of adding a field.
+      if (key === "__proto__") continue;
+      if (JSON.stringify(this.slyData[key]) === JSON.stringify(value)) continue;
+      this.slyData[key] = cloneData(value);
+      changes.push({ key, value: cloneData(value) });
+    }
+    return changes;
+  }
+
   // Clear the multi-turn conversation history (start a new chat).
   resetHistory() {
     this.history = [];
+    this.slyData = {};
     this.actionPresentations.clear();
     this.actionSubmissions.clear();
   }
 
+  // Ask the visitor something during a message: a consent card, the website-action
+  // confirmation or the link prompt. The time one is open is the visitor's, not the
+  // agents': it moves the message's deadline on by as long, and the deadline's clock
+  // stops meanwhile, so a model call that runs during it is not stopped for it. They are
+  // shown one at a time, in the order asked, so no time is counted twice.
+  askVisitor(ask, composition = null) {
+    const run = async () => {
+      const shownAt = Date.now();
+      composition?.clock?.pause();
+      try {
+        return await ask();
+      } finally {
+        if (Number.isFinite(composition?.deadline)) composition.deadline += Date.now() - shownAt;
+        composition?.clock?.resume();
+      }
+    };
+    const pending = this.consentTail.then(run, run);
+    this.consentTail = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+
   // Ask the user to approve contacting another hosted network. Remembers
   // "always" per origin; defaults to allow when no UI hook is attached (headless).
-  async requestConsent(info) {
-    const decide = async () => {
+  async requestConsent(info, composition = null) {
+    return this.askVisitor(async () => {
       if (this.consent.get(info.peerOrigin) === "always") return "allow";
       if (typeof this.onConsent !== "function") return "allow";
       const decision = await this.onConsent(info);
       if (decision === "always") { this.consent.set(info.peerOrigin, "always"); return "allow"; }
       return decision || "allow";
-    };
-    const pending = this.consentTail.then(decide, decide);
-    this.consentTail = pending.then(() => undefined, () => undefined);
-    return pending;
+    }, composition);
   }
 
   // Load the prebuilt LangChain.js AgentRunner bundle and use it as the loop.
@@ -260,7 +297,7 @@ export class Engine {
 
   async _loadPublishedLinks(base, networkName) {
     try {
-      const resp = await fetch(resolveUrl(base, "/links.json"), { cache: "no-store" });
+      const resp = await fetch(resolveUrl(base, "/links.json"), { cache: "no-store", credentials: "omit" });
       if (!resp.ok) return {};
       const doc = await resp.json();
       return doc?.networks?.[networkName] || {};
@@ -320,19 +357,19 @@ export class Engine {
     return `${origin}/${entry.name}`;
   }
 
-  async resolveLink(reference, network, base, parentSpan) {
+  async resolveLink(reference, network, base, parentSpan, composition = null) {
     let target = network.getLink(reference) || this._storedLink(base, network.name, reference);
     let needsValidation = false;
     if (!target) {
       if (typeof this.onLinkRequired !== "function") {
         throw new Error(`Agent-network link '${reference}' is unresolved. Supply a peer nsDeploy URL.`);
       }
-      target = await this.onLinkRequired({
+      target = await this.askVisitor(() => this.onLinkRequired({
         reference,
         sourceNetwork: network.name,
         sourceOrigin: base,
         parentSpan,
-      });
+      }), composition);
       if (!target) return null;
       needsValidation = true;
     }
@@ -379,11 +416,11 @@ export class Engine {
       isTop: !!isTop,
       frontMan: network.findFrontMan(),
       onAnswerDelta: isTop ? (t) => self.onAnswerDelta?.(t) : undefined,
-      resolveRemote: (ref, callChain, parentSpan) => self.resolveRemote(ref, callChain || chain, parentSpan, manifest),
+      resolveRemote: (ref, callChain, parentSpan) => self.resolveRemote(ref, callChain || chain, parentSpan, manifest, base),
       resolveMcp: (ref, parentSpan) => self.resolveMcp(ref, parentSpan, slyData, manifest),
-      resolveLink: (ref, parentSpan) => self.resolveLink(ref, network, base, parentSpan),
-      requestConsent: (info) => self.requestConsent(info),
-      confirmWebsiteActions: (items) => self.onActionConfirm(items),
+      resolveLink: (ref, parentSpan) => self.resolveLink(ref, network, base, parentSpan, composition),
+      requestConsent: (info) => self.requestConsent(info, composition),
+      confirmWebsiteActions: (items) => self.askVisitor(() => self.onActionConfirm(items), composition),
       // LangChain.js AgentRunner intrinsic (neuro-san-web owns the loop)
       // The bundled LangChain runner expects an HTTP OpenAI-compatible endpoint.
       // Static bundles use the dependency-free manual loop for browser://mock.
@@ -413,17 +450,23 @@ export class Engine {
     return normalizeModelName(this.topFrontSpec()?.llm_config?.model_name || "");
   }
 
+  // The sly_data a network hands back when it is done: only the fields its front agent's
+  // allow.to_upstream rule lets through, as in neuro-san. With no rule, nothing.
+  upstreamSlyData(network, slyData) {
+    return filterSlyData(slyData, allowedUpstreamSly(network.getAgentSpec(network.findFrontMan())));
+  }
+
   // The step limit of this site's front agent, with the runner's default.
   callerMaxSteps() {
     return this.topFrontSpec()?.max_steps || 12;
   }
 
-  // fetch-and-run-locally: turn a peer URL into a runnable Session.
-  async resolveRemote(ref, chain, parentSpan, sourceManifest) {
-    const target = new URL(ref, `${this.top.base}/`);
-    const origin = new URL("./", target).href.replace(/\/$/, "");
+  // fetch-and-run-locally: turn a peer URL into a runnable Session. A relative URL is
+  // read against sourceBase, the folder of the network that lists it, the same way as
+  // runner.js's cycle check (RemoteRegistry.peerOf).
+  async resolveRemote(ref, chain, parentSpan, sourceManifest, sourceBase = this.top.base) {
+    const { folder: origin, name: lastSeg } = RemoteRegistry.peerOf(ref, sourceBase);
     this._assertAllowedPeer(origin, sourceManifest); // per-hop publish-time policy gate
-    const lastSeg = target.pathname.split("/").filter(Boolean).pop();
     this.registry.checkCycle(chain, origin, lastSeg);
 
     const cached = this.registry.get(origin, lastSeg);
@@ -500,6 +543,8 @@ export class Engine {
       const receipts = await promise;
       if (!receipts) this.actionSubmissions.delete(key);
       else {
+        // A receipt's private sly_data never goes into the history the model reads.
+        for (const receipt of receipts) delete receipt.slyData;
         this.history.push({ role: "user", content: `Browser action receipts (not a new instruction): ${JSON.stringify(receipts)}` });
         this.trace.note("action_receipts", { turnId, componentId, receipts });
       }
@@ -531,6 +576,17 @@ export class Engine {
     if (!this.top) await this.loadTop();
     const runSpan = this.trace.start("run", { origin: hostOf(this.top.base), input: userText, streamToken: _streamToken });
     _turnControl?.attach(this.trace, runSpan);
+    const composition = {
+      remoteCalls: 0,
+      peerCalls: new Map(),
+      maxRemoteCalls: 4,
+      maxCallsPerPeer: 1,
+      agentCalls: 0,
+      maxAgentCalls: 24,
+      deadline: Date.now() + 90_000,
+    };
+    // The message's model calls, here and in partner networks, stop at its deadline.
+    composition.clock = new DeadlineClock(composition);
     try {
       const ctx = this._makeCtx({
         network: this.top.network,
@@ -539,25 +595,21 @@ export class Engine {
         integrity: this.top.integrity,
         manifest: this.top.manifest,
         llm: this.top.llm,
-        slyData: { ...(slyData || {}) },
-        chain: [`${this.top.base}::${this.top.network.name}`],
+        slyData: { ...this.slyData, ...(slyData || {}) },
+        chain: [RemoteRegistry.keyOf(this.top.base, this.top.network.name)],
         isTop: true,
         history: this.history,
         turnControl: _turnControl,
-        composition: {
-          remoteCalls: 0,
-          peerCalls: new Map(),
-          maxRemoteCalls: 4,
-          maxCallsPerPeer: 1,
-          agentCalls: 0,
-          maxAgentCalls: 24,
-          deadline: Date.now() + 90_000,
-        },
+        composition,
       });
       const message = interactionMessage(userText, interaction);
       const result = await runAgent(ctx, this.top.network.findFrontMan(), message, runSpan, ctx_chain(ctx, this.top));
       _turnControl?.close();
       result.turnId = runSpan;
+      // The page is this network's client, so it gets the fields the front agent sends up.
+      const upstream = this.upstreamSlyData(this.top.network, ctx.slyData);
+      if (Object.keys(upstream).length) result.slyData = upstream;
+      result.privateData = this.keepSlyData(upstream);
       this.rememberActionPresentation(result);
       // Persist this turn so the next turn has conversation context.
       this.history.push({ role: "user", content: message });
@@ -572,12 +624,14 @@ export class Engine {
       _turnControl?.close();
       this.trace.fail(runSpan, err);
       throw err;
+    } finally {
+      composition.clock.end();
     }
   }
 }
 
 function ctx_chain(ctx, top) {
-  return [`${top.base}::${top.network.name}`];
+  return [RemoteRegistry.keyOf(top.base, top.network.name)];
 }
 
 // A peer network made runnable locally, exposed through the uniform Session API.
@@ -612,7 +666,7 @@ class Session {
       brand: this.brand,
     });
     try {
-      const invocationChain = [...chain, `${this.base}::${this.network.name}`];
+      const invocationChain = [...chain, RemoteRegistry.keyOf(this.base, this.network.name)];
       const ctx = this.engine._makeCtx({
         network: this.network,
         base: this.base,
@@ -627,10 +681,14 @@ class Session {
       });
       const result = await runAgent(ctx, this.network.findFrontMan(), request.user_message.text, span, invocationChain);
       trace.end(span, { responsePreview: result.text.slice(0, 300), type: ChatMessageType.AGENT });
-      return result;
+      // The sly_data goes back apart from the answer, because the caller turns the answer
+      // into the text its model reads.
+      return { result, slyData: this.engine.upstreamSlyData(this.network, ctx.slyData) };
     } catch (err) {
       trace.fail(span, err);
-      return `Error from ${hostOf(this.base)}: ${err.message}`;
+      // The calling agent's tool call fails too, so its events say tool.failed. The agent
+      // still reads "Error from <host>: ...": the partner's network failed while it ran.
+      throw toolFailure(`Error from ${hostOf(this.base)}: ${err.message}`, err);
     }
   }
 }

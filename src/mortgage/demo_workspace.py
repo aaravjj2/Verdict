@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import time
 import urllib.error
 import urllib.parse
@@ -154,6 +155,9 @@ def provision(db: Database, path: Path) -> dict[str, Any]:
 # ----------------------------------------------------------------------------- HTTP client
 
 
+BUSY_WAITS = (0.5, 1, 2, 4, 8, 15, 30)  # seconds; a login limit clears within a minute
+
+
 class SeedError(RuntimeError):
     pass
 
@@ -162,9 +166,10 @@ class Browser:
     """One signed-in person, talking to the API exactly as the workspace frontend does: same-origin
     writes with the X-Verdict-Request marker and the HttpOnly session cookie the server issued."""
 
-    def __init__(self, base: str, origin: str, cookie_name: str):
+    def __init__(self, base: str, origin: str, cookie_name: str, seeder: str | None = None):
         self.base, self.origin, self.cookie_name = base.rstrip("/"), origin, cookie_name
         self.cookie: str | None = None
+        self.seeder = seeder  # the hosted showcase's pass for its own sign-ins (showcase.seeder_pass)
         # A real client sends the origin's Host; the API answers 421 to any host outside TRUSTED_HOSTS.
         self.host = _host_of(origin)
 
@@ -178,14 +183,20 @@ class Browser:
             headers["Content-Type"] = "application/json"
         if method != "GET":
             headers["Idempotency-Key"] = f"demo-seed-{uuid4().hex}"
+        if self.seeder:
+            headers["X-Verdict-Seeder"] = self.seeder
         if self.cookie:
             headers["Cookie"] = f"{self.cookie_name}={self.cookie}"
         request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                status, raw, cookies = response.status, response.read(), response.headers.get_all("Set-Cookie") or []
-        except urllib.error.HTTPError as error:
-            status, raw, cookies = error.code, error.read(), []
+        for wait in (*BUSY_WAITS, None):
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    status, raw, cookies = response.status, response.read(), response.headers.get_all("Set-Cookie") or []
+            except urllib.error.HTTPError as error:
+                status, raw, cookies = error.code, error.read(), []
+            if status != 429 or wait is None:
+                break
+            time.sleep(wait + random.random())  # refused before anything happened, so the same request may go again
         for line in cookies:
             name, _, rest = line.partition("=")
             if name.strip() == self.cookie_name:
@@ -248,36 +259,67 @@ def _wait_processed(closer: Browser, artifact_id: str, expected: str, *, min_fie
             return
         if state in ("REJECTED", "FAILED") or time.monotonic() > deadline:
             raise SeedError(f"artifact {artifact_id} ended in {state}; is the worker running?")
-        time.sleep(0.4)
+        time.sleep(0.2)
 
 
-def _apply_disclosure(closer: Browser, loan: dict[str, Any], sample: dict[str, Any]) -> dict[str, Any]:
-    """Upload the documents screen's own sample disclosure, wait for the worker, then examine."""
+def _upload_disclosure(closer: Browser, loan: dict[str, Any], sample: dict[str, Any]) -> list[tuple[str, str]]:
+    """Upload the documents screen's own sample disclosure. Returns the artifact and the state to wait for."""
     disclosure = {**sample, "loan_external_ref": loan["external_ref"]}
     receipt = _upload(closer, loan, kind="closing_disclosure", mime="application/json",
                       filename="sample-closing-disclosure.json", data=json.dumps(disclosure, indent=2).encode())
-    _wait_processed(closer, receipt["artifact_id"], "APPLIED", min_fields=1)
-    current = closer.call("GET", f"/v1/loans/{loan['loan_id']}")
-    closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": current["version"]})
-    return closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+    return [(receipt["artifact_id"], "APPLIED")]
 
 
-def _apply_disclosure_pdf(closer: Browser, loan: dict[str, Any]) -> dict[str, Any]:
+def _upload_disclosure_pdfs(closer: Browser, loan: dict[str, Any]) -> list[tuple[str, str]]:
     """Seed the examine case with its committed Loan Estimate and Closing Disclosure PDFs.
 
     The estimate lands as evidence only; the disclosure applies as version 2. Both go through the
     ordinary upload endpoint and worker, so every field, receipt and evaluation is the real one.
     """
     directory = ROOT / "fixtures" / "synthetic" / "demonstration"
-    estimate = _upload(closer, loan, kind="loan_estimate", mime="application/pdf",
-                       filename="loan_estimate.pdf", data=(directory / "loan_estimate.pdf").read_bytes())
-    _wait_processed(closer, estimate["artifact_id"], "EVIDENCE_ONLY", min_fields=1)
-    disclosure = _upload(closer, loan, kind="closing_disclosure", mime="application/pdf",
-                         filename="closing_disclosure.pdf", data=(directory / "closing_disclosure.pdf").read_bytes())
-    _wait_processed(closer, disclosure["artifact_id"], "APPLIED", min_fields=1)
+    return [(_upload(closer, loan, kind=kind, mime="application/pdf", filename=f"{kind}.pdf",
+                     data=(directory / f"{kind}.pdf").read_bytes())["artifact_id"], state)
+            for kind, state in (("loan_estimate", "EVIDENCE_ONLY"), ("closing_disclosure", "APPLIED"))]
+
+
+def _examine(closer: Browser, loan: dict[str, Any]) -> dict[str, Any]:
     current = closer.call("GET", f"/v1/loans/{loan['loan_id']}")
     closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": current["version"]})
     return closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+
+
+def _propose_correction(closer: Browser, loan_id: str) -> dict[str, Any]:
+    preview = closer.call("GET", f"/v1/loans/{loan_id}/correction-preview")
+    if not preview.get("suggested_ops"):
+        raise SeedError("the examination did not suggest a correction for the approval case")
+    return closer.call("POST", f"/v1/loans/{loan_id}/proposals", {
+        "action_type": "CORRECTION", "expected_version": preview["expected_version"],
+        "evaluation_id": preview["evaluation_id"], "ops": preview["suggested_ops"],
+        "reason": "Zero-tolerance cure credit per reconciliation"})
+
+
+def renew_lapsed_correction(base: str, origin: str, manifest: dict[str, Any],
+                            cookie_name: str = "verdict_workspace") -> str | None:
+    """Submit the approval case's correction again, as the closer, once its approval window has passed.
+
+    Returns when the waiting correction lapses, or None when a person has decided it or changed the case:
+    from then on the demonstration leaves that case alone.
+    """
+    loan_id = next(c["loan_id"] for c in manifest["cases"] if c["stage"] == "approval")
+    person = next(p for p in manifest["personas"] if p["key"] == "closer")
+    closer = Browser(base, origin, cookie_name, manifest.get("seeder"))
+    closer.call("POST", "/v1/session/login", {"tenant_id": manifest["tenant_id"], "subject": person["subject"],
+                                              "passphrase": person["passphrase"]})
+    try:
+        latest = closer.call("GET", f"/v1/loans/{loan_id}/proposals")["items"][-1]
+        if latest["status"] == "PENDING_REVIEW":
+            return latest["expires_at"]
+        version = closer.call("GET", f"/v1/loans/{loan_id}")["version"]
+        if latest["status"] != "EXPIRED" or latest["expected_version"] != version:
+            return None
+        return _propose_correction(closer, loan_id)["expires_at"]
+    finally:
+        closer.call("POST", "/v1/session/logout", ok=(204,))
 
 
 def seed_over_http(base: str, origin: str, path: Path, cookie_name: str = "verdict_workspace", log=print) -> dict[str, Any]:
@@ -308,7 +350,7 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
     counterparty = people.get("counterparty") or COUNTERPARTY
 
     def browser() -> Browser:
-        return Browser(base, origin, cookie_name)
+        return Browser(base, origin, cookie_name, manifest.get("seeder"))
 
     admin = browser()
     admin.call("POST", "/v1/invitations/accept", {"invitation_code": manifest["admin_invitation"],
@@ -328,9 +370,14 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
     for case in CASES:
         loans[case["stage"]] = closer.call("POST", "/v1/loans", {
             "external_ref": case["external_ref"], "terms": terms, "loan_estimate": estimate})
-    for stage in ("examine", "evidence", "approval"):
-        loans[stage] = (_apply_disclosure_pdf(closer, loans[stage]) if stage == "examine"
-                        else _apply_disclosure(closer, loans[stage], sample))
+    # Upload everything before waiting: the worker then reads the documents while nobody waits for each in turn.
+    disclosed = ("examine", "evidence", "approval")
+    uploads = {stage: (_upload_disclosure_pdfs(closer, loans[stage]) if stage == "examine"
+                       else _upload_disclosure(closer, loans[stage], sample)) for stage in disclosed}
+    for stage in disclosed:
+        for artifact_id, state in uploads[stage]:
+            _wait_processed(closer, artifact_id, state, min_fields=1)
+        loans[stage] = _examine(closer, loans[stage])
     log("demo: disclosures applied and examined")
 
     # The insurer is invited to one task; the persona's subject is the server-issued task login.
@@ -355,13 +402,7 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
     current = closer.call("GET", f"/v1/loans/{approval_id}")
     # Examine again on the current version, so the correction answers the record that now holds the binder.
     closer.call("POST", f"/v1/loans/{approval_id}/evaluations", {"expected_version": current["version"]})
-    preview = closer.call("GET", f"/v1/loans/{approval_id}/correction-preview")
-    if not preview.get("suggested_ops"):
-        raise SeedError("the examination did not suggest a correction for the approval case")
-    proposal = closer.call("POST", f"/v1/loans/{approval_id}/proposals", {
-        "action_type": "CORRECTION", "expected_version": preview["expected_version"],
-        "evaluation_id": preview["evaluation_id"], "ops": preview["suggested_ops"],
-        "reason": "Zero-tolerance cure credit per reconciliation"})
+    proposal = _propose_correction(closer, approval_id)
     log("demo: evidence requested, binder received, correction waiting for approval")
 
     extra = {"evidence": {"task_id": invited["task_id"]}, "approval": {"proposal_id": proposal["proposal_id"]}}

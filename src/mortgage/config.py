@@ -126,6 +126,8 @@ def validate(s: Settings, *, secret_from_env: bool = True) -> list[str]:
     if s.csp_mode not in CSP_MODES:
         errors.append(f"CSP_MODE must be one of {CSP_MODES}, not {s.csp_mode!r}")
     check_frontend_home(s.frontend_home, errors)
+    if s.artifact_store and s.artifact_store != "database" and not s.artifact_store.startswith("s3://"):
+        errors.append(f"ARTIFACT_STORE must be empty, database or s3://bucket/prefix, not {s.artifact_store!r}")
     # The showcase submits counterparty evidence on the lender's own origin, so it needs no peer sites;
     # any peer origin that is configured is still validated and kept separate.
     for name, value in (("PUBLIC_ORIGIN", s.public_origin), ("TITLE_ORIGIN", s.title_origin), ("INSURANCE_ORIGIN", s.insurance_origin)):
@@ -204,8 +206,13 @@ def csp_source(origin: str) -> str:
 def page_policy(s: Settings, path: str, script_hashes: tuple[str, ...]) -> str:
     peers = " ".join(dict.fromkeys(csp_source(o) for o in (*s.peer_origins, *s.partner_origins)))
     routers = " ".join(dict.fromkeys(csp_source(o) for o in s.model_router_origins))
-    # Counterparty sites frame only the action bridge; no other page may be framed.
-    ancestors = f"'self' {' '.join(csp_source(o) for o in s.peer_origins)}".strip() if "/bridge/" in path else "'none'"
+    # Only the two action bridge pages may be framed. They show nothing and offer no control. Compare the whole path:
+    # an encoded "..%2f" after a matching prefix is served as another page, such as sign-in.
+    ancestors = "'none'"
+    if path == "/agent/bridge/action-bridge.html":
+        ancestors = "*"  # any site may ask the public agent's reads, which are open to every site anyway
+    elif path == "/workspace/bridge/action-bridge.html":
+        ancestors = f"'self' {' '.join(csp_source(o) for o in s.peer_origins)}"
     directives = [
         "default-src 'self'",
         "script-src 'self' " + " ".join(script_hashes),
@@ -231,4 +238,4 @@ def describe(s: Settings) -> dict[str, Any]:
             "model_router_origins": list(s.model_router_origins), "partner_origins": list(s.partner_origins), "csp_mode": s.csp_mode, "hsts": s.hsts,
             "static_demo_tokens": s.static_demo_tokens, "embed_worker": s.embed_worker, "serve_frontend": s.serve_frontend,
             "database": "postgresql" if s.database_url.startswith("postgresql") else "sqlite",
-            "artifact_store": "s3" if (s.artifact_store or "").startswith("s3://") else "local", "metrics_endpoint": bool(s.metrics_token)}
+            "artifact_store": (s.artifact_store or "local").partition(":")[0], "metrics_endpoint": bool(s.metrics_token)}

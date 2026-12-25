@@ -36,11 +36,26 @@ export function sessionChanged() {
   sessionChanges?.postMessage("changed");
 }
 
+// Whether this browser was last seen signed in: a yes/no only, so a public page need not ask the
+// server about a session that never existed. It grants nothing; the server decides on every request.
+const SIGN_IN_HINT = "verdict.signed-in";
+function rememberSignIn(yes) {
+  try { yes ? localStorage.setItem(SIGN_IN_HINT, "1") : localStorage.removeItem(SIGN_IN_HINT); } catch { /* storage may be off */ }
+}
+export function maybeSignedIn() {
+  try { return localStorage.getItem(SIGN_IN_HINT) === "1"; } catch { return true; }
+}
+
 /** The absolute URL of a server-supplied path (a receipt_url, for example). */
 export function apiUrl(path) {
   if (!path) return BASE;
   if (/^https?:\/\//i.test(path)) return path;
   return `${apiOrigin}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** Tell the workspace that the server no longer knows this visitor. core.js shows it. */
+export function sessionEnded() {
+  globalThis.dispatchEvent?.(new Event("verdict:session-ended"));
 }
 
 export class ApiError extends Error {
@@ -54,6 +69,12 @@ export class ApiError extends Error {
 }
 
 let lastRequestId = 0;
+
+// Firefox and Safari fail the open requests of a page the visitor is leaving. That is not an outage: hold the error
+// back while the next page loads. A visitor who is still here after that sees it.
+const LEAVING_MS = 5000;
+let leftAt = -Infinity;
+globalThis.addEventListener?.("beforeunload", () => { leftAt = performance.now(); });
 
 async function request(url, { method = "GET", body, idempotency, headers: extra } = {}) {
   const headers = { Accept: "application/json", ...(extra || {}) };
@@ -72,6 +93,7 @@ async function request(url, { method = "GET", body, idempotency, headers: extra 
       cache: "no-store",
     });
   } catch (error) {
+    if (performance.now() - leftAt < LEAVING_MS) await new Promise((resolve) => setTimeout(resolve, LEAVING_MS));
     const offline = new ApiError(0, {
       code: "WORKSPACE_UNAVAILABLE",
       message: "The workspace API is not reachable from this page.",
@@ -85,7 +107,15 @@ async function request(url, { method = "GET", body, idempotency, headers: extra 
   if (text) {
     try { payload = JSON.parse(text); } catch { payload = { raw: text }; }
   }
-  if (!response.ok) throw new ApiError(response.status, payload);
+  if (!response.ok) {
+    const error = new ApiError(response.status, payload);
+    // The sign-in page also gets this for a wrong passphrase; it has its own words for that.
+    if (error.code === "UNAUTHENTICATED") {
+      error.message = "Your session ended, so nothing was saved. Sign in again.";
+      sessionEnded();
+    }
+    throw error;
+  }
   return payload;
 }
 
@@ -99,7 +129,16 @@ async function changeSession(path, body) {
 
 export const api = {
   probe: () => call("GET", "/me"),
-  me: () => call("GET", "/me"),
+  me: async () => {
+    try {
+      const me = await call("GET", "/me");
+      rememberSignIn(true);
+      return me;
+    } catch (error) {
+      if (error.status === 401) rememberSignIn(false);
+      throw error;
+    }
+  },
   organization: () => call("GET", "/organization"),
   sessionStatus: () => call("GET", "/session/status"),
   login: (body) => changeSession("/session/login", body),
@@ -152,7 +191,18 @@ export const api = {
     if (cursor != null) query.set("cursor", String(cursor));
     return `${BASE}/loans/${encodeURIComponent(loanId)}/events?${query.toString()}`;
   },
-  audit: (id) => call("GET", `/loans/${id}/audit`),
+  /** The whole trail: the server returns it oldest first, in pages. */
+  audit: async (id) => {
+    const log = { items: [], actor_names: {} };
+    let cursor = 0;
+    do {
+      const page = await call("GET", `/loans/${id}/audit?cursor=${cursor}&limit=500`);
+      log.items.push(...page.items);
+      Object.assign(log.actor_names, page.actor_names);
+      cursor = page.next_cursor;
+    } while (cursor);
+    return log;
+  },
   verifyAudit: (id) => call("GET", `/loans/${id}/audit/verify`),
   compareDocuments: (loanId, artifact1, artifact2) =>
     call("GET", `/loans/${encodeURIComponent(loanId)}/documents/compare?artifact1=${encodeURIComponent(artifact1)}&artifact2=${encodeURIComponent(artifact2)}`),
@@ -168,7 +218,16 @@ export const api = {
     call("POST", `/loans/${encodeURIComponent(loanId)}/discrepancies`, { body }),
   getFinancialOutcome: (loanId) =>
     call("GET", `/loans/${encodeURIComponent(loanId)}/financial-outcome`),
-  members: () => call("GET", "/organization/members"),
+  members: async () => {
+    const items = [];
+    let after = "";
+    do {
+      const page = await call("GET", `/organization/members?limit=100&after=${encodeURIComponent(after)}`);
+      items.push(...page.items);
+      after = page.next_after;
+    } while (after);
+    return { items };
+  },
   inviteMember: (body) => call("POST", "/organization/invitations", { body }),
   patchMember: (principalId, body) => call("PATCH", `/organization/members/${principalId}`, { body }),
   resetMember: (principalId) => call("POST", `/organization/members/${principalId}/reset`, { body: {} }),
