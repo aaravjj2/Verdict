@@ -60,7 +60,8 @@ export async function viewTasks() {
 function requestTable(requests, ledger = false) {
   if (!requests.length) {
     return `<div class="quiet quiet--box"><p>No evidence has been requested.</p>
-      <p class="fine">Open a case, select a finding, and request only what the counterparty can authoritatively confirm.</p>
+      <p class="fine">${can("task.create") ? "Open a case, select a finding, and request only what the counterparty can authoritatively confirm."
+        : "Requests appear here once a closing specialist sends one."}</p>
       <a class="btn" href="#/loans">Open a case</a></div>`;
   }
   return `<table class="dt${ledger ? " dt--l" : ""}">
@@ -76,7 +77,7 @@ function requestTable(requests, ledger = false) {
 
 function queueList(queue) {
   if (!queue.length) {
-    return `<div class="quiet"><p>No action is assigned to you.</p><p class="fine">Open a case to examine its findings or prepare a correction.</p></div>`;
+    return `<div class="quiet"><p>No action is assigned to you.</p><p class="fine">${can("proposal.create") || can("proposal.decide") ? "Open a case to examine its findings or prepare a correction." : "Open a case to read its record."}</p></div>`;
   }
   return `<div class="rows">${queue.map((item) => `<a class="row" href="#/loans/${esc(item.loan_id)}/examine">
     <span class="row__ref">${esc(item.loan_ref || "Case")}</span>
@@ -209,7 +210,7 @@ export async function viewTask(taskId) {
 /* A revoked request is not a missing page: the closing team ended access to
  * this one request. Anything already submitted stays on the lender's case. */
 function ended(error) {
-  const signedOut = error?.status === 401;
+  const signedOut = error?.status === 401 && error.code !== "REQUEST_WITHDRAWN";
   return `<div class="page peer peer--ended">
     <header class="peer__head">
       <p class="kicker">Evidence request · closed to this account</p>
@@ -278,6 +279,14 @@ function peer(task) {
           : latest ? receiptMarkup([latest]) : `<div class="quiet"><p>${validated ? "The server records this request as validated, but its receipt is not available here yet." : "The request cannot be submitted in its current state."}</p>${validated ? `<button class="btn" type="button" data-retry-receipts>Read receipt from the server</button>` : ""}</div>`}
       </section>
       <aside class="peer__side">
+        ${me().login_subject ? `<section class="panel">
+          <p class="panel__k">To come back later</p>
+          <p>Sign in with these and the passphrase you chose.</p>
+          <dl class="corr__figs">
+            <div><dt>Organization ID</dt><dd class="mono">${esc(me().tenant_id)}</dd></div>
+            <div><dt>User ID</dt><dd class="mono">${esc(me().login_subject)}</dd></div>
+          </dl>
+        </section>` : ""}
         <section class="panel">
           <p class="panel__k">${validated ? "The request on record" : "What this request is for"}</p>
           <p>${validated
@@ -378,6 +387,10 @@ function wirePeer(task) {
         wirePeer(fresh);
         showTop();
       } catch (error) {
+        if (error.code === "REQUEST_WITHDRAWN") {
+          errorBox.innerHTML = notice("This request was withdrawn", "<p>The closing team withdrew this request, so your answer was not recorded.</p>", "warn");
+          return;
+        }
         if (error.code === "TASK_STALE") {
           errorBox.innerHTML = notice("This request is closed", "<p>The case changed what this request asked about, so your answer was not recorded. Ask the closing team for a new request.</p>", "warn");
           return;

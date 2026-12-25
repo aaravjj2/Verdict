@@ -377,6 +377,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         if p.run_id and getattr(route, "path", None) not in RUN_TOKEN_ROUTES:
             raise Forbidden("an agent-run credential may only call its run's capability gateway", code="RUN_TOKEN_GATEWAY_ONLY")
         rate_check(p, settings.rate_limit_per_minute)
+        # An open event stream checks the same credential again; see loan_events.
+        request.state.credential = browser_token if not token and browser_token else token
         return p
 
     def ctx(request: Request, p: Principal = Depends(principal)) -> Ctx:
@@ -950,6 +952,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                     rows = all_rows(conn, """SELECT seq, event_id, event_type, loan_version, occurred_at, correlation_id, causation_id, payload_json
                                              FROM domain_event WHERE tenant_id = :t AND loan_id = :l AND seq > :s ORDER BY seq LIMIT 200""",
                                     t=c.tenant_id, l=loan_id, s=pos)
+                    # Signed out, deactivated or expired since the stream opened: nothing more is delivered.
+                    if rows and not sessions.may_still_read(conn, c.principal, request.state.credential, loan_id):
+                        break
                 for r in rows:
                     data = {k: r[k] for k in ("event_id", "event_type", "loan_version", "occurred_at", "correlation_id", "causation_id")}
                     data["payload"] = loads(r["payload_json"])
@@ -965,9 +970,17 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     # ------------------------------------------------------------------ workspace read models
 
-    @app.get("/v1/me", tags=["workspace"], response_model=WorkspaceIdentity)
+    @app.get("/v1/me", tags=["workspace"], response_model=WorkspaceIdentity, response_model_exclude_unset=True)
     def me(c: Ctx = Depends(ctx)) -> dict[str, Any]:
-        return queries.whoami(c.principal)
+        record = queries.whoami(c.principal)
+        if record["peer"]:  # an outside party is shown nowhere else what it signs in with
+            with db.read() as conn:
+                row = one(conn, """SELECT p.idp_subject FROM principal p JOIN workspace_password w
+                                   ON w.principal_id = p.principal_id WHERE w.tenant_id = :t AND p.principal_id = :p""",
+                          t=c.tenant_id, p=c.principal.principal_id)
+            if row:
+                record["login_subject"] = account_routes.accounts.login_name(c.tenant_id, row["idp_subject"])
+        return record
 
     @app.get("/v1/dashboard", tags=["workspace"], response_model=DashboardRecord)
     def dashboard(c: Ctx = Depends(ctx)) -> dict[str, Any]:

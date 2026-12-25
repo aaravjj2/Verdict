@@ -6,6 +6,23 @@ import {
 } from "../core.js";
 
 const ROLES = ["closer", "approver", "auditor", "org_admin"];
+const SUBJECT = /^[A-Za-z0-9._@-]{1,100}$/; // the server's rule
+const subjectField = () => `<div class="field"><label for="invite-subject">User ID</label>
+  <input id="invite-subject" name="subject" placeholder="closer-two" autocomplete="off" maxlength="100" aria-describedby="invite-subject-error">
+  <span class="hint" id="invite-subject-error" role="alert"></span></div>`;
+
+/** Say what is wrong beside the field, until the person changes it. */
+function badSubject(input) {
+  if (SUBJECT.test(input.value.trim())) return false;
+  const say = (text) => {
+    input.parentElement.querySelector('[role="alert"]').textContent = text;
+    input.setAttribute("aria-invalid", String(Boolean(text)));
+  };
+  say("Use letters, numbers and . _ @ - with no spaces.");
+  input.addEventListener("input", () => say(""), { once: true });
+  input.focus();
+  return true;
+}
 
 export async function viewSettings() {
   paint(skeleton(4));
@@ -31,13 +48,14 @@ const hasJoined = (member) => member.registered !== false || member.active !== f
 
 /** Only what the server will accept: someone who has not joined has no sessions and cannot be activated, a reset
  * needs an active or invited staff account, and an insurer or title agent is asked again from the case. */
-function controls(member) {
+function controls(member, last) {
   const id = esc(memberId(member));
   const joined = hasJoined(member);
   const button = (kind, label, extra = "") => `<button class="linkish" type="button" data-${kind}="${id}" data-name="${esc(member.display_name || "")}"${extra}>${label}</button>`;
   const peer = !ROLES.includes(member.role) ? ` data-peer` : "";
   return [
-    !joined ? button("active", "Cancel invitation", ` data-value="false" data-invited${peer}`)
+    last ? `<span class="fine">Only active administrator: invite another before deactivating or changing this account.</span>`
+      : !joined ? button("active", "Cancel invitation", ` data-value="false" data-invited${peer}`)
       : button("active", member.active === false ? "Activate" : "Deactivate", ` data-value="${member.active === false}"${peer}`),
     joined && member.active !== false ? button("revoke", "Revoke sessions") : "",
     !peer && (!joined || member.active !== false) ? button("reset", joined ? "Reset / recover" : "New invitation code") : "",
@@ -45,17 +63,20 @@ function controls(member) {
 }
 
 function memberRows(items) {
+  // The server keeps one active administrator, so the only one is not offered what it would refuse.
+  const admins = items.filter((member) => member.role === "org_admin" && member.active !== false);
+  const sole = admins.length === 1 ? admins[0] : null;
   return items.map((member) => `<tr>
     <td data-label="Member"><span class="who">${esc(member.display_name || "Unnamed")}</span>
       <span class="fine mono">${esc(member.subject || memberId(member) || "")}</span></td>
     <td data-label="Role">
-      ${canManage() && ROLES.includes(member.role) ? `<select data-role="${esc(memberId(member))}" data-name="${esc(member.display_name || "this person")}"${hasJoined(member) ? "" : " data-invited"} aria-label="Role for ${esc(member.display_name || "member")}">
+      ${canManage() && ROLES.includes(member.role) && member !== sole ? `<select data-role="${esc(memberId(member))}" data-name="${esc(member.display_name || "this person")}"${hasJoined(member) ? "" : " data-invited"} aria-label="Role for ${esc(member.display_name || "member")}">
         ${ROLES.map((value) => `<option value="${value}"${member.role === value ? " selected" : ""}>${esc(roleName(value))}</option>`).join("")}
       </select>` : esc(roleName(member.role))}
     </td>
     <td data-label="State">${!hasJoined(member) ? badge("Not joined yet", "mute") : badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td>
     <td data-label="Actions" class="member-actions">
-      ${canManage() ? controls(member) : `<span class="fine">Read only</span>`}
+      ${canManage() ? controls(member, member === sole) : `<span class="fine">Read only</span>`}
     </td></tr>`).join("");
 }
 
@@ -127,7 +148,7 @@ function ledger(items, organization, members) {
         <h2>Issue an invitation</h2>
         <p>The code is single-use and expires. Verdict does not send it; deliver it through a trusted channel.</p>
         ${canManage() ? `<form data-invite-form class="people-form">
-          <label class="field"><span>User ID</span><input name="subject" placeholder="closer-two" required></label>
+          ${subjectField()}
           <label class="field"><span>Display name</span><input name="display_name" placeholder="Synthetic Closer" required></label>
           <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(roleName(value))}</option>`).join("")}</select></label>
           <button class="btn btn--primary" type="submit">Create invitation</button>
@@ -149,6 +170,7 @@ function wire() {
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = form.querySelector("[type=submit]");
+    if (badSubject(form.querySelector('[name="subject"]'))) return;
     await busy(button, async () => {
       try {
         const result = await api.inviteMember({
@@ -243,7 +265,7 @@ function inviteSheet() {
   sheet({
     title: "Invite a person",
     body: `<p>The server issues a single-use code. Deliver it yourself; nothing is emailed by this workspace.</p>
-      <label class="field"><span>User ID</span><input name="subject" placeholder="closer-two" autocomplete="off"></label>
+      ${subjectField()}
       <label class="field"><span>Display name</span><input name="display_name" placeholder="Synthetic Closer" autocomplete="off"></label>
       <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(roleName(value))}</option>`).join("")}</select></label>
       <p class="fine">A person holds one role per organization. The administrator role manages access and cannot decide a correction.</p>`,
@@ -253,6 +275,7 @@ function inviteSheet() {
       const display_name = dialog.querySelector('[name="display_name"]').value.trim();
       const roleValue = dialog.querySelector('[name="role"]').value;
       if (!subject || !display_name) throw new Error("A user ID and display name are required.");
+      if (badSubject(dialog.querySelector('[name="subject"]'))) return false;
       const result = await api.inviteMember({ subject, display_name, role: roleValue });
       showCode("Invitation created", result, display_name, roleValue, subject);
     },
@@ -273,6 +296,8 @@ function showCode(title, result, name, roleValue = "", subjectValue = "") {
       <p class="fine">The person accepts it on the sign-in page, choosing their own passphrase.</p>`,
     confirm: "I have recorded the code",
     cancel: "Close",
+    keep: true,
     onConfirm: async () => { await viewSettings(); },
+    onCancel: () => viewSettings(),
   });
 }

@@ -8,7 +8,7 @@ from hashlib import scrypt
 from threading import BoundedSemaphore
 
 from .. import organizations
-from ..db import all_rows, clock, execute, insert, new_id, one
+from ..db import all_rows, clock, execute, insert, loads, new_id, one
 from ..errors import Conflict, Forbidden, Invalid, NotFound, RateLimited, Unauthenticated
 from ..policy.firewall import authorize
 from . import audit, sessions
@@ -55,8 +55,22 @@ def lock_org(conn, db, tenant_id):
     return row
 
 
+def login_name(tenant_id, idp_subject):
+    """The User ID a person types to sign in."""
+    return idp_subject.removeprefix(f"workspace:{tenant_id}:human:")
+
+
+def keep_demonstration_people(conn, tenant_id, subject):
+    """A showcase visit's one-click entry signs in as its seeded people; a reset or deactivation would end that."""
+    visit = one(conn, "SELECT manifest_json FROM showcase_visit WHERE tenant_id = :t", t=tenant_id)
+    seeded = loads(visit["manifest_json"])["personas"] if visit and visit["manifest_json"] else []
+    if any(p["subject"].lower() == subject for p in seeded):
+        raise Conflict("The demonstration's own people stay as they are. Invite someone to try this.",
+                       code="DEMONSTRATION_PERSONA")
+
+
 def lock_member(conn, db, tenant_id, principal_id):
-    row = one(conn, """SELECT m.*, p.display_name, p.kind FROM membership m
+    row = one(conn, """SELECT m.*, p.display_name, p.kind, p.idp_subject FROM membership m
                         JOIN principal p ON p.principal_id = m.principal_id
                         WHERE m.tenant_id = :t AND m.principal_id = :p""" + db.for_update(),
               t=tenant_id, p=principal_id)
@@ -128,6 +142,8 @@ def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None
     member = lock_member(conn, db, tenant_id, principal_id)
     if member["role"] not in STAFF_ROLES:
         raise NotFound("workspace staff member not found")
+    subject = login_name(tenant_id, member["idp_subject"])
+    keep_demonstration_people(conn, tenant_id, subject)
     registered = one(conn, "SELECT 1 FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
                      t=tenant_id, p=principal_id)
     if registered and not member["active"]:
@@ -136,7 +152,7 @@ def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None
     invitation["audit_receipt"] = record(conn, db, tenant_id, actor, "organization.credential_invited",
                                          {"principal_id": principal_id, "invitation_id": invitation["invitation_id"]},
                                          correlation_id)
-    return invitation
+    return {**invitation, "subject": subject, "role": member["role"]}
 
 
 def operator_recover(db, tenant_id, principal_id):
@@ -233,14 +249,15 @@ def organization(ctx):
 def list_members(ctx, after, limit):
     authorize(ctx.principal, "organization.manage")
     with ctx.db.read() as conn:
-        rows = all_rows(conn, """SELECT m.principal_id, p.display_name, m.role, m.active, m.task_scope_id,
+        rows = all_rows(conn, """SELECT m.principal_id, p.display_name, p.idp_subject AS subject, m.role, m.active, m.task_scope_id,
                     EXISTS (SELECT 1 FROM workspace_password w WHERE w.tenant_id = m.tenant_id
                             AND w.principal_id = m.principal_id) AS registered
                     FROM membership m JOIN principal p ON p.principal_id = m.principal_id
                     WHERE m.tenant_id = :t AND p.kind = 'human' AND m.principal_id > :a
                     ORDER BY m.principal_id LIMIT :n""", t=ctx.tenant_id, a=after, n=limit + 1)
     next_after = rows[limit - 1]["principal_id"] if len(rows) > limit else None
-    return {"items": [{**r, "active": bool(r["active"]), "registered": bool(r["registered"])} for r in rows[:limit]],
+    return {"items": [{**r, "subject": login_name(ctx.tenant_id, r["subject"]), "active": bool(r["active"]),
+                       "registered": bool(r["registered"])} for r in rows[:limit]],
             "next_after": next_after}
 
 
@@ -252,6 +269,8 @@ def change_member(ctx, principal_id, role, active, revoke_sessions):
         if active is False:
             tasks.lock_open_request_loans(conn, ctx, principal_id)
         member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
+        if active is False:
+            keep_demonstration_people(conn, ctx.tenant_id, login_name(ctx.tenant_id, member["idp_subject"]))
         if role is not None and (role not in STAFF_ROLES or member["role"] not in STAFF_ROLES):
             raise Invalid("counterparty role is fixed to the evidence request")
         target_role = role or member["role"]

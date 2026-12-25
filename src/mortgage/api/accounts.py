@@ -102,9 +102,15 @@ class InvitationView(Strict):
     audit_receipt: AuditReceipt
 
 
+class RecoveryInvitationView(InvitationView):
+    subject: str
+    role: str
+
+
 class Member(Strict):
     principal_id: str
     display_name: str
+    subject: str
     role: str
     active: bool
     registered: bool
@@ -224,7 +230,7 @@ def router(db: Database, context):
         response.headers["Cache-Control"] = "no-store"
         return accounts.invite_staff(c, body.subject, body.display_name, body.role)
 
-    @routes.post("/organization/members/{principal_id}/reset", status_code=201, response_model=InvitationView)
+    @routes.post("/organization/members/{principal_id}/reset", status_code=201, response_model=RecoveryInvitationView)
     def reset(principal_id: str, response: Response, c: Ctx = Depends(context)):
         response.headers["Cache-Control"] = "no-store"
         with c.db.tx() as conn:

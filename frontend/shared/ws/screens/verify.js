@@ -21,7 +21,7 @@
  */
 
 import { samplePdf } from "../sample-pdf.js";
-import { api, esc, focusHeading, loading, me, money, paint, percent, plural, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
+import { api, can, canCreateLoan, canLoans, esc, focusHeading, loading, me, money, paint, percent, plural, showTop, signedMoney, titleCase, toast, errorNotice, toBase64, wireRetry } from "../core.js";
 import { disclosureRows } from "./disclosure-studio.js";
 import { revisionMovement } from "./revision-comparison.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
@@ -240,7 +240,7 @@ const paintPage = (bodyHtml) => {
       <header class="i-head">
         <div class="i-head__copy">
           <p class="kicker">Verdict Verify</p>
-          <h1>${esc(current.title)}</h1>
+          <h1>${esc(state.step === "1" && !canCreateLoan() ? "Document comparisons" : current.title)}</h1>
           <p class="lede">Step ${stepIndex(state.step) + 1} of ${STEPS.length}</p>
         </div>
         <div class="i-head__act">
@@ -413,22 +413,25 @@ async function uploadDisclosure(button, input, kind, complete) {
 async function renderStep1() {
   const key = resumeKey();
   const resume = savedComparison(key);
+  const creator = canCreateLoan();
   paintPage(`
     <section class="panel verify__panel">
-      <div class="panel__head"><h2>Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span></div>
+      <div class="panel__head">${creator ? "<h2>Create your case</h2><span>Start by creating a case and uploading your Loan Estimate.</span>"
+        : "<h2>Read a comparison</h2><span>This account does not create cases.</span>"}</div>
       <div class="panel__body">
-        <p class="quiet">Use synthetic documents in this workspace. Create a case to compare what the documents say and prepare questions for your lender.</p>
+        <p class="quiet">${creator ? "Use synthetic documents in this workspace. Create a case to compare what the documents say and prepare questions for your lender."
+          : `A closing specialist creates cases and uploads their documents.${canLoans() ? ' To read a comparison, open its case in <a href="#/loans">Loans</a>.' : ""}`}</p>
         ${resume ? `<p><button class="btn" id="verify-resume" type="button">Resume previous comparison</button></p>
           <p id="verify-resume-error" role="alert"></p>` : ""}
-        <form class="form-grid" id="verify-step1-form" novalidate>
+        ${creator ? `<form class="form-grid" id="verify-step1-form" novalidate>
           ${fieldRow("loan-ref", "Case reference", `SYN-VERIFY-${Math.floor(Math.random() * 900000) + 100000}`, "Use synthetic documents only. This case only compares your documents: no closing checks are run on it.")}
           <div class="form-actions">
             <button class="btn btn--primary" id="verify-create-loan" type="submit">Create case</button>
           </div>
-        </form>
+        </form>` : ""}
       </div>
     </section>
-    ${state.loanId ? `
+    ${creator && state.loanId ? `
     <section class="panel verify__panel verify__panel--highlight">
       <div class="panel__head"><h2>Upload your Loan Estimate</h2><span>Upload a digitally generated, selectable-text Loan Estimate PDF.</span></div>
       <div class="panel__body">
@@ -705,6 +708,11 @@ async function renderStep3() {
 /* ── Step 4: Upload second document ─────────────────────────────────────── */
 
 async function renderStep4() {
+  if (!can("artifact.upload")) {
+    paintPage(`<section class="panel verify__panel"><div class="panel__body">
+      <p class="quiet">This case has no second document to compare yet. A closing specialist uploads it.</p></div></section>`);
+    return;
+  }
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Upload a second document</h2><span>Upload another Loan Estimate or a Closing Disclosure to compare against your first document.</span></div>

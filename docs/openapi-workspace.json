@@ -2783,6 +2783,10 @@
             "title": "Role",
             "type": "string"
           },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
           "task_scope_id": {
             "anyOf": [
               {
@@ -2798,6 +2802,7 @@
         "required": [
           "principal_id",
           "display_name",
+          "subject",
           "role",
           "active",
           "registered",
@@ -3343,6 +3348,64 @@
           "counts"
         ],
         "title": "QueuePage",
+        "type": "object"
+      },
+      "RecoveryInvitationView": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_receipt": {
+            "$ref": "#/components/schemas/AuditReceipt"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "invitation_code": {
+            "title": "Invitation Code",
+            "type": "string"
+          },
+          "invitation_id": {
+            "title": "Invitation Id",
+            "type": "string"
+          },
+          "principal_id": {
+            "title": "Principal Id",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "enroll",
+              "reset",
+              "task"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invitation_id",
+          "tenant_id",
+          "principal_id",
+          "purpose",
+          "expires_at",
+          "invitation_code",
+          "audit_receipt",
+          "subject",
+          "role"
+        ],
+        "title": "RecoveryInvitationView",
         "type": "object"
       },
       "ReviewUsage": {
@@ -3940,6 +4003,17 @@
             },
             "title": "Loan Scope",
             "type": "array"
+          },
+          "login_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Subject"
           },
           "organization_id": {
             "title": "Organization Id",
@@ -9288,7 +9362,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitationView"
+                  "$ref": "#/components/schemas/RecoveryInvitationView"
                 }
               }
             },

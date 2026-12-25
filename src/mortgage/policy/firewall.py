@@ -48,7 +48,7 @@ ROLE_ACTIONS: dict[str, frozenset[str]] = {
     "approver": frozenset({"organization.read", "loan.read", "artifact.read", "evaluation.read", "proposal.read", "proposal.decide", "task.read_any", "audit.read", "events.read",
                            "job.read", "agent.read", "servicing.read", "review.annotate"}),
     "auditor": frozenset({"organization.read", "loan.read", "artifact.read", "evaluation.read", "proposal.read", "audit.read", "audit.verify", "events.read",
-                          "job.read", "agent.read", "servicing.read"}),
+                          "job.read", "agent.read", "servicing.read", "task.read_any"}),
     # Human servicing staff for boarded loans. Intake and drafts only: no action here changes loan terms or payments.
     "servicing_specialist": frozenset({
         "loan.read", "evaluation.read", "audit.read", "servicing.read", "consent.write", "hardship.submit", "case.create",

@@ -694,20 +694,27 @@ function requestEvidence(reissue, recommended = false) {
       const result = await api.requestTask(loanId, body);
       sessionStorage.removeItem("verdict-request-context");
       sessionStorage.removeItem("verdict-request-finding");
+      const redraw = async () => {
+        if (state.loanId === loanId && location.hash.startsWith(`#/loans/${loanId}/`)) await reload("requests");
+      };
       sheet({
         title: "Request created — record the code now",
         body: `<p>Give this single-use code to ${esc(display_name)} through a trusted channel. It is not delivered by the system and will not be shown again in this interface.</p>
           <p class="invite-code mono">${esc(result.invitation_code || "—")}</p>
           <dl class="corr__figs">
             <div><dt>Task</dt><dd class="mono">${esc(result.task_id || "—")}</dd></div>
-            <div><dt>Sign in as</dt><dd class="mono">${esc(result.login_subject || "—")}</dd></div>
+          </dl>
+          <p>To come back later, they sign in with these and the passphrase they choose when they accept the code.</p>
+          <dl class="corr__figs">
+            <div><dt>Organization ID</dt><dd class="mono">${esc(result.tenant_id || "—")}</dd></div>
+            <div><dt>User ID</dt><dd class="mono">${esc(result.login_subject || "—")}</dd></div>
           </dl>
           <p class="fine">The request grants access to permitted submission fields for this case only.</p>`,
         confirm: "I have recorded the code",
         cancel: "Close",
-        onConfirm: async () => {
-          if (state.loanId === loanId && location.hash.startsWith(`#/loans/${loanId}/`)) await reload("requests");
-        },
+        keep: true,
+        onConfirm: redraw,
+        onCancel: redraw,
       });
       /* The code sheet now sits above this one; closing this dialog releases
        * its listener and focus trap so it cannot be left covering the page. */

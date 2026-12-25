@@ -3519,6 +3519,17 @@
             "title": "Loan Scope",
             "type": "array"
           },
+          "login_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Subject"
+          },
           "organization_id": {
             "title": "Organization Id",
             "type": "string"

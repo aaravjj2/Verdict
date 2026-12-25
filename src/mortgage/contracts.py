@@ -30,6 +30,7 @@ class WorkspaceIdentity(Strict):
     loan_scope: list[str]
     actions: list[str]
     peer: bool
+    login_subject: str | None = None
 
 
 LoanReadiness = Literal["COLLECTING", "EVALUATING", "HELD", "REVIEW_READY", "READY_FOR_EXTERNAL_REVIEW", "COMPARISON_ONLY"]

@@ -22,7 +22,7 @@ if (!params.has("code") && params.get("tab") !== "invite") {
 }
 
 const NOTICES = {
-  expired: ["notice--warn", "Your session ended", "You were signed out after a time without activity. Sign in again to continue."],
+  expired: ["notice--warn", "Your session ended", "This session is no longer valid. Sign in again to continue."],
   signedout: ["notice--ok", "Signed out", "Your session has ended and cannot be used again."],
   invite_expired: ["notice--warn", "That invitation has expired", "Invitations last at most 24 hours. Ask your administrator for a replacement."],
   invitation_required: ["notice--warn", "An invitation is needed", "You cannot register here. Open the invitation your organization sent."],

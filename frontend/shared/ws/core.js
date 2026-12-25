@@ -82,7 +82,7 @@ export function nav() {
   const allowed = {
     overview: true,
     loans: canLoans(),
-    verify: true,
+    verify: canLoans(),
     tasks: role() === "closer" || can("task.read_assigned") || can("task.read_any"),
     approvals: canDecide(),
     activity: canAudit(),
@@ -513,7 +513,7 @@ export function showTop(selector) {
   focusHeading(selector);
 }
 
-export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false }) {
+export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false, keep = false }) {
   const previous = document.activeElement;
   const again = previous && bookmark(previous);
   const wrapper = document.createElement("div");
@@ -546,7 +546,8 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
     if (reason === "cancel") onCancel?.();
   };
   function onKey(event) {
-    if (event.key === "Escape") { event.preventDefault(); close("cancel"); }
+    // `keep`: what the dialog shows cannot be read again, so a stray Escape or backdrop click must not lose it.
+    if (event.key === "Escape") { event.preventDefault(); if (!keep) close("cancel"); }
     if (event.key !== "Tab") return;
     const items = focusables();
     if (!items.length) return;
@@ -560,7 +561,7 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   document.addEventListener("keydown", onKey);
   window.addEventListener("hashchange", onLeave);
   wrapper.addEventListener("click", (event) => {
-    if (event.target === wrapper) close("cancel");
+    if (event.target === wrapper && !keep) close("cancel");
     if (event.target.closest("[data-close]")) close("cancel");
     if (event.target.closest("[data-confirm]")) submit();
   });

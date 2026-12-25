@@ -99,7 +99,31 @@ class WorkspaceWriteDatabase:
             yield conn
 
 
+def _withdrawn(conn: Connection, cred: dict) -> bool:
+    """Did this session end because the closing team withdrew the one request it was for?"""
+    return one(conn, """SELECT 1 AS x FROM membership m JOIN task k ON k.tenant_id = m.tenant_id AND k.task_id = m.task_scope_id
+                        WHERE m.tenant_id = :t AND m.principal_id = :p AND k.access_revoked_at IS NOT NULL""",
+               t=cred["tenant_id"], p=cred["principal_id"]) is not None
+
+
+def may_still_read(conn: Connection, p: Principal, token: str, loan_id: str) -> bool:
+    """One read for a long-lived response: is the credential it began with still good for this case?"""
+    row = one(conn, """SELECT m.role, m.loan_scope_json, c.expires_at, c.loan_scope_json AS credential_scope
+                       FROM membership m LEFT JOIN credential c ON c.tenant_id = m.tenant_id
+                            AND c.principal_id = m.principal_id AND c.token_hash = :h AND c.revoked = 0
+                       WHERE m.tenant_id = :t AND m.principal_id = :p AND m.active = 1""",
+              h=token_digest(token), t=p.tenant_id, p=p.principal_id)
+    if row is None or row["role"] != p.role:
+        return False
+    if row["expires_at"] is None:
+        return p.demo_mode and token.startswith("demo:")  # the static demo identities have no credential row
+    scopes = [loads(s) for s in (row["loan_scope_json"], row["credential_scope"]) if s is not None]
+    return clock.iso() < row["expires_at"] and all("*" in s or loan_id in s for s in scopes)
+
+
 def _resolve_principal(conn: Connection, cred: dict | None, demo_mode: bool | None = None) -> Principal:
+    if cred is not None and cred["revoked"] and cred["kind"] == "session" and _withdrawn(conn, cred):
+        raise Unauthenticated("the closing team withdrew this request", code="REQUEST_WITHDRAWN")
     if cred is None or cred["revoked"] or clock.iso() >= cred["expires_at"]:
         raise Unauthenticated("unknown, revoked or expired credential")
     is_demo = cred["operation_mode"] == "demo"

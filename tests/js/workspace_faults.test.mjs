@@ -516,3 +516,18 @@ test("financialFieldValue masks sensitive fields and formats _minor safe integer
     "<b>hi</b>",
   );
 });
+
+test("a sheet showing a one-time code closes only by its buttons", () => {
+  resetDom();
+  let cancelled = 0;
+  sheet({ title: "Code", body: "<p>invite_x</p>", keep: true, onCancel: () => { cancelled += 1; } });
+  dom.flushRaf();
+  const wrapper = dom.backdrop();
+  dom.doc.pressKey("Escape");
+  dom.click(wrapper, wrapper);
+  assert.equal(wrapper.isConnected, true);
+  assert.equal(cancelled, 0);
+  dom.click(wrapper, wrapper.querySelector("[data-close]"));
+  assert.equal(wrapper.isConnected, false);
+  assert.equal(cancelled, 1);
+});
