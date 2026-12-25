@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -45,9 +46,9 @@ def browser(headers: dict[str, str] | None = None) -> dict[str, str]:
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, database_url):
     clock.offset = timedelta(0)
-    settings = Settings(f"sqlite:///{tmp_path / 'workspace.db'}", tmp_path / "artifacts", False, b"test-only")
+    settings = Settings(database_url, tmp_path / "artifacts", False, b"test-only")
     db = Database(settings.database_url)
     db.migrate()
     tenant = organizations.initialize(db, "Synthetic revocation office")["tenant_id"]
@@ -413,3 +414,35 @@ def test_deactivating_a_counterparty_closes_its_open_requests(world):
     read(admin.patch(f"/v1/organization/members/{asked['principal_id']}", headers=browser(), json={"active": False}))
     again = read(world["closer_client"].get(f"/v1/loans/{loan_id}/audit", headers=bearer(world["closer"])))["items"]
     assert len(again) == len(trail)
+
+
+def test_ending_access_two_ways_at_once_does_not_deadlock(world, monkeypatch):
+    """An administrator deactivates a counterparty while the closer ends its request. Both must finish."""
+    from mortgage.services import accounts, tasks
+    admin_invite = accounts.bootstrap_admin(world["db"], world["tenant"], "admin", "Avery Administrator")
+    admin = TestClient(world["app"], base_url=ORIGIN)
+    read(admin.post("/v1/invitations/accept", headers=browser(), json={"invitation_code": admin_invite["invitation_code"], "passphrase": PASS}))
+    asked = invite(world, make_loan(world), "INSURANCE_BINDER", "Ina Insurer", "ina")
+    member_locked, request_locked = Event(), Event()
+    lock_member, end_access = accounts.lock_member, tasks._end_access
+
+    def lock_member_then_wait(conn, db, tenant_id, principal_id):
+        row = lock_member(conn, db, tenant_id, principal_id)
+        if principal_id == asked["principal_id"]:
+            member_locked.set()
+            request_locked.wait(2)
+        return row
+
+    def wait_then_end_access(conn, ctx, loan, t, reason):
+        request_locked.set()
+        member_locked.wait(2)
+        return end_access(conn, ctx, loan, t, reason)
+
+    monkeypatch.setattr(accounts, "lock_member", lock_member_then_wait)
+    monkeypatch.setattr(tasks, "_end_access", wait_then_end_access)
+    with ThreadPoolExecutor(2) as pool:
+        deactivated = pool.submit(admin.patch, f"/v1/organization/members/{asked['principal_id']}", headers=browser(), json={"active": False})
+        revoked = pool.submit(world["closer_client"].post, f"/v1/tasks/{asked['task_id']}/access/revoke",
+                              headers=browser(bearer(world["closer"])), json={"reason": "no longer needed"})
+        read(deactivated.result()), read(revoked.result())
+    assert member_row(world, asked["principal_id"])["active"] == 0

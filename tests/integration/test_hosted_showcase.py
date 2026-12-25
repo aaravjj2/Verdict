@@ -17,7 +17,7 @@ import uvicorn
 
 from mortgage import showcase
 from mortgage.api.app import create_app
-from mortgage.db import Database, Settings, clock, execute, one
+from mortgage.db import Database, Settings, all_rows, clock, execute, one
 from mortgage.seed import seed_run
 from mortgage.worker.main import Worker
 
@@ -211,3 +211,22 @@ def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url):
         sock.close()
         db.engine.dispose()
         clock.offset = timedelta(0)
+
+
+def test_a_failed_set_of_public_cases_leaves_no_organization_behind(tmp_path, monkeypatch):
+    """Every failed attempt creates an organization; the worker must be able to retire it like any other."""
+    settings = Settings(f"sqlite:///{tmp_path / 'failed.db'}", tmp_path / "artifacts", False, b"test-only", showcase_mode=True)
+    db = Database(settings.database_url)
+    try:
+        db.migrate()
+        monkeypatch.setattr(showcase, "_seed", lambda _s, visit_id, _m: showcase._store(db, visit_id, "failed", None, "synthetic failure"))
+        for _ in range(2):
+            with pytest.raises(showcase.demo_workspace.SeedError):
+                showcase.prepare_public_cases(db, settings)
+        with db.read() as conn:
+            kept = one(conn, "SELECT tenant_id FROM showcase_visit WHERE visit_id = :v", v=showcase.public_visit_id(settings))["tenant_id"]
+            left = all_rows(conn, """SELECT tenant_id FROM tenant t WHERE tenant_id <> :k AND operation_mode = 'workspace'
+                                     AND NOT EXISTS (SELECT 1 FROM demo_session d WHERE d.tenant_id = t.tenant_id)""", k=kept)
+        assert left == []
+    finally:
+        db.engine.dispose()

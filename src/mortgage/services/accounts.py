@@ -249,6 +249,8 @@ def change_member(ctx, principal_id, role, active, revoke_sessions):
 
     with ctx.db.tx() as conn:
         require_admin(conn, ctx)
+        if active is False:
+            tasks.lock_open_request_loans(conn, ctx, principal_id)
         member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
         if role is not None and (role not in STAFF_ROLES or member["role"] not in STAFF_ROLES):
             raise Invalid("counterparty role is fixed to the evidence request")

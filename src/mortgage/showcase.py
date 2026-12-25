@@ -253,7 +253,10 @@ def prepare_public_cases(db: Database, settings: Settings) -> str:
         if visit["status"] == "preparing" and not _abandoned(visit):
             return soon
         with db.tx() as conn:
-            execute(conn, "DELETE FROM showcase_visit WHERE visit_id = :v AND tenant_id = :t", v=visit_id, t=visit["tenant_id"])
+            if not execute(conn, "DELETE FROM showcase_visit WHERE visit_id = :v AND tenant_id = :t AND status <> 'ready'",
+                           v=visit_id, t=visit["tenant_id"]):
+                return soon  # it finished, or another process replaced it, in the meantime
+            _take_place(conn, new_id("visit"), visit["tenant_id"], clock.now())  # already over: the worker retires it
     manifest = _new_organization(db, settings, visit_id)
     try:
         with db.tx() as conn:

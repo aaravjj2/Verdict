@@ -324,12 +324,22 @@ def _end_access(conn, ctx: Ctx, loan: dict[str, Any], t: dict[str, Any], reason:
     }
 
 
+def _open_requests(conn, ctx: Ctx, principal_id: str) -> list[dict[str, Any]]:
+    return all_rows(conn, """SELECT task_id, loan_id FROM task WHERE tenant_id = :t AND assignee_principal_id = :p
+                             AND state IN ('CREATED', 'INVITED') ORDER BY loan_id, task_id""", t=ctx.tenant_id, p=principal_id)
+
+
+def lock_open_request_loans(conn, ctx: Ctx, principal_id: str) -> None:
+    """`revoke_access` locks the loan before the membership. Taking them the other way round can deadlock with it."""
+    for loan_id in dict.fromkeys(row["loan_id"] for row in _open_requests(conn, ctx, principal_id)):
+        lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+
+
 def close_open_requests(conn, ctx: Ctx, principal_id: str) -> None:
     """An administrator deactivated this counterparty: nobody can answer their open requests any more, so close
-    them now instead of letting the closing team wait until they lapse. Caller holds the membership lock, as
-    `submit` does when it takes the loan, and has authorized the administrator."""
-    for row in all_rows(conn, """SELECT task_id, loan_id FROM task WHERE tenant_id = :t AND assignee_principal_id = :p
-                                 AND state IN ('CREATED', 'INVITED') ORDER BY loan_id, task_id""", t=ctx.tenant_id, p=principal_id):
+    them now instead of letting the closing team wait until they lapse. Caller has authorized the administrator
+    and called `lock_open_request_loans` before it locked the membership."""
+    for row in _open_requests(conn, ctx, principal_id):
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, row["loan_id"])
         t = one(conn, "SELECT * FROM task WHERE tenant_id = :t AND task_id = :k" + ctx.db.for_update(), t=ctx.tenant_id, k=row["task_id"])
         if t["state"] in ("CREATED", "INVITED"):
