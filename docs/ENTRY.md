@@ -71,6 +71,5 @@ of their own.
 
 ## Before submitting
 
-1. **Put the two partner sites online, or remove the insurer's site from this text.** The public address lacks them.
-2. Fill in <https://verdict-closing.vercel.app> and the repository link.
-3. Upload [the video](VIDEO-SCRIPT.md) and `docs/images/`.
+1. Fill in <https://verdict-closing.vercel.app> and the repository link.
+2. Upload [the video](VIDEO-SCRIPT.md) and `docs/images/`.

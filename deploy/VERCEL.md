@@ -32,13 +32,27 @@ so preview addresses do not work. For your own domain set `PUBLIC_ORIGIN` and `T
   waits in PostgreSQL and goes on at the next visit. This is on purpose: an always-on worker asks the database for work every
   second, which would keep a free database awake all month and use up its hours.
 - **Uploaded files are rows** in `artifact_blob` (`ARTIFACT_STORE=database`), because copies of the container share no disk.
-- **The partner sites are not included.** Without `INSURANCE_ORIGIN` and `TITLE_ORIGIN` the public agent offers no partners.
+- **The partner sites are separate projects** with only static files (see below). Without `INSURANCE_ORIGIN` and
+  `TITLE_ORIGIN` the public agent offers no partners.
 - Containers on Vercel are in beta.
+
+## The two partner sites
+
+```bash
+uv run python tools/render_deployment.py --public https://VERDICT --insurance https://INSURER --title https://TITLE --out OUT
+cp deploy/vercel-partner.json OUT/insurance/vercel.json      # and OUT/title/vercel.json
+cd OUT/insurance && npx vercel link && npx vercel deploy --prod      # the same in OUT/title, as another project
+```
+
+Then set `INSURANCE_ORIGIN` and `TITLE_ORIGIN` in Verdict's project with `vercel env add` and deploy it again. The three
+addresses must be different sites; two `*.vercel.app` names are, although the tool warns about them. Render and deploy
+the partners again whenever `peers/` or an address changes. They run at <https://verdict-demo-insurer.vercel.app> and
+<https://verdict-demo-title.vercel.app>.
 
 ## What was checked
 
 On Vercel, 25 December 2026: every page, the guided check, approval by a second person, an insurer's answer, the tool connection
-for AI reviews, document uploads, eight new
+for AI reviews, document uploads, the partner sites in both directions, a chat with free AI models, eight new
 visitors in separate workspaces (three at once waited under a second, five more at once up to 31 seconds), and a phone
 screen. On one machine before that: two copies with no shared disk, frozen for 45 seconds, one copy killed.
 Not checked: a busy day, and how long the free database lasts.

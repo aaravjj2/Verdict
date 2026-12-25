@@ -19,8 +19,8 @@ Read this before relying on Verdict. Last checked against the code and test runs
 
 * **Only free AI models have been tried.** Since 25 December 2026 the chat has answered with real models through Kilo's
   free service, which needs no key. Kilo picks the model, so answers differ from one time to the next, and it allows
-  about 200 requests an hour from one internet connection; one question uses about seven. Paid providers, and agents
-  asking partner sites with a real model, have not been tried. The guided check needs no model.
+  about 200 requests an hour from one internet connection; one question uses about seven. Paid providers have
+  not been tried. The guided check needs no model.
 * **The check of amounts has limits.** Under each answer, `/agent/` says whether every dollar amount and decimal rate is
   in a record the chat has read. It cannot tell whether the sentence around a true amount is right, for example if it
   names the wrong case. It does not read whole percentages, dates, counts or amounts written in words. The Evidence
@@ -42,7 +42,7 @@ Read this before relying on Verdict. Last checked against the code and test runs
 | --- | --- | --- |
 | Browsers | On Linux, desktop and phone sizes: Chromium, Firefox 162, and WebKit 27.2, the engine Safari uses | Apple's own Safari, a real phone, the 3D introduction in Firefox or on a real graphics card (without 3D support a visitor gets the main page instead) |
 | Database | SQLite and PostgreSQL 16, full Python suite on both | Any other version |
-| Hosted setup | The container setup on one machine: read-only files, two API processes, a worker, PostgreSQL, the proxy with a locally made certificate, both partner sites. On Vercel, at a public address: the pages, the guided check, the insurer, approval by a second person, the tool connection, document uploads, a phone-sized screen | The partner sites at the public address |
+| Hosted setup | The container setup on one machine: read-only files, two API processes, a worker, PostgreSQL, the proxy with a locally made certificate, both partner sites. On Vercel, at a public address: the pages, the guided check, the insurer, approval by a second person, the tool connection, document uploads, a phone-sized screen. The partner sites at their own addresses, asked by a visitor and by a free AI model, and asking back | A busy day |
 | Load and time | 40 visitors starting at once: all were ready within 55 seconds. Four days on a clock moved forward hour by hour: the public cases stayed complete. PostgreSQL, the worker and the API restarted one at a time under a visitor: each came back by itself | More than 40 at once, or days of real use. Nothing is deleted: the database grows by a few MB a day even without visitors |
 | Storage and backup | Files on local disk; backup, restore and going back to an earlier build in containers; `deploy/backup.sh` against a local S3 stand-in | A real S3 provider, uploaded documents kept in S3, backups of the document volume |
 

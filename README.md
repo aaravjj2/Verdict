@@ -63,7 +63,9 @@ on their sites their agents can ask Verdict's.
   server's exact arithmetic, not by a model. After each answer the page looks up every amount in the records the chat
   has read, and warns the visitor about any that is not there.
 
-**Try it:** <https://verdict-closing.vercel.app> (free hosting; without the two partner sites).
+**Try it:** <https://verdict-closing.vercel.app> (free hosting). The two simulated
+partner sites run at their own addresses: <https://verdict-demo-insurer.vercel.app> and
+<https://verdict-demo-title.vercel.app>.
 
 **Not done yet:** a real AI model has only been tried through a free service, the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
 chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
