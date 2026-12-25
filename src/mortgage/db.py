@@ -257,7 +257,8 @@ class Database:
                 # deferred snapshot instead, so a read never queues behind the worker's write lock.
                 conn.exec_driver_sql(conn.get_execution_options().get("sqlite_begin", "BEGIN IMMEDIATE"))
         else:
-            self.engine = create_engine(url, pool_pre_ping=True)
+            # A pooler such as PgBouncer hands each transaction any connection, so nothing is prepared on one.
+            self.engine = create_engine(url, pool_pre_ping=True, connect_args={"prepare_threshold": None})
 
     @property
     def dialect(self) -> str:
@@ -308,13 +309,17 @@ class Database:
                         cur.execute("ROLLBACK")
                         raise
                 else:
-                    cur.execute("SELECT pg_advisory_lock(%s)", (PG_MIGRATION_LOCK_KEY,))
-                    raw.commit()
-                    try:
+                    # The lock belongs to the transaction, not the connection: behind a pooler such as PgBouncer the
+                    # next transaction may run on another connection.
+                    def lock() -> set[str]:
+                        cur.execute("SELECT pg_advisory_xact_lock(%s)", (PG_MIGRATION_LOCK_KEY,))
                         cur.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
-                        raw.commit()
                         cur.execute("SELECT version FROM schema_migrations")
-                        done = {r[0] for r in cur.fetchall()}
+                        return {r[0] for r in cur.fetchall()}
+
+                    try:
+                        done = lock()
+                        raw.commit()
                         for path in sorted(MIGRATIONS.glob("*.sql")):
                             parts = path.name.split(".")
                             if len(parts) == 3 and parts[1] != self.dialect:
@@ -322,21 +327,16 @@ class Database:
                             version = parts[0]
                             if version in done:
                                 continue
-                            try:
+                            done = lock()  # another process may have applied it since
+                            if version not in done:
                                 cur.execute(path.read_text(encoding="utf-8"))
                                 cur.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (%s, %s)", (version, clock.iso()))
-                                raw.commit()
-                            except BaseException:
-                                raw.rollback()
-                                raise
-                            done.add(version)
-                            applied.append(path.name)
-                    finally:
-                        try:
-                            cur.execute("SELECT pg_advisory_unlock(%s)", (PG_MIGRATION_LOCK_KEY,))
+                                done.add(version)
+                                applied.append(path.name)
                             raw.commit()
-                        except Exception:  # pragma: no cover - connection may be broken
-                            pass
+                    except BaseException:
+                        raw.rollback()
+                        raise
             finally:
                 raw.close()
         return applied

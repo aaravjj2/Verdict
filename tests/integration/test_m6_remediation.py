@@ -395,9 +395,8 @@ def test_simultaneous_session_sweepers_and_retired_session_guards(env):
 # ------------------------------------------------------------------ P1-4 & P2: migration locking, origin/redirect & MCP fail-closed
 
 
-def test_concurrent_database_migrations_are_serialized_and_idempotent(tmp_path):
-    url = f"sqlite:///{tmp_path / 'concurrent_migrate.db'}"
-    dbs = [Database(url) for _ in range(4)]
+def test_concurrent_database_migrations_are_serialized_and_idempotent(database_url):
+    dbs = [Database(database_url) for _ in range(4)]
     barrier = threading.Barrier(4)
     applied_lists: list[list[str]] = []
     errors: list[BaseException] = []
@@ -421,9 +420,8 @@ def test_concurrent_database_migrations_are_serialized_and_idempotent(tmp_path):
             t.join(20)
 
         assert errors == []
-        non_empty = [a for a in applied_lists if a]
-        versions = {f.name.split("_", 1)[0] for f in MIGRATIONS.glob("*.sql")}
-        assert len(non_empty) == 1 and len(non_empty[0]) == len(versions)
+        applied = sorted(name.split("_", 1)[0] for names in applied_lists for name in names)
+        assert applied == sorted({f.name.split("_", 1)[0] for f in MIGRATIONS.glob("*.sql")}), "each one exactly once"
         assert dbs[0].migrate() == []
     finally:
         for d in dbs:
