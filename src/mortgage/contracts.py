@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Annotated, Any, Literal
+from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -581,6 +582,13 @@ class ServicingTerms(Strict):
     monthly_escrow_cents: int = Field(ge=0)
     initial_escrow_balance_cents: int
 
+    @field_validator("borrower_timezone")
+    @classmethod
+    def valid_timezone(cls, value: str) -> str:
+        if value not in available_timezones():
+            raise ValueError(f"unknown timezone: {value}")
+        return value
+
 
 class ClosingConfirmedEvent(Strict):
     """Signed by a trusted external issuer (Ed25519). Verdict never confirms funding itself."""
@@ -599,6 +607,13 @@ class ClosingConfirmedEvent(Strict):
 class SimulateConfirmationRequest(Strict):
     checklist_overrides: dict[str, bool] | None = None
     borrower_timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("borrower_timezone")
+    @classmethod
+    def valid_timezone(cls, value: str | None) -> str | None:
+        if value is not None and value not in available_timezones():
+            raise ValueError(f"unknown timezone: {value}")
+        return value
 
 
 # --------------------------------------------------------------------------- inbound servicing assist (PRD §18)
