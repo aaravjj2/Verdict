@@ -113,9 +113,11 @@ def create_run(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     else:
         loan_id = None
     allowed = {c.name for c in gateway.capabilities_for(kind)}
-    requested = body.get("capabilities") or sorted(allowed)
-    if not isinstance(requested, list) or not all(isinstance(x, str) for x in requested):
-        raise Invalid("capabilities must be a list of names")
+    requested = body.get("capabilities")
+    if requested is None:
+        requested = sorted(allowed)
+    if not isinstance(requested, list) or not requested or not all(isinstance(x, str) for x in requested):
+        raise Invalid("capabilities must be a non-empty list of names")
     outside = sorted(set(requested) - allowed)
     if outside:
         raise Forbidden("capabilities outside this agent's permitted set", code="CAPABILITY_NOT_PERMITTED", details={"capabilities": outside})

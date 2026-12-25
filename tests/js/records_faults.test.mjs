@@ -31,3 +31,17 @@ test("New loan takes any term the server takes and writes the reference in capit
   for (const term of ["1", "12", "360", "600"]) assert.ok(validTerm(term), term);
   for (const term of ["", "0", "601", "12.5", "1e2", "-3"]) assert.ok(!validTerm(term), term);
 });
+
+test("a file intake gave up on is shown as failed, not as waiting for the worker", async () => {
+  const { documents } = await import("../../frontend/shared/ws/screens/investigation-record.js");
+  const reason = "Verdict could not read this file. Send the same file again.";
+  const loan = { loan_id: "loan-abc", version: 1, readiness: "HELD", readiness_reason: "REQUIRED_DISCLOSURE_UNRESOLVED",
+    workflow: { disclosure_state: "QUARANTINED", disclosure_of_record_state: "QUARANTINED", responsible_role: "closer",
+      disclosure_reasons: [reason] }, snapshot: { disclosures: { le: {} } } };
+  const artifacts = [{ artifact_id: "art-1", kind: "closing_disclosure", state: "QUARANTINED", reason,
+    source: "upload:cd.json", received_at: "2026-01-01T00:00:00Z" }];
+  const page = documents({ loan, artifacts });
+  assert.match(page, /Send the same file again/);
+  assert.match(page, /Failed/);
+  assert.doesNotMatch(page, /Processing<|waiting on the server's intake worker|Waiting on the server's intake worker/);
+});

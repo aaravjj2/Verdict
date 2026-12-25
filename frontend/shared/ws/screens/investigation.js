@@ -24,7 +24,7 @@ import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamV
 import { frame, TABS } from "./investigation-frame.js";
 import { evidenceAgent, fillEvidenceAgent } from "./evidence-agent.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
-import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
+import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, shownState, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 import { wireRevisionComparison } from "./revision-comparison.js";
 import { wireScenario, matchesCorrection, consequences } from "./scenario.js";
@@ -907,7 +907,7 @@ function wireUpload() {
           const page = await api.artifacts(state.loanId).catch(() => ({ items: [] }));
           return (page.items || []).find((item) => item.artifact_id === artifactId);
         },
-        (item) => terminal.has(String(item.state || "").toUpperCase()),
+        (item) => terminal.has(String(shownState(item) || "").toUpperCase()),
       )
       : { value: undefined };
 
@@ -926,7 +926,7 @@ function wireUpload() {
       release();
       return;
     }
-    const [label, tone] = INTAKE_RESULT[String(item.state || "").toUpperCase()] || ["Intake recorded", "info"];
+    const [label, tone] = INTAKE_RESULT[String(shownState(item) || "").toUpperCase()] || ["Intake recorded", "info"];
     const current = state.data.loan;
     const record = current.workflow?.disclosure_of_record_state;
     const intakeHeld = current.readiness === "HELD" && String(current.readiness_reason || "") === "REQUIRED_DISCLOSURE_UNRESOLVED";
@@ -955,5 +955,6 @@ function outcomeMessage(item, loan, record, held) {
   if (state === "REJECTED") {
     return `The server refused this upload. ${record === "APPLIED" ? "The closing disclosure already on record remains in force." : "No disclosure of record exists yet, so the case remains unresolved."}${reason ? ` Reason: ${reason}` : ""}`;
   }
+  if (shownState(item) === "FAILED") return esc(item.reason);
   return `The server reports ${esc(state || "an intake state")} for this upload.${reason ? ` Reason: ${reason}` : ""}`;
 }

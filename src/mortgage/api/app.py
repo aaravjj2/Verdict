@@ -598,6 +598,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """List all mortgage offers for a loan."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             return {"items": transaction.list_offers(conn, c.tenant_id, loan_id)}
 
     @app.post("/v1/loans/{loan_id}/offers", status_code=201, tags=["transaction"])
@@ -652,6 +653,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """Get the currently selected offer for a loan."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             row = one(conn, "SELECT offer_id FROM selected_offer WHERE tenant_id = :t AND loan_id = :l",
                       t=c.tenant_id, l=loan_id)
             if row is None:
@@ -663,6 +665,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """List all documents in the transaction's document history."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             return {"items": transaction.list_document_history(conn, c.tenant_id, loan_id)}
 
     @app.post("/v1/loans/{loan_id}/documents/history", status_code=201, tags=["transaction"])
@@ -684,6 +687,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """List all financial questions for a loan."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             return {"items": transaction.list_questions(conn, c.tenant_id, loan_id)}
 
     @app.post("/v1/loans/{loan_id}/questions", status_code=201, tags=["transaction"])
@@ -777,6 +781,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """List all discrepancy links for a loan."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             return {"items": transaction.list_discrepancies(conn, c.tenant_id, loan_id)}
 
     @app.post("/v1/loans/{loan_id}/discrepancies", status_code=201, tags=["transaction"])
@@ -804,6 +809,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """Get the financial outcome summary for a transaction."""
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             return transaction.get_financial_outcome(conn, c.tenant_id, loan_id, can_read_evidence=role_allows(c.principal, "artifact.read"))
 
     @app.get("/v1/loans/{loan_id}/lender-question-report", tags=["transaction"])
@@ -816,6 +822,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         """
         authorize_loan(c.principal, "loan.read", loan_id)
         with c.db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             return transaction.generate_lender_question_report(conn, c.tenant_id, loan_id, can_read_evidence=role_allows(c.principal, "artifact.read"))
 
     # ------------------------------------------------------------------ evaluations
@@ -841,6 +848,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     def list_proposals(loan_id: str, c: Ctx = Depends(ctx)) -> dict[str, Any]:
         authorize_loan(c.principal, "proposal.read", loan_id)
         with db.read() as conn:
+            get_loan_row(conn, c.tenant_id, loan_id)
             ids = all_rows(conn, "SELECT proposal_id FROM proposal WHERE tenant_id = :t AND loan_id = :l ORDER BY created_at", t=c.tenant_id, l=loan_id)
             return {"items": [proposals.proposal_view(conn, c.tenant_id, r["proposal_id"]) for r in ids]}
 

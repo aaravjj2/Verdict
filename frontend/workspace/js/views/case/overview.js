@@ -88,7 +88,9 @@ export function disclosureAuthority(loan) {
   if (!wf) return null;
   const latest = wf.disclosure_state;
   const record = wf.disclosure_of_record_state;
-  const verdict = authoritySentence(latest, record);
+  const failed = latest === "QUARANTINED" && wf.responsible_role === "closer";
+  const verdict = failed ? { tone: "block", text: "The case is blocked. The newest closing disclosure could not be read. Send the same file again." }
+    : authoritySentence(latest, record);
   const role = wf.responsible_role;
   const mine = wf.actionable_by_me && wf.next_action_for_role;
   return h("section", { class: "panel authority", "aria-labelledby": "authority-title" },

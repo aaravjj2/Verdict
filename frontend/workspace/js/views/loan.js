@@ -46,7 +46,7 @@ export function problemText(b, amounts, workflow, findings = []) {
   if (finding?.status === "UNKNOWN" && CHECKED[key]) return `${CHECKED[key]} could not be checked: information is missing.`;
   if (key === "DISCLOSURE_HOLD" || key === "REQUIRED_DISCLOSURE_UNRESOLVED") {
     // The coarse code cannot tell a refused upload from one still in flight; the fine-grained states can.
-    if (workflow?.disclosure_of_record_state === "QUARANTINED") return "The closing disclosure this loan is measured against is still being processed by the worker.";
+    if (workflow?.disclosure_of_record_state === "QUARANTINED" && workflow.responsible_role !== "closer") return "The closing disclosure this loan is measured against is still being processed by the worker.";
     if (workflow?.disclosure_state === "REJECTED") return "The newest closing disclosure was refused, so nothing from it changed the loan.";
     if (workflow?.disclosure_state === "EVIDENCE_ONLY") return "The newest closing disclosure needs a person to review it before it can be used.";
   }

@@ -51,6 +51,7 @@ EXECUTABLE_MAGIC = [b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
 PDF_ACTIVE = [b"/JavaScript", b"/JS", b"/Launch", b"/EmbeddedFile", b"/OpenAction", b"/AA", b"/XFA"]
 PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
 VIEW_TTL_SECONDS = 300
+MAX_JSON_DEPTH = 50
 DIGITS = re.compile(r"\d")
 
 
@@ -182,16 +183,16 @@ def _json_object(data: bytes) -> dict[str, Any]:
             raise ValueError("duplicate JSON keys")
         return obj
 
-    def check_text(value: Any) -> None:
+    def check_text(value: Any, depth: int = 1) -> None:
         if isinstance(value, str):
             value.encode("utf-8")  # half of a character pair is valid JSON and cannot be stored
             if "\0" in value:
                 raise ValueError("text contains a null character")
         elif isinstance(value, (list, dict)):
-            for item in value:
-                check_text(item)
-            if isinstance(value, dict):
-                check_text(list(value.values()))
+            if depth > MAX_JSON_DEPTH:  # deeper than this cannot be serialised back to a reader
+                raise ValueError("JSON nested too deeply")
+            for item in value if isinstance(value, list) else (*value, *value.values()):
+                check_text(item, depth + 1)
 
     def nonfinite(_value: str) -> None:
         raise ValueError("non-finite JSON constant")
@@ -270,6 +271,8 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
                                                       lease_expires_at = NULL, run_after = :n, updated_at = :n
                                            WHERE job_id = :j AND state = 'DEAD'""", n=now, j=job["job_id"]) == 1
                 if requeued:
+                    execute(conn, "UPDATE artifact_processing SET reason = NULL, updated_at = :n WHERE tenant_id = :t AND artifact_id = :a",
+                            n=now, t=ctx.tenant_id, a=existing["artifact_id"])
                     env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="artifact.requeued",
                                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, input_hashes=[digest],
                                        details={"artifact_id": existing["artifact_id"], "job_id": job["job_id"],
@@ -324,7 +327,7 @@ def _return_to_accepted(conn: Connection, ctx: Ctx, loan: dict[str, Any], artifa
         return []
     newer = all_rows(conn, """SELECT a.artifact_id, a.sha256, p.reason
         FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id
-        WHERE a.tenant_id = :t AND a.loan_id = :l AND a.kind = 'closing_disclosure' AND p.state = 'EVIDENCE_ONLY'
+        WHERE a.tenant_id = :t AND a.loan_id = :l AND a.kind = 'closing_disclosure' AND (p.state = 'EVIDENCE_ONLY' OR (p.state = 'QUARANTINED' AND p.reason IS NOT NULL))
           AND (a.received_at > :r OR (a.received_at = :r AND a.artifact_id > :a))
         ORDER BY a.received_at, a.artifact_id""", t=ctx.tenant_id, l=loan_id, r=accepted["received_at"], a=artifact_id)
     for row in newer:
@@ -349,6 +352,24 @@ def _return_to_accepted(conn: Connection, ctx: Ctx, loan: dict[str, Any], artifa
 
 class PermanentIngestError(Exception):
     pass
+
+
+INTAKE_FAILED = "Verdict could not read this file. Send the same file again."
+
+
+def intake_failed(conn: Connection, ctx: Ctx, artifact_id: str, loan_id: str) -> None:
+    """Say on the artifact that its intake job is dead. Caller holds the loan lock and writes the job in this transaction."""
+    if execute(conn, """UPDATE artifact_processing SET reason = :r, updated_at = :n
+               WHERE tenant_id = :t AND artifact_id = :a AND state = 'QUARANTINED'""",
+               r=INTAKE_FAILED, n=clock.iso(), t=ctx.tenant_id, a=artifact_id) != 1:
+        return
+    loan = get_loan_row(conn, ctx.tenant_id, loan_id)
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="artifact.intake_failed",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       details={"artifact_id": artifact_id, "reason": INTAKE_FAILED})
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="evidence.received",
+                loan_version=loan["current_version"], actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"], payload={"artifact_id": artifact_id, "state": "QUARANTINED"})
 
 
 def _field(ctx_tenant: str, artifact_id: str, pointer: str, value: Any, *, sensitivity: str,
@@ -391,7 +412,8 @@ def _run_parser(parser_name: str, data: bytes) -> dict[str, Any]:
         result = subprocess.run([sys.executable, "-I", str(parser)], input=data,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True, env=env)
         return json.loads(result.stdout)
-    except (subprocess.SubprocessError, OSError, ValueError):
+    # A timeout or a failure to start says nothing about the file, so it reaches the worker and is retried.
+    except (subprocess.CalledProcessError, ValueError):
         return {}
 
 

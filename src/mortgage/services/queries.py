@@ -98,7 +98,8 @@ def portfolio_items(conn: Connection, p: Principal, rows: list[dict], now: str):
                 and proposal["evaluation_id"] == item["latest_evaluation_id"] for proposal in pending
             )
             item["workflow"] = closing_workflow(item, p, snap, pending=active_proposal, disclosure_state=gate["state"],
-                                                disclosure_of_record_state=gate["of_record_state"], awaiting=open_tasks)
+                                                disclosure_of_record_state=gate["of_record_state"], awaiting=open_tasks,
+                                                disclosure_failed=gate["failed"])
         yield row, item, ev, loan_tasks, pending
 
 

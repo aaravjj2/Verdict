@@ -121,7 +121,7 @@ def disclosure_gate(conn: Connection, tenant_id: str, loan_id: str) -> dict[str,
     """
     latest = latest_disclosure(conn, tenant_id, loan_id)
     if latest is None:
-        return {"state": None, "artifact_id": None, "hold": False, "reasons": [], "of_record_state": None}
+        return {"state": None, "artifact_id": None, "hold": False, "reasons": [], "of_record_state": None, "failed": False}
     record = document_of_record(conn, tenant_id, loan_id)
     hold = record is None or record["state"] in DISCLOSURE_HOLD_STATES
     reasons: list[str] = []
@@ -129,7 +129,9 @@ def disclosure_gate(conn: Connection, tenant_id: str, loan_id: str) -> dict[str,
         if row and row.get("reason") and row["reason"] not in reasons:
             reasons.append(row["reason"])
     return {"state": latest["state"], "artifact_id": latest["artifact_id"], "hold": hold, "reasons": reasons,
-            "of_record_state": record["state"] if record else None}
+            "of_record_state": record["state"] if record else None,
+            # Only a dead intake job leaves a reason on a quarantined upload.
+            "failed": bool(record and record["state"] == "QUARANTINED" and record["reason"])}
 
 
 def unresolved_disclosure(conn: Connection, tenant_id: str, loan_id: str) -> bool:
@@ -375,6 +377,7 @@ DISCLOSURE_OF_RECORD_STATE = f"""(SELECT pr.state FROM artifact a
     WHERE a.tenant_id = l.tenant_id AND a.loan_id = l.loan_id AND a.kind = 'closing_disclosure'
       AND pr.state <> '{DISCLOSURE_REFUSED}'
     ORDER BY a.received_at DESC, a.artifact_id DESC LIMIT 1)"""
+DISCLOSURE_OF_RECORD_REASON = DISCLOSURE_OF_RECORD_STATE.replace("SELECT pr.state", "SELECT pr.reason")
 # SQL twin of disclosure_gate, so a list filter, a dashboard total, an approval row and the case view can never
 # disagree about the hold. No disclosure at all is not a hold; a refusal with no document of record is.
 DISCLOSURE_HELD = (f"CASE WHEN l.purpose = '{COMPARISON}' OR {LATEST_DISCLOSURE_STATE} IS NULL THEN 0 "
@@ -440,6 +443,7 @@ def loan_page_data(conn: Connection, p: Principal, loans: list[dict], *, snapsho
     snapshot_column = ", v.snapshot_json" if snapshots else ""
     states = {row["loan_id"]: row for row in page_rows(conn, f"""SELECT l.loan_id,
         {LATEST_DISCLOSURE_STATE} AS disclosure_state, {DISCLOSURE_OF_RECORD_STATE} AS disclosure_of_record_state,
+        {DISCLOSURE_OF_RECORD_REASON} AS disclosure_of_record_reason,
         {DISCLOSURE_HELD} AS disclosure_held, v.snapshot_hash,
         e.evaluation_id, e.result_json {snapshot_column}
         FROM loan l LEFT JOIN loan_version v ON v.tenant_id = l.tenant_id AND v.loan_id = l.loan_id
@@ -465,7 +469,8 @@ def loan_page_data(conn: Connection, p: Principal, loans: list[dict], *, snapsho
         decidable, blocked = split_proposals(p, loan, visible, disclosure_hold=hold, now=now)
         view = format_loan(p, loan, ev, hold, decidable, blocked)
         view["state_digest"] = digest_of(state["snapshot_hash"]) if state["snapshot_hash"] else None
-        gate = {"hold": hold, "state": state["disclosure_state"], "of_record_state": state["disclosure_of_record_state"]}
+        gate = {"hold": hold, "state": state["disclosure_state"], "of_record_state": state["disclosure_of_record_state"],
+                "failed": state["disclosure_of_record_state"] == "QUARANTINED" and bool(state["disclosure_of_record_reason"])}
         yield view, ev["result"] if ev else {}, loads(state.get("snapshot_json")) or {}, pending, gate
 
 
@@ -493,6 +498,7 @@ def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: b
             view["workflow"] = closing_workflow(view, p, ver["snapshot"], pending=pending, disclosure_state=gate["state"],
                                                 disclosure_reasons=gate["reasons"],
                                                 disclosure_of_record_state=gate["of_record_state"], awaiting=awaiting,
+                                                disclosure_failed=gate["failed"],
                                                 recommended=ev["result"].get("recommended_actions", []) if ev else [])
         view["versions"] = [
             {"version": r["version"], "cause": r["cause"], "snapshot_hash": r["snapshot_hash"], "created_by": r["created_by"], "created_at": r["created_at"]}
@@ -505,7 +511,7 @@ def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: b
 def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool, disclosure_state: str | None = None,
                     disclosure_reasons: list[str] | None = None,
                     disclosure_of_record_state: str | None = None, awaiting: list[dict] | None = None,
-                    recommended: list[str] | None = None) -> dict:
+                    recommended: list[str] | None = None, disclosure_failed: bool = False) -> dict:
     """The authoritative next step, derived from the same state and policy the write routes enforce.
 
     Every advertised operation is one the API actually offers; there is no frontend-only state machine.
@@ -539,7 +545,8 @@ def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool,
         stage = "DISCLOSURE_PROCESSING_OR_REVIEW"
         # Who must act depends on the upload that governs the loan, not on the newest one: a refusal on top of an
         # intake still being processed leaves the case waiting for the worker.
-        processing = (disclosure_of_record_state or disclosure_state or "QUARANTINED") == "QUARANTINED"
+        processing = (not disclosure_failed
+                      and (disclosure_of_record_state or disclosure_state or "QUARANTINED") == "QUARANTINED")
         role = "system" if processing else "closer"
         suggested = None if processing else "UPLOAD_ARTIFACT"
         allowed = suggested is not None and suggested in actions

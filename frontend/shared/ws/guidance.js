@@ -10,7 +10,7 @@ import { actionLabel } from "./presentation.js";
  * the sentence that explains the server's next step. */
 const NEXT = {
   ENTER_LOAN_ESTIMATE: "Record the agreed terms and the estimate that will be the tolerance baseline.",
-  UPLOAD_ARTIFACT: "The previous upload was refused. Upload the lender's current disclosure for this case.",
+  UPLOAD_ARTIFACT: "The previous upload was not accepted. Upload the lender's current disclosure for this case.",
   UPLOAD_CLOSING_DISCLOSURE: "The estimate is on the case. Intake the lender's disclosure and let the server process it.",
   RUN_EVALUATION: "Ask the server to compare the Closing Disclosure against the Loan Estimate.",
   REQUEST_EVIDENCE: "Ask a counterparty to confirm only the fields this case permits.",

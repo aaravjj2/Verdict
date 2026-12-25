@@ -60,6 +60,8 @@ class Worker:
     # ------------------------------------------------------------------ jobs
 
     def claim(self) -> dict[str, Any] | None:
+        exhausted: list[dict[str, Any]] = []
+        claimed = None
         lock = "" if self.db.is_sqlite else " FOR UPDATE SKIP LOCKED"
         with self.db.tx() as conn:
             now_dt = clock.now()
@@ -79,10 +81,14 @@ class Worker:
                 if n == 1:
                     row = one(conn, "SELECT * FROM job WHERE job_id = :j", j=c["job_id"])
                     if row["attempt"] > row["max_attempts"]:
-                        execute(conn, "UPDATE job SET state = 'DEAD', last_error = :e WHERE job_id = :j", e="retry budget exhausted", j=row["job_id"])
+                        exhausted.append(row)
                         continue
-                    return row
-        return None
+                    claimed = row
+                    break
+        # Buried after the claim commits: it takes a loan lock, which must not be taken while holding other job rows.
+        for row in exhausted:
+            self._finish(row, "DEAD", error="retry budget exhausted")
+        return claimed
 
     def heartbeat(self, job_id: str) -> bool:
         with self.db.tx() as conn:
@@ -92,6 +98,7 @@ class Worker:
                            now=clock.iso()) == 1
 
     def _finish(self, job: dict[str, Any], state: str, error: str | None = None, retry: bool = False) -> None:
+        ingest = job["kind"] == "ingest_artifact"
         with self.db.tx() as conn:
             if retry and job["attempt"] < job["max_attempts"]:
                 delay = min(2 ** job["attempt"], 60) * random.uniform(0.5, 1.5)
@@ -104,9 +111,15 @@ class Worker:
                 return
             if retry:
                 state = "DEAD"
-            execute(conn, """UPDATE job SET state = :s, last_error = :e, lease_owner = NULL, lease_expires_at = NULL, updated_at = :n
+            payload = loads(job["payload_json"]) if ingest and state == "DEAD" else None
+            if payload:  # loan before job, the order upload() takes them
+                lock_loan(conn, self.db, job["tenant_id"], payload["loan_id"])
+            finished = execute(conn, """UPDATE job SET state = :s, last_error = :e, lease_owner = NULL, lease_expires_at = NULL, updated_at = :n
                 WHERE job_id = :j AND lease_owner = :w AND attempt = :a AND state = 'RUNNING'""",
                     s=state, e=error, n=clock.iso(), j=job["job_id"], w=self.worker_id, a=job["attempt"])
+            if payload and finished:
+                artifacts.intake_failed(conn, self._ctx(job["tenant_id"], job["correlation_id"]),
+                                        payload["artifact_id"], payload["loan_id"])
             if state == "DEAD":
                 metrics.inc("jobs_dead_lettered")
 

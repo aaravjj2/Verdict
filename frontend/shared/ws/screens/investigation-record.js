@@ -123,6 +123,9 @@ const intakeBadge = (state) => {
   return badge(label, tone);
 };
 
+/* A dead intake job leaves the upload quarantined with a reason; it is no longer waiting on anyone's worker. */
+export const shownState = (artifact) => artifact.state === "QUARANTINED" && artifact.reason ? "FAILED" : artifact.state;
+
 /* What was uploaded is not the same as what is on the record. Three server
  * reads stay distinct here: the newest attempt, the document that governs, and
  * whether the case is actually held. */
@@ -131,14 +134,17 @@ function intakePanel(data) {
   const gate = disclosureGate(data.loan);
   const artifacts = data.artifacts || [];
   const reasons = workflow.disclosure_reasons || [];
-  const record = gate.record || null;
-  const attempt = gate.attempt || null;
   const held = gate.held;
+  const disclosures = artifacts.filter((a) => a.kind === "closing_disclosure")
+    .sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)));
+  const failed = (artifact) => Boolean(artifact) && shownState(artifact) === "FAILED";
+  const attempt = failed(disclosures[0]) ? "FAILED" : gate.attempt || null;
+  const record = failed(disclosures.find((a) => a.state !== "REJECTED")) ? "FAILED" : gate.record || null;
   const newest = [...artifacts].sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)))[0]?.artifact_id;
 
   // The way back from a hold: the file that governs the current version, sent again unchanged.
   const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
-  const accepted = held && record === "EVIDENCE_ONLY" && artifacts.find((artifact) => artifact.artifact_id === source);
+  const accepted = held && (record === "EVIDENCE_ONLY" || record === "FAILED") && artifacts.find((artifact) => artifact.artifact_id === source);
 
   let line;
   if (held && !record) {
@@ -176,9 +182,9 @@ function intakePanel(data) {
           <td data-label="Received">${esc(dateTime(artifact.received_at))}</td>
           <td data-label="File"><span class="mono">${esc(artifact.artifact_id)}</span><span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))} · ${esc(artifact.field_count ?? 0)} fields · sha256 ${esc(String(artifact.sha256 || "").slice(0, 12))}…</span><button class="btn btn--quiet" type="button" data-inspect-artifact="${esc(artifact.artifact_id)}">Inspect source</button></td>
           <td data-label="Role on this case"><span class="art-role art-role--${esc(role.code)}">${esc(role.label)}</span>${role.latest ? `<span class="art-role art-role--latest">Latest attempt</span>` : ""}<span class="fine">${esc(role.note)}</span></td>
-          <td data-label="Intake state">${intakeBadge(artifact.state)}</td>
+          <td data-label="Intake state">${intakeBadge(shownState(artifact))}</td>
           <td data-label="Applied to" class="num">${artifact.applied_to_version != null ? `v${esc(artifact.applied_to_version)}` : "—"}</td>
-          <td data-label="Server reason"><span class="fine">${esc(artifact.reason || intakeLabel(artifact.state)[2])}</span></td>
+          <td data-label="Server reason"><span class="fine">${esc(artifact.reason || intakeLabel(shownState(artifact))[2])}</span></td>
         </tr>`; }).join("")}</tbody>
       </table>
     </div>` : ""}
@@ -193,7 +199,7 @@ const readinessSafe = (value) => titleCase(String(value || "").replace(/_/g, " "
  * failed upload never governed; a queued one is unresolved. */
 function artifactRole(artifact, data, newest) {
   const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
-  const state = String(artifact.state || "").toUpperCase();
+  const state = String(shownState(artifact) || "").toUpperCase();
   const latest = artifact.artifact_id === newest && artifact.artifact_id !== source;
   if (artifact.artifact_id === source) {
     const applied = artifact.applied_to_version;
@@ -793,6 +799,8 @@ function timelineEvent(event, loanId) {
       return { kind: "document", title: "Evidence recorded", body: "Kept as supporting evidence; no committed value changed.", doc };
     case "artifact.rejected":
       return { kind: "document", title: "Document refused", body: (d.reasons || []).join("; ") || "The server refused this intake.", doc };
+    case "artifact.intake_failed":
+      return { kind: "document", title: "Document could not be read", body: d.reason || "Send the same file again.", doc };
     case "artifact.set_aside":
       return { kind: "document", title: "Upload set aside", body: "The accepted Closing Disclosure was sent again.", doc };
     case "evaluation.completed": {
