@@ -615,10 +615,9 @@ function update(t) {
 
   beams.forEach((beam, r) => {
     const k = out(ramp(t, 12 + r * 0.9, 13.4 + r * 0.9)) * (1 - ramp(t, 39, 40)) + ramp(t, 75 + r * 0.3, 76 + r * 0.3) * (1 - gone);
-    const from = estimate.localToWorld(v3(portrait ? 2.05 : 2.0, 1.45 - r * 1.02, 0.25));
-    const to = disclosure.localToWorld(v3(portrait ? 2.05 : -2.0, 1.45 - r * 1.02, 0.25));
-    if (portrait) { from.x += 0.1 + r * 0.12; to.x += 0.1 + r * 0.12; }
-    span(beam, from, to, clamp(k) * (1 - clamp(aside * 4)));
+    const from = estimate.localToWorld(v3(2.0, 1.45 - r * 1.02, 0.25));
+    const to = disclosure.localToWorld(v3(-2.0, 1.45 - r * 1.02, 0.25));
+    span(beam, from, to, portrait ? 0 : clamp(k) * (1 - clamp(aside * 4))); // stacked pages have no facing rows to join
   });
 
   /* the unpromised line leaves the page and demands attention */
