@@ -1,7 +1,7 @@
 // Starts the chat on Kilo's free models, which need no account or key. The button only fills in the
 // runtime's own saved setup, so the runtime stays unchanged and the settings panel shows what is in use.
 
-import { saveTabByokSetup, upsertByokProfile } from "./runtime/byok.js";
+import { getSelectedByokProfile, loadTabByokSetup, saveTabByokSetup, upsertByokProfile } from "./runtime/byok.js";
 
 export const FREE_SETUP = Object.freeze({
   id: "kilo-free",
@@ -35,13 +35,26 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
   if (!box || !needsKey()) return;
   box.hidden = false;
   const button = box.querySelector("button");
+  const status = box.querySelector("#free-chat-status");
   let connecting = false;
   button.addEventListener("click", async () => {
     if (connecting) return;
     connecting = true;
     button.textContent = "Connecting…";
-    const { profile } = upsertByokProfile({ ...FREE_SETUP, model: await pickModel() }, { select: true });
-    saveTabByokSetup(profile);
+    let saved = false;
+    try {
+      // byok.js swallows storage failures, so confirm the setup actually persisted.
+      const { profile } = upsertByokProfile({ ...FREE_SETUP, model: await pickModel() }, { select: true });
+      saveTabByokSetup(profile);
+      saved = Boolean(profile) && getSelectedByokProfile()?.id === profile.id
+        && loadTabByokSetup().router === profile.router;
+    } catch { /* blocked storage */ }
+    if (!saved) {
+      connecting = false;
+      button.textContent = "Chat free, no key";
+      if (status) status.textContent = "This browser blocks storage, so the free chat cannot be connected.";
+      return;
+    }
     location.hash = "assistant";
     reload();
   });

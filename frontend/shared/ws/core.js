@@ -345,9 +345,13 @@ export function findingHeadline(finding, loan) {
   if (finding.rule_id === "TRID_CURE") {
     const shortfall = finding.intermediates?.shortfall_minor ?? 0;
     const required = finding.intermediates?.required_cure_minor;
-    return shortfall
-      ? `A cure shortfall of ${plainMoney(shortfall)} remains against ${plainMoney(required)} required`
-      : `The recorded credit covers the ${plainMoney(required)} required cure`;
+    if (shortfall > 0 && required != null) {
+      return `A cure shortfall of ${plainMoney(shortfall)} remains against ${plainMoney(required)} required`;
+    }
+    if (finding.status === "PASS" && required != null) {
+      return `The recorded credit covers the ${plainMoney(required)} required cure`;
+    }
+    return finding.summary || "The cure could not be checked";
   }
   if (finding.rule_id === "APR_REGULAR") return finding.status === "PASS" ? "APR is within the permitted tolerance" : "APR is outside the permitted tolerance";
   if (finding.rule_id === "FINANCE_CHARGE") return finding.status === "PASS" ? "Finance-charge understatement is within tolerance"
@@ -490,9 +494,13 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   document.body.appendChild(wrapper);
   const dialog = wrapper.querySelector(".sheet");
   const focusables = () => [...wrapper.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')];
+  let pending = false;
+  let closed = false;
   // Back, or any move to another screen, must not leave this dialog over it.
-  const onLeave = () => close();
+  const onLeave = () => close("leave");
   const close = (reason = "dismiss") => {
+    if (closed || (pending && reason === "cancel")) return;
+    closed = true;
     wrapper.remove();
     window.removeEventListener("hashchange", onLeave);
     document.removeEventListener("keydown", onKey);
@@ -520,20 +528,30 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   });
   async function submit() {
     const button = wrapper.querySelector("[data-confirm]");
-    if (!button || button.disabled) return;
-    button.disabled = true;
+    if (!button || pending || button.getAttribute("aria-disabled") === "true") return;
+    pending = true;
+    // Use aria-disabled instead of native disabled so the focused button keeps focus.
+    button.setAttribute("aria-disabled", "true");
     button.setAttribute("aria-busy", "true");
     const label = button.textContent;
     button.textContent = "Working…";
     try {
       const result = await onConfirm?.({ dialog, close });
+      pending = false;
       if (result !== false) close();
     } catch (error) {
+      if (closed) {
+        toast(error?.message || "That request did not complete.", "bad");
+        return;
+      }
       const box = dialog.querySelector(".sheet__error") || document.createElement("div");
       box.className = "sheet__error";
       box.innerHTML = errorNotice(error);
       dialog.querySelector(".sheet__body").appendChild(box);
-      button.disabled = false;
+    } finally {
+      pending = false;
+      button.removeAttribute("aria-disabled");
+      button.removeAttribute("aria-busy");
       button.textContent = label;
     }
   }

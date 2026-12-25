@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { fieldsFrom, partnersFrom, pickRead } from "../../frontend/agent/ask-partner.js";
+import { fieldsFrom, initAskPartner, partnersFrom, pickRead } from "../../frontend/agent/ask-partner.js";
 
 const network = JSON.parse(await readFile(new URL("../../frontend/agent/verdict_closing_desk.network.json", import.meta.url), "utf8"));
 
@@ -35,4 +35,72 @@ test("a partner's answer is cut to size, and an unexpected shape gives no fields
   assert.equal(shown[0].about.length, 201);
   assert.equal(shown[0].required, false);
   for (const odd of [null, undefined, "text", {}, { fields: "text" }, { fields: null }]) assert.deepEqual(fieldsFrom(odd), []);
+});
+
+test("Allow once and Decline move keyboard focus to the status line after setting its text", async () => {
+  const el = (tag) => Object.assign(new EventTarget(), {
+    tagName: tag, children: [], className: "", textContent: "", id: "", href: "", type: "", tabIndex: 0, attrs: {},
+    append(...kids) {
+      for (const kid of kids) {
+        if (typeof kid === "string") this.textContent += kid;
+        else this.children.push(kid);
+      }
+    },
+    replaceChildren(...kids) { this.children = kids; this.textContent = ""; },
+    setAttribute(k, v) { this.attrs[k] = v; if (k === "id") this.id = v; },
+    querySelectorAll(s) { return s === "button" ? this.children : []; },
+    focus() { globalThis.document.activeElement = this; },
+    click() { this.dispatchEvent(new Event("click")); },
+  });
+  const buttons = el("div");
+  const result = el("div");
+  const status = el("p");
+  const events = [];
+  let statusText = "";
+  Object.defineProperty(status, "textContent", {
+    get: () => statusText,
+    set: (v) => { statusText = v; events.push(`text:${v}`); },
+  });
+  const baseFocus = status.focus.bind(status);
+  status.focus = () => { events.push("focus"); baseFocus(); };
+  const section = el("section");
+  const bySelector = { "#partner-buttons": buttons, "#partner-status": status, "#partner-result": result };
+  section.querySelector = (s) => bySelector[s] || null;
+  globalThis.document = { querySelector: (s) => (s === "#partners" ? section : null), createElement: el, activeElement: null };
+
+  const previousFetch = globalThis.fetch;
+  const previousWarn = console.warn;
+  globalThis.fetch = async (url) => String(url).endsWith("verdict_closing_desk.network.json")
+    ? Response.json(network) : { ok: false, status: 503 };
+  console.warn = () => {};
+  try {
+    await initAskPartner();
+    const askButton = buttons.children[0];
+    assert.equal(section.hidden, false);
+    assert.match(askButton.textContent, /Ask Harborline Insurance/);
+
+    const clickInCard = (index) => {
+      askButton.click();
+      const card = result.children[0];
+      const actions = card.children.find((c) => c.className === "partner-actions");
+      events.length = 0;
+      actions.children[index].click();
+    };
+
+    clickInCard(0); // Allow once
+    assert.equal(status.tabIndex, -1);
+    assert.equal(document.activeElement, status);
+    assert.match(status.textContent, /Asking Harborline Insurance/);
+    assert.ok(events.indexOf("focus") > events.findIndex((e) => e.startsWith("text:")));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    clickInCard(1); // Decline
+    assert.equal(status.tabIndex, -1);
+    assert.equal(document.activeElement, status);
+    assert.match(status.textContent, /was not contacted/);
+    assert.ok(events.indexOf("focus") > events.findIndex((e) => e.startsWith("text:")));
+  } finally {
+    globalThis.fetch = previousFetch;
+    console.warn = previousWarn;
+  }
 });

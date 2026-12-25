@@ -174,13 +174,21 @@ export function buildAnswer(capability, data) {
         return match && isNum(match.amount_minor) && match.amount_minor !== 0 ? formatUsd(match.amount_minor) : null;
       };
       const cure = isNum(amounts.trid_cure_minor) ? formatUsd(amounts.trid_cure_minor) : null;
+      const shortfall = amounts.trid_cure_shortfall_minor;
+      const partial = Number.isInteger(shortfall) && Number.isInteger(amounts.trid_cure_minor)
+        && shortfall > 0 && shortfall < amounts.trid_cure_minor;
+      const shortfallText = partial ? formatUsd(shortfall) : null;
       const zero = findAmount("TRID_ZERO");
       const ten = findAmount("TRID_TEN");
       const understated = amounts.finance_charge_understatement_minor;
       const fc = isNum(understated) && understated !== 0 ? formatUsd(understated) : null;
 
       const metrics = [];
-      if (cure !== null) metrics.push({ label: amounts.trid_cure_shortfall_minor === 0 ? "Credit to borrower" : "Credit owed to borrower", value: cure, emphasis: "primary" });
+      if (cure !== null) metrics.push({
+        label: partial ? "Credit still owed to borrower" : amounts.trid_cure_shortfall_minor === 0 ? "Credit to borrower" : "Credit owed to borrower",
+        value: partial ? shortfallText : cure,
+        emphasis: "primary",
+      });
       if (zero !== null) metrics.push({ label: "Fees that may not rise", value: zero });
       if (ten !== null) metrics.push({ label: "Over the 10% limit", value: ten });
       if (fc !== null) metrics.push({ label: "Finance charge too low by (separate)", value: fc, emphasis: "separate" });
@@ -189,6 +197,7 @@ export function buildAnswer(capability, data) {
       if (cure !== null) {
         if (amounts.trid_cure_minor === 0) parts.push("The lender owes the borrower no fee credit.");
         else if (amounts.trid_cure_shortfall_minor === 0) parts.push(`The required ${cure} credit to the borrower is recorded.`);
+        else if (partial) parts.push(`Part of the ${cure} required credit to the borrower is already recorded; the lender must credit the borrower ${shortfallText} more before closing.`);
         else parts.push(`The lender must credit the borrower ${cure} before closing.`);
       }
       if (zero !== null) parts.push(`Fees that may not rise after the estimate rose by ${zero}.`);

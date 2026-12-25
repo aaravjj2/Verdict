@@ -106,6 +106,7 @@ export async function initAskPartner() {
   if (!section) return;
   const buttons = section.querySelector("#partner-buttons");
   const status = section.querySelector("#partner-status");
+  status.tabIndex = -1;
   const result = section.querySelector("#partner-result");
   let partners = [];
   try {
@@ -121,10 +122,12 @@ export async function initAskPartner() {
       result.replaceChildren();
       if (!allowed) {
         status.textContent = `${partner.name} was not contacted.`;
-        return;
+      } else {
+        status.textContent = `Asking ${partner.name}…`;
       }
+      status.focus();
+      if (!allowed) return;
       setBusy(true);
-      status.textContent = `Asking ${partner.name}…`;
       try {
         const answer = await contact(partner);
         status.textContent = `${partner.name} answered from its own site.`;

@@ -191,6 +191,46 @@ test("site-actions registers only the six read capabilities and executes scoped 
   }
 });
 
+test("SiteActions.request bounds its fetch to 20 seconds when a server never answers", async () => {
+  const { SiteActions } = await import(pathToFileURL(new URL("site-actions.js", SITE).pathname).href);
+  const previousSignal = globalThis.AbortSignal;
+  const previousFetch = globalThis.fetch;
+  const timeouts = [];
+  globalThis.AbortSignal = {
+    timeout: (ms) => {
+      timeouts.push(ms);
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(new DOMException("The operation timed out", "TimeoutError")), 0);
+      return ac.signal;
+    },
+  };
+  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+    if (init.signal.aborted) return reject(init.signal.reason);
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  });
+  try {
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"), (error) => error.name === "TimeoutError");
+    assert.deepEqual(timeouts, [20_000]);
+  } finally {
+    globalThis.AbortSignal = previousSignal;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("SiteActions.request reports a non-JSON 200 answer as an error instead of done", async () => {
+  const { SiteActions } = await import(pathToFileURL(new URL("site-actions.js", SITE).pathname).href);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token <"); },
+  });
+  try {
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"),
+      (error) => error.code === "INVALID_JSON" && error.status === 200 && /did not return JSON/.test(error.message));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("partner sites can only be read, and every contact asks the visitor again", async () => {
   const removed = [];
   const button = { remove: () => removed.push("always") };

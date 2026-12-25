@@ -32,16 +32,25 @@ export class SiteActions {
    * :return: The decoded JSON body; throws an Error with .code on a non-2xx response.
    */
   static async request(path) {
-    const response = await fetch(`${apiRoot()}${path}`, { cache: "no-store", credentials: "omit" });
+    const response = await fetch(`${apiRoot()}${path}`, {
+      cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(20_000),
+    });
     let body = null;
+    let badJson = false;
     try {
       body = await response.json();
     } catch {
-      body = null;
+      badJson = true;
     }
     if (!response.ok) {
       const error = new Error(body?.message || `The public case read failed (HTTP ${response.status}).`);
       error.code = body?.code || `HTTP_${response.status}`;
+      error.status = response.status;
+      throw error;
+    }
+    if (badJson) {
+      const error = new Error(`The public case read did not return JSON (HTTP ${response.status}).`);
+      error.code = "INVALID_JSON";
       error.status = response.status;
       throw error;
     }

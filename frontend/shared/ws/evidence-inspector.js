@@ -13,6 +13,15 @@ function fieldLabel(field) {
   return titleCase(pointer.split("/").filter(Boolean).pop()?.replaceAll("_", " ") || "Field");
 }
 
+export function financialFieldValue(item) {
+  if (sensitive(item)) return "Masked";
+  const pointer = item?.source_region?.json_pointer || "";
+  if (pointer.endsWith("_minor") && Number.isSafeInteger(item?.normalized_value)) {
+    return plainMoney(item.normalized_value);
+  }
+  return String(item?.normalized_value ?? "—");
+}
+
 function rawDocument(evidence, targetFieldId) {
   const rows = (evidence.fields || []).map((field) => {
     const restricted = sensitive(field);
@@ -66,7 +75,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
       <h3>Financial fields</h3>
       <ul class="inspector__fields">${preview.slice(0, 14).map((item) => `<li>
         <span class="mono fine">${esc(item.source_region?.json_pointer || "")}</span>
-        <span class="mono">${esc(String(item.normalized_value ?? "—"))}</span>
+        <span class="mono">${esc(financialFieldValue(item))}</span>
         <button class="linkish" type="button" data-inspector-field="${esc(item.field_id)}">${esc(fieldLabel(item))}</button>
       </li>`).join("")}</ul>
       <p class="fine">${esc(plural(preview.length, "financial field"))} among ${esc(plural((evidence.fields || []).length, "extracted field"))}. Choose a field to read its provenance.</p>
