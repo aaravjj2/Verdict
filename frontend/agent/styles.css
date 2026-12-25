@@ -667,6 +667,9 @@ h1 {
 .partner-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .partner-actions button { min-height: 42px; padding: 9px 18px; border: 1px solid var(--brass-2); background: var(--brass-2); color: #17130d; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .partner-actions button:hover:not(:disabled) { background: #eed7ad; }
+.free-chat[hidden] { display: none; }
+.free-chat { align-items: center; margin-bottom: 16px; }
+.free-chat p { flex: 1 1 280px; margin: 0; color: var(--muted); font-size: 14px; }
 .partner-actions button.ghost { background: transparent; border-color: var(--hair-2); color: var(--ink); }
 .partner-actions button.ghost:hover { border-color: var(--brass); background: transparent; }
 .partner-actions button:disabled { background: var(--surface-2); border-color: var(--hair-2); color: var(--muted); cursor: not-allowed; }

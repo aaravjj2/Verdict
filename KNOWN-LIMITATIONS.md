@@ -17,8 +17,10 @@ Read this before relying on Verdict. Last checked against the code and test runs
 
 ## The public agent
 
-* **No real AI model has been used yet.** There was no provider key. Conversations were tested with a scripted
-  stand-in, and Cognizant's checker passes with its real-model request skipped. The guided check needs no model.
+* **Only free AI models have been tried.** Since 25 December 2026 the chat has answered with real models through Kilo's
+  free service, which needs no key. Kilo picks the model, so answers differ from one time to the next, and it allows
+  about 200 requests an hour from one internet connection; one question uses about seven. Paid providers, and agents
+  asking partner sites with a real model, have not been tried. The guided check needs no model.
 * **The check of amounts has limits.** Under each answer, `/agent/` says whether every dollar amount and decimal rate is
   in a record the chat has read. It cannot tell whether the sentence around a true amount is right, for example if it
   names the wrong case. It does not read whole percentages, dates, counts or amounts written in words. The Evidence

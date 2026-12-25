@@ -32,7 +32,7 @@ Visitors can start without an account or a key:
 ## How it uses the open agentic web
 
 - **Published, readable agents.** The agent network, its tools and its links are plain files that other agents can read. It
-  runs on Cognizant's own runtime, unmodified, in the visitor's browser with the visitor's own model key.
+  runs on Cognizant's own runtime, unmodified, in the visitor's browser, on free models or the visitor's own key.
 - **Callable by any agent site.** Verdict shares its six reads, and no writes. The insurer's site uses them to ask which
   cases wait for it.
 - **Agents that ask other companies' agents.** Verdict's agent can ask the insurer's site, which has its own agent
@@ -58,7 +58,7 @@ where no prompt can reach it. Testing the page the way a stranger would use it f
 
 ## What is not done
 
-- No conversation with a real AI model has been run on this version; tests used a scripted stand-in.
+- A real AI model has only been tried through a free service, not with paid models.
 - Tested in Chromium, Firefox (without the 3D introduction) and WebKit, not Apple's Safari.
 - The rules are a small fixture that no lawyer has reviewed. It is a demonstration, with synthetic loans.
 
@@ -74,4 +74,3 @@ of their own.
 1. **Put the two partner sites online, or remove the insurer's site from this text.** The public address lacks them.
 2. Fill in <https://verdict-closing.vercel.app> and the repository link.
 3. Upload [the video](VIDEO-SCRIPT.md) and `docs/images/`.
-4. If a real model has run, remove that line, also in the README.

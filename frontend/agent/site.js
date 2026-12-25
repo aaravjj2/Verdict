@@ -8,6 +8,7 @@ import { SpecGuard } from "../workspace/js/agent/spec-guard.js";
 import { initAskPartner } from "./ask-partner.js";
 import { offerExamples } from "./examples.js";
 import { watchFigures } from "./figures.js";
+import { offerFreeChat } from "./free-chat.js";
 import { initGuidedCheck } from "./guided.js";
 import { limitPartners } from "./partners.js";
 
@@ -55,8 +56,9 @@ export class AssistantMount {
       watchAnswers(booted.engine);
       watchFigures(booted.engine, location.origin, document.querySelector("#ns-msgs"));
       offerExamples(booted.engine, () => AssistantMount.needsKey(booted.engine));
+      offerFreeChat(() => AssistantMount.needsKey(booted.engine));
       status.textContent = AssistantMount.needsKey(booted.engine)
-        ? "Assistant needs your AI provider key. Add it in AI model settings below. Your key stays in this browser."
+        ? "Choose the free chat, or add your own AI provider key in AI model settings. Your key stays in this browser."
         : "Assistant connected. It reads synthetic cases from this server and cannot change anything.";
       return booted.engine;
     } catch (error) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Closing desk · Verdict public read-only agent</title>
-  <meta name="description" content="A read-only public agent for synthetic mortgage closing cases. It runs in your browser on your own model key and reads Verdict's deterministic results.">
+  <meta name="description" content="A read-only public agent for synthetic mortgage closing cases. It runs in your browser, on free AI models or your own key, and reads Verdict's deterministic results.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="../fonts/fonts.css">
   <link rel="stylesheet" href="./styles.css">
@@ -22,7 +22,7 @@
       <p class="eyebrow">Public closing desk · Synthetic cases · Read-only</p>
       <h1 id="page-title">Ask the closing file.</h1>
       <p class="lede-copy">Ask what is holding up a home closing and what the lender owes the buyer. The agent looks up each answer on Verdict's server, which works out the amounts itself. It can't change a file, approve a correction or release a closing. The people and loans are made up.</p>
-      <p class="lede-copy">The guided check needs no key. To chat with the agent, use a key from your own AI provider.</p>
+      <p class="lede-copy">The guided check uses no AI. The chat works with free AI models, without an account or key, or with a key from your own AI provider.</p>
       <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It asks you first, every time, and sends only the question shown on the card.</p>
       <div class="facts">
         <div class="fact">
@@ -64,6 +64,10 @@
       <h2 id="assistant-heading">Closing desk</h2>
       <p class="assistant-note">Your messages and this page's case data go to the AI provider you choose in settings below. Your API key stays in this browser. This page needs no account.</p>
       <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load; the case overview above still works.</p>
+      <div id="free-chat" class="partner-actions free-chat" hidden>
+        <button type="button">Chat free, no key</button>
+        <p>Your messages and this page's sample case data go to Kilo, which passes them to a free AI model. Free services may keep them, so type nothing private.</p>
+      </div>
       <div id="agent-app">
         <div data-ns-slot="header"></div>
         <div class="assistant-tools">

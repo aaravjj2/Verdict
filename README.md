@@ -47,8 +47,9 @@ Then, in about three minutes:
    upload step has **Use a synthetic sample**, so you need no files: Verdict finds the new $495.00 fee and the
    two raised title fees, then shows that the revised document removes them.
 
-To chat with the agent, enter your own AI provider key under **AI model settings** on `/agent/`; it stays in
-your browser and goes only to that provider. Then select one of the questions above the chat. The agent can then ask the same two companies' own agents, and
+To chat with the agent, select **Chat free, no key** on `/agent/`: free models through Kilo, which receives your messages
+and the sample case data. Or enter your own AI provider key under **AI model settings**; it stays in your browser and goes
+only to that provider. Then select one of the questions above the chat. The agent can then ask the same two companies' own agents, and
 on their sites their agents can ask Verdict's.
 
 **What makes it an open agentic web site**
@@ -64,8 +65,7 @@ on their sites their agents can ask Verdict's.
 
 **Try it:** <https://verdict-closing.vercel.app> (free hosting; without the two partner sites).
 
-**Not done yet:** no conversation with a real AI model has been run on
-this version (a scripted stand-in was used in tests), the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
+**Not done yet:** a real AI model has only been tried through a free service, the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
 chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
 
 ## Two rules built into the code
@@ -140,7 +140,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | `/v1/…` | The API; `/docs` in local mode only |
 | `/healthz`, `/readyz`, `/healthz/worker` | Liveness, readiness, worker heartbeat |
 | `/workspace/` | Testing fixture from the backend's own acceptance harness — not linked from any product screen |
-| `/agent/` | Public read-only closing desk (Cognizant Open Agentic Web Phase One): browser-executed agent runtime on a visitor's own key, reading synthetic cases from `GET /v1/public/*`; see [docs/COGNIZANT-PHASE-ONE.md](docs/COGNIZANT-PHASE-ONE.md) |
+| `/agent/` | Public read-only closing desk (Cognizant Open Agentic Web Phase One): browser-executed agent runtime on free models or a visitor's own key, reading synthetic cases from `GET /v1/public/*`; see [docs/COGNIZANT-PHASE-ONE.md](docs/COGNIZANT-PHASE-ONE.md) |
 
 ## Layout
 

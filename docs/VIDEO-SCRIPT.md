@@ -11,9 +11,8 @@ more than 1.7 words a second.
    ```bash
    uv run python tools/serve.py --demo --reset
    ```
-2. Open <http://127.0.0.1:8100/agent/>, open **AI model settings** and enter your own provider key.
-   Never show the settings or the key in the recording. Try shot 3 once before you record it: no real AI
-   model has been run on this version yet.
+2. Open <http://127.0.0.1:8100/agent/>, select **Chat free, no key** (or enter your own key under
+   **AI model settings**, and never show it in the recording). Try shot 3 once before you record it.
 
 ## Shots
 
@@ -25,7 +24,7 @@ more than 1.7 words a second.
 | 4 | 1:08–1:32 | <http://127.0.0.1:8100/signin.html>, enter as **Robin Approver**, select **Approve correction**, then **Approve**. Stop on the before and approved values | “No agent can approve anything. Casey prepared this correction, so Casey can't approve it either. Robin can. The credit goes from zero to six hundred and fifteen dollars, and the decision gets an audit receipt.” |
 | 5 | 1:32–1:52 | Back to <http://127.0.0.1:8100/agent/>, **SYN-DEMO-0003**, **Run guided check** again. End on “Readiness is REVIEW_READY” and the audit answer | “Back on the public page, the same case is ready for review, and its audit chain still verifies. Agents that explain. People who decide. A record anyone can check. This is Verdict.” |
 
-## If there is no provider key
+## If the chat does not answer
 
 Record this as shot 3 instead; it needs no AI model and takes the same 25 seconds. On the same page, under
 **Ask another company**, select **Ask Harborline Insurance**, stop on the question, select **Allow once** and
