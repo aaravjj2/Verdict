@@ -55,4 +55,7 @@ On Vercel, 25 December 2026: every page, the guided check, approval by a second 
 for AI reviews, document uploads, the partner sites in both directions, a chat with free AI models, eight new
 visitors in separate workspaces (three at once waited under a second, five more at once up to 31 seconds), and a phone
 screen. On one machine before that: two copies with no shared disk, frozen for 45 seconds, one copy killed.
+Rehearsed on one machine the same day: three copies of the container on a database with 40 connections, 1,800 requests,
+90 at a time. On direct connections 223 failed ("too many clients"); through a pooler in transaction mode none did.
+That is why the container uses Neon's pooled `DATABASE_URL`, and why migrations lock per transaction.
 Not checked: a busy day, and how long the free database lasts.
