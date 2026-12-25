@@ -8,6 +8,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -218,6 +219,19 @@ def _sqlite_statements(sql: str) -> list[str]:
     return stmts
 
 
+def _use_wal(cur: sqlite3.Cursor) -> None:
+    """Only the first process to open a new file switches it. SQLite's own waiting does not cover that moment."""
+    give_up = time.monotonic() + 30
+    while True:
+        try:
+            cur.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() > give_up:
+                raise
+            time.sleep(0.05)
+
+
 class Database:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -233,8 +247,8 @@ class Database:
                 dbapi_conn.isolation_level = None  # we issue BEGIN ourselves
                 cur = dbapi_conn.cursor()
                 cur.execute("PRAGMA foreign_keys=ON")
-                cur.execute("PRAGMA journal_mode=WAL")
                 cur.execute("PRAGMA busy_timeout=30000")
+                _use_wal(cur)
                 cur.close()
 
             @event.listens_for(self.engine, "begin")
