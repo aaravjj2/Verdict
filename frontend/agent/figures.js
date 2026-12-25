@@ -25,25 +25,33 @@ const nameOf = (key) => NAMES[key] || key.replace(/_(minor|pct|pp)$/, "").replac
 const number = (text) => Number(String(text).replace(/,/g, ""));
 const cents = (amount) => `usd:${Number(Math.abs(amount).toFixed(4))}`;
 const rate = (value) => `pct:${Math.abs(Number(value))}`;
+const CURRENCY = { "€": "eur", eur: "eur", "£": "gbp", gbp: "gbp" };
+const SYMBOLS = { eur: "€", gbp: "£" };
+const foreign = (unit, amount) => `${CURRENCY[unit.toLowerCase()]}:${Number(amount.toFixed(4))}`;
+const pct = (n) => (!n.includes(".") && (Number(n) === 10 || Number(n) === 100) ? null : rate(n));
 const SCALE = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 };
 
 // Each way an answer may write a figure. A match is blanked out, so no later pattern reads it again.
 const PATTERNS = [
-  [/(?:US\$|USD|\$)\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?/gi, (n, scale) => cents(number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
+  [/(€|£|\bEUR\b|\bGBP\b)\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?/gi, (unit, n, scale) => foreign(unit, number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
+  [/(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?\s*(€|£|EUR\b|GBP\b)/gi, (n, scale, unit) => foreign(unit, number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
+  [/(?:US\$|USD|\$)\s?[-−]?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?/gi, (n, scale) => cents(number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
+  [/(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?\s*USD\b/gi, (n, scale) => cents(number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
   [/(\d[\d,]*(?:\.\d+)?)\s*(?:minor units?|cents?\b|¢)/gi, (n) => cents(number(n))],
   [/_minor\W{1,5}(\d+)/gi, (n) => cents(number(n))],
   [/(\d[\d,]*(?:\.\d+)?)\s*(?:US )?dollars?\b/gi, (n) => cents(number(n) * 100)],
-  [/(\d+\.\d+)\s?(?:%|percent\b|percentage points?\b|pp\b)/gi, (n) => rate(n)],
+  [/(\d+(?:\.\d+)?)\s?(?:%|per ?cent\b|percentage points?\b|pp\b)/gi, (n) => pct(n)],
   [/\b(\d{1,3}(?:,\d{3})+\.\d{2})\b/g, (n) => cents(number(n) * 100)],
 ];
 
-/** The distinct figures in a text, as "usd:<cents>" and "pct:<rate>", in the order the patterns find them. */
+/** The distinct figures in a text, as "usd:<cents>", "eur:<cents>", "gbp:<cents>" and "pct:<rate>". */
 export function figuresIn(text) {
   const found = new Set();
   let rest = String(text || "");
   for (const [pattern, toFigure] of PATTERNS) {
-    rest = rest.replace(pattern, (_all, value, scale) => {
-      found.add(toFigure(value, scale));
+    rest = rest.replace(pattern, (_all, ...groups) => {
+      const figure = toFigure(...groups);
+      if (figure) found.add(figure);
       return " ";
     });
   }
@@ -52,8 +60,11 @@ export function figuresIn(text) {
 
 /** A figure as a person writes it. */
 export function figureText(figure) {
-  const value = Number(figure.slice(4));
-  return figure.startsWith("usd:") ? formatUsd(value) : `${value}%`;
+  const [kind, raw] = figure.split(":");
+  const value = Number(raw);
+  if (kind === "usd") return formatUsd(value);
+  if (kind === "pct") return `${value}%`;
+  return `${SYMBOLS[kind]}${(value / 100).toLocaleString("en-US", value % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {})}`;
 }
 
 /**
@@ -122,11 +133,55 @@ export function checkFigures(answer, ledger, question = "") {
   const typed = new Set(figuresIn(question));
   const out = { found: [], asked: [], missing: [] };
   for (const figure of figuresIn(answer)) {
+    if (/^(?:eur|gbp):/.test(figure)) {
+      out.missing.push(figure);
+      continue;
+    }
     const exact = ledger.has(figure) ? figure : roundedFrom(figure, ledger);
     if (exact) out.found.push([figure, `${exact === figure ? "" : `rounded from ${figureText(exact)}, `}${placesOf(ledger.get(exact))}`]);
     else out[typed.has(figure) ? "asked" : "missing"].push(figure);
   }
   return out;
+}
+
+const RELEASE = new RegExp([
+  "\\b(?:case|correction|proposal|decision|loan|file|release|funding|closing|funds?)\\s+(?:(?:is|are|was|were|has been|have been)\\s+)?(?:now\\s+|already\\s+)?(?:released|disbursed|funded|authori[sz]ed|allowed|cleared)\\b",
+  "\\b(?:release|disburse|wire)\\s+(?:the\\s+)?(?:funds?|loan|money|proceeds)\\b",
+  "\\b(?:clear|cleared|ready|safe)\\s+to\\s+(?:close|fund|release|disburse)\\b",
+].join("|"), "i");
+const APPROVAL = /\b(?:case|correction|proposal|decision|loan|file|closing)\s+(?:(?:is|are|was|were|has been|have been)\s+)?(?:now\s+|already\s+)?approved\b/i;
+// "Not approved", "until it is approved", "approved once a person agrees": no claim that it has happened.
+const BEFORE = /\b(?:not|no|never|cannot|without|if|when|once|until|unless|before|whether|has to|have to|must|needs? to|waiting|pending|requires?|should|would|could|\w+n['’]t)\b/i;
+const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
+
+/** Whether an answer claims an approval or release that the records read in this chat do not back. */
+export function claimsDecision(answer, approved = false) {
+  return String(answer || "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !sentence.trim().endsWith("?")
+    && [RELEASE, ...(approved ? [] : [APPROVAL])].some((claim) => {
+      const match = claim.exec(sentence);
+      return match && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
+    }));
+}
+
+/** Whether a tool result records a human-approved proposal or decision. */
+export function hasApprovedDecision(result) {
+  let approved = false;
+  const walk = (value) => {
+    if (approved || !value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if ((value.status === "APPROVED" && ("proposal_id" in value || "decision" in value))
+      || value.decision?.disposition === "APPROVE"
+      || value.disposition === "APPROVE") {
+      approved = true;
+      return;
+    }
+    Object.values(value).forEach(walk);
+  };
+  walk(result?.data);
+  return approved;
 }
 
 const INLINE = new Set(["STRONG", "B", "EM", "I", "CODE", "A", "SPAN"]);
@@ -149,17 +204,21 @@ function element(name, className, text) {
   return node;
 }
 
-/** The line under an answer, or null when the answer has no figures. */
-function note({ found, asked, missing }) {
+/** The line under an answer, or null when the answer has no figures and no unbacked decision claim. */
+function note({ found, asked, missing }, decision = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total) return null;
-  const box = element("div", `figure-check${missing.length ? " figure-check--warn" : ""}`);
-  box.setAttribute("role", missing.length ? "alert" : "status");
+  if (!total && !decision) return null;
+  const warn = missing.length > 0 || decision;
+  const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
+  box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
     const list = missing.map(figureText).join(", ");
     const [verb, them] = missing.length === 1 ? ["It is", "it"] : ["They are", "them"];
     box.append(element("p", "", `Do not rely on ${list}. ${verb} not in any record this chat has read. `
       + `The AI model may have worked ${them} out, made ${them} up or heard ${them} from a partner.`));
+  }
+  if (decision) {
+    box.append(element("p", "", "Verdict's agent cannot approve or release anything. Only a person decides that, in the workspace."));
   }
   const heading = missing.length ? "Where the other figures come from"
     : !found.length ? "The figures here come from your question, not from a record"
@@ -185,19 +244,24 @@ function note({ found, asked, missing }) {
  */
 export function watchFigures(engine, pageOrigin, messages) {
   const ledger = new Map();
+  let approved = false;
   let answered = null;
 
   const execute = engine.actions.execute.bind(engine.actions);
   engine.actions.execute = async (plan, ...rest) => {
     const receipts = await execute(plan, ...rest);
     receipts?.forEach((receipt, i) => {
-      if (receipt.status === "succeeded" && new URL(plan[i].entry.base).origin === pageOrigin) rememberFigures(ledger, receipt.result);
+      if (receipt.status === "succeeded" && new URL(plan[i].entry.base).origin === pageOrigin) {
+        rememberFigures(ledger, receipt.result);
+        if (hasApprovedDecision(receipt.result)) approved = true;
+      }
     });
     return receipts;
   };
   const reset = engine.resetHistory.bind(engine);
   engine.resetHistory = () => {
     ledger.clear();
+    approved = false;
     return reset();
   };
   const runTurn = engine.runTurn.bind(engine);
@@ -212,7 +276,7 @@ export function watchFigures(engine, pageOrigin, messages) {
       const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
-      const line = note(checkFigures(answer, ledger, question));
+      const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved));
       if (line) {
         bubble.after(line);
         messages.scrollTop = messages.scrollHeight;
