@@ -254,3 +254,19 @@ def test_fault7_hardship_report_requires_info_consent(env):
         "final": False,
     }, key="hr-INFO")
     assert ok["hardship_report_id"].startswith("hr-")
+
+
+def test_withdrawing_marketing_consent_keeps_the_informational_one(env):
+    account = boarded(env)["servicing_account_id"]
+    given = {category: post(env, f"/v1/servicing/accounts/{account}/consents",
+                            {"channel": "SMS", "category": category, "source": "INBOUND_CALL"})["consent_id"] for category in ("INFO", "MKTG")}
+
+    def active():
+        consents = env.client.get(f"/v1/servicing/accounts/{account}", headers=SAM).json()["consents"]
+        return {c["category"] for c in consents if c["channel"] == "SMS" and not c["revoked_at"]}
+
+    post(env, f"/v1/servicing/consents/{given['MKTG']}/revocations", {"method": "VERBAL"}, expect=200)
+    assert active() == {"INFO"}
+    post(env, f"/v1/servicing/accounts/{account}/consents", {"channel": "SMS", "category": "MKTG", "source": "INBOUND_CALL"})
+    post(env, f"/v1/servicing/consents/{given['INFO']}/revocations", {"method": "VERBAL"}, expect=200)
+    assert active() == set()  # no messages means no marketing either

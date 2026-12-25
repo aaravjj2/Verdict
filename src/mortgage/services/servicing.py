@@ -185,12 +185,13 @@ def revoke_consent(ctx: Ctx, consent_id: str, body: dict[str, Any]) -> dict[str,
             consent_scope, consent_params = "servicing_account_id = :a", {"a": acct["servicing_account_id"]}
             cb_scope, cb_params = consent_scope, consent_params
         else:
-            # Non-DNC revocation revokes all active consents on that channel so a second consent cannot keep allowing contact.
-            consent_scope = "servicing_account_id = :a AND channel = :ch"
-            consent_params = {"a": acct["servicing_account_id"], "ch": c["channel"]}
+            # A second consent on the channel must not keep allowing contact. Withdrawing marketing alone keeps the informational one.
+            only = "" if c["category"] == "INFO" else " AND category = :cat"
+            consent_scope = "servicing_account_id = :a AND channel = :ch" + only
+            consent_params = {"a": acct["servicing_account_id"], "ch": c["channel"], **({"cat": c["category"]} if only else {})}
             cb_scope = (
                 "servicing_account_id = :a AND consent_id IN ("
-                "SELECT consent_id FROM consent_record WHERE tenant_id = :t AND servicing_account_id = :a AND channel = :ch)"
+                "SELECT consent_id FROM consent_record WHERE tenant_id = :t AND servicing_account_id = :a AND channel = :ch" + only + ")"
             )
             cb_params = consent_params
         revoked = execute(conn, f"""UPDATE consent_record SET revoked_at = :n, revoked_by = :p, opt_out_method = :m
