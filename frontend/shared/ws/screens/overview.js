@@ -417,7 +417,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
   const shortfall = cure?.cure_shortfall_minor ?? evaluation?.amounts?.trid_cure_shortfall_minor;
   const statusPhrase = focusLoan?.readiness === "HELD" ? "held"
     : focusLoan?.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "ready for external review"
-      : focusLoan?.readiness === "REVIEW_READY" ? "awaiting independent confirmation"
+      : focusLoan?.readiness === "REVIEW_READY" ? "ready for independent confirmation"
         : "in preparation";
 
   return `<div class="page dash dash--l">

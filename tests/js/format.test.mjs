@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { shortDate } from "../../frontend/lib/format.js";
+import { readinessLabel, shortDate } from "../../frontend/lib/format.js";
 
 test("a calendar date is the same day in every time zone, and a moment is the reader's own day", () => {
   const before = process.env.TZ;
@@ -16,4 +16,8 @@ test("a calendar date is the same day in every time zone, and a moment is the re
   } finally {
     if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
   }
+});
+
+test("REVIEW_READY reads Ready for independent confirmation", () => {
+  assert.equal(readinessLabel("REVIEW_READY"), "Ready for independent confirmation");
 });

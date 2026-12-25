@@ -1294,15 +1294,15 @@ async function renderStep9(comparePending = false) {
         </div>
       </section>
       <div class="form-actions">
-        <button class="btn btn--primary" id="verify-finish" type="button">Finish verification</button>
+        <button class="btn btn--primary" id="verify-finish" type="button">Start another comparison</button>
       </div>
     `);
     showTop();
-    document.getElementById("verify-finish")?.addEventListener("click", () => {
-      toast("Verification complete. Thank you for using Verdict Verify.", "ok");
+    document.getElementById("verify-finish")?.addEventListener("click", async () => {
       state = newVerification();
       rememberComparison(null);
-      render();
+      await render();
+      focusHeading();
     });
   }
   if (comparePending) await compareRevision();

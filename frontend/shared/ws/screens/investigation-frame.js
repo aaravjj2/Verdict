@@ -12,7 +12,7 @@ export const TABS = [["examine", "Examination"], ["agent", "Agent Review"], ["do
 
 const statusCopy = (readiness) => ({
   HELD: "Held for correction",
-  REVIEW_READY: "Awaiting independent confirmation",
+  REVIEW_READY: "Ready for independent confirmation",
   READY_FOR_EXTERNAL_REVIEW: "Ready for external review",
   INCOMPLETE: "Incomplete",
   COLLECTING: "Collecting documents",

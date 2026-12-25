@@ -104,3 +104,86 @@ test("Allow once and Decline move keyboard focus to the status line after settin
     console.warn = previousWarn;
   }
 });
+
+test("partners-link stays hidden without partners, unhides with partners, and #partners hash scrolls and holds until input", async () => {
+  const mkEl = (tag) => Object.assign(new EventTarget(), {
+    tagName: tag, hidden: true, tabIndex: 0, textContent: "", children: [], scrolled: 0,
+    append(...kids) {
+      for (const kid of kids) {
+        if (typeof kid === "string") this.textContent += kid;
+        else this.children.push(kid);
+      }
+    },
+    replaceChildren(...kids) { this.children = kids; },
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+    setAttribute() {},
+  });
+  const section = mkEl("section");
+  const buttons = mkEl("div");
+  const status = mkEl("p");
+  const result = mkEl("div");
+  const main = mkEl("main");
+  const partnersLink = mkEl("p");
+  partnersLink.hidden = true;
+  section.scrollIntoView = (opts) => { section.scrolled += 1; section.lastScrollOpts = opts; };
+  const bySelector = { "#partner-buttons": buttons, "#partner-status": status, "#partner-result": result };
+  section.querySelector = (s) => bySelector[s] || null;
+  globalThis.document = {
+    querySelector: (s) => ({ "#partners": section, "#partners-link": partnersLink, main }[s] || null),
+    createElement: mkEl,
+    activeElement: null,
+  };
+
+  let observed = null;
+  let disconnected = false;
+  let observerCb = null;
+  const PrevRO = globalThis.ResizeObserver;
+  const PrevLoc = globalThis.location;
+  const PrevAdd = globalThis.addEventListener;
+  const PrevRemove = globalThis.removeEventListener;
+  const prevFetch = globalThis.fetch;
+  const listeners = new Map();
+
+  globalThis.ResizeObserver = class {
+    constructor(cb) { observerCb = cb; }
+    observe(target) { observed = target; }
+    disconnect() { disconnected = true; }
+  };
+  globalThis.location = { hash: "#partners" };
+  globalThis.addEventListener = (type, fn) => listeners.set(type, fn);
+  globalThis.removeEventListener = (type) => listeners.delete(type);
+
+  try {
+    // Empty network: both section and link stay hidden, no scroll.
+    globalThis.fetch = async () => Response.json({ link_labels: {} });
+    await initAskPartner();
+    assert.equal(section.hidden, true);
+    assert.equal(partnersLink.hidden, true);
+    assert.equal(section.scrolled, 0);
+
+    // Populated network: both unhide, scroll immediately, hold on resize, release on input.
+    globalThis.fetch = async () => Response.json(network);
+    await initAskPartner();
+    assert.equal(section.hidden, false);
+    assert.equal(partnersLink.hidden, false);
+    assert.equal(section.scrolled, 1);
+    assert.deepEqual(section.lastScrollOpts, { behavior: "instant" });
+    assert.equal(observed, main);
+
+    observerCb();
+    assert.equal(section.scrolled, 2);
+
+    const wheel = listeners.get("wheel");
+    assert.equal(typeof wheel, "function");
+    wheel();
+    assert.equal(disconnected, true);
+    assert.equal(listeners.size, 0);
+  } finally {
+    globalThis.ResizeObserver = PrevRO;
+    globalThis.location = PrevLoc;
+    globalThis.addEventListener = PrevAdd;
+    globalThis.removeEventListener = PrevRemove;
+    globalThis.fetch = prevFetch;
+  }
+});

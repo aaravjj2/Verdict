@@ -175,3 +175,66 @@ test("after an approved correction nothing zero is described as a problem", () =
   assert.match(all, /\$615\.00/);
   assert.match(ans.note, /finance charge is not too low/);
 });
+
+test("list_evidence_findings explains non-blocking TRID failures as credit-covered and names uncovered ones", () => {
+  const allCovered = buildAnswer("list_evidence_findings", {
+    evaluation_id: "ev-2",
+    findings: [
+      { rule_id: "TRID_ZERO", status: "FAIL", blocking: false },
+      { rule_id: "TRID_TEN", status: "FAIL", blocking: false },
+      { rule_id: "APR_REGULAR", status: "PASS", blocking: false },
+    ],
+  });
+  const coveredText = allText(allCovered);
+  assert.match(coveredText, /2 of 3 checks failed or are unknown/i);
+  assert.match(coveredText, /recorded credit covers them/i);
+  assert.match(coveredText, /Nothing holds the case/i);
+  assert.doesNotMatch(coveredText, /No blocking findings/i);
+  assert.deepEqual(allCovered.items, []);
+
+  const oneCovered = buildAnswer("list_evidence_findings", {
+    evaluation_id: "ev-3",
+    findings: [
+      { rule_id: "TRID_ZERO", status: "FAIL", blocking: false },
+    ],
+  });
+  assert.match(allText(oneCovered), /recorded credit covers it/i);
+  assert.match(allText(oneCovered), /Nothing holds the case/i);
+
+  const mixed = buildAnswer("list_evidence_findings", {
+    evaluation_id: "ev-4",
+    findings: [
+      { rule_id: "TRID_ZERO", status: "FAIL", blocking: false },
+      { rule_id: "DTI_SENSITIVITY", status: "FAIL", blocking: false },
+      { rule_id: "HAZARD_INSURANCE", status: "UNKNOWN", blocking: false },
+      { rule_id: "TRID_TEN", status: "UNKNOWN", blocking: false },
+    ],
+  });
+  const mixedText = allText(mixed);
+  assert.match(mixedText, /recorded credit covers 1 of them/i);
+  assert.match(mixedText, /Nothing holds the case/i);
+  assert.match(mixedText, /Not covered by the credit/i);
+  assert.match(mixedText, /DTI_SENSITIVITY/);
+  assert.match(mixedText, /HAZARD_INSURANCE/);
+  assert.match(mixedText, /TRID_TEN/);
+  assert.doesNotMatch(mixedText, /TRID_ZERO/);
+
+  const uncoveredOnly = buildAnswer("list_evidence_findings", {
+    evaluation_id: "ev-5",
+    findings: [
+      { rule_id: "DTI_SENSITIVITY", status: "FAIL", blocking: false },
+      { rule_id: "APR_REGULAR", status: "PASS", blocking: false },
+    ],
+  });
+  const uncoveredText = allText(uncoveredOnly);
+  assert.match(uncoveredText, /Nothing holds the case/i);
+  assert.match(uncoveredText, /Not covered by the credit/i);
+  assert.match(uncoveredText, /DTI_SENSITIVITY/);
+  assert.doesNotMatch(uncoveredText, /recorded credit covers/i);
+
+  const clean = buildAnswer("list_evidence_findings", {
+    evaluation_id: "ev-6",
+    findings: [{ rule_id: "APR_REGULAR", status: "PASS", blocking: false }],
+  });
+  assert.equal(clean.note, "No blocking findings.");
+});

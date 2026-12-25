@@ -82,7 +82,7 @@ export function readinessLabel(readiness) {
     EVALUATING: "Checking documents",
     HELD: "Needs correction",
     COMPARISON_ONLY: "Comparison only",
-    REVIEW_READY: "Awaiting independent confirmation",
+    REVIEW_READY: "Ready for independent confirmation",
     READY_FOR_EXTERNAL_REVIEW: "Ready for external review",
     IN_REVIEW: "In review",
     INCOMPLETE: "Incomplete",

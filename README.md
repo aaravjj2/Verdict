@@ -52,14 +52,15 @@ Then, in about three minutes:
 5. **The proof.** Run the guided check on `SYN-DEMO-0003` again: the case is now `REVIEW_READY`, and the
    audit chain is longer and still valid. This happens on a local copy only. On the hosted site the public agent reads
    one shared set of sample cases, so your approval shows in your own workspace and not on this page.
+   To finish the case, Casey Closer selects **Propose ready for review** and Robin Approver selects **Confirm readiness**.
 6. **Your own comparison (optional).** Enter as Casey Closer, open **Verify Documents** and create a case. Each
    upload step has **Use a synthetic sample**, so you need no files: Verdict finds the new $495.00 fee and the
    two raised title fees, then shows that the revised document removes them.
 
 To chat with the agent, select **Chat free, no key** on `/agent/`: free models through Kilo, which receives your messages
 and the sample case data. Or enter your own AI provider key under **AI model settings**; it stays in your browser and goes
-only to that provider. Then select one of the questions above the chat. The agent can then ask the same two companies' own agents, and
-on their sites their agents can ask Verdict's.
+only to that provider. Then select one of the questions above the chat. The agent can then ask the same two companies' own agents.
+On their sites, the question **Ask Verdict what it needs** needs no key; their chats need your own AI provider key.
 
 **What makes it an open agentic web site**
 
@@ -131,7 +132,6 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | --- | --- |
 | `/` | Main page: opens with the original 9-second film (`media/film/`), then a live check of one sample case |
 | `/intro3d/` | The 90-second 3D introduction |
-| `/dossier/` | The production dossier page |
 | `/signin.html` | Sign in, or accept a single-use invitation |
 | `/app.html` | The closing workspace (Overview, Loans, Tasks, Activity) |
 | `/v1/…` | The API; `/docs` in local mode only |

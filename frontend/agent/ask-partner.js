@@ -103,6 +103,25 @@ function answerCard(partner, { read, writes, fields }) {
     el("p", "", "It works the other way too: that site can ask Verdict what it is waiting for. ", site, "."));
 }
 
+function holdPartners(section) {
+  if (typeof location === "undefined" || location.hash !== "#partners") return;
+  section.scrollIntoView?.({ behavior: "instant" });
+  if (typeof ResizeObserver === "undefined" || typeof addEventListener !== "function") return;
+  const main = document.querySelector("main");
+  if (!main) return;
+  const watch = new ResizeObserver(() => section.scrollIntoView?.({ behavior: "instant" }));
+  // shortcut: dragging the scrollbar raises none of these, so the hold also ends after 10 seconds.
+  const events = ["wheel", "touchstart", "pointerdown", "keydown", "input"];
+  const release = () => {
+    clearTimeout(timer);
+    watch.disconnect();
+    for (const type of events) removeEventListener(type, release, true);
+  };
+  for (const type of events) addEventListener(type, release, { capture: true, passive: true });
+  const timer = setTimeout(release, 10000);
+  watch.observe(main);
+}
+
 /** Fill #partners on /agent/. It stays hidden when this site has no partner to ask. */
 export async function initAskPartner() {
   const section = document.querySelector("#partners");
@@ -147,4 +166,7 @@ export async function initAskPartner() {
   };
   buttons.replaceChildren(...partners.map((p) => button(`Ask ${p.name}`, () => ask(p))));
   section.hidden = false;
+  const link = document.querySelector("#partners-link");
+  if (link) link.hidden = false;
+  holdPartners(section);
 }
