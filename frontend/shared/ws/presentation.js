@@ -81,6 +81,7 @@ const EVENT_TITLE = {
   "artifact.evidence_only": "Evidence recorded",
   "artifact.rejected": "Document refused",
   "artifact.requeued": "Document sent for reading again",
+  "artifact.set_aside": "Upload set aside",
   "artifact.field_confirmed": "Document field confirmed",
   "evidence.received": "Evidence received",
   "evidence.requeued": "Evidence sent for reading again",

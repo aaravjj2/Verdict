@@ -75,6 +75,12 @@ def applicable(pack: dict[str, Any], product_type: str, event_date: str) -> bool
     )
 
 
+def earliest_date(conn: Connection, product_type: str) -> str | None:
+    """The first closing date any usable pack covers."""
+    packs = (_row_to_pack(r) for r in all_rows(conn, "SELECT * FROM rule_pack"))
+    return min((p["effective_from"] for p in packs if p and applicable(p, product_type, p["effective_from"])), default=None)
+
+
 def select_pack(conn: Connection, product_type: str, event_date: str, requested: str | None = None) -> dict[str, Any] | None:
     if requested:
         pack = get_pack(conn, requested)

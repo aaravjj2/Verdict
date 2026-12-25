@@ -136,6 +136,9 @@ export async function viewNewLoan(loanId) {
   wire(loan);
 }
 
+export const toReference = (value) => value.toUpperCase();
+export const validTerm = (value) => /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 600;
+
 function readValue(id) { return document.querySelector(`#${id}`)?.value.trim() || ""; }
 
 function setError(id, message) {
@@ -159,18 +162,19 @@ function wire(existing) {
     errorBox.innerHTML = "";
     ["reference", "principal", "rate", "payment", "term", "closing", "issued", "apr", "financeCharge", "amountFinanced"].forEach((id) => setError(id, ""));
     const values = {
-      reference: readValue("reference"), principal: readValue("principal"), rate: readValue("rate"),
+      reference: toReference(readValue("reference")), principal: readValue("principal"), rate: readValue("rate"),
       payment: readValue("payment"), term: readValue("term"), closing: readValue("closing"),
       issued: readValue("issued"), apr: readValue("apr"), financeCharge: readValue("financeCharge"),
       amountFinanced: readValue("amountFinanced"),
     };
     let invalid = false;
     if (!existing) {
-      if (!/^SYN-[A-Za-z0-9-]{3,}$/.test(values.reference)) { setError("reference", "Use a reference beginning SYN-."); invalid = true; }
+      document.querySelector("#reference").value = values.reference;
+      if (!/^SYN-[A-Z0-9-]{1,54}$/.test(values.reference)) { setError("reference", "Use a reference beginning SYN-."); invalid = true; }
       if (!(toMinor(values.principal) > 0)) { setError("principal", "Enter the loan amount."); invalid = true; }
       if (!Number(values.rate) || Number(values.rate) > 30) { setError("rate", "Enter a rate between 0 and 30."); invalid = true; }
       if (!(toMinor(values.payment) > 0)) { setError("payment", "Enter the monthly payment."); invalid = true; }
-      if (!/^\d{3,4}$/.test(values.term)) { setError("term", "Term is months, for example 360."); invalid = true; }
+      if (!validTerm(values.term)) { setError("term", "Enter a whole number of months from 1 to 600."); invalid = true; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.closing)) { setError("closing", "Use YYYY-MM-DD."); invalid = true; }
     }
     if (!termsOnly) {
@@ -253,6 +257,7 @@ function wire(existing) {
       });
     } catch (error) {
       errorBox.innerHTML = errorNotice(error);
+      if (error.code === "CLOSING_DATE_UNSUPPORTED") { setError("closing", error.message); document.querySelector("#closing")?.focus(); }
       if (error.code === "LOAN_REF_EXISTS") errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
       if (error.code === "STALE_VERSION" && existing) {
         errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(existing.loan_id)}/documents">Reread the case</a></p>`);

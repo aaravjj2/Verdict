@@ -74,6 +74,15 @@ export function disclosureGate(loan = {}) {
   return { attempt, record, held, refused: Boolean(attempt && !["APPLIED", "PARSED"].includes(attempt)) };
 }
 
+export function noCheckReason(loan = {}) {
+  if (loan.readiness === "COMPARISON_ONLY") return "This case has no current check: it only compares documents, so there is no review to download.";
+  const why = loan.readiness === "HELD" && loan.readiness_reason === DISCLOSURE_HOLD_REASON
+    ? ["The latest Closing Disclosure upload has not been accepted, so the case is held.", ...(loan.workflow?.disclosure_reasons || [])].join(" ")
+      + " The Documents tab shows what to send."
+    : `No check has been run on version ${loan.version}. Run the check, then download the review.`;
+  return `This case has no current check. ${why}`;
+}
+
 export function journeySteps(loan = {}, evaluation = null, proposals = []) {
   const docs = loan.snapshot?.disclosures || {};
   const gate = disclosureGate(loan);

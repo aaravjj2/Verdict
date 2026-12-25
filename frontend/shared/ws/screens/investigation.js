@@ -18,7 +18,7 @@ import {
   wireRetry, sheet, toast, notice, plural,
   busy, toBase64, focusHeading, setRoute,
 } from "../core.js";
-import { nextActionView } from "../guidance.js";
+import { nextActionView, noCheckReason } from "../guidance.js";
 import { actorName, changeLabel, changesTable, changeValue, fieldLabel, receiptReason, taskName } from "../presentation.js";
 import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamView } from "./investigation-exam.js";
 import { frame, TABS } from "./investigation-frame.js";
@@ -730,6 +730,10 @@ async function downloadReview(button) {
       const chain = await api.verifyAudit(loanId);
       const current = await api.loan(loanId);
       if (!button.isConnected || state.loanId !== loanId) return;
+      if (!current.latest_evaluation_id) {
+        output.innerHTML = notice("No review to download", `<p>${esc(noCheckReason(current))}</p>`, "warn");
+        return;
+      }
       if (!evaluation?.is_current || evaluation.loan_version !== loan.version || current.version !== loan.version
           || current.latest_evaluation_id !== evaluation.evaluation_id || current.event_cursor !== loan.event_cursor
           || !chain.valid || !chain.head_hash || audit.items.length !== chain.checked
@@ -916,7 +920,7 @@ function wireUpload() {
     const heldOnFindings = current.readiness === "HELD" && !intakeHeld;
     host.innerHTML = notice(
       label,
-      `<p>${outcomeMessage(item, current, record, intakeHeld)}</p>
+      `<p>${receipt.set_aside ? `This is the accepted Closing Disclosure. ${receipt.set_aside.length === 1 ? "The newer upload was" : "The newer uploads were"} set aside, and the case can be checked again.` : outcomeMessage(item, current, record, intakeHeld)}</p>
        <p class="fine">Artifact <span class="mono">${esc(item.artifact_id)}</span> · state <span class="mono">${esc(item.state)}</span>${item.applied_to_version != null ? ` · applied to v${esc(item.applied_to_version)}` : ""}${intakeHeld ? " · the case is held on disclosure intake" : heldOnFindings ? " · the case is held on its findings, not on intake" : " · the case is not held"}</p>`,
       tone,
       intakeHeld ? `<a class="btn" href="#/loans/${esc(state.loanId)}/documents">Read the held case</a>` : "",

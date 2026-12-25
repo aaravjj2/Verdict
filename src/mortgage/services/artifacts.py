@@ -42,6 +42,7 @@ from .loans import (
     lock_loan,
     new_version,
     stale_pending_proposals,
+    unresolved_disclosure,
 )
 
 ALLOWED_MIME = {"application/json", "application/pdf"}
@@ -277,8 +278,10 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
                                 loan_version=loan["current_version"], actor_ref=ctx.principal.ref(),
                                 correlation_id=ctx.correlation_id, causation_id=env["event_id"],
                                 payload={"artifact_id": existing["artifact_id"], "state": "QUARANTINED"})
+            set_aside = _return_to_accepted(conn, ctx, loan, existing["artifact_id"]) if kind == "closing_disclosure" else []
             return {"artifact_id": existing["artifact_id"], "sha256": digest, "state": existing["state"],
-                    "job_id": existing["job_id"], "duplicate": True, "requeued": requeued}
+                    "job_id": existing["job_id"], "duplicate": True, "requeued": requeued,
+                    **({"set_aside": set_aside} if set_aside else {})}
         artifact_id = new_id("art")
         now = clock.iso()
         insert(conn, "artifact", {
@@ -304,6 +307,41 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
             # re-arming would let a decision land against a document of record nobody re-checked.
             stale_pending_proposals(conn, ctx, loan_id, loan["current_version"], "new closing disclosure received")
         return {"artifact_id": artifact_id, "sha256": digest, "state": "QUARANTINED", "job_id": job_id, "duplicate": False}
+
+
+SET_ASIDE = "set aside: the accepted Closing Disclosure was sent again"
+
+
+def _return_to_accepted(conn: Connection, ctx: Ctx, loan: dict[str, Any], artifact_id: str) -> list[str]:
+    """The way back from a hold: sending the governing file again refuses the newer uploads that could not be applied.
+
+    Caller holds the loan lock. An upload still being read is left alone, and so is everything when the file sent
+    is not the one that governs.
+    """
+    loan_id, version = loan["loan_id"], loan["current_version"]
+    accepted = accepted_disclosure(conn, ctx.tenant_id, loan_id)
+    if accepted is None or accepted["artifact_id"] != artifact_id:
+        return []
+    newer = all_rows(conn, """SELECT a.artifact_id, a.sha256, p.reason
+        FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id
+        WHERE a.tenant_id = :t AND a.loan_id = :l AND a.kind = 'closing_disclosure' AND p.state = 'EVIDENCE_ONLY'
+          AND (a.received_at > :r OR (a.received_at = :r AND a.artifact_id > :a))
+        ORDER BY a.received_at, a.artifact_id""", t=ctx.tenant_id, l=loan_id, r=accepted["received_at"], a=artifact_id)
+    for row in newer:
+        execute(conn, "UPDATE artifact_processing SET state = 'REJECTED', reason = :r, updated_at = :n WHERE tenant_id = :t AND artifact_id = :a",
+                r="; ".join(filter(None, [row["reason"], SET_ASIDE])), n=clock.iso(), t=ctx.tenant_id, a=row["artifact_id"])
+        env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="artifact.set_aside",
+                           actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, input_hashes=[row["sha256"]],
+                           details={"artifact_id": row["artifact_id"], "reason": SET_ASIDE, "accepted_artifact_id": artifact_id})
+        events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="evidence.received", loan_version=version,
+                    actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, causation_id=env["event_id"],
+                    payload={"artifact_id": row["artifact_id"], "state": "REJECTED"})
+    # A check that was skipped while the case was held has no other way to run.
+    if newer and loan["latest_evaluation_id"] is None and not unresolved_disclosure(conn, ctx.tenant_id, loan_id):
+        events.enqueue_job(conn, tenant_id=ctx.tenant_id, kind="evaluate_loan", payload={"loan_id": loan_id, "version": version},
+                           dedupe_key=f"evaluate:{ctx.tenant_id}:{loan_id}:{version}:after:{newer[-1]['artifact_id']}",
+                           correlation_id=ctx.correlation_id)
+    return [row["artifact_id"] for row in newer]
 
 
 # ----------------------------------------------------------------------------- ingest (worker)
@@ -438,6 +476,10 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
             # they record a mismatch reason instead of being refused — see below.
             reasons.append("artifact refers to a different loan")
             state = "REJECTED"
+        elif art["mime"] == "application/json" and art["kind"] != "title_notice" and obj.get(art["kind"]) is None:
+            # A structured export with no section holds nothing a person could read in its place, so it must not hold the case.
+            reasons.append(f'the file has no "{art["kind"]}" section, so there is nothing to read')
+            state = "REJECTED"
         elif art["kind"] == "closing_disclosure" and obj.get("closing_disclosure") is not None:
             # Synthetic CD JSON/PDF: structured disclosure with schema validation.
             try:
@@ -466,6 +508,8 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
             elif state != "REJECTED":
                 snap = copy.deepcopy(ver["snapshot"])
                 snap["disclosures"]["cd"] = {**cd, "source_artifact_id": artifact_id, "source_sha256": art["sha256"]}
+                # A counterparty's fee answer was about the disclosure this one replaces; the submission itself stays on record.
+                (snap.get("evidence") or {}).pop("fee_revisions", None)
                 for f in fields:
                     f["review_status"] = "VALIDATED"
                 state = "APPLIED"

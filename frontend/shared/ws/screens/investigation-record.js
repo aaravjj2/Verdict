@@ -136,6 +136,10 @@ function intakePanel(data) {
   const held = gate.held;
   const newest = [...artifacts].sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)))[0]?.artifact_id;
 
+  // The way back from a hold: the file that governs the current version, sent again unchanged.
+  const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
+  const accepted = held && record === "EVIDENCE_ONLY" && artifacts.find((artifact) => artifact.artifact_id === source);
+
   let line;
   if (held && !record) {
     line = "No accepted document governs this case. The attempts below are the server's own record of why the case is held.";
@@ -162,6 +166,7 @@ function intakePanel(data) {
       </dl>
     </header>
     <p class="intake__line">${esc(line)}</p>
+    ${accepted ? `<p class="intake__line">To go back to the accepted Closing Disclosure, send the accepted file again (${esc(String(accepted.source || "").replace(/^upload:/, ""))}, unchanged). The newer upload is set aside and the case can be checked again. To replace it instead, upload a corrected file Verdict can read.</p>` : ""}
     ${reasons.length ? `<ul class="intake__reasons">${reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
     ${artifacts.length ? `<div class="intake__register">
       <table class="dt dt--intake">
@@ -765,6 +770,8 @@ function timelineEvent(event, loanId) {
       return { kind: "document", title: "Evidence recorded", body: "Kept as supporting evidence; no committed value changed.", doc };
     case "artifact.rejected":
       return { kind: "document", title: "Document refused", body: (d.reasons || []).join("; ") || "The server refused this intake.", doc };
+    case "artifact.set_aside":
+      return { kind: "document", title: "Upload set aside", body: "The accepted Closing Disclosure was sent again.", doc };
     case "evaluation.completed": {
       const failing = d.failing_rules || [];
       const action = failing.length ? `. Not cleared: ${failing.map(ruleTitle).join(", ")}` : ". Every check is clear";

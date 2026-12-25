@@ -9,6 +9,7 @@ from ..contracts import LoanCreate, LoanDraftUpdate
 from ..db import clock, execute, new_id, one
 from ..errors import Conflict, Forbidden, Invalid
 from ..policy.firewall import authorize, authorize_loan
+from ..policy import rule_pack as packs
 from . import audit, idempotency
 from .loans import DEMO_DRAFT_RUN, Ctx, create_loan, get_loan_row, get_version, latest_disclosure, loan_view, lock_loan, new_version, require_closing, snapshot_hash
 
@@ -22,6 +23,13 @@ def _estimate(estimate, closing_date: str):
         return normalize_disclosure(estimate.model_dump())
     except InputError as exc:
         raise Invalid(str(exc), code="INVALID_ESTIMATE") from exc
+
+
+def _require_rules(conn: Connection, closing_date: str) -> None:
+    """A closing that no rule pack covers could never be checked, so the case is refused before it exists."""
+    if packs.select_pack(conn, "FIXED_RATE_PURCHASE", closing_date) is None:
+        raise Invalid(f"No rules cover a closing on {closing_date}. The earliest closing date that can be checked is "
+                      f"{packs.earliest_date(conn, 'FIXED_RATE_PURCHASE')}.", code="CLOSING_DATE_UNSUPPORTED")
 
 
 def _response(conn: Connection, ctx: Ctx, loan_id: str) -> dict:
@@ -67,6 +75,8 @@ def _create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
         prior = idempotency.lookup(conn, ctx, key, digest)
         if prior:
             return prior
+        if request.purpose == "CLOSING":  # a comparison case is never checked
+            _require_rules(conn, request.terms.closing_date)
         one(conn, "SELECT tenant_id FROM tenant WHERE tenant_id = :t" + ctx.db.for_update(), t=ctx.tenant_id)
         if one(conn, "SELECT 1 FROM loan WHERE tenant_id = :t AND external_ref = :r",
                t=ctx.tenant_id, r=request.external_ref):
@@ -122,6 +132,7 @@ def _update(ctx: Ctx, loan_id: str, request: LoanDraftUpdate, key: str) -> tuple
         if snapshot["disclosures"].get("cd") is not None or latest_disclosure(conn, ctx.tenant_id, loan_id):
             raise Conflict("draft terms are locked after a Closing Disclosure is received", code="DRAFT_LOCKED")
         if request.terms is not None:
+            _require_rules(conn, request.terms.closing_date)
             snapshot["loan"].update(request.terms.model_dump())
         closing_date = snapshot["loan"]["closing_date"]
         if request.loan_estimate is not None:
