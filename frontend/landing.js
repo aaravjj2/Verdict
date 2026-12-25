@@ -16,7 +16,12 @@ const checkBtn = document.querySelector("[data-check-case]");
 const caseResult = document.getElementById("case-result");
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-let startup;
+// The film hides the page while it plays, so it opens a visit once: not again on reload or Back.
+const SEEN = "verdict.film-seen";
+const seen = () => { try { return sessionStorage.getItem(SEEN) === "1"; } catch { return false; } };
+
+let frozen;
+let openedByVisitor = false;
 let checking = false;
 
 const isFilmOpen = () => document.body.dataset.intro === "playing";
@@ -29,24 +34,31 @@ function paint() {
 
 function closeFilm() {
   if (!isFilmOpen()) return;
-  clearTimeout(startup);
+  clearTimeout(frozen);
   film.pause();
   delete document.body.dataset.intro;
   controls.hidden = true;
   filmWrap.setAttribute("aria-hidden", "true");
   paint();
-  watchBtn.focus();
+  if (openedByVisitor) watchBtn.focus();
+}
+
+// A film that does not start, or stops moving part way, must not keep the page hidden.
+function expectProgress() {
+  clearTimeout(frozen);
+  if (!film.paused) frozen = setTimeout(closeFilm, 6000);
 }
 
 function play({ restart = false } = {}) {
   if (restart && film.readyState > 0) film.currentTime = 0;
-  clearTimeout(startup);
-  startup = setTimeout(closeFilm, 6000);
   // Pausing before the film has started also ends up here, and must not close it.
   film.play().catch((error) => { if (error.name !== "AbortError") closeFilm(); });
+  expectProgress();
 }
 
-function openFilm() {
+function openFilm({ byVisitor }) {
+  openedByVisitor = byVisitor;
+  try { sessionStorage.setItem(SEEN, "1"); } catch { /* storage may be off */ }
   if (film.readyState === 0) { // the first time, or after a download that failed
     // Safari downloads a film even with preload="none", so the page names the files only now.
     for (const source of film.querySelectorAll("source")) source.src = source.dataset.src;
@@ -59,7 +71,7 @@ function openFilm() {
   controls.hidden = false;
   filmWrap.setAttribute("aria-hidden", "false");
   window.scrollTo({ top: 0, behavior: "instant" });
-  skip.focus();
+  if (byVisitor) skip.focus();
   play({ restart: true });
 }
 
@@ -134,12 +146,13 @@ async function session() {
   } catch { /* The signed-out landing is available without an API session. */ }
 }
 
-film.addEventListener("playing", () => { clearTimeout(startup); paint(); });
-film.addEventListener("pause", paint);
+film.addEventListener("playing", paint);
+film.addEventListener("timeupdate", expectProgress);
+film.addEventListener("pause", () => { clearTimeout(frozen); paint(); });
 film.addEventListener("ended", closeFilm);
 film.addEventListener("error", closeFilm);
 film.querySelector("source:last-of-type").addEventListener("error", closeFilm); // none of the files loaded
-watchBtn.addEventListener("click", openFilm);
+watchBtn.addEventListener("click", () => openFilm({ byVisitor: true }));
 toggle.addEventListener("click", () => {
   if (film.paused) play();
   else film.pause();
@@ -152,4 +165,6 @@ document.addEventListener("keydown", (event) => {
 });
 reduced.addEventListener?.("change", () => { if (reduced.matches) closeFilm(); });
 
+if (location.hash || reduced.matches || seen() || maybeSignedIn()) delete document.body.dataset.intro;
+else openFilm({ byVisitor: false });
 if (maybeSignedIn()) session();

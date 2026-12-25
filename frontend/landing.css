@@ -1,6 +1,6 @@
 /* Verdict landing page.
  * One house grammar: warm graphite, aged brass, bone type, ruled edges.
- * The film never downloads or plays until the visitor presses Watch the film. */
+ * The film opens the first page view of a visit; "Watch the film" plays it again. */
 
 :root {
   --paper: #0a0b0b;
@@ -133,6 +133,12 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .hero__rule { width: 1px; height: 15px; background: var(--line-strong); }
 
 /* ── full-screen film when the visitor opens it ─────────────────────────── */
+/* Until the script decides whether the film plays, the page stays dark instead of flashing up. It shows by itself
+ * after three seconds if the script never runs. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  body[data-intro="opening"] > * { animation: hold-page 3s; }
+}
+@keyframes hold-page { from, to { visibility: hidden; } }
 body[data-intro="playing"] { overflow: hidden; }
 body[data-intro="playing"] :is(.site, .hero__grade, .hero__inner, main > :not(.hero), .site__footer) { visibility: hidden; }
 body[data-intro="playing"] .hero { position: fixed; inset: 0; z-index: 40; min-height: 100svh; display: flex; flex-direction: column; align-items: stretch; border-bottom: 0; background: var(--paper); }

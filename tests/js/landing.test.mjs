@@ -133,7 +133,7 @@ test("formatCents and buildCaseCheck format large integer cents without floating
   assert.equal(result.rows[2].value, "$90,071,992,547,409.91");
 });
 
-test("landing page keeps film deferred, result empty and cookie-free API call", async () => {
+test("landing page plays the film once, keeps the result empty and cookie-free API call", async () => {
   const [html, js, css] = await Promise.all([
     readText("frontend/index.html"),
     readText("frontend/landing.js"),
@@ -151,7 +151,7 @@ test("landing page keeps film deferred, result empty and cookie-free API call", 
   assert.match(html, /href="signin\.html\?tab=invite"/);
   assert.doesNotMatch(html, /\$495\.00|\$120\.00|\$615\.00/);
 
-  assert.doesNotMatch(js, /film-seen|sessionStorage/);
+  assert.match(js, /film-seen/); // the film opens a visit once
   assert.match(js, /credentials:\s*"omit"/);
   assert.match(js, /explain_tolerance_findings/);
   assert.match(js, /watchBtn\.focus\(\)/);
@@ -168,4 +168,16 @@ test("fees that could not be checked are never called agreeing", () => {
   assert.equal(answer(...passed).state, "agreed");
   assert.equal(answer(...passed.slice(1), fee("TRID_ZERO", "UNKNOWN")).state, "error");
   assert.equal(answer(...passed.slice(1)).state, "error", "a check that is missing did not pass");
+});
+
+test("every film states its average bitrate, which WebKit needs to play it", async () => {
+  for (const file of [
+    "frontend/media/film/desktop.mp4", "frontend/media/film/mobile.mp4",
+    "frontend/dossier/assets/film/desktop.mp4", "frontend/dossier/assets/film/mobile.mp4",
+  ]) {
+    const bytes = await readFile(new URL(file, ROOT));
+    const box = bytes.indexOf("btrt");
+    assert.ok(box > 0, `${file} has no bitrate box`);
+    assert.ok(bytes.readUInt32BE(box + 12) > 0, `${file} says its average bitrate is 0`);
+  }
 });
