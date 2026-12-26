@@ -76,6 +76,7 @@ test("answerCard bounds write names, drops non-action names, and rejects invalid
     assert.doesNotMatch(mixed, /bad name|write_d/);
 
     const single = textOf(answerCard(partner, { read: "get_req", writes: ["submit_it"], fields }));
+    assert.match(single, /Harborline Insurance.*Evidence requirements.*binder_status.*always needed.*Status.*How this page asked/);
     assert.match(single, /submit_it alone/);
     assert.doesNotMatch(single, /and \d+ more/);
 
@@ -115,27 +116,42 @@ test("Allow once and Decline move keyboard focus to the status line after settin
   const section = el("section");
   const bySelector = { "#partner-buttons": buttons, "#partner-status": status, "#partner-result": result };
   section.querySelector = (s) => bySelector[s] || null;
-  globalThis.document = { querySelector: (s) => (s === "#partners" ? section : null), createElement: el, activeElement: null };
+  globalThis.document = { querySelector: (s) => (s === "#partners" ? section : bySelector[s]), createElement: el, activeElement: null };
 
   const previousFetch = globalThis.fetch;
   const previousWarn = console.warn;
-  globalThis.fetch = async (url) => String(url).endsWith("verdict_closing_desk.network.json")
-    ? Response.json(network) : { ok: false, status: 503 };
+  const contacts = [];
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("verdict_closing_desk.network.json")) return Response.json(network);
+    contacts.push(String(url));
+    return { ok: false, status: 503 };
+  };
   console.warn = () => {};
   try {
     await initAskPartner();
     const askButton = buttons.children[0];
     assert.equal(section.hidden, false);
     assert.match(askButton.textContent, /Ask Harborline Insurance/);
+    assert.match(buttons.children[1].textContent, /Keystone Title & Escrow/);
+    for (const button of buttons.children) {
+      assert.equal(button.children[0].textContent, "Simulated");
+      assert.equal(button.attrs["aria-controls"], "partner-result");
+    }
 
     const clickInCard = (index) => {
       askButton.click();
       const card = result.children[0];
+      assert.equal(document.activeElement, card);
+      assert.equal(card.children[1].children[0].textContent, "localhost:8082");
+      assert.match(card.children[2].textContent, /which fields.*Nothing from any case is sent/);
       const actions = card.children.find((c) => c.className === "partner-actions");
+      assert.deepEqual(actions.children.map((button) => button.textContent), ["Allow once", "Decline"]);
       events.length = 0;
       actions.children[index].click();
     };
 
+    clickInCard(1); // Decline
+    assert.deepEqual(contacts, []);
     clickInCard(0); // Allow once
     assert.equal(status.tabIndex, -1);
     assert.equal(document.activeElement, status);
@@ -147,6 +163,7 @@ test("Allow once and Decline move keyboard focus to the status line after settin
     assert.equal(status.tabIndex, -1);
     assert.equal(document.activeElement, status);
     assert.match(status.textContent, /was not contacted/);
+    assert.deepEqual(contacts, ["http://localhost:8082/agent-manifest.json"]);
     assert.ok(events.indexOf("focus") > events.findIndex((e) => e.startsWith("text:")));
   } finally {
     globalThis.fetch = previousFetch;

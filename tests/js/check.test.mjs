@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+test("the example waits for fee kinds, uses the bill form and protects edits", async (t) => {
+  const html = await readFile(new URL("../../frontend/check/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="example"[^>]*class="primary"[^>]*disabled>Run example check/);
+  const node = (tag) => ({
+    tag, children: [], dataset: {}, value: "", files: [],
+    append(...nodes) { this.children.push(...nodes.filter((n) => typeof n !== "string")); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    addEventListener(event, handler) { this[event] = handler; },
+    focus() { document.activeElement = this; },
+    querySelectorAll(selector) {
+      return this.children.flatMap((child) => {
+        if (selector === child.tag || (selector === "[data-field]" && child.dataset.field)
+          || selector === `[data-field="${child.dataset.field}"]`) return [child];
+        return child.querySelectorAll(selector);
+      });
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0]; },
+  });
+  const ui = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(([, id]) => [id, node(id)]));
+  const submit = node("[type=submit]");
+  ui.bill.append(submit);
+  ui.bill.requestSubmit = () => { ui.bill.pending = ui.bill.submit({ preventDefault() {} }); };
+  globalThis.document = { getElementById: (id) => ui[id], createElement: node };
+  globalThis.location = new URL("https://verdict.test/check/");
+  globalThis.confirm = t.mock.fn(() => false);
+  t.after(() => { delete globalThis.document; delete globalThis.location; delete globalThis.confirm; });
+
+  const kinds = ["lender", "no_shop", "listed", "recording"];
+  const properties = {
+    transaction_type: { enum: ["closed_end"], "x-labels": ["Mortgage"] },
+    lines: { items: { properties: { kind: { enum: kinds, "x-labels": kinds, "x-details": kinds } } } },
+  };
+  let load;
+  const catalog = new Promise((resolve) => { load = resolve; });
+  const out = { answer: "Possible refund of $545.00.", owed: "$545.00", owed_minor: 54500, reasons: ["Appraisal"],
+    refund_deadline: "2027-02-16", letter: "Please refund $545.00.", caveats: [], sources: [] };
+  const fetch = t.mock.method(globalThis, "fetch", async (url) => url.pathname.endsWith("/capabilities") ? catalog : Response.json(out));
+  const { EXAMPLE } = await import("../../frontend/check/check.js");
+  assert.equal(ui.example.disabled, true);
+  load(Response.json({ items: [{ name: "check_closing_bill", input_schema: { properties } }] }));
+  await new Promise(setImmediate);
+  assert.equal(ui.example.disabled, false);
+  ui.transaction.value = "closed_end";
+  ui.example.click();
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.equal(ui.example.disabled, true);
+  await ui.bill.pending;
+  const [url, options] = fetch.mock.calls[1].arguments;
+  assert.equal(url.href, "https://verdict.test/v1/public/bill-check");
+  assert.equal(options.method, "POST");
+  assert.equal(options.credentials, "omit");
+  assert.deepEqual(JSON.parse(options.body), {
+    transaction_type: "closed_end", lines: EXAMPLE.lines.map((line) => ({ ...line, lender_paid: "" })),
+    lender_credit_estimate: "500", lender_credit_final: "300", cure_in_credit: "", already_refunded: "", closing_date: "2026-12-18",
+  });
+  assert.equal(ui.result.hidden, false);
+  assert.equal(document.activeElement, ui.answer);
+  assert.equal(ui.letter.value, out.letter);
+  assert.match(ui.deadline.textContent, /2027-02-16/);
+
+  const fee = ui.rows.querySelector('[data-field="final"]');
+  fee.value = "123.45";
+  ui.bill.input({ target: fee });
+  ui.example.click();
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(ui.rows.querySelector('[data-field="final"]').value, "123.45");
+  ui.bill.requestSubmit();
+  fee.value = "222";
+  ui.bill.input({ target: fee });
+  await ui.bill.pending;
+  assert.equal(ui.result.hidden, true, "a late response must not describe newer figures");
+  assert.equal(submit.disabled, false);
+});

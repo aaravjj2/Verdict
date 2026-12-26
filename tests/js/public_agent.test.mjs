@@ -299,6 +299,14 @@ test("both landing and public agent pages advertise agent-manifest.json", async 
   assert.match(rootHtml, /<link rel="alternate" type="application\/json" title="Agent manifest" href="agent\/agent-manifest\.json">/);
 });
 
+test("the guided controls precede the collapsed case and capability lists", async () => {
+  const html = await text("frontend/agent/index.html");
+  const [before, overview] = html.split('<details class="overview">');
+  assert.match(before, /<label for="guided-case">.*<\/label>\s*<select id="guided-case"/);
+  assert.match(before, /<button id="guided-run"[^>]*>Run guided check<\/button>/);
+  assert.match(overview.split("</details>")[0], /<summary>.*<\/summary>[\s\S]*id="public-cases"[\s\S]*id="public-capabilities"/);
+});
+
 test("public page has no inline script and wires the BYOK settings panel", async () => {
   const html = await text("frontend/agent/index.html");
   assert.match(html, /<script type="module" src="\.\/site\.js"><\/script>/);

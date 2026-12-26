@@ -33,6 +33,8 @@ const AMOUNTS = ["name", "estimate", "final", "lender_paid"];
 function start() {
   const $ = (id) => document.getElementById(id);
   const rows = $("rows");
+  const example = $("example");
+  const submit = $("bill").querySelector("[type=submit]");
   let kinds = {};
   const extras = ["credit-estimate", "credit-final", "cure", "refunded", "closing-date"];
 
@@ -72,7 +74,8 @@ function start() {
   const dropBlankRows = () => [...rows.children].filter(blank).forEach((row) => row.remove());
   const list = (id, items) => $(id).replaceChildren(...items.map((item) => el("li", {}, item)));
   // A result describes the figures it was worked out from; once they change it is taken away.
-  const stale = () => { $("result").hidden = true; $("status").textContent = ""; };
+  let revision = 0;
+  const stale = () => { revision++; $("result").hidden = true; $("status").textContent = ""; };
 
   const fill = (data) => {
     stale();
@@ -81,10 +84,11 @@ function start() {
     const values = [data.creditEstimate, data.creditFinal, "", "", data.closingDate];
     extras.forEach((id, i) => { $(id).value = values[i] || ""; });
   };
-  const typed = () => ![...rows.children].every(blank) || extras.some((id) => $(id).value.trim()) || $("paste").value.trim();
+  const typed = () => ![...rows.children].every(blank) || [...rows.querySelectorAll("select")].some((s) => s.value)
+    || extras.some((id) => $(id).value.trim()) || $("paste").value.trim();
   // The example is filled in and checked in one go, but never over figures already typed.
-  $("example").addEventListener("click", () => {
-    if (typed() && !confirm("Replace the figures you have typed with an example?")) return;
+  example.addEventListener("click", () => {
+    if ((typed() || $("transaction").selectedIndex > 0) && !confirm("Replace your figures and loan type with an example?")) return;
     fill(EXAMPLE);
     $("transaction").selectedIndex = 0;
     $("bill").requestSubmit();
@@ -141,6 +145,7 @@ function start() {
 
   $("bill").addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!ready || submit.disabled) return;
     stale();
     dropBlankRows();
     if (!rows.children.length) { addRow(); $("status").textContent = "Add at least one fee."; return; }
@@ -158,15 +163,15 @@ function start() {
       already_refunded: $("refunded").value,
       closing_date: $("closing-date").value,
     };
-    const button = event.submitter || $("bill").querySelector("[type=submit]");
-    button.disabled = true;
-    const sent = JSON.stringify(body);
+    const sent = revision;
+    submit.disabled = example.disabled = true;
     try {
       const response = await fetch(new URL("../v1/public/bill-check", location.href), {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: sent,
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(45_000),
       });
       const out = await response.json();
+      if (sent !== revision) return;
       if (!response.ok) throw new Error(out.message || "The bill could not be checked.");
       $("answer").textContent = out.answer;
       list("reasons", out.reasons);
@@ -179,9 +184,11 @@ function start() {
       $("result").hidden = false;
       $("answer").focus();
     } catch (error) {
+      if (sent !== revision) return;
       $("status").textContent = error.name === "Error" ? error.message : "The server did not answer. Try again.";
+      $("status").focus();
     } finally {
-      button.disabled = false;
+      submit.disabled = example.disabled = false;
     }
   });
   $("copy").addEventListener("click", async () => {
@@ -195,7 +202,7 @@ function start() {
   });
 
   // The kinds come from the server, so the page and the agent offer the same ones. Rows cannot be built before them.
-  const builders = ["example", "add", "use-paste"].map($).concat($("bill").querySelector("[type=submit]"));
+  const builders = [example, $("add"), $("use-paste"), submit];
   builders.forEach((b) => { b.disabled = true; });
   fetch(new URL("../v1/public/capabilities", location.href), { cache: "no-store" })
     .then((r) => r.json())
