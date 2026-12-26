@@ -419,11 +419,11 @@ class Flow:
         # Disconnected: block API traffic and wait for the health banner.
         self.act(ANA)
         self.goto("#/dashboard")
-        self.page.route("**/healthz", lambda route: route.abort())
+        self.page.route("**/health", lambda route: route.abort())
         self.page.evaluate("window.dispatchEvent(new Event('offline'))")
         self.expect_text(".netbanner:not([hidden])", "Disconnected", timeout=20000)
         self.shot("14-state-disconnected")
-        self.page.unroute("**/healthz")
+        self.page.unroute("**/health")
         self.expect_text("body", re.compile("."))
         # Session end â†’ start screen.
         self.page.evaluate("sessionStorage.clear()")

@@ -75,7 +75,7 @@ export class Api {
   post(path, body, opts = {}) { return this.request("POST", path, { ...opts, body }); }
 
   // ---- typed endpoints -------------------------------------------------------
-  health() { return this.request("GET", "/healthz", { auth: false }); }
+  health() { return this.request("GET", "/health", { auth: false }); }
   createSession() { return this.request("POST", "/v1/demo/sessions", { auth: false }); }
   /** Demo mode serves no /v1/demo/samples route in a workspace; 404 is the mode signal, 401 means demo + signed out. */
   demoMode() {

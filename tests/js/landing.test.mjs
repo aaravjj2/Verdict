@@ -170,7 +170,7 @@ test("fees that could not be checked are never called agreeing", () => {
   assert.equal(answer(...passed.slice(1)).state, "error", "a check that is missing did not pass");
 });
 
-test("the sample starts alongside the opening film, times out after 20 seconds and can be retried", async () => {
+test("the sample waits for the opening film to end, times out after 20 seconds and can be retried", async () => {
   const el = (extra = {}) => Object.assign(new EventTarget(), {
     textContent: "", className: "", dataset: {}, hidden: false, attrs: new Map(), children: [],
     setAttribute(k, v) { this.attrs.set(k, v); },
@@ -222,17 +222,15 @@ test("the sample starts alongside the opening film, times out after 20 seconds a
     await import("../../frontend/landing.js");
     assert.equal(plays, 1);
     assert.equal(document.body.dataset.intro, "playing");
+    assert.deepEqual(timeouts, [], "nothing competes with the film while it plays");
+    film.dispatchEvent(new Event("ended"));
+    assert.equal(document.body.dataset.intro, undefined);
     assert.deepEqual(timeouts, [20_000]);
-    checkBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(timeouts, [20_000]);
     assert.equal(checkBtn.textContent, "Check the final bill");
     assert.equal(checkBtn.attrs.has("aria-disabled"), false);
     const text = caseResult.children[0].children.map((c) => c.textContent).join(" ");
     assert.match(text, /The check did not run\./);
-    assert.equal(document.body.dataset.intro, "playing");
-    film.dispatchEvent(new Event("ended"));
-    assert.equal(document.body.dataset.intro, undefined);
     // The visitor can try again after the timeout.
     checkBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 20));
