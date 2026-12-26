@@ -352,6 +352,18 @@ def test_retiring_a_session_does_not_deadlock_with_a_request_still_running(pg, v
         assert one(conn, "SELECT ended_at FROM demo_session WHERE session_id = :s", s=visit["session"])["ended_at"]
 
 
+def test_retiring_a_session_never_waits_for_a_sign_in_that_holds_a_credential(pg, visit):
+    db, past = visit["db"], "2000-01-01T00:00:00Z"
+    with db.tx() as conn:
+        execute(conn, "UPDATE demo_session SET expires_at = :n WHERE session_id = :s", n=past, s=visit["session"])
+        execute(conn, "UPDATE credential SET expires_at = :n WHERE tenant_id = :t", n=past, t=visit["tenant"])
+    with db.tx() as conn:  # sign-in: the browser's old credential, then the member
+        one(conn, "SELECT 1 AS x FROM credential WHERE tenant_id = :t LIMIT 1 FOR UPDATE", t=visit["tenant"])
+        assert finish(*start(pg.worker.sweep_sessions))["kept_live"] == 1
+        accounts.lock_member(conn, db, visit["tenant"], visit["closer"])
+    assert pg.worker.sweep_sessions()["ended"] == 1
+
+
 def test_revoking_a_demo_partner_while_they_answer_does_not_deadlock(pg):
     made = sessions.create_session(pg.db, pg.settings)
     who = {i["base_id"]: {"Authorization": f"Bearer {i['token']}"} for i in made["identities"] if "token" in i}
