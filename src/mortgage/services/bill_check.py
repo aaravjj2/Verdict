@@ -33,11 +33,13 @@ KINDS: dict[str, tuple[str, str, str, str]] = {
     "optional": ("UNLIMITED", "BORROWER_SELECTED", "Not required by lender", "such as owner's title insurance"),
     "prepaid": ("UNLIMITED", "NOT_SHOPPABLE", "Prepaid or escrow", "prepaid interest, homeowner's insurance, property tax, escrow deposit"),
 }
-_DOLLARS = re.compile(r"[0-9]{1,9}(\.[0-9]{1,2})?")
+# Commas only as thousands separators: "12,50" must not be read as 1250.
+_DOLLARS = re.compile(r"([0-9]{1,9}|[0-9]{1,3}(,[0-9]{3}){1,2})(\.[0-9]{1,2})?")
 
 CAVEATS = (
     "A lender may replace an estimate for certain reasons, such as a change you asked for or new facts about "
-    "the loan. If you got a revised Loan Estimate, use its figures.",
+    "the loan. A revised Loan Estimate counts only if it was sent for such a reason and on time; if you got one, "
+    "ask why, and use its figures only if the reason holds.",
     "Enter only charges you pay, not ones the seller pays.",
     "This covers the federal fee limits for most US home loans. It is not legal advice and it has not been "
     "reviewed by a lawyer.",
@@ -50,12 +52,22 @@ def to_minor(value: Any, name: str) -> int | None:
         return None
     if not isinstance(value, str) or len(value) > 24:
         raise Invalid(f"{name} must be a dollar amount such as 1234.50")
-    text = value.strip().removeprefix("$").replace(",", "").strip()
+    text = value.strip().removeprefix("$").strip()
     if not text:
         return None
     if not _DOLLARS.fullmatch(text):
         raise Invalid(f"{name} must be a dollar amount such as 1234.50, not {value.strip()!r}")
-    return int(Decimal(text) * 100)
+    return int(Decimal(text.replace(",", "")) * 100)
+
+
+def _credit(value: Any, name: str) -> int:
+    """A lender credit, which the forms print as a negative: -$500 and ($500) are both $500 of credit."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.startswith("(") and value.endswith(")"):
+            value = value[1:-1]
+        value = value.strip().removeprefix("-").removeprefix("\u2212")
+    return to_minor(value, name) or 0
 
 
 def dollars(minor: int) -> str:
@@ -90,8 +102,8 @@ def _fee(line: dict[str, Any], amount: int) -> dict[str, Any]:
 def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, credit_final: Any = None,
                already_refunded: Any = None, closing_date: date | None = None) -> dict[str, Any]:
     rows = _lines(lines)
-    credit_le = to_minor(credit_estimate, "lender credit on the estimate") or 0
-    credit_cd = to_minor(credit_final, "lender credit on the final bill") or 0
+    credit_le = _credit(credit_estimate, "lender credit on the estimate")
+    credit_cd = _credit(credit_final, "lender credit on the final bill")
     refunded = to_minor(already_refunded, "amount already refunded") or 0
     zero, ten, _ = reconcile_trid({"disclosures": {
         "le": {"fees": [_fee(r, r["estimate"]) for r in rows if r["estimate"] is not None]},
@@ -103,7 +115,7 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     over = [{"name": name_of[x["fee_key"]], "estimate": dollars(x["baseline_minor"]), "final": dollars(x["actual_minor"]),
              "over": dollars(x["excess_minor"]), "over_minor": x["excess_minor"]}
             for x in zero.intermediates["lines"] if x["excess_minor"]]
-    group = [r for r in rows if KINDS[r["kind"]][0] == "TEN_PERCENT"]
+    group = [r for r in rows if KINDS[r["kind"]][0] == "TEN_PERCENT" and r["final"]]
     t = ten.intermediates
     ten_percent = {
         "fees": [r["name"] for r in group],
@@ -142,6 +154,7 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
             "I compared my Closing Disclosure with my Loan Estimate. These charges appear to exceed the limits "
             "in Regulation Z, 12 CFR 1026.19(e)(3):", "",
             *[f"- {r}" for r in reasons], "",
+            *([f"I have already received {dollars(refunded)}, which I have taken off."] if refunded else []),
             f"By my figures {dollars(owed)} should be refunded. Under 12 CFR 1026.19(f)(2)(v) a refund is due "
             f"within {REFUND_DAYS} days of closing{when}, with a corrected Closing Disclosure.", "",
             "If a revised Loan Estimate or a changed circumstance explains any of these, please send me a copy "

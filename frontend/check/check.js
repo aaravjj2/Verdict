@@ -5,13 +5,13 @@
 export function parsePasted(text) {
   return text.split(/\r?\n/).map((line) => line.split(/\t|;/).map((part) => part.trim()))
     .filter((parts) => parts[0] && parts.length >= 2)
-    .map(([name, estimate = "", final = ""]) => ({ name, estimate, final, kind: guessKind(name) }));
+    .map(([name, estimate = "", final = ""]) => ({ name: name.slice(0, 80), estimate, final, kind: guessKind(name) }));
 }
 
 /** Only the two kinds a name settles; anything else is for the person to choose. */
 export function guessKind(name) {
   if (/transfer tax/i.test(name)) return "transfer_tax";
-  if (/\brecording\b/i.test(name)) return "recording";
+  if (/\brecording (fee|charge)s?\b/i.test(name)) return "recording"; // a "recording tax" is a tax, not this
   return "";
 }
 

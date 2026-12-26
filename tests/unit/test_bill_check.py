@@ -55,3 +55,20 @@ def test_amounts_that_are_not_dollars_are_refused(bad):
 def test_unusable_requests_are_refused(lines):
     with pytest.raises(Invalid):
         check_bill(lines)
+
+
+def test_credits_may_be_typed_as_the_forms_print_them():
+    for le, cd in (("-500", "-300"), ("($500)", "($300)"), ("-$500.00", "$300")):
+        assert check_bill([line("lender", "1", "1")], credit_estimate=le, credit_final=cd)["owed_minor"] == 20000
+
+
+def test_a_comma_that_is_not_a_thousands_separator_is_refused():
+    with pytest.raises(Invalid):
+        check_bill([line("lender", "12,50", "13")])
+    assert check_bill([line("lender", "1,000", "1,001.00")])["owed_minor"] == 100
+
+
+def test_the_letter_and_reasons_name_only_what_was_charged_and_show_a_refund():
+    out = check_bill([line("listed", "200", "", "Pest inspection"), line("listed", "1000", "1200", "Title")],
+                     already_refunded="50")
+    assert "Pest inspection" not in out["letter"] and "already received $50.00" in out["letter"]
