@@ -22,6 +22,7 @@ const LOOKUPS = Object.freeze({
   explain_tolerance_findings: "How much is wrong, and who owes it",
   get_audit_summary: "Whether the history is intact",
   get_review_authorization_status: "Whether a person has to decide",
+  check_closing_bill: "Whether your own fees went up too much",
 });
 
 export class AssistantMount {

@@ -8,6 +8,7 @@ configured (workspace, showcase, or a manifest naming another tenant).
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from typing import get_args
 
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from mortgage import hosted_agent
 from mortgage.api.app import create_app
 from mortgage.contracts import LoanReadiness
-from mortgage.db import ROOT
+from mortgage.db import ROOT, one
 from mortgage.policy.firewall import Principal
 from mortgage.seed import FIXTURES
 from mortgage.services.loans import DEMO_DRAFT_RUN, Ctx, create_loan
@@ -68,13 +69,13 @@ def test_public_catalog_is_anonymous_read_only_and_scoped(env):
     r = env.client.get("/v1/public/capabilities")
     assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
     caps = r.json()
-    assert [c["name"] for c in caps["items"]] == CAPABILITIES
+    assert [c["name"] for c in caps["items"]] == CAPABILITIES + ["check_closing_bill"]
     assert "_minor" in caps["units"] and "_pct" in caps["units"] and "_pp" in caps["units"]
     assert set(caps["readiness_values"]) == set(get_args(LoanReadiness))
     assert all(isinstance(v, str) and v.strip() for v in caps["readiness_values"].values())
     status_desc = caps["items"][0]["description"]
     assert "recorded so far" in status_desc and "explain_tolerance_findings" in status_desc
-    for cap in caps["items"]:
+    for cap in caps["items"][:-1]:
         assert cap["effect"] == "read" and cap["method"] == "GET"
         schema = cap["input_schema"]
         assert schema["properties"]["case_ref"]["enum"] == refs
@@ -199,7 +200,7 @@ def test_public_surface_is_closed_without_demo_data(env, tmp_path):
     workspace = client_with(demo_mode=False, showcase_mode=False, synthetic_demo_manifest=None)
     assert workspace.get("/v1/public/cases").json()["items"] == []
     caps = workspace.get("/v1/public/capabilities").json()
-    assert caps["items"] == [] and "No synthetic" in caps["reason"]
+    assert [c["name"] for c in caps["items"]] == ["check_closing_bill"] and "No synthetic" in caps["reason"]
     assert "_minor" in caps["units"] and set(caps["readiness_values"]) == set(get_args(LoanReadiness))
     missing = workspace.get("/v1/public/cases/SYN-A-0001/get_case_status")
     assert missing.status_code == 404 and missing.json()["case_refs"] == []
@@ -210,7 +211,7 @@ def test_public_surface_is_closed_without_demo_data(env, tmp_path):
     demo = client_with(demo_mode=False, showcase_mode=False, synthetic_demo_manifest=manifest)
     assert [i["case_ref"] for i in demo.get("/v1/public/cases").json()["items"]] == seeded_refs
     assert read(demo, "SYN-A-0001", "get_case_status")["readiness"] == "COLLECTING"
-    assert [c["name"] for c in demo.get("/v1/public/capabilities").json()["items"]] == CAPABILITIES
+    assert [c["name"] for c in demo.get("/v1/public/capabilities").json()["items"]] == CAPABILITIES + ["check_closing_bill"]
 
     # A showcase whose shared cases are not ready, and a manifest naming another tenant, never expose tenant-demo's cases.
     showcase = client_with(demo_mode=False, showcase_mode=True, synthetic_demo_manifest=manifest)
@@ -219,7 +220,7 @@ def test_public_surface_is_closed_without_demo_data(env, tmp_path):
     other.write_text(json.dumps({"tenant_id": "tenant-someone-else", "status": "ready", "cases": seeded}), encoding="utf-8")
     foreign = client_with(demo_mode=False, showcase_mode=False, synthetic_demo_manifest=other)
     assert foreign.get("/v1/public/cases").json()["items"] == []
-    assert foreign.get("/v1/public/capabilities").json()["items"] == []
+    assert [c["name"] for c in foreign.get("/v1/public/capabilities").json()["items"]] == ["check_closing_bill"]
     assert foreign.get("/v1/public/cases/SYN-A-0001/get_case_status").status_code == 404
 
 
@@ -274,7 +275,7 @@ def test_public_cors_headers_on_every_response_without_duplicates(env):
                                                 "Access-Control-Request-Headers": "Content-Type"})
             assert pre.status_code == 204, (cors_origins, path, pre.status_code)
             assert pre.headers.get_list("access-control-allow-origin") == ["*"]
-            assert pre.headers["access-control-allow-methods"] == "GET"
+            assert pre.headers["access-control-allow-methods"] == "GET, POST"
             assert pre.headers["access-control-allow-headers"] == "Content-Type"
 
         for r in (
@@ -298,3 +299,38 @@ def test_public_cors_headers_on_every_response_without_duplicates(env):
         if cors_origins:
             allowed = client.options("/v1/loans", headers={"Origin": cors_origins[0], "Access-Control-Request-Method": "GET"})
             assert allowed.headers.get("access-control-allow-origin") == cors_origins[0]
+
+
+def test_anyone_can_have_their_own_fees_checked_and_nothing_is_kept(env, capfd):
+    def rows():
+        with env.db.read() as conn:
+            return [one(conn, f"SELECT COUNT(*) AS n FROM {table}")["n"] for table in ("loan", "audit_event", "artifact")]
+
+    before = rows()
+    body = {"lines": [{"name": "Zebra appraisal", "kind": "no_shop", "estimate": "500", "final": "650"}],
+            "closing_date": "2026-12-18"}
+    capfd.readouterr()
+    r = env.client.post("/v1/public/bill-check", json=body, headers={"Origin": "https://stranger.example"})
+    logged = "".join(capfd.readouterr())
+    assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
+    assert r.headers["cache-control"] == "no-store"
+    assert r.json()["owed_minor"] == 15000 and r.json()["stored"] is False
+    assert rows() == before and "Zebra" not in logged
+
+    bad = env.client.post("/v1/public/bill-check", json={"lines": [{"kind": "lender", "final": "lots"}]})
+    assert bad.status_code == 422 and "dollar amount" in bad.json()["message"]
+    assert env.client.post("/v1/public/bill-check", json={"lines": [], "extra": 1}).status_code == 422
+
+
+def test_the_bill_check_tool_uses_only_what_the_page_runtime_accepts(env):
+    runtime = (ROOT / "frontend" / "agent" / "runtime" / "actions.js").read_text(encoding="utf-8")
+    accepted = set(json.loads("[" + re.search(r"const keywords = new Set\(\[(.*?)\]\)", runtime).group(1) + "]"))
+
+    def walk(schema):
+        assert [k for k in schema if k not in accepted and not k.startswith("x-")] == [], schema
+        assert schema["type"] in ("object", "array", "string", "integer", "number", "boolean")
+        for part in [*schema.get("properties", {}).values(), *([schema["items"]] if "items" in schema else [])]:
+            walk(part)
+
+    catalog = env.client.get("/v1/public/capabilities").json()["items"]
+    walk(next(c for c in catalog if c["name"] == "check_closing_bill")["input_schema"])

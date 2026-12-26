@@ -148,7 +148,7 @@ class EdgeHeaders:
                 status_code=204,
                 headers={
                     "Access-Control-Allow-Origin": "*",
-                    "Access-Control-Allow-Methods": "GET",
+                    "Access-Control-Allow-Methods": "GET, POST",
                     "Access-Control-Allow-Headers": "Content-Type",
                     "Cache-Control": "no-store",
                     "X-Content-Type-Options": "nosniff",

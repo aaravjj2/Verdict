@@ -525,6 +525,124 @@
         "title": "AwaitedRequest",
         "type": "object"
       },
+      "BillLine": {
+        "additionalProperties": false,
+        "properties": {
+          "estimate": {
+            "default": "",
+            "description": "Dollars on the Loan Estimate, such as 615.00. Empty if it was not on it.",
+            "maxLength": 24,
+            "title": "Estimate",
+            "type": "string"
+          },
+          "final": {
+            "default": "",
+            "description": "Dollars on the Closing Disclosure. Empty if it was not charged.",
+            "maxLength": 24,
+            "title": "Final",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What kind of fee it is. lender: Lender's own charge (application, origination, underwriting, points). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal or credit report). transfer_tax: Transfer tax (a tax on the sale or the loan changing hands). listed: Could shop, used the list (you used a company on the lender's list, or did not pick one). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance, property tax, escrow deposit).",
+            "enum": [
+              "lender",
+              "affiliate",
+              "no_shop",
+              "transfer_tax",
+              "listed",
+              "recording",
+              "own_choice",
+              "optional",
+              "prepaid"
+            ],
+            "maxLength": 20,
+            "title": "Kind",
+            "type": "string",
+            "x-details": [
+              "application, origination, underwriting, points",
+              "paid to a company the lender owns or is tied to, or to your mortgage broker",
+              "often the appraisal or credit report",
+              "a tax on the sale or the loan changing hands",
+              "you used a company on the lender's list, or did not pick one",
+              "what the county charges to record the deed or loan",
+              "you chose a company that was not on the lender's list",
+              "such as owner's title insurance",
+              "prepaid interest, homeowner's insurance, property tax, escrow deposit"
+            ],
+            "x-labels": [
+              "Lender's own charge",
+              "Lender's affiliate or broker",
+              "Required, could not shop",
+              "Transfer tax",
+              "Could shop, used the list",
+              "Recording fee",
+              "My own company",
+              "Not required by lender",
+              "Prepaid or escrow"
+            ]
+          },
+          "name": {
+            "default": "",
+            "description": "The fee's name as printed.",
+            "maxLength": 80,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "BillLine",
+        "type": "object"
+      },
+      "BillRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "already_refunded": {
+            "default": "",
+            "description": "Any refund or credit already given for going over a limit.",
+            "maxLength": 24,
+            "title": "Already Refunded",
+            "type": "string"
+          },
+          "closing_date": {
+            "default": "",
+            "description": "Closing date as YYYY-MM-DD, to work out the refund deadline.",
+            "format": "date",
+            "maxLength": 10,
+            "title": "Closing Date",
+            "type": "string"
+          },
+          "lender_credit_estimate": {
+            "default": "",
+            "description": "Lender credits on the Loan Estimate, in dollars.",
+            "maxLength": 24,
+            "title": "Lender Credit Estimate",
+            "type": "string"
+          },
+          "lender_credit_final": {
+            "default": "",
+            "description": "Lender credits on the Closing Disclosure, in dollars.",
+            "maxLength": 24,
+            "title": "Lender Credit Final",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/BillLine"
+            },
+            "maxItems": 60,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "title": "BillRequest",
+        "type": "object"
+      },
       "BoardingChecklist": {
         "additionalProperties": false,
         "properties": {
@@ -8792,6 +8910,55 @@
         "summary": "Decide",
         "tags": [
           "proposals"
+        ]
+      }
+    },
+    "/v1/public/bill-check": {
+      "post": {
+        "operationId": "check_own_bill_v1_public_bill_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "summary": "Check Own Bill",
+        "tags": [
+          "public-agent"
         ]
       }
     },
