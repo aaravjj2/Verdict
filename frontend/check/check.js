@@ -68,7 +68,12 @@ function start() {
     $("closing-date").value = data.closingDate;
     $("refunded").value = "";
   };
-  $("example").addEventListener("click", () => fill(EXAMPLE));
+  // The example is filled in and checked in one go, but never over figures already typed.
+  $("example").addEventListener("click", () => {
+    if (![...rows.children].every(blank) && !confirm("Replace the figures you have typed with an example?")) return;
+    fill(EXAMPLE);
+    $("bill").requestSubmit();
+  });
   $("add").addEventListener("click", () => { stale(); addRow().querySelector("input").focus(); });
   $("use-paste").addEventListener("click", () => {
     const found = parsePasted($("paste").value);
