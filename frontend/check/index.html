@@ -21,10 +21,20 @@
   <main class="check">
     <p class="eyebrow">Your own figures · No AI · Nothing saved</p>
     <h1>Check your closing bill.</h1>
-    <p class="lede-copy">US lenders must stay within limits on many closing costs between the Loan Estimate and the Closing Disclosure. Enter the two figures for each fee you pay. Your figures are sent to Verdict's server to be worked out and are not saved.</p>
+    <p class="lede-copy">US lenders must stay within limits on many closing costs. Compare the fees you pay on your Loan Estimate and Closing Disclosure. Upload both forms or enter your figures below. Verdict checks your figures on its server without saving them.</p>
     <p><button type="button" id="example">Run example check</button></p>
 
+    <fieldset id="pdfs" aria-describedby="pdf-help">
+      <legend>Import fees from PDFs (optional)</legend>
+      <p id="pdf-help">Choose two PDFs with selectable text for the same loan, up to 1 MB and 15 pages each. Selecting “Prefill fees” sends both files to Verdict’s server for reading. Neither file is saved.</p>
+      <label>Loan Estimate <input type="file" id="estimate-pdf" accept=".pdf,application/pdf"></label>
+      <label>Closing Disclosure <input type="file" id="final-pdf" accept=".pdf,application/pdf"></label>
+      <button type="button" id="prefill" disabled>Prefill fees</button>
+      <p id="pdf-status" role="status" aria-live="polite"></p>
+    </fieldset>
+
     <form id="bill" novalidate>
+      <label class="loan" for="transaction">Type of loan <select id="transaction"></select></label>
       <div id="rows"></div>
       <p><button type="button" id="add">Add a fee</button></p>
 
@@ -35,7 +45,7 @@
 
       <details>
         <summary>Paste a list instead</summary>
-        <label for="paste">One fee per line: name, estimate, final amount. Separate them with tabs or semicolons.</label>
+        <label for="paste">One fee per line: name, estimate, what you paid, and what the lender paid if anything. Separate them with tabs or semicolons.</label>
         <textarea id="paste" rows="5" placeholder="Appraisal fee; 500; 650"></textarea>
         <button type="button" id="use-paste">Add these fees</button>
       </details>
@@ -44,7 +54,8 @@
         <legend>Credits and dates (optional)</legend>
         <label>Lender credits on the Loan Estimate <input id="credit-estimate" inputmode="decimal"></label>
         <label>Lender credits on the Closing Disclosure <input id="credit-final" inputmode="decimal"></label>
-        <label>Already refunded for going over a limit <input id="refunded" inputmode="decimal"></label>
+        <label>Part of that marked as a refund for going over a limit <input id="cure" inputmode="decimal"></label>
+        <label>Other refunds already received for going over a limit <input id="refunded" inputmode="decimal"></label>
         <label>Closing date <input id="closing-date" type="date"></label>
       </fieldset>
       <p><button type="submit" class="primary">Check my bill</button></p>

@@ -1,0 +1,78 @@
+"""Read two disclosures into editable bill rows, without opening a case."""
+
+from collections import Counter
+
+from ..arbiter.types import normalize_disclosure
+from . import artifacts, bill_check
+from .disclosure_pdf import MAX_BYTES
+
+
+def _fees(data: bytes, kind: str):
+    doc = artifacts._extract_pdf(data).get("document")
+    if not doc or doc["artifact_kind"] != kind or not doc.get("loan_external_ref"):
+        raise ValueError
+    fees = normalize_disclosure(doc[kind])["fees"] if doc["synthetic"] else doc["fees"]
+    if not fees:
+        raise ValueError
+    rows = []
+    for fee in fees:
+        if fee["payer"] not in (None, "BORROWER") or (fee["amount_minor"] or 0) < 0:
+            continue
+        label = " ".join(fee["label"].split())
+        if label.casefold() == "aggregate adjustment":
+            continue
+        if not label or len(label) > 512 or len(rows) >= bill_check.MAX_LINES:
+            raise ValueError
+        key = fee.get("fee_key") or artifacts.fee_name(fee["section"], label)
+        rows.append((key, fee))
+    return (doc["synthetic"], doc["loan_external_ref"]), rows
+
+
+def _amount(fee):
+    if fee is None:
+        return ""
+    cents = fee["amount_minor"]
+    if cents is None or fee.get("extraction_status", "extracted") != "extracted" or cents >= 100_000_000_000:
+        return None
+    return f"{cents // 100}.{cents % 100:02d}"
+
+
+def _kind(le, cd):
+    section = (le or cd)["section"]
+    if cd and cd["section"] != section:
+        return ""
+    # CD section B says "did not shop". Only the estimate says "could not shop".
+    if section == "B" and le:
+        return "no_shop"
+    if section in ("F", "G"):
+        return "prepaid"
+    if section == "E":
+        name = artifacts.fee_name(section, (le or cd)["label"])
+        if name in ("E:transfer tax", "E:transfer taxes"):
+            return "transfer_tax"
+        if name in ("E:recording fee", "E:recording fees"):
+            return "recording"
+    return ""
+
+
+def _line(le, cd):
+    return {"name": " ".join((le or cd)["label"].split())[:80], "estimate": _amount(le),
+            "final": _amount(cd), "kind": _kind(le, cd)}
+
+
+def prefill(estimate: bytes, final: bytes) -> list[dict]:
+    for data in (estimate, final):
+        artifacts.screen(data, "application/pdf", MAX_BYTES)
+    first, le = _fees(estimate, "loan_estimate")
+    second, cd = _fees(final, "closing_disclosure")
+    if first != second:
+        raise ValueError
+
+    # Keep every occurrence of a repeated name separate, even if the amounts agree.
+    left, right = (Counter(key for key, _ in rows) for rows in (le, cd))
+    matches = {key: fee for key, fee in cd if key and left[key] == right[key] == 1}
+    lines = [_line(fee, matches.get(key)) for key, fee in le]
+    lines.extend(_line(None, fee) for key, fee in cd if key not in matches)
+    if not 1 <= len(lines) <= bill_check.MAX_LINES:
+        raise ValueError
+    return lines

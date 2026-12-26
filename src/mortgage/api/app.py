@@ -305,8 +305,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         dur = (time.perf_counter() - start) * 1000
         metrics.observe("http_ms", dur)
         route = getattr(request.scope.get("route"), "path", None)
-        log.info("request", extra={"correlation_id": request.state.correlation_id, "method": request.method,
-                                   "path": route or "(unmatched)", "status": response.status_code, "duration_ms": round(dur, 2)})
+        if request.scope["path"] != "/v1/public/bill-prefill":
+            log.info("request", extra={"correlation_id": request.state.correlation_id, "method": request.method,
+                                       "path": route or "(unmatched)", "status": response.status_code, "duration_ms": round(dur, 2)})
         return response
 
     def error_body(request: Request, code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:

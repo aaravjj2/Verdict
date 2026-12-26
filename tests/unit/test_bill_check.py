@@ -78,3 +78,97 @@ def test_the_letter_and_reasons_name_only_what_was_charged_and_show_a_refund():
     out = check_bill([line("listed", "200", "", "Pest inspection"), line("listed", "1000", "1200", "Title")],
                      already_refunded="50")
     assert "Pest inspection" not in out["letter"] and "already received $50.00" in out["letter"]
+
+
+@pytest.mark.parametrize("paid,short", [("900", 0), ("700", 5000)])
+def test_specific_appraisal_credit_even_when_the_fee_changes(paid, short):
+    # Comment 19(e)(3)(i)-5. The lender covers the whole appraisal in both cases.
+    appraisal = dict(line("no_shop", "750", "", "Appraisal"), lender_paid=paid)
+    out = check_bill([appraisal], credit_estimate="-$750")
+    assert out["lender_credit_shortfall_minor"] == out["owed_minor"] == short
+    assert not out["no_increase_allowed"]
+
+
+def test_general_and_specific_credits_combine_but_do_not_offset_unrelated_fees():
+    rows = [dict(line("no_shop", "500", "200"), lender_paid="300"),
+            dict(line("optional", "250", ""), lender_paid="250"), line("transfer_tax", "100", "120")]
+    out = check_bill(rows, credit_estimate="750", credit_final="($200)")
+    assert out["lender_credit_shortfall_minor"] == 0
+    assert out["owed_minor"] == 2000
+    assert check_bill(rows, credit_estimate="750", credit_final="300")["owed_minor"] == 2000
+
+
+def test_a_cure_in_section_j_is_counted_once_and_other_refunds_are_separate():
+    out = check_bill([line("lender", "100", "200")], credit_estimate="500", credit_final="-500",
+                     cure_in_credit="100", already_refunded="25")
+    # Only $400 of the promised credit was given. The $100 cure also cannot erase that shortfall.
+    assert out["lender_credit_shortfall_minor"] == 10000
+    assert out["over_limits_minor"] == 20000
+    assert out["owed_minor"] == 7500 and "$75.00" in out["letter"]
+    assert "Section J" in out["letter"] and "$25.00" in out["letter"]
+    covered = check_bill([line("lender", "100", "200")], credit_estimate="500", credit_final="600",
+                         cure_in_credit="100", closing_date=date(2026, 1, 1))
+    assert covered["owed_minor"] == 0 and covered["letter"] is covered["refund_deadline"] is None
+
+
+def test_only_the_borrowers_share_is_a_charge_and_only_a_marked_refund_covers_excess_fees():
+    rows = [dict(line("no_shop", "100", "110"), lender_paid="50"),
+            dict(line("optional", "", ""), lender_paid="20")]
+    out = check_bill(rows, credit_estimate="100", credit_final="-40", cure_in_credit="4.50")
+    assert out["no_increase_allowed"][0]["over_minor"] == 1000
+    assert out["lender_credit_shortfall_minor"] == 0
+    assert out["owed_minor"] == 550
+
+
+def test_a_service_performed_with_no_borrower_payment_is_different_from_one_never_obtained():
+    title = line("listed", "1000", "1200", "Title")
+    for performed in [line("listed", "100", "0"), dict(line("listed", "100", ""), lender_paid="100")]:
+        out = check_bill([title, performed])
+        assert out["ten_percent_group"]["limit"] == "$1,210.00"
+        assert out["owed_minor"] == 0
+    assert check_bill([title, line("listed", "100", "")])["owed_minor"] == 10000
+
+
+def test_the_refund_example_from_comment_19_f_2_v_1():
+    rows = [line("no_shop", "", cost) for cost in ("30", "25", "25", "15")]
+    out = check_bill([*rows, line("listed", "1000", "1190")], closing_date=date(2024, 1, 1))
+    assert out["owed_minor"] == 18500 and out["refund_deadline"] == "2024-03-01"
+    assert "60 calendar days" in out["letter"] and "consummation" in out["letter"]
+    assert "mail" in out["letter"] and "corrected Closing Disclosure" in out["letter"]
+    assert check_bill([line("optional", "1", "2")], closing_date=date(2024, 1, 1))["refund_deadline"] is None
+
+
+def test_rounded_figures_are_a_reason_to_check_the_exact_amount_not_a_new_tolerance():
+    out = check_bill([line("lender", "500", "500.25")])
+    assert out["owed_minor"] == 25 and "unrounded" in out["letter"]
+    assert "possible" in out["answer"].lower()
+    assert "unrounded" in " ".join(out["caveats"])
+    assert check_bill([line("lender", "500.25", "500.25")])["owed_minor"] == 0
+
+
+def test_no_fixed_cap_does_not_excuse_an_unreasonable_estimate():
+    out = check_bill([line("property_tax", "1190", "1200", "Property taxes")])
+    assert out["owed_minor"] == 0 and "best information" in " ".join(out["caveats"])
+    # Comment 19(e)(3)(iii)-3 puts omitted property taxes back under the general rule.
+    omitted = check_bill([line("property_tax", "", "1200", "County tax")])
+    assert omitted["owed_minor"] == 120000
+
+
+@pytest.mark.parametrize("transaction", ["heloc", "reverse", "cash", "business", "personal_property"])
+def test_excluded_transactions_get_no_refund_calculation(transaction):
+    with pytest.raises(Invalid, match="closed-end"):
+        check_bill([line("lender", "100", "200")], transaction_type=transaction)
+
+
+def test_bad_credits_and_unrepresentable_deadlines_are_refused():
+    row = line("lender", "100", "200")
+    with pytest.raises(Invalid):
+        check_bill([dict(row, lender_paid="1e3")])
+    with pytest.raises(Invalid):
+        check_bill([row], credit_final="100", cure_in_credit="100.01")
+    with pytest.raises(Invalid):
+        check_bill([dict(row, lender_paid="100")], cure_in_credit="1")
+    with pytest.raises(Invalid):
+        check_bill([row], credit_final="100", cure_in_credit="-20")
+    with pytest.raises(Invalid):
+        check_bill([row], closing_date=date.max)

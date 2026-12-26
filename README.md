@@ -66,7 +66,7 @@ On their sites, the question **Ask Verdict what it needs** needs no key; their c
 
 * The agent, its tools and its network are published as plain files that other agents can read, and
   Cognizant's runtime is used unmodified.
-* **Check your own closing bill** (`/check/`): type or paste the fees from your Loan Estimate and Closing Disclosure and see
+* **Check your own closing bill** (`/check/`): upload both forms as PDFs, or type or paste the fees from your Loan Estimate and Closing Disclosure and see
   which went up more than Regulation Z allows, what should be refunded, and a letter to the lender. The public agent and
   other sites' agents can ask for the same check (`check_closing_bill`). Nothing entered is stored. Not legal advice.
 * Any agent site can ask Verdict: its action bridge shares the public agent's six reads with every site, and no writes.
@@ -162,7 +162,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 ## Verification in this release
 
-Latest full run, 2026-12-26 (Linux, SQLite and PostgreSQL 16): the full Python suite of 876 tests and all 249 JavaScript tests passed;
+Latest full run, 2026-12-26 (Linux, SQLite and PostgreSQL 16): the full Python suite of 908 tests and all 250 JavaScript tests passed;
 tests that need PostgreSQL are skipped on SQLite. On 2026-12-25, from a clean copy,
 the setup steps in QUICKSTART and the three browser drivers below passed too. Cognizant's site checker passed on
 `/agent/` and both partner sites, with its real-model request skipped because there was no key.

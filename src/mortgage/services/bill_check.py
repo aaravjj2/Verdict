@@ -16,10 +16,18 @@ from ..arbiter.rules import reconcile_trid
 from ..errors import Invalid
 
 _ECFR = "https://www.ecfr.gov/current/title-12/chapter-X/part-1026"
-RULE_URL = f"{_ECFR}/subpart-C/section-1026.19#p-1026.19(e)(3)"
+RULE_URL = f"{_ECFR}/subpart-C/section-1026.19"
 CREDIT_URL = f"{_ECFR}/appendix-Supplement%20I%20to%20Part%201026"
 MAX_LINES = 60
 REFUND_DAYS = 60
+TRANSACTIONS = {
+    "closed_end": "Personal mortgage on real estate or a co-op",
+    "heloc": "Home equity line of credit (HELOC)",
+    "reverse": "Reverse mortgage",
+    "cash": "Cash purchase without a loan",
+    "business": "Business loan",
+    "personal_property": "Loan on personal property only (except a co-op)",
+}
 
 # kind -> (tolerance category, provider choice, short name, explanation)
 KINDS: dict[str, tuple[str, str, str, str]] = {
@@ -27,22 +35,24 @@ KINDS: dict[str, tuple[str, str, str, str]] = {
     "affiliate": ("ZERO", "NOT_SHOPPABLE", "Lender's affiliate or broker", "paid to a company the lender owns or is tied to, or to your mortgage broker"),
     "no_shop": ("ZERO", "NOT_SHOPPABLE", "Required, could not shop", "often the appraisal or credit report"),
     "transfer_tax": ("ZERO", "NOT_SHOPPABLE", "Transfer tax", "a tax on the sale or the loan changing hands"),
-    "listed": ("TEN_PERCENT", "SHOPPED_FROM_LIST", "Could shop, used the list", "you used a company on the lender's list, or did not pick one"),
+    "listed": ("TEN_PERCENT", "SHOPPED_FROM_LIST", "Could shop, used the list", "you used an independent company on the list, did not pick one or got no list"),
     "recording": ("TEN_PERCENT", "NOT_SHOPPABLE", "Recording fee", "what the county charges to record the deed or loan"),
     "own_choice": ("UNLIMITED", "BORROWER_SELECTED", "My own company", "you chose a company that was not on the lender's list"),
     "optional": ("UNLIMITED", "BORROWER_SELECTED", "Not required by lender", "such as owner's title insurance"),
-    "prepaid": ("UNLIMITED", "NOT_SHOPPABLE", "Prepaid or escrow", "prepaid interest, homeowner's insurance, property tax, escrow deposit"),
+    "prepaid": ("UNLIMITED", "NOT_SHOPPABLE", "Prepaid or escrow", "prepaid interest, homeowner's insurance or an escrow deposit"),
+    "property_tax": ("UNLIMITED", "NOT_SHOPPABLE", "Property tax", "tax on the property itself, outside escrow"),
 }
 # Commas only as thousands separators: "12,50" must not be read as 1250.
 _DOLLARS = re.compile(r"([0-9]{1,9}|[0-9]{1,3}(,[0-9]{3}){1,2})(\.[0-9]{1,2})?")
 
 CAVEATS = (
-    "A lender may replace an estimate for certain reasons, such as a change you asked for or new facts about "
-    "the loan. A revised Loan Estimate counts only if it was sent for such a reason and on time; if you got one, "
-    "ask why, and use its figures only if the reason holds.",
-    "Enter only charges you pay, not ones the seller pays.",
-    "This covers the federal fee limits for most US home loans. It is not legal advice and it has not been "
-    "reviewed by a lawyer.",
+    "The forms can round amounts to whole dollars. Ask for the unrounded figures and check again, especially for small differences.",
+    "Use a revised estimate only for charges affected by an allowed change, such as a request you made or a rate lock. "
+    "Ask what changed and whether the lender sent the revision on time.",
+    "Even costs without a fixed cap must use the best information reasonably available at the time. "
+    "Ask about missing or unusually low estimates. This check cannot judge what the lender knew.",
+    "Include all fees in the 10% group and all amounts the lender paid for you. Leave out seller payments.",
+    "This checks federal fee limits only. It is not legal advice and has not been reviewed by a lawyer.",
 )
 
 
@@ -89,36 +99,48 @@ def _lines(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if kind not in KINDS:
             raise Invalid(f"{name}: choose what kind of fee it is ({', '.join(KINDS)})")
         estimate = to_minor(item.get("estimate"), f"{name}: estimate")
-        final = to_minor(item.get("final"), f"{name}: final amount")
-        if estimate is None and final is None:
-            raise Invalid(f"{name}: enter the estimate, the final amount, or both")
-        lines.append({"key": f"line{number}", "name": name, "kind": kind, "estimate": estimate, "final": final or 0})
+        final = to_minor(item.get("final"), f"{name}: your final amount")
+        lender_paid = to_minor(item.get("lender_paid"), f"{name}: amount the lender paid") or 0
+        if estimate is None and final is None and not lender_paid:
+            raise Invalid(f"{name}: enter the estimate, your final amount or what the lender paid")
+        lines.append({"key": f"line{number}", "name": name, "kind": kind, "estimate": estimate,
+                      "final": final, "lender_paid": lender_paid})
     return lines
 
 
 def _fee(line: dict[str, Any], amount: int) -> dict[str, Any]:
     category, choice, *_ = KINDS[line["kind"]]
+    if line["kind"] == "property_tax" and line["estimate"] is None:
+        category = "ZERO"  # Comment 19(e)(3)(iii)-3 applies the general rule to omitted property taxes.
     return {"fee_key": line["key"], "amount_minor": amount, "tolerance_category": category, "payer": "BORROWER",
             "provider_choice": choice, "finance_charge": False}
 
 
 def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, credit_final: Any = None,
-               already_refunded: Any = None, closing_date: date | None = None) -> dict[str, Any]:
+               cure_in_credit: Any = None, already_refunded: Any = None, closing_date: date | None = None,
+               transaction_type: str = "closed_end") -> dict[str, Any]:
+    if transaction_type != "closed_end":
+        raise Invalid("This check covers only closed-end US consumer loans secured by real property or a co-op unit, "
+                      "excluding reverse mortgages.")
     rows = _lines(lines)
     credit_le = _credit(credit_estimate, "lender credit on the estimate")
-    credit_cd = _credit(credit_final, "lender credit on the final bill")
+    section_j = _credit(credit_final, "lender credit on the final bill")
+    cure = to_minor(cure_in_credit, "refund included in Section J") or 0
+    if cure > section_j:
+        raise Invalid("The refund included in Section J cannot exceed the lender credits shown there.")
     refunded = to_minor(already_refunded, "amount already refunded") or 0
+    # Comment 19(e)(3)(ii)-5 turns on performance. A zero borrower payment can still mean the work was done.
+    performed = [r for r in rows if r["final"] is not None or r["lender_paid"]]
     zero, ten, _ = reconcile_trid({"disclosures": {
         "le": {"fees": [_fee(r, r["estimate"]) for r in rows if r["estimate"] is not None]},
-        # A service that did not happen is left out, so its estimate makes no room for other increases.
-        "cd": {"fees": [_fee(r, r["final"]) for r in rows if r["final"]]},
+        "cd": {"fees": [_fee(r, r["final"] or 0) for r in performed]},
     }}, {"ten_percent_tolerance": "0.10"})
 
     name_of = {r["key"]: r["name"] for r in rows}
     over = [{"name": name_of[x["fee_key"]], "estimate": dollars(x["baseline_minor"]), "final": dollars(x["actual_minor"]),
              "over": dollars(x["excess_minor"]), "over_minor": x["excess_minor"]}
             for x in zero.intermediates["lines"] if x["excess_minor"]]
-    group = [r for r in rows if KINDS[r["kind"]][0] == "TEN_PERCENT" and r["final"]]
+    group = [r for r in performed if KINDS[r["kind"]][0] == "TEN_PERCENT"]
     t = ten.intermediates
     ten_percent = {
         "fees": [r["name"] for r in group],
@@ -127,49 +149,57 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
         "over": dollars(t["excess_minor"]), "over_minor": t["excess_minor"],
         "left_out_not_charged": [name_of[k] for k in t["estimates_not_charged"]],
     } if group else None
-    credit_short = max(credit_le - credit_cd, 0)
+    # Comments 19(e)(3)(i)-6 and 38(h)(3)-2: count a marked refund once, after measuring the pre-refund gap.
+    specific = sum(r["lender_paid"] for r in rows)
+    credit_before_refund = section_j + specific - cure
+    credit_short = max(credit_le - credit_before_refund, 0)
     total = zero.amount_minor + ten.amount_minor + credit_short
-    owed = max(total - refunded, 0)
+    owed = max(total - cure - refunded, 0)
     if closing_date and (date.max - closing_date).days < REFUND_DAYS:
         raise Invalid("closing date is too late to calculate a refund deadline")
-    deadline = (closing_date + timedelta(days=REFUND_DAYS)).isoformat() if closing_date else None
+    deadline = (closing_date + timedelta(days=REFUND_DAYS)).isoformat() if closing_date and owed else None
 
-    reasons = [f"{x['name']} may not go up at all: estimated {x['estimate']}, charged {x['final']}, {x['over']} over."
+    reasons = [f"{x['name']} went from {x['estimate']} to {x['final']}, {x['over']} above the no-increase limit."
                for x in over]
     if ten_percent and ten_percent["over_minor"]:
-        reasons.append(f"Fees that may rise 10% together ({', '.join(ten_percent['fees'])}): estimated "
-                       f"{ten_percent['estimate_total']}, so the limit is {ten_percent['limit']}; charged "
-                       f"{ten_percent['final_total']}, {ten_percent['over']} over.")
+        reasons.append(f"The fees that may rise 10% together ({', '.join(ten_percent['fees'])}) were estimated at "
+                       f"{ten_percent['estimate_total']}. The final total of {ten_percent['final_total']} is "
+                       f"{ten_percent['over']} above the {ten_percent['limit']} limit.")
     if credit_short:
-        reasons.append(f"The lender credit fell from {dollars(credit_le)} to {dollars(credit_cd)}, "
-                       f"{dollars(credit_short)} less than estimated.")
+        reasons.append(f"Before refunds, lender credits totaled {dollars(credit_before_refund)}, "
+                       f"{dollars(credit_short)} below the {dollars(credit_le)} estimate. "
+                       f"Section J shows {dollars(section_j)} and the lender paid {dollars(specific)} toward specific fees.")
+    if cure:
+        reasons.append(f"The {dollars(cure)} refund included in Section J counts once toward the excess.")
+    if refunded:
+        reasons.append(f"I have already received {dollars(refunded)} separately and deducted it here.")
     if owed:
-        answer = f"The charges go over the federal limits by {dollars(total)}" + (
-            f"; after the {dollars(refunded)} already refunded, {dollars(owed)} is still owed." if refunded else ".")
+        answer = f"Possible refund of {dollars(owed)}."
     elif total:
-        answer = f"The charges went {dollars(total)} over the limits, and the {dollars(refunded)} refund covers it."
+        answer = f"Refunds already received cover the possible excess of {dollars(total)}."
     else:
         answer = "No fee limit is exceeded by the figures entered."
 
     letter = None
     if owed:
-        when = f" by {deadline}" if deadline else ""
+        when = f" (by {deadline})" if deadline else ""
         letter = "\n".join([
             "Hello,", "",
-            "I compared my Closing Disclosure with my Loan Estimate. These charges appear to exceed the limits "
-            "in Regulation Z, 12 CFR 1026.19(e)(3):", "",
+            "I compared my Closing Disclosure with my Loan Estimate. Please check these figures against "
+            "the limits in Regulation Z, 12 CFR 1026.19(e)(3).", "",
             *[f"- {r}" for r in reasons], "",
-            *([f"I have already received {dollars(refunded)}, which I have taken off."] if refunded else []),
-            f"By my figures {dollars(owed)} should be refunded. Under 12 CFR 1026.19(f)(2)(v) a refund is due "
-            f"within {REFUND_DAYS} days of closing{when}, with a corrected Closing Disclosure.", "",
-            "If a revised Loan Estimate or a changed circumstance explains any of these, please send me a copy "
-            "and say which one.", "", "Thank you,",
+            "Please show me the unrounded amounts you used. If a revised estimate applies, please send a copy "
+            "and explain what changed and when.", "",
+            f"If confirmed, please refund the remaining {dollars(owed)} and deliver or mail a corrected Closing Disclosure "
+            f"showing the refund. Under 12 CFR 1026.19(f)(2)(v), both steps should happen within {REFUND_DAYS} calendar "
+            f"days after consummation{when}.", "", "Thank you,",
         ])
     return {
         "answer": answer, "owed": dollars(owed), "owed_minor": owed, "over_limits_minor": total,
         "reasons": reasons, "no_increase_allowed": over, "ten_percent_group": ten_percent,
         "lender_credit_shortfall_minor": credit_short, "refund_deadline": deadline, "letter": letter,
-        "sources": [{"title": "12 CFR 1026.19(e)(3): limits on closing costs", "url": RULE_URL},
-                    {"title": "Official commentary, comment 19(e)(3)(i)-5: lender credits", "url": CREDIT_URL}],
+        "sources": [{"title": "Fee limits under 12 CFR 1026.19(e)(3)", "url": f"{RULE_URL}#p-1026.19(e)(3)"},
+                    {"title": "Refunds under 12 CFR 1026.19(f)(2)(v)", "url": f"{RULE_URL}#p-1026.19(f)(2)(v)"},
+                    {"title": "Official comments 19(e)(3)(i)-5 through 7 and 38(h)(3) on credits and rounding", "url": CREDIT_URL}],
         "caveats": list(CAVEATS), "stored": False, "legal_advice": False,
     }

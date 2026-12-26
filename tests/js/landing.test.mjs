@@ -133,7 +133,7 @@ test("formatCents and buildCaseCheck format large integer cents without floating
   assert.equal(result.rows[2].value, "$90,071,992,547,409.91");
 });
 
-test("landing page plays the film once, keeps the result empty and cookie-free API call", async () => {
+test("landing page plays the film once and loads the sample from the cookie-free API", async () => {
   const [html, js, css] = await Promise.all([
     readText("frontend/index.html"),
     readText("frontend/landing.js"),
@@ -170,7 +170,7 @@ test("fees that could not be checked are never called agreeing", () => {
   assert.equal(answer(...passed.slice(1)).state, "error", "a check that is missing did not pass");
 });
 
-test("checkSampleCase bounds its fetch to 20 seconds and restores the button on timeout", async () => {
+test("the sample starts alongside the opening film, times out after 20 seconds and can be retried", async () => {
   const el = (extra = {}) => Object.assign(new EventTarget(), {
     textContent: "", className: "", dataset: {}, hidden: false, attrs: new Map(), children: [],
     setAttribute(k, v) { this.attrs.set(k, v); },
@@ -180,7 +180,8 @@ test("checkSampleCase bounds its fetch to 20 seconds and restores the button on 
     querySelectorAll() { return []; },
     ...extra,
   });
-  const film = el({ paused: true, ended: false, readyState: 0, play: async () => {}, pause() {}, load() {}, querySelector: () => el() });
+  let plays = 0;
+  const film = el({ paused: true, ended: false, readyState: 0, play: async () => { plays++; }, pause() {}, load() {}, querySelector: () => el() });
   const checkBtn = el();
   const caseResult = el();
   const bySelector = {
@@ -195,9 +196,9 @@ test("checkSampleCase bounds its fetch to 20 seconds and restores the button on 
     createElement: () => el(),
     addEventListener() {},
   };
-  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} };
+  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {}, scrollTo() {} };
   globalThis.matchMedia = window.matchMedia;
-  globalThis.location = { hash: "#film-seen", origin: "https://verdict.test", protocol: "https:" };
+  globalThis.location = { hash: "", origin: "https://verdict.test", protocol: "https:" };
   const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
   globalThis.sessionStorage = store();
   globalThis.localStorage = store();
@@ -219,6 +220,9 @@ test("checkSampleCase bounds its fetch to 20 seconds and restores the button on 
   });
   try {
     await import("../../frontend/landing.js");
+    assert.equal(plays, 1);
+    assert.equal(document.body.dataset.intro, "playing");
+    assert.deepEqual(timeouts, [20_000]);
     checkBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual(timeouts, [20_000]);
@@ -226,6 +230,9 @@ test("checkSampleCase bounds its fetch to 20 seconds and restores the button on 
     assert.equal(checkBtn.attrs.has("aria-disabled"), false);
     const text = caseResult.children[0].children.map((c) => c.textContent).join(" ");
     assert.match(text, /The check did not run\./);
+    assert.equal(document.body.dataset.intro, "playing");
+    film.dispatchEvent(new Event("ended"));
+    assert.equal(document.body.dataset.intro, undefined);
     // The visitor can try again after the timeout.
     checkBtn.dispatchEvent(new Event("click"));
     await new Promise((resolve) => setTimeout(resolve, 20));
