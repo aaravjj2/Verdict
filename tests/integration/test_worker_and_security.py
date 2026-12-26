@@ -324,6 +324,7 @@ def test_demo_reset_absent_outside_demo_mode(env):
 
 def test_health_and_readiness(env):
     assert env.client.get("/healthz").json() == {"status": "alive"}
+    assert env.client.get("/health").json() == {"status": "alive"}
     r = env.client.get("/readyz")
     assert r.status_code == 200 and r.json()["rule_packs"] == ["demo-fixed-v1"]
 
