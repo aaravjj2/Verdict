@@ -52,7 +52,7 @@ def _enter(client: httpx.Client, base: str, persona: str) -> dict:
     return response.json()
 
 
-def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url):
+def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url, monkeypatch):
     clock.offset = timedelta(0)
     probe = socket.socket()
     probe.bind(("127.0.0.1", 0))
@@ -193,7 +193,10 @@ def test_each_visitor_gets_an_isolated_guided_workspace(tmp_path, database_url):
                 execute(conn, "UPDATE proposal SET status = 'REJECTED' WHERE tenant_id = :t", t=b["tenant_id"])
             assert httpx.get(base + held_ref).json() == before
             # A second process finds the prepared cases and seeds nothing more.
-            assert showcase.prepare_public_cases(db, settings) > clock.iso()
+            with monkeypatch.context() as guard:
+                guard.setattr(showcase.demo_workspace, "renew_lapsed_correction",
+                              lambda *args: pytest.fail("a live correction must not sign the closer in"))
+                assert showcase.prepare_public_cases(db, settings) > clock.iso()
             with db.read() as conn:
                 assert one(conn, "SELECT tenant_id FROM showcase_visit WHERE visit_id = :v", v=shared["visit_id"])["tenant_id"] == shared["tenant_id"]
             # When its correction lapses, the next pass puts one back.
