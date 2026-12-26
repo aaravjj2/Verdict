@@ -1,6 +1,6 @@
-# Video script (1:52)
+# Video script (2:18)
 
-For the owner to record and narrate. Everything on screen is the running product with synthetic data.
+Recorded from the running product, with a text-to-speech voice; record your own over it if you prefer. Everything on screen is the running product with synthetic data.
 Record each shot separately at 1920 × 1080 and cut them together. Speak at a normal pace: no line needs
 more than 1.7 words a second.
 
@@ -22,7 +22,8 @@ more than 1.7 words a second.
 | 2 | 0:20–0:43 | <http://127.0.0.1:8100/agent/>, choose **SYN-DEMO-0003**, select **Run guided check**, scroll slowly through the answers and stop on the amounts | “This is our public agent page. These are the agent's own tools, reading live server data. The lender owes the buyer six hundred and fifteen dollars. The amounts come from exact arithmetic on the server, never from an AI model.” |
 | 3 | 0:43–1:08 | Same page, **Closing desk**: ask “What would the insurance company need to send for a binder?” Show the consent card, allow it, show the answer | “Now I ask what the insurer needs to send. The agent wants to ask the insurer's own website, a different site with its own agent. It shows me the exact question and waits. I agree, and the answer comes back.” |
 | 4 | 1:08–1:32 | <http://127.0.0.1:8100/signin.html>, enter as **Robin Approver**, select **Approve correction**, then **Approve**. Stop on the before and approved values | “No agent can approve anything. Casey prepared this correction, so Casey can't approve it either. Robin can. The credit goes from zero to six hundred and fifteen dollars, and the decision gets an audit receipt.” |
-| 5 | 1:32–1:52 | Back to <http://127.0.0.1:8100/agent/>, **SYN-DEMO-0003**, **Run guided check** again. End on “Readiness is REVIEW_READY” and the audit answer | “Back on the public page, the same case is ready for review, and its audit chain still verifies. Agents that explain. People who decide. A record anyone can check. This is Verdict.” |
+| 5 | 1:32–1:58 | <http://127.0.0.1:8100/check/>, select **Run example check** (or fill in the example and check it), scroll to the result and the letter | “This also works on your own closing. Type in what you were quoted and what you were charged. Verdict applies the federal limits, shows what is owed, here five hundred and forty-five dollars, and drafts a letter to your lender. Nothing is saved, and it is not legal advice.” |
+| 6 | 1:58–2:18 | Back to <http://127.0.0.1:8100/agent/>, **SYN-DEMO-0003**, **Run guided check** again. End on “Readiness is REVIEW_READY” and the audit answer | “Back on the public page, the same case is ready for review, and its audit chain still verifies. Agents that explain. People who decide. A record anyone can check. This is Verdict.” |
 
 ## If the chat does not answer
 
