@@ -21,6 +21,7 @@ from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from sqlalchemy.exc import IntegrityError
 
 from ..canonical import canonical_json, domain_hash
 from ..db import Settings, all_rows, clock, dumps, insert, new_id, one
@@ -166,6 +167,16 @@ def simulate_confirmation(ctx: Ctx, registry: IssuerRegistry, loan_id: str, body
 # ----------------------------------------------------------------------------- ingestion
 
 
+def _replay(conn, tenant_id: str, event_id: str, event_hash: str) -> dict[str, Any] | None:
+    prior = one(conn, "SELECT * FROM external_closing_event WHERE tenant_id = :t AND event_id = :e", t=tenant_id, e=event_id)
+    if prior is None:
+        return None
+    if prior["event_hash"] != event_hash:
+        raise Conflict("event_id already used for a different confirmation", code="EVENT_ID_REUSED")
+    acct = one(conn, "SELECT * FROM servicing_account WHERE tenant_id = :t AND boarding_event_id = :e", t=tenant_id, e=event_id)
+    return {"event_id": event_id, "servicing_account": account_view(acct), "idempotent_replay": True, "release_allowed": False}
+
+
 def ingest(ctx: Ctx, registry: IssuerRegistry, event: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     trusted = registry.verify(event)
     att = event["external_attestation"]
@@ -184,14 +195,11 @@ def ingest(ctx: Ctx, registry: IssuerRegistry, event: dict[str, Any]) -> tuple[i
     event_hash = domain_hash(DOMAIN_CLOSING_CONFIRMATION, event)
 
     with ctx.db.tx() as conn:
-        prior = one(conn, "SELECT * FROM external_closing_event WHERE tenant_id = :t AND event_id = :e", t=ctx.tenant_id, e=event["event_id"])
-        if prior is not None:
-            if prior["event_hash"] != event_hash:
-                raise Conflict("event_id already used for a different confirmation", code="EVENT_ID_REUSED")
-            acct = one(conn, "SELECT * FROM servicing_account WHERE tenant_id = :t AND boarding_event_id = :e", t=ctx.tenant_id, e=event["event_id"])
-            return 200, {"event_id": event["event_id"], "servicing_account": account_view(acct), "idempotent_replay": True, "release_allowed": False}
-
+        if replay := _replay(conn, ctx.tenant_id, event["event_id"], event_hash):
+            return 200, replay
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+        if replay := _replay(conn, ctx.tenant_id, event["event_id"], event_hash):  # delivered while this one waited for the loan
+            return 200, replay
         if loan["readiness"] != "READY_FOR_EXTERNAL_REVIEW":
             raise Conflict("only a loan that is ready for external review can be boarded", code="LOAN_NOT_READY",
                            details={"readiness": loan["readiness"]})
@@ -222,13 +230,16 @@ def ingest(ctx: Ctx, registry: IssuerRegistry, event: dict[str, Any]) -> tuple[i
 
         terms_snap = rec["snapshot"]["loan"]
         now = clock.iso()
-        insert(conn, "external_closing_event", {
-            "tenant_id": ctx.tenant_id, "event_id": event["event_id"], "loan_id": loan_id, "issuer": att["issuer"], "key_id": att["key_id"],
-            "is_synthetic_demo": 1 if att["is_synthetic_demo"] else 0, "final_loan_version": event["final_approved_loan_version"],
-            "final_cd_state_digest": event["final_cd_state_digest"], "confirmed_at": att["confirmed_at_utc"], "event_hash": event_hash,
-            "event_json": dumps(event), "signature": att["signature_ed25519"], "signature_verified": 1,
-            "received_by": ctx.principal.principal_id, "received_at": now,
-        })
+        try:
+            insert(conn, "external_closing_event", {
+                "tenant_id": ctx.tenant_id, "event_id": event["event_id"], "loan_id": loan_id, "issuer": att["issuer"], "key_id": att["key_id"],
+                "is_synthetic_demo": 1 if att["is_synthetic_demo"] else 0, "final_loan_version": event["final_approved_loan_version"],
+                "final_cd_state_digest": event["final_cd_state_digest"], "confirmed_at": att["confirmed_at_utc"], "event_hash": event_hash,
+                "event_json": dumps(event), "signature": att["signature_ed25519"], "signature_verified": 1,
+                "received_by": ctx.principal.principal_id, "received_at": now,
+            })
+        except IntegrityError as exc:  # another loan's delivery took this event_id while this one was running
+            raise Conflict("event_id already used for a different confirmation", code="EVENT_ID_REUSED") from exc
         due = first_due_date(loan["closing_date"])
         pi = int(terms_snap["payment_minor"])
         escrow = rec["monthly_escrow_minor"] or 0

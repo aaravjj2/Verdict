@@ -8,10 +8,12 @@ calculations, and audit infrastructure. No parallel backend.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Connection
 
+from ..arbiter.rules import PAYMENT_SLACK_MINOR, payment_problem
 from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Invalid, NotFound
 from ..policy.firewall import authorize_loan
@@ -98,6 +100,13 @@ def create_offer(
             conn, "SELECT 1 AS x FROM artifact WHERE tenant_id = :t AND loan_id = :l AND artifact_id = :a",
             t=ctx.tenant_id, l=loan_id, a=source_artifact_id) is None:
         raise NotFound("document not found on this loan")
+    problem = payment_problem(principal_minor, Decimal(note_rate_pct), monthly_payment_minor, term_months)
+    if problem:
+        raise Invalid(problem, code="PAYMENT_DOES_NOT_REPAY")
+    # 0 means not supplied. Payments are quoted rounded, so each may be off by the same slack as the payment itself.
+    if total_of_payments_minor and abs(total_of_payments_minor - monthly_payment_minor * term_months) > PAYMENT_SLACK_MINOR * term_months:
+        raise Invalid("The total of payments does not match the monthly payment times the number of months.",
+                      code="TOTAL_OF_PAYMENTS_MISMATCH")
     offer_id = _new_offer_id()
     now = clock.iso()
     cash_required = cash_required_at_closing_minor
@@ -336,6 +345,7 @@ def update_question_status(
     if status not in QUESTION_STATUSES:
         raise Invalid(f"invalid status: {status}")
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, q["loan_id"])
+    q = get_question(conn, ctx.tenant_id, question_id)  # again: another change may have committed while we waited
     execute(conn, """
         UPDATE financial_question SET status = :s, updated_at = :n
         WHERE question_id = :q AND tenant_id = :t

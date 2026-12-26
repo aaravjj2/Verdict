@@ -87,7 +87,6 @@ def _create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
         if request.purpose == "CLOSING":  # a comparison case is never checked
             _require_rules(conn, request.terms.closing_date)
             _require_repaying_payment(request.terms)
-        one(conn, "SELECT tenant_id FROM tenant WHERE tenant_id = :t" + ctx.db.for_update(), t=ctx.tenant_id)
         if one(conn, "SELECT 1 FROM loan WHERE tenant_id = :t AND external_ref = :r",
                t=ctx.tenant_id, r=request.external_ref):
             raise Conflict("a loan with this reference already exists", code="LOAN_REF_EXISTS")

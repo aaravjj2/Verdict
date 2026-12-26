@@ -83,7 +83,8 @@ def test_transaction_input_is_bounded(env, path, body):
 
 def test_transaction_limits_are_inclusive(env):
     offer = env.client.post(LOAN + "/offers", headers=CLOSER, json={
-        **OFFER, "lender_name": "a" * 200, "principal_minor": 999_999_999_999, "term_months": 600})
+        **OFFER, "lender_name": "a" * 200, "principal_minor": 999_999_999_999, "term_months": 600,
+        "monthly_payment_minor": 5_637_168_866})
     assert offer.status_code == 201, offer.text
     question = env.client.post(LOAN + "/questions", headers=CLOSER, json={**QUESTION, "question_text": "a" * 4000})
     assert question.status_code == 201, question.text

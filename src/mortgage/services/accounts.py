@@ -50,7 +50,9 @@ def admit_authentication(db, client_address):
 
 
 def lock_org(conn, db, tenant_id):
-    row = one(conn, "SELECT * FROM tenant WHERE tenant_id = :t AND operation_mode = 'workspace'" + db.for_update(), t=tenant_id)
+    # NO KEY: a member who holds their own membership can still insert rows that reference the organization.
+    lock = "" if db.is_sqlite else " FOR NO KEY UPDATE"
+    row = one(conn, "SELECT * FROM tenant WHERE tenant_id = :t AND operation_mode = 'workspace'" + lock, t=tenant_id)
     if row is None:
         raise NotFound("workspace organization not found")
     return row

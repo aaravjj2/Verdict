@@ -288,10 +288,10 @@ def create_case(ctx: Ctx, body: dict[str, Any], idem_key: str | None) -> tuple[i
         raise blocked
     with ctx.db.tx() as conn:
         report = one(conn, "SELECT * FROM hardship_report WHERE tenant_id = :t AND report_id = :r", t=ctx.tenant_id, r=body["hardship_report_id"])
-        acct = _account(conn, ctx, report["servicing_account_id"], lock=True)
-        prior = idempotency.lookup(conn, ctx, idem_key, req_hash)
+        prior = idempotency.lookup(conn, ctx, idem_key, req_hash)  # locks the membership: before the account, as everywhere
         if prior:
             return prior
+        acct = _account(conn, ctx, report["servicing_account_id"], lock=True)
         dpd = acct["days_past_due"]  # re-read under the lock; the policy is checked again against it
         if trigger == "DELINQUENCY_EARLY_INTERVENTION" and dpd < 30:
             raise PolicyDenied("delinquency changed; early intervention needs 30+ days past due", code="POLICY_D2_1_01")
@@ -488,7 +488,9 @@ def draft_outreach(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
                            code="PROMISE_LANGUAGE_BLOCKED", details={"blocked_terms": blocked})
     with ctx.db.tx() as conn:
         c = _case(conn, ctx, body["case_id"])
-        acct = _account(conn, ctx, c["servicing_account_id"])
+        # Locked, so a withdrawal that is committing is seen. Account first, as when a case is reviewed.
+        acct = _account(conn, ctx, c["servicing_account_id"], lock=True)
+        c = _case(conn, ctx, body["case_id"], lock=True)
         if c["status"] == "CLOSED":
             raise Conflict("this case is closed", code="CASE_CLOSED")
         if c["trigger_type"] != "BORROWER_INITIATED_INBOUND" and acct["days_past_due"] < 30:
