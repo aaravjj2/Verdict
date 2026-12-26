@@ -172,3 +172,8 @@ def test_bad_credits_and_unrepresentable_deadlines_are_refused():
         check_bill([row], credit_final="100", cure_in_credit="-20")
     with pytest.raises(Invalid):
         check_bill([row], closing_date=date.max)
+
+
+def test_a_property_tax_estimated_at_nothing_counts_as_left_out():
+    blank, zero = (check_bill([line("property_tax", e, "1200", "Property taxes")]) for e in ("", "0"))
+    assert zero["owed_minor"] == blank["owed_minor"] == 120_000
