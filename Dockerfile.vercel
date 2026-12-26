@@ -20,7 +20,7 @@ COPY --from=build --chown=verdict:verdict /app /app
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production DEMO_MODE=false SHOWCASE_MODE=true SERVE_FRONTEND=true STATIC_DEMO_TOKENS=false FRONTEND_HOME=/ \
     EMBED_WORKER=true ARTIFACT_STORE=database ARTIFACT_DIR=/tmp/verdict/artifacts \
-    SESSION_CREATION_PER_MINUTE=6 SESSIONS_PER_HOUR=120 MAX_ACTIVE_SESSIONS=200 MAX_ARTIFACTS_PER_TENANT=25
+    SESSION_CREATION_PER_MINUTE=6 SESSIONS_PER_HOUR=240 MAX_ACTIVE_SESSIONS=200 MAX_ARTIFACTS_PER_TENANT=25
 # The limits are those of deploy/showcase.env.example, and fewer uploads: a free database holds 1 GB and nothing is deleted.
 USER verdict
 # Vercel names the public host. DATABASE_URL is Neon's pooled address: many copies of this container share its connections.

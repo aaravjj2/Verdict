@@ -11,6 +11,7 @@ This is synthetic role switching for a demo sandbox, not identity verification.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -177,25 +178,30 @@ def _lock_admission(conn: Connection) -> None:
 def _admit_session_conn(conn: Connection, settings: Settings, client: str) -> datetime:
     _lock_admission(conn)
     now = clock.now()
-    minute = clock.iso(now.replace(second=0, microsecond=0))
-    hour = clock.iso(now.replace(minute=0, second=0, microsecond=0))
+    minute_start = now.replace(second=0, microsecond=0)
+    hour_start = now.replace(minute=0, second=0, microsecond=0)
+    minute = clock.iso(minute_start)
+    hour = clock.iso(hour_start)
     who = token_digest(client)[:16]
     # Places are held for hours, so one client that never stops asking gets an eighth of the hour's admissions.
     share = max(settings.sessions_per_hour // 8, settings.session_creation_per_minute)
-    windows = ((f"session:client:{who}", minute, settings.session_creation_per_minute, "per minute from this client"),
-               (f"session:client-hour:{who}", hour, share, "per hour from this client"),
-               ("session:all", hour, settings.sessions_per_hour, "per hour"))
-    for bucket, start, limit, label in windows:
+    next_minute, next_hour = minute_start + timedelta(minutes=1), hour_start + timedelta(hours=1)
+    windows = ((f"session:client:{who}", minute, next_minute, settings.session_creation_per_minute, "client", "per minute from this client"),
+               (f"session:client-hour:{who}", hour, next_hour, share, "client", "per hour from this client"),
+               ("session:all", hour, next_hour, settings.sessions_per_hour, "all", "per hour"))
+    for bucket, start, end, limit, scope, label in windows:
+        retry_after = max(1, math.ceil((end - now).total_seconds()))
+        details = {"limit": limit, "scope": scope, "retry_after_seconds": retry_after}
         if limit <= 0:
-            raise RateLimited(f"too many new sessions {label}; try again shortly", details={"limit": limit})
+            raise RateLimited(f"too many new sessions {label}; try again shortly", details=details)
         execute(conn, """INSERT INTO rate_window (bucket, window_start, hits) VALUES (:b, :w, 1)
                          ON CONFLICT (bucket, window_start) DO UPDATE SET hits = rate_window.hits + 1""", b=bucket, w=start)
         if one(conn, "SELECT hits FROM rate_window WHERE bucket = :b AND window_start = :w", b=bucket, w=start)["hits"] > limit:
-            raise RateLimited(f"too many new sessions {label}; try again shortly", details={"limit": limit})
+            raise RateLimited(f"too many new sessions {label}; try again shortly", details=details)
     active = one(conn, "SELECT COUNT(*) AS n FROM demo_session WHERE expires_at > :n AND ended_at IS NULL", n=clock.iso(now))["n"]
     if active >= settings.max_active_sessions:
         raise RateLimited("the sandbox is at its session capacity; try again later", code="SESSION_CAPACITY",
-                          details={"limit": settings.max_active_sessions})
+                          details={"limit": settings.max_active_sessions, "scope": "all"})
     return now
 
 

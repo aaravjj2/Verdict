@@ -128,7 +128,7 @@ def test_a_spare_keeps_to_the_admission_limit(hosted, monkeypatch):
 def test_one_client_cannot_take_everybodys_places(hosted, monkeypatch):
     """With the limits of deploy/showcase.env.example. A script that keeps asking must leave room for other visitors."""
     _, db, settings = hosted
-    limits = replace(settings, session_creation_per_minute=6, sessions_per_hour=120, max_active_sessions=200)
+    limits = replace(settings, session_creation_per_minute=6, sessions_per_hour=240, max_active_sessions=200)
     start = clock.now().replace(minute=0, second=0, microsecond=0)
     taken = 0
     for minute in range(60):
@@ -139,8 +139,80 @@ def test_one_client_cannot_take_everybodys_places(hosted, monkeypatch):
                 taken += 1
             except RateLimited:
                 break
-    assert taken == 15
+    assert taken == 30
     showcase.sessions.admit_session(db, limits, "198.51.100.7")
+
+
+def test_admit_session_reports_scope_and_retry_after_without_header(tmp_path, database_url, monkeypatch):
+    settings = Settings(database_url=database_url, artifact_dir=tmp_path / "artifacts", demo_mode=False, showcase_mode=True,
+                        serve_frontend=False, public_origin=ORIGIN, view_url_secret=b"showcase-test-secret-0123456789abcdef",
+                        session_creation_per_minute=1, sessions_per_hour=240, max_active_sessions=200)
+    db = Database(settings.database_url)
+    db.migrate()
+    monkeypatch.setattr(showcase, "_start_seed", lambda *args: None)
+    try:
+        base_time = clock.now().replace(minute=10, second=20, microsecond=0)
+        monkeypatch.setattr(clock, "now", lambda: base_time)
+
+        # Per-client minute window: limit, scope="client", whole seconds until minute ends (ceil).
+        showcase.sessions.admit_session(db, settings, "203.0.113.10")
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, settings, "203.0.113.10")
+        assert exc.value.code == "RATE_LIMITED"
+        assert exc.value.details == {"limit": 1, "scope": "client", "retry_after_seconds": 40}
+
+        # Fractional second near the end of the minute rounds up and clamps to at least 1.
+        near_end = base_time.replace(second=59, microsecond=500_000)
+        monkeypatch.setattr(clock, "now", lambda: near_end)
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, settings, "203.0.113.10")
+        assert exc.value.details == {"limit": 1, "scope": "client", "retry_after_seconds": 1}
+
+        # HTTP 429 from GET /v1/demo/workspace carries the structured details and no Retry-After header.
+        client = TestClient(create_app(settings, db), base_url=ORIGIN, client=("203.0.113.10", 50000))
+        res = client.get("/v1/demo/workspace")
+        assert res.status_code == 429
+        assert "retry-after" not in {k.lower() for k in res.headers}
+        assert res.json()["details"] == {"limit": 1, "scope": "client", "retry_after_seconds": 1}
+
+        # Per-client hour window: share = max(24 // 8, 2) = 3.
+        hour_limits = replace(settings, session_creation_per_minute=2, sessions_per_hour=24)
+        monkeypatch.setattr(clock, "now", lambda: base_time)
+        showcase.sessions.admit_session(db, hour_limits, "203.0.113.11")
+        showcase.sessions.admit_session(db, hour_limits, "203.0.113.11")
+        min_11 = base_time.replace(minute=11, second=0, microsecond=0)
+        monkeypatch.setattr(clock, "now", lambda: min_11)
+        showcase.sessions.admit_session(db, hour_limits, "203.0.113.11")
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, hour_limits, "203.0.113.11")
+        assert exc.value.code == "RATE_LIMITED"
+        assert exc.value.details == {"limit": 3, "scope": "client", "retry_after_seconds": 49 * 60}
+
+        # Global hourly window: scope="all".
+        all_limits = replace(settings, session_creation_per_minute=6, sessions_per_hour=2)
+        min_12 = base_time.replace(minute=12, second=30, microsecond=0)
+        monkeypatch.setattr(clock, "now", lambda: min_12)
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, all_limits, "203.0.113.12")
+        assert exc.value.code == "RATE_LIMITED"
+        assert exc.value.details == {"limit": 2, "scope": "all", "retry_after_seconds": 47 * 60 + 30}
+
+        # limit <= 0 also includes scope and retry_after_seconds.
+        monkeypatch.setattr(clock, "now", lambda: base_time)
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, replace(settings, session_creation_per_minute=0), "203.0.113.13")
+        assert exc.value.details == {"limit": 0, "scope": "client", "retry_after_seconds": 40}
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, replace(settings, session_creation_per_minute=1, sessions_per_hour=0), "203.0.113.14")
+        assert exc.value.details == {"limit": 0, "scope": "all", "retry_after_seconds": 49 * 60 + 40}
+
+        # SESSION_CAPACITY gets scope="all" and no retry_after_seconds.
+        with pytest.raises(RateLimited) as exc:
+            showcase.sessions.admit_session(db, replace(settings, session_creation_per_minute=6, max_active_sessions=0), "203.0.113.15")
+        assert exc.value.code == "SESSION_CAPACITY"
+        assert exc.value.details == {"limit": 0, "scope": "all"}
+    finally:
+        db.engine.dispose()
 
 
 def test_old_and_failed_spares_are_retired_and_only_so_many_are_kept(hosted, monkeypatch):

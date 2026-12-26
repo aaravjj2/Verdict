@@ -45,6 +45,8 @@ SPARE_LIFE = timedelta(hours=6)  # its dates and history should still look recen
 SPARE_CHECK_SECONDS = 3
 _SEEDING: set[str] = set()
 _SEEDING_LOCK = threading.Lock()
+_RENEWING: set[str] = set()
+_RENEWING_LOCK = threading.Lock()
 
 
 def _passphrase(settings: Settings, visit_id: str, key: str) -> str:
@@ -181,21 +183,69 @@ def _with_secrets(settings: Settings, visit_id: str, manifest: dict[str, Any]) -
     return {**manifest, "personas": people, "seeder": seeder_pass(settings, visit_id)}
 
 
-def _renew_lapsed_correction(db: Database, settings: Settings, visit: dict[str, Any], manifest: dict[str, Any]) -> None:
-    """A visit outlives the one-hour approval window, so the approver would otherwise find nothing to decide."""
-    loan_id = next(c["loan_id"] for c in manifest["cases"] if c["stage"] == "approval")
+def _renewal_needed(db: Database, visit: dict[str, Any], manifest: dict[str, Any]) -> bool:
+    """True only when a ready, unexpired visit has a lapsed approval correction on an unchanged case."""
+    if visit["status"] != "ready" or clock.iso() >= visit["expires_at"]:
+        return False
+    loan_id = next((c["loan_id"] for c in manifest.get("cases", []) if c.get("stage") == "approval"), None)
+    if loan_id is None:
+        return False
     with db.read() as conn:
-        latest = one(conn, "SELECT status, expires_at FROM proposal WHERE tenant_id = :t AND loan_id = :l "
-                           "ORDER BY created_at DESC LIMIT 1", t=visit["tenant_id"], l=loan_id)
+        latest = one(conn, """SELECT p.status, p.expires_at, p.expected_version, l.current_version
+                              FROM proposal p JOIN loan l ON l.tenant_id = p.tenant_id AND l.loan_id = p.loan_id
+                              WHERE p.tenant_id = :t AND p.loan_id = :l
+                              ORDER BY p.created_at DESC LIMIT 1""",
+                     t=visit["tenant_id"], l=loan_id)
     # The worker marks a lapsed correction EXPIRED within seconds, so most are no longer PENDING_REVIEW here.
-    if latest is None or latest["status"] not in ("PENDING_REVIEW", "EXPIRED") or latest["expires_at"] >= clock.iso():
-        return
+    return (latest is not None
+            and latest["status"] in ("PENDING_REVIEW", "EXPIRED")
+            and latest["expires_at"] < clock.iso()
+            and latest["expected_version"] == latest["current_version"])
+
+
+def _renew(settings: Settings, visit_id: str, manifest: dict[str, Any]) -> None:
     base = settings.showcase_seed_base or "http://127.0.0.1:8000"
     try:
         demo_workspace.renew_lapsed_correction(base, settings.public_origin or base,
-                                               _with_secrets(settings, visit["visit_id"], manifest), accounts.COOKIE)
-    except Exception as error:  # entry still works; the approver sees that nothing is waiting
+                                               _with_secrets(settings, visit_id, manifest), accounts.COOKIE)
+    except Exception as error:  # entry and workspace reads still work; the approver sees that nothing is waiting
         log.warning("showcase correction was not renewed: %s", error)
+    finally:
+        with _RENEWING_LOCK:
+            _RENEWING.discard(visit_id)
+
+
+def _renew_lapsed_correction(db: Database, settings: Settings, visit: dict[str, Any], manifest: dict[str, Any]) -> None:
+    """A visit outlives the one-hour approval window, so the approver would otherwise find nothing to decide."""
+    if _renewal_needed(db, visit, manifest):
+        _renew(settings, visit["visit_id"], manifest)
+
+
+def renew_in_background(db: Database, settings: Settings, visit: dict[str, Any]) -> bool:
+    """Start at most one background renewal for a ready, unexpired visit without slowing or failing the read."""
+    visit_id = visit.get("visit_id")
+    if not visit_id or visit["status"] != "ready" or clock.iso() >= visit["expires_at"]:
+        return False
+    try:
+        manifest = loads(visit["manifest_json"] or "{}")
+        if not _renewal_needed(db, visit, manifest):
+            return False
+        with _RENEWING_LOCK:
+            if visit_id in _RENEWING:
+                return False
+            _RENEWING.add(visit_id)
+        try:
+            thread = threading.Thread(target=_renew, args=(settings, visit_id, manifest),
+                                      name=f"showcase-renew-{visit_id}", daemon=True)
+            thread.start()
+        except Exception:
+            with _RENEWING_LOCK:
+                _RENEWING.discard(visit_id)
+            raise
+        return True
+    except Exception as error:  # workspace reads must never fail because of renewal
+        log.warning("showcase renewal was not started: %s", error)
+        return False
 
 
 def _public_prefix(settings: Settings) -> str:

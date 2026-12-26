@@ -50,7 +50,7 @@ Read this before relying on Verdict. Last checked against the code and test runs
 
 This version is at <https://verdict-closing.vercel.app> since 25 December 2026, on free plans. When many visitors
 arrive at once, some wait: of five at the same moment, four waited about 31 seconds.
-One internet connection can open 15 workspaces an hour (120 for everyone together); after that the page says the
+One internet connection can open 30 workspaces an hour (240 for everyone together); after that the page says the
 demonstration is busy and tries again by itself.
 
 ## Running it

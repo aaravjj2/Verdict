@@ -1240,6 +1240,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             account_routes.guard_account_selection(db, request)
             visit, token = showcase.current_or_new(db, settings, request.cookies.get(showcase.VISIT_COOKIE),
                                                    request.client.host if request.client else "unknown")
+            if token is None and visit["status"] == "ready":
+                current = account_routes.browser_identity(db, request)
+                if current is not None and current.tenant_id == visit["tenant_id"] and current.role == "approver":
+                    showcase.renew_in_background(db, settings, visit)
             response = JSONResponse(current_cases(db, showcase.public_view(visit)), headers={"Cache-Control": "no-store"})
             if token:
                 showcase.set_visit_cookie(response, token, settings)
