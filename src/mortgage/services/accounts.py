@@ -203,6 +203,7 @@ def accept(db, invitation_code, password, old_browser_token):
     hashed = digest_password(password, salt)
     with db.tx() as conn:
         lock_org(conn, db, row["tenant_id"])
+        revoke_other_browser(conn, old_browser_token, row["tenant_id"], row["principal_id"])
         member = lock_member(conn, db, row["tenant_id"], row["principal_id"])
         current = one(conn, "SELECT * FROM workspace_invitation WHERE token_hash = :h" + db.for_update(), h=digest)
         if not _redeemable(current) or (current["purpose"] == "reset" and not member["active"]):
@@ -231,6 +232,7 @@ def login(db, tenant_id, subject, password, old_browser_token):
     if row is None or not hmac.compare_digest(row["password_hash"], candidate):
         raise Unauthenticated("invalid workspace credentials")
     with db.tx() as conn:
+        revoke_other_browser(conn, old_browser_token, tenant_id, row["principal_id"])
         member = lock_member(conn, db, tenant_id, row["principal_id"])
         current = one(conn, "SELECT password_hash FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
                       t=tenant_id, p=row["principal_id"])
@@ -243,6 +245,14 @@ def revoke_browser(conn, browser_token):
     if browser_token and browser_token.startswith("web_"):
         execute(conn, "UPDATE credential SET revoked = 1 WHERE token_hash = :h AND kind = 'session'",
                 h=sessions.token_digest(browser_token))
+
+
+def revoke_other_browser(conn, browser_token, tenant_id, principal_id):
+    """Someone else's session in this browser is ended before this member is locked: their own change to this
+    member holds that credential first. This member's own session waits for the membership, as every write does."""
+    if not one(conn, "SELECT 1 FROM credential WHERE token_hash = :h AND tenant_id = :t AND principal_id = :p",
+               h=sessions.token_digest(browser_token or ""), t=tenant_id, p=principal_id):
+        revoke_browser(conn, browser_token)
 
 
 def organization(ctx):
@@ -271,9 +281,9 @@ def change_member(ctx, principal_id, role, active, revoke_sessions, expect_unreg
 
     with ctx.db.tx() as conn:
         require_admin(conn, ctx)
+        member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
         if active is False:
             tasks.lock_open_request_loans(conn, ctx, principal_id)
-        member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
         # accept() takes the same organization lock, so nobody can join between this read and the change.
         if expect_unregistered and one(conn, "SELECT 1 FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
                                        t=ctx.tenant_id, p=principal_id):

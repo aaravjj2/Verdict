@@ -65,6 +65,7 @@ def _create_digest(request: LoanCreate) -> str:
 
 
 def _require_active_demo_session(conn: Connection, ctx: Ctx) -> None:
+    idempotency.lock_caller(conn, ctx)
     session = one(conn, """SELECT expires_at, ended_at FROM demo_session WHERE tenant_id = :t"""
                   + ctx.db.for_update(), t=ctx.tenant_id)
     if session is None or session["ended_at"] is not None or session["expires_at"] <= clock.iso():

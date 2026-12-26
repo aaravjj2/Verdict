@@ -13,14 +13,19 @@ if TYPE_CHECKING:
     from .loans import Ctx
 
 
+def lock_caller(conn: Connection, ctx: "Ctx") -> None:
+    """A membership comes before the demo session and the loan, so a writer that needs either calls this first."""
+    if not ctx.db.is_sqlite:
+        one(conn, "SELECT principal_id FROM membership WHERE tenant_id = :t AND principal_id = :p FOR UPDATE",
+            t=ctx.tenant_id, p=ctx.principal.principal_id)
+
+
 def lookup(conn: Connection, ctx: "Ctx", key: str, request_hash: str) -> tuple[int, dict[str, Any]] | None:
     if not key or len(key) > 200:
         raise Conflict("invalid Idempotency-Key", code="IDEMPOTENCY_KEY_INVALID")
     # Serialize a member's key lookup and resulting write, including the first
     # request, when no idempotency row exists to lock. SQLite serializes writers.
-    if not ctx.db.is_sqlite:
-        one(conn, "SELECT principal_id FROM membership WHERE tenant_id = :t AND principal_id = :p FOR UPDATE",
-            t=ctx.tenant_id, p=ctx.principal.principal_id)
+    lock_caller(conn, ctx)
     row = one(conn, "SELECT * FROM idempotency_record WHERE tenant_id = :t AND principal_id = :p AND idem_key = :k",
               t=ctx.tenant_id, p=ctx.principal.principal_id, k=key)
     if row is None:

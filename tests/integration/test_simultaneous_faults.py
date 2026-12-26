@@ -12,7 +12,8 @@ from sqlalchemy import event
 from mortgage import organizations
 from mortgage.api.app import create_app
 from mortgage.db import Settings, all_rows, execute, insert, loads, one
-from mortgage.services import accounts
+from mortgage.services import accounts, audit, sessions
+from mortgage.services.loans import Ctx, lock_loan
 from tests.conftest import CLOSER
 from tests.integration.test_prd_backend import LOAN, SAM, boarded, future_utc, intake, post, ready_for_external_review, simulate
 
@@ -212,3 +213,195 @@ def test_an_offers_total_of_payments_must_match_its_payment(env, off_by, status)
 
 def test_an_offer_may_leave_the_total_of_payments_out(env):
     assert offer(env, total_of_payments_minor=0).status_code == 201
+
+
+# --- one lock order: tenant, membership, credential, demo_session, loan, audit chain -----------------------------
+
+PASSWORD = "synthetic-passphrase"
+
+
+def as_ctx(db, token):
+    with db.read() as conn:
+        principal = sessions.resolve_token(conn, token, demo_mode=False)
+    return Ctx(db, Settings(str(db.engine.url), None, False, b"test-only"), principal, "corr-test")
+
+
+@pytest.fixture
+def staffed(workspace):
+    """A workspace with an administrator, a loan and one request waiting for an insurance partner."""
+    db, org, closer, client = workspace
+    code = accounts.bootstrap_admin(db, org, "admin", "Admin")["invitation_code"]
+    admin_token, _ = accounts.accept(db, code, PASSWORD, None)
+    partner = organizations.enroll(db, org, "ivy", "Ivy", "insurance_peer", 24)
+    bearer = lambda who: {"Authorization": f"Bearer {who['token']}"}  # noqa: E731
+    terms = {"closing_date": "2026-12-31", "principal_minor": 40000000, "note_rate_pct": "7.000", "payment_minor": 266121,
+             "term_months": 360}
+    made = client.post("/v1/loans", headers={**bearer(closer), "Idempotency-Key": "l"}, json={"external_ref": "SYN-1", "terms": terms})
+    loan_id = made.json()["loan_id"]
+    task = client.post(f"/v1/loans/{loan_id}/tasks", headers=bearer(closer),
+                       json={"kind": "INSURANCE_BINDER", "assignee_principal_id": partner["principal_id"]})
+    assert task.status_code == 201, task.text
+    task_id = task.json()["task_id"]
+    submit = lambda: client.post(f"/v1/tasks/{task_id}/submissions", headers={**bearer(partner), "Idempotency-Key": "s"},  # noqa: E731
+                                 json={"fields": {"binder_status": "PENDING"}})
+    revoke = lambda: client.post(f"/v1/tasks/{task_id}/access/revoke", headers=bearer(closer), json={})  # noqa: E731
+    return {"db": db, "org": org, "closer": closer, "partner": partner, "admin": admin_token, "loan_id": loan_id,
+            "client": client, "submit": submit, "revoke": revoke}
+
+
+@pytest.mark.parametrize("how", ["revoke", "deactivate"])
+def test_removing_a_partner_while_they_answer_does_not_deadlock(staffed, how):
+    db, partner = staffed["db"], staffed["partner"]["principal_id"]
+    if how == "revoke":
+        remove = lambda: staffed["revoke"]().status_code  # noqa: E731
+    else:
+        def remove():
+            accounts.change_member(as_ctx(db, staffed["admin"]), partner, None, False, False)
+            return 200
+    with db.tx() as conn:  # both wait for the loan; the removal is first in the queue
+        lock_loan(conn, db, staffed["org"], staffed["loan_id"])
+        removing, answering = start(remove), start(staffed["submit"])
+    removed, answer = finish(*removing), finish(*answering)
+    assert removed == 200, removed
+    # The removal committed first, so the answer is refused.
+    assert answer.status_code == (404 if how == "revoke" else 401), answer.text
+
+
+def test_signing_in_over_an_administrators_session_does_not_deadlock(staffed):
+    db, org, token = staffed["db"], staffed["org"], staffed["admin"]
+    admin = as_ctx(db, token)
+    code = accounts.invite_staff(admin, "second", "Second", "closer")
+    accounts.accept(db, code["invitation_code"], PASSWORD, None)
+    with db.tx() as conn:  # require_admin, then the member being changed
+        accounts.require_admin(conn, admin)
+        running = start(lambda: accounts.login(db, org, "second", PASSWORD, token))
+        accounts.lock_member(conn, db, org, code["principal_id"])
+    result = finish(*running)
+    assert isinstance(result, tuple), result
+    with db.read() as conn:
+        assert one(conn, "SELECT revoked FROM credential WHERE token_hash = :h", h=sessions.token_digest(token))["revoked"] == 1
+
+
+def test_accepting_an_invitation_over_the_inviters_session_does_not_deadlock(staffed):
+    db, org = staffed["db"], staffed["org"]
+    code = accounts.invite_staff(as_ctx(db, staffed["admin"]), "second", "Second", "closer")["invitation_code"]
+    token, _ = accounts.accept(db, code, PASSWORD, None)
+    closer = as_ctx(db, token)
+    invited = accounts.invite_counterparty(closer, staffed["loan_id"],
+                                           {"kind": "INSURANCE_BINDER", "display_name": "Ina", "expires_in_seconds": 3600}, "i")
+    with db.tx() as conn:  # revoke_access: the closer's own rows, then the partner's membership
+        sessions.verify_workspace_credential(conn, closer.principal, lock=True)
+        running = start(lambda: accounts.accept(db, invited["invitation_code"], PASSWORD, token))
+        with db.read() as other:
+            peer = one(other, "SELECT principal_id FROM membership WHERE tenant_id = :t AND task_scope_id = :k",
+                       t=org, k=invited["task_id"])["principal_id"]
+        accounts.lock_member(conn, db, org, peer)
+    result = finish(*running)
+    assert isinstance(result, tuple), result
+
+
+@pytest.fixture
+def visit(pg):
+    made = sessions.create_session(pg.db, pg.settings)
+    who = {i["base_id"]: i for i in made["identities"]}
+    headers = {"Authorization": f"Bearer {who['closer-ana']['token']}"}
+    client = soft(pg)
+    terms = {"closing_date": "2026-12-31", "principal_minor": 40000000, "note_rate_pct": "7.000", "payment_minor": 266121,
+             "term_months": 360}
+    loan_id = made["loans"][0]["loan_id"]
+    return {
+        "db": pg.db, "tenant": made["tenant_id"], "session": made["session_id"], "closer": who["closer-ana"]["principal_id"],
+        "create": lambda ref="SYN-1": client.post("/v1/loans", headers={**headers, "Idempotency-Key": ref},
+                                                  json={"external_ref": ref, "terms": terms}),
+        "edit": lambda made: client.patch(f"/v1/loans/{made}", headers={**headers, "Idempotency-Key": "e"},
+                                          json={"expected_version": 1, "terms": {**terms, "closing_date": "2026-12-30"}}),
+        "task": lambda: client.post(f"/v1/loans/{loan_id}/tasks", headers={**headers, "Idempotency-Key": "t"}, json={
+            "kind": "INSURANCE_BINDER", "assignee_principal_id": who["insurer-ivy"]["principal_id"]}),
+    }
+
+
+@pytest.mark.parametrize("draft", ["create", "edit"])
+def test_a_demo_draft_and_a_new_request_do_not_deadlock(visit, draft):
+    db = visit["db"]
+    if draft == "create":
+        write, expected = visit["create"], 201
+    else:
+        loan_id = visit["create"]().json()["loan_id"]
+        write, expected = (lambda: visit["edit"](loan_id)), 200
+    with db.tx() as conn:
+        one(conn, "SELECT 1 AS x FROM demo_session WHERE tenant_id = :t FOR UPDATE", t=visit["tenant"])
+        writing, requesting = start(write), start(visit["task"])  # the draft is first in line for the session
+    a, b = finish(*requesting), finish(*writing)
+    assert (a.status_code, b.status_code) == (201, expected), (a.text, b.text)
+
+
+def test_retiring_a_session_does_not_deadlock_with_a_request_still_running(pg, visit):
+    db = visit["db"]
+    with db.tx() as conn:
+        accounts.lock_member(conn, db, visit["tenant"], visit["closer"])
+        requesting = start(visit["task"])  # authenticated while the session was still live
+        with db.tx() as later:
+            past = "2000-01-01T00:00:00Z"
+            execute(later, "UPDATE demo_session SET expires_at = :n WHERE session_id = :s", n=past, s=visit["session"])
+            execute(later, "UPDATE credential SET expires_at = :n WHERE tenant_id = :t", n=past, t=visit["tenant"])
+        sweeping = start(pg.worker.sweep_sessions)
+    r, swept = finish(*requesting), finish(*sweeping)
+    assert r.status_code == 201 and isinstance(swept, dict), (r.text, swept)
+    pg.worker.sweep_sessions()  # nothing holds the rows now
+    with db.read() as conn:
+        assert one(conn, "SELECT ended_at FROM demo_session WHERE session_id = :s", s=visit["session"])["ended_at"]
+
+
+def test_revoking_a_demo_partner_while_they_answer_does_not_deadlock(pg):
+    made = sessions.create_session(pg.db, pg.settings)
+    who = {i["base_id"]: {"Authorization": f"Bearer {i['token']}"} for i in made["identities"] if "token" in i}
+    ivy = next(i["principal_id"] for i in made["identities"] if i["base_id"] == "insurer-ivy")
+    loan_id, client = made["loans"][0]["loan_id"], soft(pg)
+    task_id = client.post(f"/v1/loans/{loan_id}/tasks", headers=who["closer-ana"],
+                          json={"kind": "INSURANCE_BINDER", "assignee_principal_id": ivy}).json()["task_id"]
+    with pg.db.tx() as conn:
+        lock_loan(conn, pg.db, made["tenant_id"], loan_id)
+        revoking = start(lambda: client.post(f"/v1/tasks/{task_id}/access/revoke", headers=who["closer-ana"], json={}))
+        answering = start(lambda: client.post(f"/v1/tasks/{task_id}/submissions",
+                                              headers={**who["insurer-ivy"], "Idempotency-Key": "s"},
+                                              json={"fields": {"binder_status": "PENDING"}}))
+    a, b = finish(*revoking), finish(*answering)
+    assert (a.status_code, b.status_code) == (200, 404), (a.text, b.text)
+
+
+def test_a_blocked_proposal_takes_the_loan_before_the_audit_chain(pg):
+    client, chain = soft(pg), audit.chain_id_for("tenant-demo", LOAN)
+    body = {"action_type": "CHANGE_PAYMENT_DESTINATION", "ops": [], "expected_version": 1}
+    head = pg.db.tx()
+    one(head.__enter__(), "SELECT 1 AS x FROM audit_chain_head WHERE chain_id = :c FOR UPDATE", c=chain)
+    running = start(lambda: client.post(f"/v1/loans/{LOAN}/proposals", headers=CLOSER, json=body))
+
+    def writer():  # any other write: the loan, then the chain
+        with pg.db.tx() as conn:
+            lock_loan(conn, pg.db, "tenant-demo", LOAN)
+            thread.join(1.5)
+            audit.append(conn, pg.db, tenant_id="tenant-demo", loan_id=LOAN, event_type="task.expired", actor_ref="t",
+                         correlation_id="c")
+
+    thread = running[0]
+    writing = start(writer)
+    head.__exit__(None, None, None)
+    r, wrote = finish(*running), finish(*writing)
+    assert (r.status_code, wrote) == (403, None), (r.text, wrote)
+
+
+def test_two_discrepancy_links_at_once_do_not_deadlock(pg):
+    pg.upload(LOAN, "scenario_a/closing_disclosure.json", "closing_disclosure")
+    pg.worker.run_until_idle()
+    client = soft(pg)
+    q = client.post(f"/v1/loans/{LOAN}/questions", headers=CLOSER, json={"explanation": "e", "question_text": "q"}).json()
+    with pg.db.read() as conn:
+        field = one(conn, """SELECT f.field_id, f.artifact_id FROM field_evidence f JOIN artifact a ON a.artifact_id = f.artifact_id
+                            WHERE a.loan_id = :l AND f.sensitivity = 'internal' LIMIT 1""", l=LOAN)
+    link = lambda: client.post(f"/v1/loans/{LOAN}/discrepancies", headers=CLOSER,  # noqa: E731
+                               json={"question_id": q["question_id"], **field})
+    with pg.db.tx() as conn:
+        one(conn, "SELECT 1 AS x FROM audit_chain_head WHERE chain_id = :c FOR UPDATE", c=audit.chain_id_for("tenant-demo", LOAN))
+        first, second = start(link), start(link)
+    a, b = finish(*first), finish(*second)
+    assert (a.status_code, b.status_code) == (201, 201), (a.text, b.text)

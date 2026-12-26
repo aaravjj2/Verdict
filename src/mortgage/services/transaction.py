@@ -496,6 +496,8 @@ def create_discrepancy_link(
         raise Invalid(f"invalid discrepancy type: {discrepancy_type}")
     authorize_loan(ctx.principal, "loan.edit_draft", loan_id)
     quotas.check(conn, ctx.settings, ctx.tenant_id, "discrepancy_link")
+    # Before the insert and the audit chain: two links at once would each hold what the other's event needs.
+    loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
     scope = one(conn, """
         SELECT f.sensitivity FROM field_evidence f
         JOIN artifact a ON a.tenant_id = f.tenant_id AND a.artifact_id = f.artifact_id
@@ -528,7 +530,7 @@ def create_discrepancy_link(
                        details={"discrepancy_id": discrepancy_id, "question_id": question_id,
                                 "field_id": field_id, "discrepancy_type": discrepancy_type})
     events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id,
-                event_type="discrepancy.linked", loan_version=get_loan_row(conn, ctx.tenant_id, loan_id)["current_version"],
+                event_type="discrepancy.linked", loan_version=loan["current_version"],
                 actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"discrepancy_id": discrepancy_id})

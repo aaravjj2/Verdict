@@ -332,7 +332,7 @@ def _open_requests(conn, ctx: Ctx, principal_id: str) -> list[dict[str, Any]]:
 
 
 def lock_open_request_loans(conn, ctx: Ctx, principal_id: str) -> None:
-    """`revoke_access` locks the loan before the membership. Taking them the other way round can deadlock with it."""
+    """Holds off a new request on these loans until the deactivation commits. Call after locking the membership."""
     for loan_id in dict.fromkeys(row["loan_id"] for row in _open_requests(conn, ctx, principal_id)):
         lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
 
@@ -340,7 +340,7 @@ def lock_open_request_loans(conn, ctx: Ctx, principal_id: str) -> None:
 def close_open_requests(conn, ctx: Ctx, principal_id: str) -> None:
     """An administrator deactivated this counterparty: nobody can answer their open requests any more, so close
     them now instead of letting the closing team wait until they lapse. Caller has authorized the administrator
-    and called `lock_open_request_loans` before it locked the membership."""
+    and called `lock_open_request_loans` after it locked the membership."""
     for row in _open_requests(conn, ctx, principal_id):
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, row["loan_id"])
         t = one(conn, "SELECT * FROM task WHERE tenant_id = :t AND task_id = :k" + ctx.db.for_update(), t=ctx.tenant_id, k=row["task_id"])
@@ -358,15 +358,18 @@ def revoke_access(ctx: Ctx, task_id: str, reason: str | None = None) -> dict[str
     stays active with its sessions intact, so unrelated authorized work continues; only a membership created for
     this request alone (`task_scope_id` = this task) is deactivated, with its sessions and unaccepted invitation,
     because it exists for nothing else. Submissions, the loan and the audit trail are untouched and stay
-    readable to lender staff. The same locks `submit` takes are taken in the same order (loan, then task, then
-    the membership), so a submission and a revocation cannot interleave into a half state: whichever runs second
+    readable to lender staff. The counterparty's membership is locked before the loan, the order `submit`
+    takes them, so a submission and a revocation cannot interleave into a half state: whichever runs second
     sees the other's committed result. Repeating the call is safe and reports `already_revoked` instead of
     writing a second audit entry.
     """
     with ctx.db.tx() as conn:
-        head = one(conn, "SELECT loan_id FROM task WHERE tenant_id = :t AND task_id = :k", t=ctx.tenant_id, k=task_id)
+        head = one(conn, "SELECT loan_id, assignee_principal_id FROM task WHERE tenant_id = :t AND task_id = :k",
+                   t=ctx.tenant_id, k=task_id)
         if head is None:
             raise NotFound("task not found")
+        one(conn, "SELECT 1 AS x FROM membership WHERE tenant_id = :t AND principal_id = :p" + ctx.db.for_update(),
+            t=ctx.tenant_id, p=head["assignee_principal_id"])
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, head["loan_id"])
         authorize_loan(ctx.principal, "task.revoke_access", head["loan_id"])
         t = one(conn, "SELECT * FROM task WHERE tenant_id = :t AND task_id = :k" + ctx.db.for_update(),
@@ -444,6 +447,7 @@ def submit(ctx: Ctx, task_id: str, body: dict[str, Any], idem_key: str | None) -
                    t=ctx.tenant_id, k=task_id)
         if head is None or not peer_may_access(conn, ctx.principal, head["assignee_principal_id"], task_id=task_id):
             raise NotFound("task not found")
+        idempotency.lock_caller(conn, ctx)  # before the loan, as everywhere
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, head["loan_id"])
         t = one(conn, "SELECT * FROM task WHERE tenant_id = :t AND task_id = :k" + ctx.db.for_update(), t=ctx.tenant_id, k=task_id)
         # Re-read under the row lock: a revocation committed between the access check above and this lock must

@@ -338,7 +338,11 @@ class Worker:
                            t=ds["tenant_id"], n=tx_now)["n"]
                 leased = one(conn, """SELECT COUNT(*) AS n FROM automation_state WHERE tenant_id = :t AND lease_owner IS NOT NULL
                                       AND lease_expires_at >= :n""", t=ds["tenant_id"], n=tx_now)["n"]
-                if live or leased:
+                # A request still running holds its membership and wants this session: leave the session for the next pass.
+                members = "SELECT principal_id FROM membership WHERE tenant_id = :t"
+                skip = "" if self.db.is_sqlite else " FOR UPDATE SKIP LOCKED"
+                busy = len(all_rows(conn, members + skip, t=ds["tenant_id"])) < len(all_rows(conn, members, t=ds["tenant_id"]))
+                if live or leased or busy:
                     counts["kept_live"] += 1
                     continue
                 execute(conn, "DELETE FROM credential WHERE tenant_id = :t AND (revoked = 1 OR expires_at < :n)", t=ds["tenant_id"], n=tx_now)
