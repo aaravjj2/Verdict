@@ -162,7 +162,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 ## Verification in this release
 
-Latest full run, 2026-12-26 (Linux, SQLite and PostgreSQL 16): the full Python suite of  tests and all 249 JavaScript tests passed;
+Latest full run, 2026-12-26 (Linux, SQLite and PostgreSQL 16): the full Python suite of 873 tests and all 249 JavaScript tests passed;
 tests that need PostgreSQL are skipped on SQLite. On 2026-12-25, from a clean copy,
 the setup steps in QUICKSTART and the three browser drivers below passed too. Cognizant's site checker passed on
 `/agent/` and both partner sites, with its real-model request skipped because there was no key.
