@@ -1,27 +1,32 @@
-"""Public read-only synthetic capabilities for the /agent/ closing desk.
+"""Public synthetic capabilities for the /agent/ closing desk.
 
 The public page runs its agent in the visitor's browser on the visitor's own model key. Its
 tools are ordinary GET requests to these routes. Reads go through the same domain services
 the authorized workspace uses, but only for the synthetic demonstration tenant, only for
 its seeded SYN- cases, and only for the six capabilities below. No write, approval, peer
 contact or money movement is reachable here.
+
+One more route checks figures a visitor types in (POST /bill-check). It touches no case and no table,
+stores nothing and logs nothing from the request.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import date
 from typing import Any, Callable
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import gateway, showcase
 from ..db import Database, Settings, all_rows
 from ..demo_workspace import read_manifest
 from ..errors import DomainError
 from ..policy.firewall import Principal
-from ..services import audit, queries
+from ..services import audit, bill_check, queries
 from ..services.evaluations import get_evaluation
 from ..services.loans import DEMO_DRAFT_RUN, Ctx, get_loan_row, page_rows
 
@@ -268,6 +273,43 @@ def _input_schema(case_refs: list[str]) -> dict[str, Any]:
     }
 
 
+class BillLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field("", max_length=80, description="The fee's name as printed.")
+    kind: str = Field(max_length=20, description="What kind of fee it is. " + " ".join(
+        f"{key}: {title} ({detail})." for key, (_, _, title, detail) in bill_check.KINDS.items()),
+        json_schema_extra={"enum": list(bill_check.KINDS),
+                                           "x-labels": [title for _, _, title, _ in bill_check.KINDS.values()],
+                                           "x-details": [detail for *_, detail in bill_check.KINDS.values()]})
+    estimate: str = Field("", max_length=24, description="Dollars on the Loan Estimate, such as 615.00. Empty if it was not on it.")
+    final: str = Field("", max_length=24, description="Dollars on the Closing Disclosure. Empty if it was not charged.")
+
+
+class BillRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lines: list[BillLine] = Field(min_length=1, max_length=bill_check.MAX_LINES)
+    lender_credit_estimate: str = Field("", max_length=24, description="Lender credits on the Loan Estimate, in dollars.")
+    lender_credit_final: str = Field("", max_length=24, description="Lender credits on the Closing Disclosure, in dollars.")
+    already_refunded: str = Field("", max_length=24, description="Any refund or credit already given for going over a limit.")
+    closing_date: str = Field("", max_length=10, description="Closing date as YYYY-MM-DD, to work out the refund deadline.",
+                              json_schema_extra={"format": "date"})
+
+
+BILL_CHECK = (
+    "check_closing_bill",
+    "Check a person's OWN US home-closing fees against their Loan Estimate using the federal limits, and get what "
+    "is owed, why, the rule and a letter to the lender. Pass the figures exactly as the person gave them, in "
+    "dollars. Ask them which kind each fee is if unsure. Nothing is stored.",
+)
+
+
+def _bill_schema() -> dict[str, Any]:
+    """The request schema with the line model written in place: tool schemas are read without $defs."""
+    schema = BillRequest.model_json_schema()
+    schema["properties"]["lines"]["items"] = schema.pop("$defs")["BillLine"]
+    return schema
+
+
 def build_router(db: Database, settings: Settings) -> APIRouter:
     api = APIRouter(prefix="/v1/public", tags=["public-agent"])
 
@@ -286,17 +328,34 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
         with db.read() as conn:
             cases = _cases(conn, settings)
         refs = [c["external_ref"] for c in cases]
+        check = {"name": BILL_CHECK[0], "description": BILL_CHECK[1], "method": "POST", "effect": "read",
+                 "path": "/v1/public/bill-check", "input_schema": _bill_schema()}
         if not refs:
             return _json({"synthetic": True, "read_only": True, "units": UNITS,
-                          "readiness_values": READINESS_VALUES, "items": [],
+                          "readiness_values": READINESS_VALUES, "items": [check],
                           "reason": "No synthetic public demonstration cases are loaded on this server."})
         schema = _input_schema(refs)
         return _json({
             "synthetic": True, "read_only": True, "units": UNITS, "readiness_values": READINESS_VALUES,
             "items": [{"name": name, "description": description, "method": "GET", "effect": "read",
                        "path": f"/v1/public/cases/{{case_ref}}/{name}", "input_schema": schema}
-                      for name, _, description in CAPABILITIES],
+                      for name, _, description in CAPABILITIES] + [check],
         })
+
+    @api.post("/bill-check")
+    def check_own_bill(body: BillRequest) -> JSONResponse:
+        try:
+            closed = date.fromisoformat(body.closing_date) if body.closing_date else None
+        except ValueError:
+            return _json({"code": "INVALID", "message": "closing date must be a date such as 2026-12-18"}, 422)
+        try:
+            result = bill_check.check_bill(
+                [line.model_dump() for line in body.lines], credit_estimate=body.lender_credit_estimate,
+                credit_final=body.lender_credit_final, already_refunded=body.already_refunded,
+                closing_date=closed)
+        except DomainError as exc:
+            return _json({"code": exc.code, "message": exc.message}, exc.status)
+        return _json(result)
 
     @api.get("/cases/{case_ref}/{capability}")
     def read_capability(case_ref: str, capability: str) -> JSONResponse:

@@ -34,7 +34,7 @@ def test_without_partner_sites_the_agent_offers_none(hosted):
         assert "need to send for a binder" not in text, name
     assert json.loads(texts["agent-manifest.json"])["allowed_peers"] == []
     desk = json.loads(texts["verdict_closing_desk.network.json"])["tools"][0]
-    assert desk["tools"] == ["website_get_case_status", "evidence_reviewer", "controls_reviewer"]
+    assert desk["tools"] == ["website_get_case_status", "website_check_closing_bill", "evidence_reviewer", "controls_reviewer"]
     assert "no partner site is connected" in desk["instructions"]
     page = client.get("/agent/").text
     assert "Harborline" not in page and "shared sample cases" in page

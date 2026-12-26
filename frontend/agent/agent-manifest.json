@@ -5,7 +5,7 @@
       "name": "verdict_closing_desk",
       "front_man": "closing_desk",
       "hocon": "./verdict_closing_desk.network.json",
-      "description": "Answers questions about home closings that are on hold: what is wrong with the final bill, what the lender owes the buyer, what is still missing, and whether a person has to decide. It only reads. The people and loans are made up.",
+      "description": "Answers questions about home closings that are on hold: what is wrong with the final bill, what the lender owes the buyer, what is still missing, and whether a person has to decide. It also checks your own closing fees against your estimate. It only reads. The demo people and loans are made up.",
       "tags": [
         "agentified-website",
         "mortgage-closing",
@@ -18,7 +18,8 @@
         "Is a correction on SYN-DEMO-0003 waiting for a person to approve it?",
         "Has anyone changed the history of SYN-DEMO-0001?",
         "Where does SYN-DEMO-0004 stand right now?",
-        "What would the insurance company need to send for a binder?"
+        "What would the insurance company need to send for a binder?",
+        "My Loan Estimate said the appraisal was $500 and my final bill says $650. Is that allowed?"
       ]
     }
   ],
@@ -83,7 +84,8 @@
       "list_outstanding_evidence_requirements",
       "explain_tolerance_findings",
       "get_audit_summary",
-      "get_review_authorization_status"
+      "get_review_authorization_status",
+      "check_closing_bill"
     ]
   }
 }

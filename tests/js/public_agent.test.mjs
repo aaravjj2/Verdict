@@ -50,7 +50,7 @@ test("manifest publishes one public network, two named partner sites, BYOK route
   assert.equal(manifest.llm_router.byok_router, "https://api.otari.ai/api/v1");
   assert.equal(manifest.deployment.browser_mock, false);
   assert.equal(manifest.agent_mcp.available, false);
-  assert.deepEqual(manifest.actions.agentTools, EXPECTED_CAPABILITIES);
+  assert.deepEqual(manifest.actions.agentTools, [...EXPECTED_CAPABILITIES, "check_closing_bill"]);
   assert.equal(manifest.actions.module, "./site-actions.js");
   assert.equal(manifest.actions.bridge, "./bridge/action-bridge.html");
   assert.equal(manifest.actions.capabilities, "/v1/public/capabilities");
@@ -65,7 +65,7 @@ test("resolved network defines only the public desk and its read-only website to
     "closing_desk", "controls_reviewer", "evidence_reviewer",
     "website_explain_tolerance_findings", "website_get_audit_summary", "website_get_case_status",
     "website_get_review_authorization_status", "website_list_evidence_findings",
-    "website_list_outstanding_evidence_requirements",
+    "website_list_outstanding_evidence_requirements", "website_check_closing_bill",
   ].sort());
   for (const name of EXPECTED_CAPABILITIES) {
     assert.ok(byName.has(`website_${name}`), `missing toolbox agent website_${name}`);
@@ -316,4 +316,37 @@ test("public page has no inline script and wires the BYOK settings panel", async
   assert.match(site, /SpecGuard\.guardCompile\(/);
   assert.match(site, /\/v1\/public\//);
   assert.doesNotMatch(site, /api[_-]?key\s*[:=]\s*["'][^"']+["']/i);
+});
+
+test("the bill check posts the figures, so they are never part of an address", async () => {
+  const { SiteActions } = await import("../../frontend/agent/site-actions.js");
+  const calls = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    const body = String(url).endsWith("/capabilities")
+      ? { items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: { type: "object" } }] }
+      : { owed: "$0.00" };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const input = { lines: [{ kind: "lender", final: "12.00" }] };
+    await registered[0].execute(input);
+    assert.ok(calls[1].url.endsWith("/v1/public/bill-check"));
+    assert.equal(calls[1].options.method, "POST");
+    assert.deepEqual(JSON.parse(calls[1].options.body), input);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a pasted fee list becomes rows, and only unmistakable kinds are chosen for the person", async () => {
+  const { parsePasted } = await import("../../frontend/check/check.js");
+  assert.deepEqual(parsePasted("Recording fee; 100; 1,145\nTransfer taxes\t200\t200\nAppraisal;500;650\n\nheading"), [
+    { name: "Recording fee", estimate: "100", final: "1,145", kind: "recording" },
+    { name: "Transfer taxes", estimate: "200", final: "200", kind: "transfer_tax" },
+    { name: "Appraisal", estimate: "500", final: "650", kind: "" },
+  ]);
 });

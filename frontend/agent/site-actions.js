@@ -2,12 +2,13 @@
 // agent-manifest.json loads this module through "actions.module". Only the names in
 // "actions.agentTools" become model tools, called website_<name>.
 //
-// Every action is one GET request against FastAPI's /v1/public surface. The backend catalog
+// Every action is one request against FastAPI's /v1/public surface. The backend catalog
 // supplies the descriptions and schemas, so nothing about the capabilities is copied here, and
-// the allowlist below rejects anything that is not one of the six read-only capabilities.
+// the allowlist below rejects anything that is not one of the capabilities listed. All are reads;
+// check_closing_bill is a POST only so that a person's figures stay out of addresses and logs.
 // There is no write, approval, partner or model call in this module.
 
-/** The six public capabilities this site may register. Anything else is ignored. */
+/** The public capabilities this site may register. Anything else is ignored. */
 export const READ_CAPABILITIES = Object.freeze([
   "get_case_status",
   "list_evidence_findings",
@@ -17,7 +18,10 @@ export const READ_CAPABILITIES = Object.freeze([
   "get_review_authorization_status",
 ]);
 
-const ALLOWED = new Set(READ_CAPABILITIES);
+/** The one capability that takes a person's own figures instead of a demo case. */
+export const BILL_CHECK = "check_closing_bill";
+
+const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
 function apiRoot() {
@@ -29,16 +33,18 @@ export class SiteActions {
    * Fetch one public JSON resource from this origin.
    *
    * :param path: An absolute path on this origin, starting with /v1/public/.
+   * :param input: When given, the JSON body to POST.
    * :return: The decoded JSON body; throws an Error with .code on a non-2xx response.
    */
-  static async request(path) {
+  static async request(path, input) {
     const limit = AbortSignal.timeout(20_000);
     const checkTime = () => {
       if (limit.aborted) throw Object.assign(new Error("The public case read took too long. Try again."), { code: "TIMEOUT" });
     };
     let response;
     try {
-      response = await fetch(`${apiRoot()}${path}`, { cache: "no-store", credentials: "omit", signal: limit });
+      const send = input === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) };
+      response = await fetch(`${apiRoot()}${path}`, { ...send, cache: "no-store", credentials: "omit", signal: limit });
     } catch (error) {
       checkTime();
       throw error;
@@ -82,8 +88,9 @@ export class SiteActions {
         effect: "read",
         inputSchema: cap.input_schema,
         timeoutMs: 20000,
-        execute: (args) => SiteActions.request(
-          `/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`),
+        execute: (args) => cap.method === "POST"
+          ? SiteActions.request("/v1/public/bill-check", args)
+          : SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`),
       });
     }
   }

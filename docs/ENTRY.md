@@ -33,6 +33,8 @@ Visitors can start without an account or a key:
 
 - **Published, readable agents.** The agent network, its tools and its links are plain files that other agents can read. It
   runs on Cognizant's own runtime, unmodified, in the visitor's browser, on free models or the visitor's own key.
+- **Useful with your own paperwork.** Anyone, or any agent, can have the fees from their own Loan Estimate and Closing
+  Disclosure checked against the federal limits: what is owed, why, the rule, and a letter. Nothing is stored.
 - **Callable by any agent site.** Verdict shares its six reads, and no writes. The insurer's site uses them to ask which
   cases wait for it.
 - **Agents that ask other companies' agents.** Verdict's agent can ask the insurer's site, which has its own agent

@@ -4,6 +4,9 @@ Read this before relying on Verdict. Last checked against the code and test runs
 
 ## What it is not
 
+* **The bill check covers fee limits only.** It applies 12 CFR 1026.19(e)(3) to the figures and fee kinds a person
+  chooses. It cannot tell whether a revised estimate was justified, does not read documents, and no lawyer has
+  reviewed it. Figures typed into the agent's chat also go to the AI model; the `/check/` page uses no model.
 * **Not for real closings.** Synthetic data only. `release_allowed` is false in every code path: nothing is
   delivered to a borrower, no money moves and no outside system is told to act.
 * **Not legal approval.** The arithmetic is real. The rules it applies (`demo-fixed-v1`: which fees may rise, the
