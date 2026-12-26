@@ -481,18 +481,19 @@ function wireBody() {
       const host = button.closest(".prop")?.querySelector(".prop__detail");
       if (!host) return;
       if (!host.hidden) { host.hidden = true; button.textContent = "Inspect intent →"; return; }
-      const shown = await busy(button, async () => {
+      const load = () => busy(button, async () => {
         try {
           const proposal = await api.proposal(button.dataset.proposal);
           host.innerHTML = `<pre class="tech__pre">${esc(JSON.stringify({ intent: proposal.intent, intent_hash: proposal.intent_hash, decision: proposal.decision }, null, 2))}</pre>`;
           host.hidden = false;
           return true;
         } catch (error) {
-          host.innerHTML = errorNotice(error);
+          host.innerHTML = errorNotice(error, { retry: "Try again" });
           host.hidden = false;
+          wireRetry(async () => { if (await load()) button.textContent = "Hide intent"; });
         }
       });
-      if (shown) button.textContent = "Hide intent"; // busy() has just put the old label back
+      if (await load()) button.textContent = "Hide intent"; // busy() has just put the old label back
     });
   });
 
@@ -544,7 +545,14 @@ async function prepareCorrection(button, scenario) {
     preview = await api.correctionPreview(loanId);
   } catch (error) {
     const status = document.getElementById("action-status") || document.getElementById("corr-status");
-    if (status) status.innerHTML = errorNotice(error);
+    if (status) {
+      status.innerHTML = errorNotice(error, { retry: "Try again" });
+      wireRetry(async () => {
+        status.innerHTML = loading("Reading the correction preview");
+        await prepareCorrection(button, scenario);
+        if (status.innerHTML.includes("Reading the correction preview")) status.innerHTML = "";
+      });
+    }
     return;
   }
   if (state.loanId !== loanId || state.tab !== tab) return;
@@ -612,8 +620,19 @@ async function prepareCorrection(button, scenario) {
 
 async function proposeReady(button) {
   await busy(button, async () => {
+    const status = () => document.getElementById("corr-status") || document.getElementById("action-status");
+    let current;
     try {
-      const current = await api.loan(state.loanId);
+      current = await api.loan(state.loanId);
+    } catch (error) {
+      const host = status();
+      if (host) {
+        host.innerHTML = errorNotice(error, { retry: "Try again" });
+        wireRetry(() => proposeReady(button));
+      } else toast(error.message, "bad");
+      return;
+    }
+    try {
       const evaluationId = current.latest_evaluation_id;
       const result = await api.createProposal(state.loanId, {
         action_type: "READY_FOR_EXTERNAL_REVIEW",
@@ -625,8 +644,8 @@ async function proposeReady(button) {
       toast(`Readiness proposal ${result.proposal_id || ""} sent for confirmation`, "ok");
       await reload("correction");
     } catch (error) {
-      const status = document.getElementById("corr-status") || document.getElementById("action-status");
-      if (status) status.innerHTML = errorNotice(error);
+      const host = status();
+      if (host) host.innerHTML = errorNotice(error);
       else toast(error.message, "bad");
     }
   });
@@ -757,7 +776,10 @@ async function downloadReview(button) {
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       output.innerHTML = notice("Review downloaded", `<p>${chain.checked} verified events. Open the saved file to print or save as PDF.</p>`, "ok");
     } catch (error) {
-      if (output.isConnected) output.innerHTML = errorNotice(error);
+      if (output.isConnected) {
+        output.innerHTML = errorNotice(error, { retry: "Try again" });
+        wireRetry(() => downloadReview(button));
+      }
     }
   });
 }
@@ -862,7 +884,7 @@ function wireUpload() {
     status.innerHTML = `<p class="fine">${esc(file.name)} ready · ${Math.round(file.size / 1024)} KB</p>`;
   });
 
-  form.querySelector("[data-sample]")?.addEventListener("click", async () => {
+  const loadSample = async () => {
     status.innerHTML = loading("Loading the synthetic disclosure");
     try {
       const response = await fetch("samples/closing_disclosure.json", { cache: "no-store" });
@@ -874,9 +896,11 @@ function wireUpload() {
       submit.disabled = false;
       status.innerHTML = `<p class="fine">Sample loaded for ${esc(state.data.loan.external_ref)} · ${Math.round(text.length / 1024)} KB</p>`;
     } catch (error) {
-      status.innerHTML = errorNotice(error);
+      status.innerHTML = errorNotice(error, { retry: "Try again" });
+      wireRetry(() => loadSample());
     }
-  });
+  };
+  form.querySelector("[data-sample]")?.addEventListener("click", loadSample);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

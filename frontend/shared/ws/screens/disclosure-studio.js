@@ -1,4 +1,4 @@
-import { api, apiUrl, can, dateTime, errorNotice, esc, percent, plainMoney, titleCase } from "../core.js";
+import { api, apiUrl, can, dateTime, errorNotice, esc, percent, plainMoney, titleCase, wireRetry } from "../core.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
 import { revisionMovement } from "./revision-comparison.js";
 
@@ -160,7 +160,8 @@ export function wireDisclosureStudio(data, selection) {
     } catch (error) {
       if (!root.isConnected || request !== generation) return;
       status.textContent = "";
-      result.innerHTML = errorNotice(error);
+      result.innerHTML = errorNotice(error, { retry: "Try again" });
+      wireRetry(() => form.requestSubmit());
     }
   });
   if (selection.loanId === loanId && selection.compared && ids.has(selection.first) && ids.has(selection.second)) form.requestSubmit();

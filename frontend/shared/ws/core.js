@@ -505,8 +505,11 @@ export function errorNotice(error, { retry = "" } = {}) {
   return notice("That request did not complete", `<p>${esc(error?.message || "The server returned an error.")}</p>${error?.correlation ? `<p class="fine">Reference ${esc(error.correlation)}</p>` : ""}`, "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
 }
 
+/* Each button keeps the first action it is given: another panel's retry must never run this one's. */
 export function wireRetry(fn) {
   document.querySelectorAll("[data-retry]").forEach((button) => {
+    if (button.dataset.wired) return;
+    button.dataset.wired = "1";
     button.addEventListener("click", () => fn(), { once: true });
   });
 }

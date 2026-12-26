@@ -50,7 +50,7 @@ export async function viewNewLoan(loanId) {
       return;
     }
   }
-  draft = freshDraft();
+  const active = loanId ? freshDraft() : draft;
   const caseDocs = loan ? "#/loans/" + encodeURIComponent(loan.loan_id) + "/documents" : "#/loans";
   const ledger = comp === "ledger";
   paint(`<div class="page newloan${ledger ? " newloan--l" : ""}">
@@ -77,12 +77,12 @@ export async function viewNewLoan(loanId) {
         <section class="panel nl-section" ${loan ? "hidden" : ""}>
           <div class="panel__head"><h2><span class="nl-n">01</span> Terms</h2><span>What was agreed</span></div>
           <div class="nl-fields">
-            ${inputRow("reference", "Case reference", draft.reference, "Must begin SYN-. It is how the team finds the file.")}
-            ${inputRow("principal", "Loan amount", draft.principal, "Principal before fees.")}
-            ${inputRow("rate", "Note rate (%)", draft.rate, "For example 6.875.")}
-            ${inputRow("payment", "Monthly payment", draft.payment, "Principal and interest.")}
-            ${inputRow("term", "Term (months)", draft.term, "360 for thirty years.")}
-            ${inputRow("closing", "Scheduled closing", draft.closing, "YYYY-MM-DD.")}
+            ${inputRow("reference", "Case reference", active.reference, "Must begin SYN-. It is how the team finds the file.")}
+            ${inputRow("principal", "Loan amount", active.principal, "Principal before fees.")}
+            ${inputRow("rate", "Note rate (%)", active.rate, "For example 6.875.")}
+            ${inputRow("payment", "Monthly payment", active.payment, "Principal and interest.")}
+            ${inputRow("term", "Term (months)", active.term, "360 for thirty years.")}
+            ${inputRow("closing", "Scheduled closing", active.closing, "YYYY-MM-DD.")}
           </div>
           ${loan ? "" : `<div class="nl-submit"><button class="btn" type="submit" data-save-draft>Save terms only</button>
             <span class="fine">Add the Loan Estimate later.</span></div>`}
@@ -91,15 +91,15 @@ export async function viewNewLoan(loanId) {
         <section class="panel nl-section">
           <div class="panel__head"><h2><span class="nl-n">02</span> Loan Estimate</h2><span>The tolerance baseline</span></div>
           <div class="nl-fields">
-            ${inputRow("issued", "Issued on", draft.issued, "YYYY-MM-DD.")}
-            ${inputRow("apr", "Disclosed APR (%)", draft.apr, "As printed on the estimate.")}
-            ${inputRow("financeCharge", "Finance charge", draft.financeCharge, "Total, in dollars.")}
-            ${inputRow("amountFinanced", "Amount financed", draft.amountFinanced, "As printed on the estimate.")}
+            ${inputRow("issued", "Issued on", active.issued, "YYYY-MM-DD.")}
+            ${inputRow("apr", "Disclosed APR (%)", active.apr, "As printed on the estimate.")}
+            ${inputRow("financeCharge", "Finance charge", active.financeCharge, "Total, in dollars.")}
+            ${inputRow("amountFinanced", "Amount financed", active.amountFinanced, "As printed on the estimate.")}
           </div>
           <table class="dt dt--fees">
             <caption class="sr-only">Loan Estimate fees</caption>
             <thead><tr><th>Fee</th><th>Section</th><th>Tolerance</th><th class="num">Estimate</th></tr></thead>
-            <tbody>${draft.fees.map((fee, index) => `<tr>
+            <tbody>${active.fees.map((fee, index) => `<tr>
               <td data-label="Fee">${esc(fee.label)}</td>
               <td data-label="Section" class="mono">${esc(fee.section)}</td>
               <td data-label="Tolerance">${esc(titleCase(fee.tolerance_category))}</td>
@@ -134,7 +134,7 @@ export async function viewNewLoan(loanId) {
       </aside>
     </form>
   </div>`);
-  wire(loan);
+  wire(loan, active);
 }
 
 const MAX_MINOR = 999_999_999_999; // the server's limit on a typed amount
@@ -158,10 +158,15 @@ function setError(id, message) {
   document.querySelector(`#${id}`)?.setAttribute("aria-invalid", String(Boolean(message)));
 }
 
-function wire(existing) {
-  draft.fees.forEach((fee, index) => {
+function wire(existing, active) {
+  ["reference", "principal", "rate", "payment", "term", "closing", "issued", "apr", "financeCharge", "amountFinanced"].forEach((id) => {
+    document.querySelector(`#${id}`)?.addEventListener("input", (event) => {
+      active[id] = event.target.value.trim();
+    });
+  });
+  active.fees.forEach((fee, index) => {
     document.querySelector(`[data-fee="${index}"]`)?.addEventListener("input", (event) => {
-      draft.fees[index].amount = event.target.value.trim();
+      active.fees[index].amount = event.target.value.trim();
     });
   });
   document.querySelector("[data-loan-form]")?.addEventListener("submit", async (event) => {
@@ -197,7 +202,7 @@ function wire(existing) {
       if (!validRate(values.apr) || !Number(values.apr)) { setError("apr", "Enter the disclosed APR, up to 30."); invalid = true; }
       money("amountFinanced", "Enter the estimate's amount financed.");
       money("financeCharge", "Enter the finance charge.");
-      draft.fees.forEach((fee, index) => {
+      active.fees.forEach((fee, index) => {
         const problem = moneyProblem(fee.amount, "Enter an amount.", true);
         invalid ||= Boolean(problem);
         setError(`fee-${index}`, problem);
@@ -232,7 +237,7 @@ function wire(existing) {
             apr_pct: values.apr,
             finance_charge_minor: toMinor(values.financeCharge),
           },
-          fees: draft.fees.map((fee) => assertFee({
+          fees: active.fees.map((fee) => assertFee({
             fee_key: fee.fee_key,
             label: fee.label,
             section: fee.section,
@@ -247,6 +252,7 @@ function wire(existing) {
       const loan = existing
         ? await api.saveLoanEstimate(existing.loan_id, { expected_version: existing.version, loan_estimate: body.loan_estimate })
         : await api.createLoan(body);
+      if (!existing) draft = freshDraft();
       if (!form.isConnected) return;
       if (existing || termsOnly) {
         toast(existing ? "Loan Estimate saved on version " + loan.version : loan.external_ref + " created at version " + loan.version, "ok");
