@@ -1,4 +1,4 @@
-.check { max-width: 860px; margin: 0 auto; padding: 24px 20px 80px; }
+.check { max-width: 860px; margin: 0 auto; padding: 24px 20px 80px; gap: 16px; }
 .check button { border: 1px solid var(--brass); background: transparent; color: var(--ink); padding: 11px 16px; font: 13px var(--mono); cursor: pointer; }
 .check button.primary { background: var(--brass-2); color: var(--bg); font-weight: 500; }
 .check button:disabled { opacity: .5; cursor: progress; }
@@ -7,13 +7,17 @@
 .check fieldset { border: 1px solid var(--hair); margin: 24px 0; padding: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .check details { margin: 12px 0; }
 .check details textarea { margin: 8px 0; }
-.fee-row { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 10px; align-items: end; border-top: 1px solid var(--hair); padding: 14px 0; }
-.fee-row .kind { grid-column: 1 / -1; grid-row: 2; }
+.fee-row { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 8px 10px; align-items: end; border-top: 1px solid var(--hair); padding: 10px 0; }
+.fee-row input, .fee-row select { padding: 8px 10px; }
+.fee-row button { padding: 8px 12px; }
+.fee-row .estimate input, .fee-row .final input, #credit-estimate, #credit-final, #refunded { text-align: right; font-variant-numeric: tabular-nums; }
+.fee-row .kind { grid-column: 1 / -1; }
 .fee-row select:invalid { border-color: var(--brass); }
+#bill > p:last-child { margin-bottom: 0; }
 .check dt { font-weight: 600; margin-top: 8px; }
 .check dd { margin: 0; color: var(--ink-2); }
-#status { color: var(--red); min-height: 1.5em; }
-#result h2 { font: 500 30px/1.25 var(--serif); }
+#status { color: var(--red); margin: 0; min-height: 0; }
+#result h2 { font: 500 clamp(36px, 5vw, 48px)/1.12 var(--serif); margin: 0 0 12px; }
 #result textarea { font: 14px/1.5 var(--mono); }
 @media (max-width: 620px) {
   .fee-row { grid-template-columns: 1fr 1fr; }
