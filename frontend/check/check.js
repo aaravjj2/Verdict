@@ -66,6 +66,7 @@ function start() {
     $("credit-estimate").value = data.creditEstimate;
     $("credit-final").value = data.creditFinal;
     $("closing-date").value = data.closingDate;
+    $("refunded").value = "";
   };
   $("example").addEventListener("click", () => fill(EXAMPLE));
   $("add").addEventListener("click", () => { stale(); addRow().querySelector("input").focus(); });
@@ -95,7 +96,7 @@ function start() {
       already_refunded: $("refunded").value,
       closing_date: $("closing-date").value,
     };
-    const button = event.submitter;
+    const button = event.submitter || $("bill").querySelector("[type=submit]");
     button.disabled = true;
     const sent = JSON.stringify(body);
     try {
@@ -131,7 +132,9 @@ function start() {
     }
   });
 
-  // The kinds come from the server, so the page and the agent offer the same ones.
+  // The kinds come from the server, so the page and the agent offer the same ones. Rows cannot be built before them.
+  const builders = ["example", "add", "use-paste"].map($).concat($("bill").querySelector("[type=submit]"));
+  builders.forEach((b) => { b.disabled = true; });
   fetch(new URL("../v1/public/capabilities", location.href), { cache: "no-store" })
     .then((r) => r.json())
     .then((catalog) => {
@@ -139,6 +142,7 @@ function start() {
       kinds = Object.fromEntries(help.enum.map((key, i) => [key, help["x-labels"][i]]));
       $("kinds").replaceChildren(...help["x-labels"].flatMap((label, i) => [el("dt", { textContent: label }), el("dd", { textContent: help["x-details"][i] })]));
       addRow();
+      builders.forEach((b) => { b.disabled = false; });
     })
     .catch(() => { $("status").textContent = "The check could not load. Reload the page."; });
 }

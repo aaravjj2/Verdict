@@ -17,6 +17,7 @@ import threading
 from datetime import timedelta
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from mortgage.api.app import create_app
@@ -125,6 +126,31 @@ def test_untrusted_hosts_are_refused_before_any_route(env):
     assert prod.post("/mcp", headers={"Host": "evil.example"}, json={}).status_code == 421
 
 
+def test_host_must_be_one_complete_authority(env):
+    client = TestClient(env.client.app, raise_server_exceptions=False)
+    bad = ["localhost:abc", "localhost:65536", "[::1]extra", "[::1", "[::1]:", "localhost:80@other.example"]
+    responses = [client.get("/healthz", headers={"Host": value}) for value in bad]
+    responses.append(client.get("/healthz", headers=[("Host", "localhost"), ("Host", "other.example")]))
+    assert [r.status_code for r in responses] == [421] * (len(bad) + 1)
+
+
+def test_public_reads_receive_no_session_cookies(env):
+    app = create_app(settings_for(env, demo_mode=False, showcase_mode=True), env.db)
+
+    @app.get("/v1/public/test-cookies")
+    def incoming(request: Request):
+        return list(request.cookies)
+
+    client = TestClient(app)
+    cookies = "verdict_workspace=web_" + "a" * 43 + "; verdict_visit=visit_" + "b" * 43
+    assert client.get("/v1/public/test-cookies", headers={"Cookie": cookies}).json() == []
+
+
+def test_api_ids_are_not_agent_files(env):
+    for path in ("/v1/loans/agent-manifest.json", "/v1/tasks/file.network.json"):
+        assert "access-control-allow-origin" not in env.client.get(path, headers={"Origin": "https://other.example"}).headers
+
+
 def test_the_request_log_names_the_route_and_never_the_address(env, monkeypatch):
     from mortgage.api import app as app_module
 
@@ -156,7 +182,8 @@ def test_pages_carry_a_strict_policy_and_only_the_bridge_may_be_framed(env):
     assert f"frame-ancestors 'self' {INSURER_O} http://*:8083" in bridge
     # Any site may ask the public agent's reads, but only through that one page.
     assert c.get("/agent/bridge/action-bridge.html").headers["content-security-policy"].endswith("frame-ancestors *")
-    for path in ("/agent/", "/agent/bridge/..%2f..%2fsignin.html", "/workspace/bridge/..%2f..%2fsignin.html"):
+    for path in ("/agent/", "/agent/bridge/..%2f..%2fsignin.html", "/workspace/bridge/..%2f..%2fsignin.html",
+                 "/docs/..%2fsignin.html", "/redoc/..%2fcheck/index.html"):
         framed = c.get(path)
         assert framed.status_code == 200 and framed.headers["content-security-policy"].endswith("frame-ancestors 'none'"), path
     # An inline script is allowed by its hash, not by 'unsafe-inline' (the film page is legacy and not shipped).

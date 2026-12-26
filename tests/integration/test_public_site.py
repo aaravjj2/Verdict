@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date, timedelta
 from dataclasses import replace
 from typing import get_args
 
@@ -20,6 +21,7 @@ from mortgage.contracts import LoanReadiness
 from mortgage.db import ROOT, one
 from mortgage.policy.firewall import Principal
 from mortgage.seed import FIXTURES
+from mortgage.services.bill_check import REFUND_DAYS
 from mortgage.services.loans import DEMO_DRAFT_RUN, Ctx, create_loan
 from tests.conftest import CLOSER
 
@@ -320,6 +322,18 @@ def test_anyone_can_have_their_own_fees_checked_and_nothing_is_kept(env, capfd):
     bad = env.client.post("/v1/public/bill-check", json={"lines": [{"kind": "lender", "final": "lots"}]})
     assert bad.status_code == 422 and "dollar amount" in bad.json()["message"]
     assert env.client.post("/v1/public/bill-check", json={"lines": [], "extra": 1}).status_code == 422
+
+
+def test_bill_check_requires_a_calendar_date_with_a_representable_deadline(env):
+    client = TestClient(env.client.app, raise_server_exceptions=False)
+    body = {"lines": [{"kind": "lender", "estimate": "10", "final": "12"}]}
+    last = date.max - timedelta(days=REFUND_DAYS)
+    valid = client.post("/v1/public/bill-check", json={**body, "closing_date": last.isoformat()})
+    assert valid.json()["refund_deadline"] == date.max.isoformat()
+    invalid = ["9999-12-31", "20260229", "20260228", "2026-W02-1", "2026-02-29"]
+    responses = [client.post("/v1/public/bill-check", json={**body, "closing_date": value}) for value in invalid]
+    assert [r.status_code for r in responses] == [422] * len(invalid)
+    assert all(r.json()["code"] == "INVALID" and r.headers["cache-control"] == "no-store" for r in responses)
 
 
 def test_the_bill_check_tool_uses_only_what_the_page_runtime_accepts(env):

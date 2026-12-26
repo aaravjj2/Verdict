@@ -346,6 +346,8 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
     def check_own_bill(body: BillRequest) -> JSONResponse:
         try:
             closed = date.fromisoformat(body.closing_date) if body.closing_date else None
+            if closed and closed.isoformat() != body.closing_date:
+                raise ValueError
         except ValueError:
             return _json({"code": "INVALID", "message": "closing date must be a date such as 2026-12-18"}, 422)
         try:

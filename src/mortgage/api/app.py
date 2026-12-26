@@ -106,10 +106,10 @@ PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=
 
 def request_host(raw: str) -> str:
     """The host part of a Host header: `example.com:443` -> example.com, `[::1]:8010` -> ::1."""
-    raw = raw.strip().lower()
-    if raw.startswith("["):
-        return raw[1:raw.find("]")] if "]" in raw else ""
-    return raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+    match = re.fullmatch(r"(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?", raw.lower())
+    if not match or (match[2] and int(match[2]) > 65535):
+        return ""
+    return match[1].strip("[]")
 
 
 class EdgeHeaders:
@@ -133,8 +133,8 @@ class EdgeHeaders:
             await self.app(scope, receive, send)
             return
         caller, scope = scope, dict(scope)
-        host = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"host"), "")
-        if self.hosts is not None and request_host(host) not in self.hosts:
+        hosts = [v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"host"]
+        if self.hosts is not None and (len(hosts) != 1 or request_host(hosts[0]) not in self.hosts):
             if scope["type"] == "http":
                 await JSONResponse({"code": "UNTRUSTED_HOST", "message": "this host is not served here", "details": {}},
                                    status_code=421)(scope, receive, send)
@@ -155,7 +155,7 @@ class EdgeHeaders:
                 },
             )(scope, receive, send)
             return
-        if self.settings and not self.settings.demo_mode and scope["type"] == "http" and path.startswith("/v1/"):
+        if self.settings and not self.settings.demo_mode and scope["type"] == "http" and path.startswith("/v1/") and not public_api:
             # Exactly the workspace session cookie, plus (in the hosted showcase) the visit cookie that
             # names the visitor's own tenant. Any other cookie is dropped before it reaches a route.
             allowed = [(account_routes.accounts.COOKIE, rb"web_[A-Za-z0-9_-]{43}")]
@@ -167,7 +167,7 @@ class EdgeHeaders:
                               for part in value.split(b";") if part.strip().startswith(cookie_name)]
                 if len(candidates) == 1 and re.fullmatch(pattern, candidates[0][len(cookie_name):]):
                     scope["headers"].append((b"cookie", candidates[0]))
-        public = bool(PUBLIC_AGENT_FILE_RE.search(path)) or public_api
+        public = public_api or (not path.startswith("/v1/") and PUBLIC_AGENT_FILE_RE.search(path))
         worker = path.endswith("/runtime/sandbox-worker.js")
         s = self.settings
 
@@ -188,7 +188,7 @@ class EdgeHeaders:
                     if s.hsts:
                         headers.append((b"strict-transport-security", b"max-age=31536000"))
                     ctype = next((v for k, v in headers if k.lower() == b"content-type"), b"")
-                    if s.csp_mode != "off" and ctype.startswith(b"text/html") and not path.startswith(("/docs", "/redoc")):
+                    if s.csp_mode != "off" and ctype.startswith(b"text/html") and path not in ("/docs", "/docs/oauth2-redirect", "/redoc"):
                         name = b"content-security-policy" if s.csp_mode == "enforce" else b"content-security-policy-report-only"
                         headers.append((name, page_policy(s, path, self.script_hashes).encode()))
                 message = {**message, "headers": headers}
@@ -300,7 +300,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         response.headers["X-Content-Type-Options"] = "nosniff"
         # Scripts, fonts and media are public files: a browser may keep them but asks first. Pages and API
         # answers are never stored, so signed-out screens cannot come back from a cache.
-        static = bool(STATIC_ASSET_RE.search(request.url.path)) and response.status_code in (200, 206, 304)
+        static = bool(STATIC_ASSET_RE.search(request.scope["path"])) and response.status_code in (200, 206, 304)
         response.headers["Cache-Control"] = "no-cache" if static else "no-store"
         dur = (time.perf_counter() - start) * 1000
         metrics.observe("http_ms", dur)
@@ -336,7 +336,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def unhandled(request: Request, exc: Exception):  # pragma: no cover - defensive
         log.error("unhandled error (%s)", type(exc).__name__,
                   extra={"correlation_id": getattr(request.state, "correlation_id", None)})
-        headers = public_site.PUBLIC_HEADERS if public_site.is_public_path(request.url.path) else None
+        headers = public_site.PUBLIC_HEADERS if public_site.is_public_path(request.scope["path"]) else None
         return JSONResponse(error_body(request, "INTERNAL", "internal error"), status_code=500, headers=headers)
 
     # ------------------------------------------------------------------ auth
