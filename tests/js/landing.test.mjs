@@ -133,6 +133,22 @@ test("formatCents and buildCaseCheck format large integer cents without floating
   assert.equal(result.rows[2].value, "$90,071,992,547,409.91");
 });
 
+test("the three product destinations stay in the header and secondary navigation follows the case", async () => {
+  const html = await readText("frontend/index.html");
+  const [header, main] = html.split("<main>");
+  const nav = header.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map((match) => match[1]), ["agent/", "check/", "app.html"]);
+  const [hero, below] = main.split('<nav class="explore"');
+  assert.match(hero.replace(/<\/?em>/g, ""), /The closing bill changed\. What does the buyer get back\?/);
+  assert.match(hero, /id="case-result"/);
+  assert.match(hero, /href="intro3d\/"/, "the 3D introduction stays on the first screen");
+  assert.doesNotMatch(hero, /href="(signin\.html|app\.html|agent\/|check\/)/);
+  for (const href of ["#instrument", "#agents", "#method", "signin.html?tab=invite"]) {
+    assert.ok(below.split("</nav>")[0].includes(`href="${href}"`));
+  }
+  assert.match(below, /data-enter href="app\.html"/);
+});
+
 test("landing page plays the film once and loads the sample from the cookie-free API", async () => {
   const [html, js, css] = await Promise.all([
     readText("frontend/index.html"),

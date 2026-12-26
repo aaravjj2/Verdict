@@ -15,35 +15,53 @@
 <body>
   <header class="masthead">
     <a class="brand" href="../"><span class="brand-mark" aria-hidden="true">V</span> VERDICT <span class="brand-sub">Closing integrity</span></a>
-    <nav aria-label="Site"><a href="../check/">Check your own bill</a> <a href="../intro3d/">3D introduction</a> <a href="../app.html">Enter the workspace</a></nav>
+    <nav aria-label="Site"><a href="../check/">Check your bill</a> <a href="../intro3d/">3D introduction</a> <a href="../app.html">Workspace</a></nav>
   </header>
 
-  <main>
+  <main class="desk">
     <section class="lede" aria-labelledby="page-title">
-      <p class="eyebrow">Public closing desk · Synthetic cases · Read-only</p>
+      <p class="eyebrow">Public agent · Synthetic · Read-only</p>
       <h1 id="page-title">Ask the closing file.</h1>
-      <p class="lede-copy">Ask what holds up a closing and what the lender owes. The agent cannot change a file or approve anything; people and loans are made up. Guided check needs no key; chat uses a free model or your own key.</p>
+      <p class="lede-copy">See why a closing is on hold and what the lender owes. The agent can’t change a file or approve a correction.</p>
       <p class="lede-copy" id="partners-link" hidden><a href="#partners">Ask another company</a></p>
     </section>
 
-    <section id="guided" class="guided" aria-labelledby="guided-heading">
-      <p class="eyebrow">No API key · Fixed sequence · Live server data</p>
-      <h2 id="guided-heading">Guided check</h2>
-      <p class="guided-copy">No AI model is used: fixed questions, live answers from the same tools the agent calls.</p>
-      <div class="guided-controls">
-        <div class="guided-field">
-          <label for="guided-case">Synthetic case</label>
-          <select id="guided-case" disabled></select>
+    <div class="desk-actions">
+      <section id="guided" class="guided" aria-labelledby="guided-heading">
+        <p class="eyebrow">Live server data · No AI model · No key needed</p>
+        <h2 id="guided-heading">Guided check</h2>
+        <div class="guided-controls">
+          <div class="guided-field">
+            <label for="guided-case">Synthetic case</label>
+            <select id="guided-case" disabled></select>
+          </div>
+          <button id="guided-run" type="button" aria-controls="guided-summary guided-steps" disabled>Run guided check</button>
         </div>
-        <button id="guided-run" type="button" disabled>Run guided check</button>
-      </div>
-      <p id="guided-status" role="status" aria-live="polite">Loading synthetic cases…</p>
-      <ol id="guided-steps" class="guided-steps"></ol>
+        <p id="guided-status" role="status" aria-live="polite">Loading synthetic cases…</p>
+      </section>
+
+      <section id="partners" class="guided" aria-labelledby="partners-heading" hidden>
+        <p class="eyebrow">Across websites · You agree each time</p>
+        <h2 id="partners-heading">Ask another company</h2>
+        <p class="guided-copy">Which fields can you send as evidence? No case data is sent.</p>
+        <div class="partner-flow" role="group" aria-label="Choose a simulated company to ask">
+          <span>Verdict</span><span aria-hidden="true">→</span>
+          <div id="partner-buttons" class="partner-actions"></div>
+          <span aria-hidden="true">→</span><span>Evidence requirements</span>
+        </div>
+        <p id="partner-status" class="partner-status" role="status"></p>
+      </section>
+      <div id="partner-result"></div>
+    </div>
+
+    <section aria-label="Guided check results">
+      <div id="guided-summary" class="guided-answer" role="status" aria-atomic="true"></div>
+      <ol id="guided-steps" aria-label="Six guided checks"></ol>
     </section>
 
-    <details>
-      <summary>About this page, sample cases and lookups</summary>
-      <p class="lede-copy">The guided check uses no AI. The chat works with free AI models, without an account or key, or with a key from your own AI provider.</p>
+    <details class="overview">
+      <summary>About the agent, sample cases and lookups</summary>
+      <p class="lede-copy">People and loans are made up. The guided check asks six fixed questions using the same tools as the agent, without an AI model. Chat works with free AI models, without an account or key, or with a key from your own AI provider.</p>
       <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It asks you first, every time, and sends only the question shown on the card.</p>
       <p class="lede-copy"><a href="../check/">Have your own Loan Estimate and final bill? Check them.</a> You can also give the chat the figures.</p>
       <div class="facts">
@@ -58,18 +76,9 @@
       </div>
     </details>
 
-    <section id="partners" class="guided" aria-labelledby="partners-heading" hidden>
-      <p class="eyebrow">No API key · Another company's site · You agree first</p>
-      <h2 id="partners-heading">Ask another company</h2>
-      <p class="guided-copy">The insurer and the title company have sites and agents of their own. Ask one what it can send. Verdict's agent takes the same route, and it must ask you each time too.</p>
-      <div id="partner-buttons" class="partner-actions"></div>
-      <p id="partner-status" class="partner-status" role="status"></p>
-      <div id="partner-result"></div>
-    </section>
-
     <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
       <h2 id="assistant-heading">Closing desk</h2>
-      <p class="assistant-note">Your messages and this page's case data go to the AI provider you choose in settings below. Your API key stays in this browser. This page needs no account.</p>
+      <p class="assistant-note">Your messages and this page’s case data go to the AI provider you choose. Your API key stays in this browser. No account needed.</p>
       <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load; the case overview above still works.</p>
       <div id="free-chat" class="partner-actions free-chat" hidden>
         <button type="button" aria-describedby="free-chat-notice">Chat free, no key</button>
@@ -78,19 +87,19 @@
       </div>
       <div id="agent-app">
         <div data-ns-slot="header"></div>
-        <div class="assistant-tools">
-          <div data-ns-slot="agents"></div>
-          <details class="assistant-settings">
-            <summary>⚙ AI model settings</summary>
-            <div data-ns-slot="settings"></div>
-          </details>
-        </div>
         <div id="examples" class="examples" role="group" aria-labelledby="examples-label" hidden>
           <p id="examples-label">Try a question</p>
           <div id="example-buttons"></div>
           <p id="examples-note" role="status"></p>
         </div>
         <div data-ns-slot="chat"></div>
+        <div class="assistant-tools">
+          <details class="assistant-settings">
+            <summary>⚙ AI model settings</summary>
+            <div data-ns-slot="settings"></div>
+          </details>
+          <div data-ns-slot="agents"></div>
+        </div>
       </div>
     </section>
   </main>

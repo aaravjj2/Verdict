@@ -35,6 +35,20 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
   const box = document.querySelector("#free-chat");
   if (!box || !needsKey()) return;
   box.hidden = false;
+  const badge = document.querySelector("#agent-app .ns-llmbadge");
+  if (badge?.textContent === "API key required") {
+    // A failed provider sign-in replaces the setup hint and must stay open.
+    if (document.querySelector("#ns-profile-hint")?.textContent === badge.title) {
+      document.querySelector(".assistant-settings").open = false;
+    }
+    const welcome = document.querySelector("#ns-msgs > .ns-msg.bot:first-child");
+    if (welcome?.textContent.endsWith(badge.title)) {
+      welcome.textContent = "I can explain a held closing and what the lender owes. The people and loans are made up, and only people can change the file.";
+    }
+    badge.classList.remove("error");
+    badge.textContent = "Choose how to chat";
+    badge.title = "Choose free chat or connect your provider in AI model settings. Your key is saved in this browser.";
+  }
   const button = box.querySelector("button");
   const status = box.querySelector("#free-chat-status");
   let connecting = false;

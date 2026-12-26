@@ -29,12 +29,12 @@ const AUDIT_REASON_LABELS = Object.freeze({
 });
 
 const STEP_QUESTIONS = Object.freeze({
-  get_case_status: "Where does this closing case stand right now?",
-  list_evidence_findings: "Which automated checks failed or could not be confirmed?",
-  list_outstanding_evidence_requirements: "What documents or updates are still missing?",
-  explain_tolerance_findings: "How much is wrong, and who owes it?",
-  get_audit_summary: "Does the audit history show any sign of tampering?",
-  get_review_authorization_status: "Is anything waiting for a human approver to decide?",
+  get_case_status: "Where does the closing stand?",
+  list_evidence_findings: "Which checks failed or are unconfirmed?",
+  list_outstanding_evidence_requirements: "What evidence is missing?",
+  explain_tolerance_findings: "What does the lender owe?",
+  get_audit_summary: "Is the audit history intact?",
+  get_review_authorization_status: "What needs human review?",
 });
 
 const STATE_LABELS = Object.freeze({
@@ -188,6 +188,9 @@ export function buildAnswer(capability, data) {
           note: "",
         };
       }
+      if (data.evaluation_is_current === false) {
+        return { lead: "The evaluation is out of date. The current credit is unavailable.", metrics: [], items: [], note: "" };
+      }
       const amounts = data.amounts && typeof data.amounts === "object" ? data.amounts : {};
       const findings = Array.isArray(data.findings) ? data.findings : [];
       const findAmount = (ruleId) => {
@@ -268,10 +271,49 @@ export function buildAnswer(capability, data) {
   }
 }
 
-/** Render a buildAnswer() result into a container using textContent only. */
+export function buildSummary(caseRef, results) {
+  const readiness = results.get_case_status?.readiness;
+  const evaluation = results.explain_tolerance_findings;
+  const amounts = evaluation?.evaluation_id && evaluation.evaluation_is_current !== false ? evaluation.amounts : null;
+  const credit = amounts?.trid_cure_shortfall_minor;
+  const discrepancy = amounts?.finance_charge_understatement_minor;
+  const outstanding = results.list_outstanding_evidence_requirements?.outstanding;
+  const review = results.get_review_authorization_status;
+  const pending = review?.pending_approval_count;
+
+  let owed = "Unavailable";
+  if (evaluation?.evaluation_id === null) owed = "No evaluation";
+  if (Number.isSafeInteger(credit) && credit >= 0) owed = formatUsd(credit);
+  let evidence = "Unavailable";
+  if (Array.isArray(outstanding)) {
+    const kinds = new Set(outstanding.map((item) => describeRequirement(item?.kind)));
+    evidence = [...kinds].join(", ") || "None";
+  }
+  let authorization = "Unavailable";
+  if (typeof review?.human_authorization_required === "boolean") {
+    authorization = review.human_authorization_required ? "Required" : "Not required";
+  }
+  if (Number.isSafeInteger(pending) && pending >= 0) {
+    authorization += pending === 0 ? " · No proposals pending"
+      : ` · ${pending} ${plural(pending, "proposal", "proposals")} pending`;
+  }
+  return {
+    lead: `${caseRef} · ${typeof readiness === "string" && readiness ? readiness.replaceAll("_", " ") : "Status unavailable"}`,
+    metrics: [
+      { label: "Credit still owed to buyer", value: owed, emphasis: "primary" },
+      { label: "Missing evidence", value: evidence },
+      { label: "Human review", value: authorization },
+    ],
+    items: [],
+    note: Number.isSafeInteger(discrepancy) && discrepancy > 0
+      ? `Separate from the credit, the disclosed finance charge is too low by ${formatUsd(discrepancy)}.` : "",
+  };
+}
+
+/** Use textContent for every field, including text from the server. */
 function renderAnswer(container, answer) {
   const nodes = [];
-  const lead = document.createElement("p");
+  const lead = document.createElement(container.id === "guided-summary" ? "h2" : "p");
   lead.className = "guided-lead";
   lead.textContent = answer.lead;
   nodes.push(lead);
@@ -314,8 +356,7 @@ function renderAnswer(container, answer) {
   container.replaceChildren(...nodes);
 }
 
-/** Create or sync a single step <li> element. */
-function buildStepElement(capability, caseRef) {
+function buildStepElement(capability) {
   const li = document.createElement("li");
   li.dataset.capability = capability;
   li.dataset.state = "pending";
@@ -334,14 +375,10 @@ function buildStepElement(capability, caseRef) {
   badge.textContent = STATE_LABELS.pending;
   head.append(h3, badge);
 
-  const call = document.createElement("code");
-  call.className = "guided-call";
-  call.textContent = `GET /v1/public/cases/${caseRef || "<case>"}/${capability}`;
-
   const answer = document.createElement("div");
   answer.className = "guided-answer";
 
-  body.append(head, call, answer);
+  body.append(head, answer);
   li.append(body);
   return li;
 }
@@ -352,46 +389,34 @@ function setStepState(li, state) {
   if (badge) badge.textContent = STATE_LABELS[state] || state;
 }
 
-function resetStep(li, capability, caseRef) {
-  setStepState(li, "pending");
-  const call = li.querySelector(".guided-call");
-  if (call) call.textContent = `GET /v1/public/cases/${caseRef || "<case>"}/${capability}`;
-  const answer = li.querySelector(".guided-answer");
-  if (answer) answer.replaceChildren();
-  const details = li.querySelector("details.guided-raw");
-  if (details) details.remove();
-}
-
-function attachRawJson(li, payload) {
-  const existing = li.querySelector("details.guided-raw");
-  if (existing) existing.remove();
-  const body = li.querySelector(".guided-step-body") || li;
+function attachRawJson(li, path, payload) {
   const details = document.createElement("details");
   details.className = "guided-raw";
   const summary = document.createElement("summary");
-  summary.textContent = "Raw JSON response";
+  summary.textContent = "Request and raw JSON response";
+  const call = document.createElement("code");
+  call.className = "guided-call";
+  call.textContent = `GET ${path}`;
   const pre = document.createElement("pre");
   pre.textContent = JSON.stringify(payload, null, 2);
-  details.append(summary, pre);
-  body.append(details);
+  details.append(summary, call, pre);
+  li.querySelector(".guided-step-body").append(details);
 }
 
 /** Initialise the guided check UI on /agent/. */
 export async function initGuidedCheck() {
-  const section = document.querySelector("#guided");
   const select = document.querySelector("#guided-case");
   const button = document.querySelector("#guided-run");
   const status = document.querySelector("#guided-status");
   const list = document.querySelector("#guided-steps");
-  if (!section || !select || !button || !status || !list) return;
+  const summary = document.querySelector("#guided-summary");
+  if (!select || !button || !status || !list || !summary) return;
 
-  // Render the six steps in READ_CAPABILITIES order so they match the contract verbatim.
-  const stepEls = new Map();
-  list.replaceChildren(...READ_CAPABILITIES.map((cap) => {
-    const el = buildStepElement(cap, "");
-    stepEls.set(cap, el);
-    return el;
-  }));
+  const resetAll = () => {
+    summary.replaceChildren();
+    list.replaceChildren(...READ_CAPABILITIES.map(buildStepElement));
+  };
+  resetAll();
 
   let running = false;
   let runToken = 0;
@@ -408,47 +433,42 @@ export async function initGuidedCheck() {
     else button.removeAttribute("aria-disabled");
   };
 
-  const resetAll = (caseRef) => {
-    for (const cap of READ_CAPABILITIES) {
-      resetStep(stepEls.get(cap), cap, caseRef);
-    }
-  };
-
-  const currentCase = () => select.value || "";
+  const ready = `Ready to run ${READ_CAPABILITIES.length} read-only checks.`;
 
   select.addEventListener("change", () => {
     runToken += 1;
     setRunning(false);
-    const ref = currentCase();
-    resetAll(ref);
-    if (ref) {
-      button.disabled = false;
-      setStatus(`Ready to run the 6 checks for ${ref}.`, "idle");
-    } else {
-      button.disabled = true;
-      setStatus("No synthetic case selected.", "error");
-    }
+    resetAll();
+    button.disabled = !select.value;
+    if (select.value) setStatus(ready);
+    else setStatus("No synthetic case selected.", "error");
   });
 
   button.addEventListener("click", async () => {
-    const caseRef = currentCase();
+    const caseRef = select.value;
     if (!caseRef || running) return;
 
     const myRun = ++runToken;
+    const results = {};
     setRunning(true);
-    resetAll(caseRef);
+    resetAll();
 
     for (let i = 0; i < READ_CAPABILITIES.length; i += 1) {
       if (myRun !== runToken) return;
       const cap = READ_CAPABILITIES[i];
-      const li = stepEls.get(cap);
+      const li = list.children[i];
       setStepState(li, "running");
-      setStatus(`Running step ${i + 1} of ${READ_CAPABILITIES.length}: ${cap} for ${caseRef}…`, "running");
+      setStatus(`Check ${i + 1} of ${READ_CAPABILITIES.length} · ${STEP_QUESTIONS[cap]}`, "running");
 
       const path = `/v1/public/cases/${encodeURIComponent(caseRef)}/${encodeURIComponent(cap)}`;
       let payload;
       try {
         payload = await SiteActions.request(path);
+        if (!payload?.data || typeof payload.data !== "object" || Array.isArray(payload.data)
+          || payload.case_ref !== caseRef || payload.capability !== cap
+          || (payload.data.case_ref !== undefined && payload.data.case_ref !== caseRef)) {
+          throw new Error("Unexpected response for this case");
+        }
       } catch (error) {
         if (myRun !== runToken) return;
         setStepState(li, "error");
@@ -460,20 +480,22 @@ export async function initGuidedCheck() {
           answer.replaceChildren(msg);
         }
         setRunning(false);
-        setStatus(`Stopped at step ${i + 1} of ${READ_CAPABILITIES.length} (${cap}): ${error?.message || "request failed"}.`, "error");
+        setStatus(`Stopped at check ${i + 1} of ${READ_CAPABILITIES.length}. ${error?.message || "The request failed."}`, "error");
         return;
       }
 
       if (myRun !== runToken) return;
-      const answer = li.querySelector(".guided-answer");
-      if (answer) renderAnswer(answer, buildAnswer(cap, payload?.data));
-      attachRawJson(li, payload);
+      results[cap] = payload.data;
+      renderAnswer(li.querySelector(".guided-answer"), buildAnswer(cap, payload.data));
+      attachRawJson(li, path, payload);
       setStepState(li, "done");
     }
 
     if (myRun !== runToken) return;
     setRunning(false);
-    setStatus(`All ${READ_CAPABILITIES.length} read-only checks finished for ${caseRef}.`, "done");
+    setStatus(`All ${READ_CAPABILITIES.length} checks finished. See the results below.`, "done");
+    renderAnswer(summary, buildSummary(caseRef, results));
+    if (document.activeElement === button) summary.scrollIntoView({ block: "nearest" });
   });
 
   // Load synthetic public cases before enabling the run button.
@@ -499,8 +521,7 @@ export async function initGuidedCheck() {
     select.value = hasDefault ? DEFAULT_CASE : items[0].case_ref;
     select.disabled = false;
     button.disabled = false;
-    resetAll(select.value);
-    setStatus(`Ready to run the 6 checks for ${select.value}.`, "idle");
+    setStatus(ready);
   } catch (error) {
     select.replaceChildren();
     select.disabled = true;
