@@ -52,9 +52,9 @@ def to_minor(value: Any, name: str) -> int | None:
         return None
     if not isinstance(value, str) or len(value) > 24:
         raise Invalid(f"{name} must be a dollar amount such as 1234.50")
-    text = value.strip().removeprefix("$").strip()
-    if not text:
+    if not value.strip():
         return None
+    text = value.strip().removeprefix("$").strip()
     if not _DOLLARS.fullmatch(text):
         raise Invalid(f"{name} must be a dollar amount such as 1234.50, not {value.strip()!r}")
     return int(Decimal(text.replace(",", "")) * 100)
@@ -62,11 +62,14 @@ def to_minor(value: Any, name: str) -> int | None:
 
 def _credit(value: Any, name: str) -> int:
     """A lender credit, which the forms print as a negative: -$500 and ($500) are both $500 of credit."""
-    if isinstance(value, str):
+    if isinstance(value, str) and value.strip():
         value = value.strip()
         if value.startswith("(") and value.endswith(")"):
             value = value[1:-1]
-        value = value.strip().removeprefix("-").removeprefix("\u2212")
+        elif value.startswith(("-", "\u2212")):
+            value = value[1:]
+        if not value.strip():
+            raise Invalid(f"{name} must be a dollar amount such as 1234.50")
     return to_minor(value, name) or 0
 
 
@@ -127,6 +130,8 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     credit_short = max(credit_le - credit_cd, 0)
     total = zero.amount_minor + ten.amount_minor + credit_short
     owed = max(total - refunded, 0)
+    if closing_date and (date.max - closing_date).days < REFUND_DAYS:
+        raise Invalid("closing date is too late to calculate a refund deadline")
     deadline = (closing_date + timedelta(days=REFUND_DAYS)).isoformat() if closing_date else None
 
     reasons = [f"{x['name']} may not go up at all: estimated {x['estimate']}, charged {x['final']}, {x['over']} over."

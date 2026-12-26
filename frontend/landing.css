@@ -221,9 +221,9 @@ body[data-intro="playing"] .hero__film video { visibility: visible; object-fit: 
   .site__inner { width: calc(100% - 32px); min-height: 52px; gap: 12px; }
   .brand__rule, .brand__tag { display: none; }
   .site__access { gap: 4px; }
-  .site__access .text-link { display: none; }
   .site__access .button { min-height: 34px; padding: 0 10px; font-size: .69rem; }
   .hero { min-height: 0; }
+  .hero__still { display: none; }
   .hero__grade { background: linear-gradient(180deg, rgba(5, 6, 6, .92) 0%, rgba(5, 6, 6, .89) 55%, rgba(5, 6, 6, .93) 100%); }
   .hero__inner { width: calc(100% - 32px); padding: 66px 0 36px; row-gap: 14px; }
   .eyebrow { margin: 0 0 8px; gap: 8px; font-size: .65rem; }
