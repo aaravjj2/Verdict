@@ -29,7 +29,7 @@ from sqlalchemy import Connection
 from ..arbiter.types import InputError, normalize_disclosure
 from ..canonical import sha256_bytes
 from .standard_disclosure import PARSER_VERSION
-from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
+from ..db import all_rows, clock, dumps, execute, insert, insert_many, loads, new_id, one
 from ..errors import Conflict, Forbidden, Invalid, NotFound
 from ..policy.firewall import authorize_loan
 from . import audit, events, quotas
@@ -596,8 +596,7 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
                 fields.append(_field(ctx.tenant_id, artifact_id, f"/payment_instructions/{k}", str(v), sensitivity="restricted", source_identity=src))
             reasons.append("external title notice recorded as untrusted evidence only; no state applied")
 
-        for f in fields:
-            insert(conn, "field_evidence", f)
+        insert_many(conn, "field_evidence", fields)
         env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=art["loan_id"], event_type=f"artifact.{state.lower()}",
                            actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, input_hashes=[art["sha256"]],
                            details={"artifact_id": artifact_id, "fields": len(fields), "reasons": reasons})

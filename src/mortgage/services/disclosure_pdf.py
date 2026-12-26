@@ -7,8 +7,6 @@ import sys
 from datetime import date
 from itertools import chain
 
-from pypdf import PdfReader, apply_configuration
-
 HEADER = "VERDICT SYNTHETIC CLOSING DISCLOSURE 1"
 LOAN_ESTIMATE_HEADER = "VERDICT SYNTHETIC LOAN ESTIMATE 1"
 HEADERS = {"closing_disclosure": HEADER, "loan_estimate": LOAN_ESTIMATE_HEADER}
@@ -25,6 +23,8 @@ INVALID = "The Verdict PDF has missing or invalid fields. Compare it with the PD
 
 
 def read_pages(data):
+    from pypdf import PdfReader
+
     reader = PdfReader(io.BytesIO(data), strict=True, xref_stream_maximum_entries=4_000,
                        xref_rebuild_maximum_entries=4_000)
     if reader.is_encrypted or ROOT_BLOCKED.intersection(reader.root_object) or not 1 <= len(reader.pages) <= MAX_PAGES:
@@ -51,6 +51,8 @@ def minor(value):
 
 
 def parse(data):
+    from pypdf import apply_configuration
+
     with apply_configuration(maximum_declared_stream_length=MAX_STREAM, array_based_stream_maximum_output_length=MAX_STREAM,
                              zlib_maximum_output_length=MAX_STREAM, lzw_maximum_output_length=MAX_STREAM,
                              run_length_maximum_output_length=MAX_STREAM, brotli_maximum_output_length=MAX_STREAM,
