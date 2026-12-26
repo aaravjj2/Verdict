@@ -350,3 +350,13 @@ test("a pasted fee list becomes rows, and only unmistakable kinds are chosen for
     { name: "Appraisal", estimate: "500", final: "650", kind: "" },
   ]);
 });
+
+test("pasted fees keep a zero payment, a skipped service and a lender payment distinct", async () => {
+  const { parsePasted } = await import("../../frontend/check/check.js");
+  assert.deepEqual(parsePasted("Inspection;100;0\nSurvey;200;\nAppraisal\t750\t\t900\nTitle;500;200;300"), [
+    { name: "Inspection", estimate: "100", final: "0", kind: "" },
+    { name: "Survey", estimate: "200", final: "", kind: "" },
+    { name: "Appraisal", estimate: "750", final: "", lender_paid: "900", kind: "" },
+    { name: "Title", estimate: "500", final: "200", lender_paid: "300", kind: "" },
+  ]);
+});

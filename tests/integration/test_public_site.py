@@ -336,6 +336,23 @@ def test_bill_check_requires_a_calendar_date_with_a_representable_deadline(env):
     assert all(r.json()["code"] == "INVALID" and r.headers["cache-control"] == "no-store" for r in responses)
 
 
+def test_bill_check_separates_lender_payments_and_refunds_and_rejects_excluded_transactions(env):
+    body = {"transaction_type": "closed_end", "lender_credit_estimate": "-500", "lender_credit_final": "($300)",
+            "cure_in_credit": "50", "already_refunded": "10",
+            "lines": [{"kind": "listed", "estimate": "100", "final": "0"},
+                      {"kind": "listed", "estimate": "1000", "final": "1210"},
+                      {"kind": "no_shop", "lender_paid": "200"},
+                      {"kind": "lender", "estimate": "100", "final": "200"}]}
+    path = "/v1/public/bill-check"
+    result = env.client.post(path, json=body).json()
+    assert result["owed_minor"] == 9000 and result["ten_percent_group"]["over_minor"] == 0
+    for change in ({"transaction_type": "heloc"}, {"transaction_type": "unknown"}, {"cure_in_credit": "301"},
+                   {"lines": [{"kind": "listed", "lender_paid": "-50"}]}):
+        response = env.client.post(path, json={**body, **change})
+        assert response.status_code == 422 and response.json()["code"] == "INVALID"
+        assert "owed_minor" not in response.json() and response.headers["cache-control"] == "no-store"
+
+
 def test_the_bill_check_tool_uses_only_what_the_page_runtime_accepts(env):
     runtime = (ROOT / "frontend" / "agent" / "runtime" / "actions.js").read_text(encoding="utf-8")
     accepted = set(json.loads("[" + re.search(r"const keywords = new Set\(\[(.*?)\]\)", runtime).group(1) + "]"))
@@ -347,4 +364,10 @@ def test_the_bill_check_tool_uses_only_what_the_page_runtime_accepts(env):
             walk(part)
 
     catalog = env.client.get("/v1/public/capabilities").json()["items"]
-    walk(next(c for c in catalog if c["name"] == "check_closing_bill")["input_schema"])
+    schema = next(c for c in catalog if c["name"] == "check_closing_bill")["input_schema"]
+    walk(schema)
+    fields = schema["properties"]
+    assert fields["cure_in_credit"]["maxLength"] == fields["lines"]["items"]["properties"]["lender_paid"]["maxLength"] == 24
+    transactions = fields["transaction_type"]
+    assert transactions["default"] == "closed_end" and "reverse" in transactions["enum"]
+    assert len(transactions["x-labels"]) == len(transactions["enum"])

@@ -168,4 +168,5 @@ reduced.addEventListener?.("change", () => { if (reduced.matches) closeFilm(); }
 
 if (location.hash || reduced.matches || seen() || maybeSignedIn()) delete document.body.dataset.intro;
 else openFilm({ byVisitor: false });
+void checkSampleCase();
 if (maybeSignedIn()) session();

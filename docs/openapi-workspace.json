@@ -530,20 +530,20 @@
         "properties": {
           "estimate": {
             "default": "",
-            "description": "Dollars on the Loan Estimate, such as 615.00. Empty if it was not on it.",
+            "description": "Loan Estimate dollars before credits. Use unrounded figures if known. Leave blank if omitted.",
             "maxLength": 24,
             "title": "Estimate",
             "type": "string"
           },
           "final": {
             "default": "",
-            "description": "Dollars on the Closing Disclosure. Empty if it was not charged.",
+            "description": "Borrower's share only, paid at or before closing. Use 0 for work done at no cost to the borrower. Leave blank for work never done.",
             "maxLength": 24,
             "title": "Final",
             "type": "string"
           },
           "kind": {
-            "description": "What kind of fee it is. lender: Lender's own charge (application, origination, underwriting, points). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal or credit report). transfer_tax: Transfer tax (a tax on the sale or the loan changing hands). listed: Could shop, used the list (you used a company on the lender's list, or did not pick one). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance, property tax, escrow deposit).",
+            "description": "What kind of fee it is. lender: Lender's own charge (application, origination, underwriting, points). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal or credit report). transfer_tax: Transfer tax (a tax on the sale or the loan changing hands). listed: Could shop, used the list (you used an independent company on the list, did not pick one or got no list). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance or an escrow deposit). property_tax: Property tax (tax on the property itself, outside escrow).",
             "enum": [
               "lender",
               "affiliate",
@@ -553,7 +553,8 @@
               "recording",
               "own_choice",
               "optional",
-              "prepaid"
+              "prepaid",
+              "property_tax"
             ],
             "maxLength": 20,
             "title": "Kind",
@@ -563,11 +564,12 @@
               "paid to a company the lender owns or is tied to, or to your mortgage broker",
               "often the appraisal or credit report",
               "a tax on the sale or the loan changing hands",
-              "you used a company on the lender's list, or did not pick one",
+              "you used an independent company on the list, did not pick one or got no list",
               "what the county charges to record the deed or loan",
               "you chose a company that was not on the lender's list",
               "such as owner's title insurance",
-              "prepaid interest, homeowner's insurance, property tax, escrow deposit"
+              "prepaid interest, homeowner's insurance or an escrow deposit",
+              "tax on the property itself, outside escrow"
             ],
             "x-labels": [
               "Lender's own charge",
@@ -578,8 +580,16 @@
               "Recording fee",
               "My own company",
               "Not required by lender",
-              "Prepaid or escrow"
+              "Prepaid or escrow",
+              "Property tax"
             ]
+          },
+          "lender_paid": {
+            "default": "",
+            "description": "Dollars the lender paid for this fee under Paid by Others, often marked (L). Exclude payments by sellers or other parties.",
+            "maxLength": 24,
+            "title": "Lender Paid",
+            "type": "string"
           },
           "name": {
             "default": "",
@@ -600,29 +610,36 @@
         "properties": {
           "already_refunded": {
             "default": "",
-            "description": "Any refund or credit already given for going over a limit.",
+            "description": "Other refunds for excess charges. Exclude anything already counted in Section J or individual fees.",
             "maxLength": 24,
             "title": "Already Refunded",
             "type": "string"
           },
           "closing_date": {
             "default": "",
-            "description": "Closing date as YYYY-MM-DD, to work out the refund deadline.",
+            "description": "Consummation date (when the loan became legally binding) as YYYY-MM-DD.",
             "format": "date",
             "maxLength": 10,
             "title": "Closing Date",
             "type": "string"
           },
+          "cure_in_credit": {
+            "default": "",
+            "description": "Only the part of Section J explicitly credited for costs above the legal limit, as a positive amount.",
+            "maxLength": 24,
+            "title": "Cure In Credit",
+            "type": "string"
+          },
           "lender_credit_estimate": {
             "default": "",
-            "description": "Lender credits on the Loan Estimate, in dollars.",
+            "description": "Total Lender Credits from Loan Estimate Section J, including credits for specific fees.",
             "maxLength": 24,
             "title": "Lender Credit Estimate",
             "type": "string"
           },
           "lender_credit_final": {
             "default": "",
-            "description": "Lender credits on the Closing Disclosure, in dollars.",
+            "description": "Full Lender Credits line from Closing Disclosure Section J, including any cure. Do not add lender_paid here.",
             "maxLength": 24,
             "title": "Lender Credit Final",
             "type": "string"
@@ -635,6 +652,29 @@
             "minItems": 1,
             "title": "Lines",
             "type": "array"
+          },
+          "transaction_type": {
+            "default": "closed_end",
+            "description": "Only closed-end consumer loans secured by real property or a co-op unit qualify. Exclude reverse mortgages.",
+            "enum": [
+              "closed_end",
+              "heloc",
+              "reverse",
+              "cash",
+              "business",
+              "personal_property"
+            ],
+            "maxLength": 20,
+            "title": "Transaction Type",
+            "type": "string",
+            "x-labels": [
+              "Personal mortgage on real estate or a co-op",
+              "Home equity line of credit (HELOC)",
+              "Reverse mortgage",
+              "Cash purchase without a loan",
+              "Business loan",
+              "Loan on personal property only (except a co-op)"
+            ]
           }
         },
         "required": [
@@ -9866,6 +9906,71 @@
           }
         },
         "summary": "Check Own Bill",
+        "tags": [
+          "public-agent"
+        ]
+      }
+    },
+    "/v1/public/bill-prefill": {
+      "post": {
+        "description": "Read a Loan Estimate followed by a Closing Disclosure (up to 1 MB each) for review.\n\nAn empty amount means the fee was absent on that form. A null amount needs review.",
+        "operationId": "prefill_bill_v1_public_bill_prefill_post",
+        "parameters": [
+          {
+            "description": "Byte length of the first PDF.",
+            "in": "header",
+            "name": "X-Estimate-Bytes",
+            "required": true,
+            "schema": {
+              "description": "Byte length of the first PDF.",
+              "pattern": "^[1-9][0-9]{0,9}$",
+              "title": "X-Estimate-Bytes",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "summary": "Prefill Bill",
         "tags": [
           "public-agent"
         ]

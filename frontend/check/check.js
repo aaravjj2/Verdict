@@ -1,11 +1,14 @@
 // The bill check page. The server works out every amount (POST /v1/public/bill-check); this only
 // collects what was typed and shows the answer. Nothing is kept in the browser or on the server.
 
-/** Rows from pasted text: name, estimate, final, separated by tabs or semicolons (commas appear in amounts). */
+/** Rows from pasted text: name, estimate, final and, if any, what the lender paid. Tabs or semicolons separate them
+ * (commas appear in amounts). */
 export function parsePasted(text) {
   return text.split(/\r?\n/).map((line) => line.split(/\t|;/).map((part) => part.trim()))
     .filter((parts) => parts[0] && parts.length >= 2)
-    .map(([name, estimate = "", final = ""]) => ({ name: name.slice(0, 80), estimate, final, kind: guessKind(name) }));
+    .map(([name, estimate = "", final = "", lender = ""]) => ({
+      name: name.slice(0, 80), estimate, final, ...(lender && { lender_paid: lender }), kind: guessKind(name),
+    }));
 }
 
 /** Only the two kinds a name settles; anything else is for the person to choose. */
@@ -25,10 +28,13 @@ export const EXAMPLE = Object.freeze({
   creditEstimate: "500", creditFinal: "300", closingDate: "2026-12-18",
 });
 
+const AMOUNTS = ["name", "estimate", "final", "lender_paid"];
+
 function start() {
   const $ = (id) => document.getElementById(id);
   const rows = $("rows");
   let kinds = {};
+  const extras = ["credit-estimate", "credit-final", "cure", "refunded", "closing-date"];
 
   const el = (tag, props = {}, ...children) => {
     const node = Object.assign(document.createElement(tag), props);
@@ -47,13 +53,22 @@ function start() {
     const row = el("div", { className: "fee-row" },
       field("Fee", "name", el("input", { value: line.name || "", maxLength: 80 })),
       field("Estimate $", "estimate", el("input", { value: line.estimate || "", inputMode: "decimal" })),
-      field("Final $", "final", el("input", { value: line.final || "", inputMode: "decimal" })),
+      field("You paid $", "final", el("input", { value: line.final || "", inputMode: "decimal" })),
+      field("Lender paid $", "lender_paid", el("input", { value: line.lender_paid || "", inputMode: "decimal" })),
       remove, field("Kind", "kind", select));
+    // null is an amount the PDF reader saw but could not read. A blank would mean "not charged".
+    for (const key of ["estimate", "final"]) {
+      if (line[key] !== null) continue;
+      const input = row.querySelector(`[data-field="${key}"]`);
+      input.dataset.review = "";
+      input.placeholder = "Type it";
+    }
     remove.addEventListener("click", () => { row.remove(); $("add").focus(); });
     rows.append(row);
     return row;
   };
-  const blank = (row) => ["name", "estimate", "final"].every((f) => !row.querySelector(`[data-field="${f}"]`).value.trim());
+  const blank = (row) => AMOUNTS.every((f) => !row.querySelector(`[data-field="${f}"]`).value.trim())
+    && !row.querySelector("[data-review]");
   const dropBlankRows = () => [...rows.children].filter(blank).forEach((row) => row.remove());
   const list = (id, items) => $(id).replaceChildren(...items.map((item) => el("li", {}, item)));
   // A result describes the figures it was worked out from; once they change it is taken away.
@@ -63,15 +78,15 @@ function start() {
     stale();
     rows.replaceChildren();
     data.lines.forEach(addRow);
-    $("credit-estimate").value = data.creditEstimate;
-    $("credit-final").value = data.creditFinal;
-    $("closing-date").value = data.closingDate;
-    $("refunded").value = "";
+    const values = [data.creditEstimate, data.creditFinal, "", "", data.closingDate];
+    extras.forEach((id, i) => { $(id).value = values[i] || ""; });
   };
+  const typed = () => ![...rows.children].every(blank) || extras.some((id) => $(id).value.trim()) || $("paste").value.trim();
   // The example is filled in and checked in one go, but never over figures already typed.
   $("example").addEventListener("click", () => {
-    if (![...rows.children].every(blank) && !confirm("Replace the figures you have typed with an example?")) return;
+    if (typed() && !confirm("Replace the figures you have typed with an example?")) return;
     fill(EXAMPLE);
+    $("transaction").selectedIndex = 0;
     $("bill").requestSubmit();
   });
   $("add").addEventListener("click", () => { stale(); addRow().querySelector("input").focus(); });
@@ -83,7 +98,45 @@ function start() {
     found.forEach(addRow);
     $("paste").value = "";
   });
-  $("bill").addEventListener("input", (event) => { if (event.target.id !== "paste") stale(); });
+  $("bill").addEventListener("input", (event) => {
+    // Only a typed amount settles an unread one; emptied again, it would read as "not charged".
+    if (event.target.value.trim()) delete event.target.dataset.review;
+    else if (event.target.placeholder === "Type it") event.target.dataset.review = "";
+    if (event.target.id !== "paste") stale();
+  });
+
+  const estimatePdf = $("estimate-pdf"), finalPdf = $("final-pdf"), prefill = $("prefill"), pdfStatus = $("pdf-status");
+  let ready = false;
+  const canPrefill = () => { prefill.disabled = !(ready && estimatePdf.files[0] && finalPdf.files[0]); };
+  estimatePdf.addEventListener("change", canPrefill);
+  finalPdf.addEventListener("change", canPrefill);
+  prefill.addEventListener("click", async () => {
+    const [first, second] = [estimatePdf.files[0], finalPdf.files[0]];
+    prefill.disabled = true;
+    pdfStatus.textContent = "Reading both forms…";
+    try {
+      const response = await fetch(new URL("../v1/public/bill-prefill", location.href), {
+        method: "POST", body: new Blob([first, second]),
+        headers: { "Content-Type": "application/octet-stream", "X-Estimate-Bytes": String(first.size) },
+        cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(45_000),
+      });
+      const out = await response.json();
+      if (!response.ok) throw new Error(out.message || "The forms could not be read.");
+      if (typed() && !confirm("Replace the figures you have typed with the ones from these forms? Credits, refunds and the closing date will be left blank.")) {
+        pdfStatus.textContent = "Your figures were kept.";
+        return;
+      }
+      fill({ lines: out.lines });
+      const unread = rows.querySelectorAll("[data-review]").length;
+      pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and choose any missing kind. `
+        + "Lender credits, refunds, the closing date and fees paid by the lender or seller were not imported and are blank."
+        + (unread ? ` Type the amounts that could not be read (${unread}).` : "");
+    } catch (error) {
+      pdfStatus.textContent = error.name === "Error" ? error.message : "The forms could not be read. Enter the figures below.";
+    } finally {
+      canPrefill();
+    }
+  });
   $("bill").addEventListener("click", (event) => { if (event.target.textContent === "Remove") stale(); });
 
   $("bill").addEventListener("submit", async (event) => {
@@ -93,11 +146,15 @@ function start() {
     if (!rows.children.length) { addRow(); $("status").textContent = "Add at least one fee."; return; }
     const unsure = [...rows.querySelectorAll("select")].find((select) => !select.value);
     if (unsure) { $("status").textContent = "Choose what kind each fee is."; unsure.focus(); return; }
+    const unread = rows.querySelector("[data-review]");
+    if (unread) { $("status").textContent = "Type the amounts the PDF reader could not read."; unread.focus(); return; }
     const body = {
+      transaction_type: $("transaction").value,
       lines: [...rows.children].map((row) => Object.fromEntries(
         [...row.querySelectorAll("[data-field]")].map((c) => [c.dataset.field, c.value]))),
       lender_credit_estimate: $("credit-estimate").value,
       lender_credit_final: $("credit-final").value,
+      cure_in_credit: $("cure").value,
       already_refunded: $("refunded").value,
       closing_date: $("closing-date").value,
     };
@@ -143,11 +200,16 @@ function start() {
   fetch(new URL("../v1/public/capabilities", location.href), { cache: "no-store" })
     .then((r) => r.json())
     .then((catalog) => {
-      const help = catalog.items.find((c) => c.name === "check_closing_bill").input_schema.properties.lines.items.properties.kind;
+      const schema = catalog.items.find((c) => c.name === "check_closing_bill").input_schema.properties;
+      const loans = schema.transaction_type;
+      $("transaction").replaceChildren(...loans.enum.map((value, i) => el("option", { value, textContent: loans["x-labels"][i] })));
+      const help = schema.lines.items.properties.kind;
       kinds = Object.fromEntries(help.enum.map((key, i) => [key, help["x-labels"][i]]));
       $("kinds").replaceChildren(...help["x-labels"].flatMap((label, i) => [el("dt", { textContent: label }), el("dd", { textContent: help["x-details"][i] })]));
       addRow();
       builders.forEach((b) => { b.disabled = false; });
+      ready = true;
+      canPrefill();
     })
     .catch(() => { $("status").textContent = "The check could not load. Reload the page."; });
 }

@@ -6,27 +6,30 @@ the authorized workspace uses, but only for the synthetic demonstration tenant, 
 its seeded SYN- cases, and only for the six capabilities below. No write, approval, peer
 contact or money movement is reachable here.
 
-One more route checks figures a visitor types in (POST /bill-check). It touches no case and no table,
-stores nothing and logs nothing from the request.
+The bill routes import fees for review and check the visitor's figures. Neither touches a case or table.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
+import subprocess
+import threading
 from collections import Counter
 from datetime import date
 from typing import Any, Callable
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import ClientDisconnect
 
 from .. import gateway, showcase
 from ..db import Database, Settings, all_rows
 from ..demo_workspace import read_manifest
-from ..errors import DomainError
+from ..errors import DomainError, Invalid
 from ..policy.firewall import Principal
-from ..services import audit, bill_check, queries
+from ..services import audit, bill_check, bill_prefill, queries
 from ..services.evaluations import get_evaluation
 from ..services.loans import DEMO_DRAFT_RUN, Ctx, get_loan_row, page_rows
 
@@ -34,6 +37,8 @@ DEMO_TENANT = "tenant-demo"  # tools/serve_demo.py and the test suite
 PUBLIC_READER_ID = "public-reader"
 PUBLIC_CORRELATION = "public-read"
 PUBLIC_HEADERS = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "Vary": "Origin"}
+_IMPORT_SLOT = threading.Lock()
+_UPLOAD_SECONDS = 10
 UNITS = "Fields ending in _minor are whole US cents (USD); _pct are percent; _pp are percentage points."
 READINESS_VALUES: dict[str, str] = {
     "COLLECTING": "The loan is still collecting documents and has not been checked yet.",
@@ -281,25 +286,30 @@ class BillLine(BaseModel):
         json_schema_extra={"enum": list(bill_check.KINDS),
                                            "x-labels": [title for _, _, title, _ in bill_check.KINDS.values()],
                                            "x-details": [detail for *_, detail in bill_check.KINDS.values()]})
-    estimate: str = Field("", max_length=24, description="Dollars on the Loan Estimate, such as 615.00. Empty if it was not on it.")
-    final: str = Field("", max_length=24, description="Dollars on the Closing Disclosure. Empty if it was not charged.")
+    estimate: str = Field("", max_length=24, description="Loan Estimate dollars before credits. Use unrounded figures if known. Leave blank if omitted.")
+    final: str = Field("", max_length=24, description="Borrower's share only, paid at or before closing. Use 0 for work done at no cost to the borrower. Leave blank for work never done.")
+    lender_paid: str = Field("", max_length=24, description="Dollars the lender paid for this fee under Paid by Others, often marked (L). Exclude payments by sellers or other parties.")
 
 
 class BillRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    transaction_type: str = Field("closed_end", max_length=20,
+        description="Only closed-end consumer loans secured by real property or a co-op unit qualify. Exclude reverse mortgages.",
+        json_schema_extra={"enum": list(bill_check.TRANSACTIONS), "x-labels": list(bill_check.TRANSACTIONS.values())})
     lines: list[BillLine] = Field(min_length=1, max_length=bill_check.MAX_LINES)
-    lender_credit_estimate: str = Field("", max_length=24, description="Lender credits on the Loan Estimate, in dollars.")
-    lender_credit_final: str = Field("", max_length=24, description="Lender credits on the Closing Disclosure, in dollars.")
-    already_refunded: str = Field("", max_length=24, description="Any refund or credit already given for going over a limit.")
-    closing_date: str = Field("", max_length=10, description="Closing date as YYYY-MM-DD, to work out the refund deadline.",
+    lender_credit_estimate: str = Field("", max_length=24, description="Total Lender Credits from Loan Estimate Section J, including credits for specific fees.")
+    lender_credit_final: str = Field("", max_length=24, description="Full Lender Credits line from Closing Disclosure Section J, including any cure. Do not add lender_paid here.")
+    cure_in_credit: str = Field("", max_length=24, description="Only the part of Section J explicitly credited for costs above the legal limit, as a positive amount.")
+    already_refunded: str = Field("", max_length=24, description="Other refunds for excess charges. Exclude anything already counted in Section J or individual fees.")
+    closing_date: str = Field("", max_length=10, description="Consummation date (when the loan became legally binding) as YYYY-MM-DD.",
                               json_schema_extra={"format": "date"})
 
 
 BILL_CHECK = (
     "check_closing_bill",
-    "Check a person's OWN US home-closing fees against their Loan Estimate using the federal limits, and get what "
-    "is owed, why, the rule and a letter to the lender. Pass the figures exactly as the person gave them, in "
-    "dollars. Ask them which kind each fee is if unsure. Nothing is stored.",
+    "Check a person's OWN US home-closing fees for a possible refund and get a letter to the lender. "
+    "Confirm the loan is covered and ask about unclear fee kinds. Pass exact dollar figures, including all fees "
+    "in the 10% group and any fees the lender paid for the borrower. Nothing is stored.",
 )
 
 
@@ -308,6 +318,18 @@ def _bill_schema() -> dict[str, Any]:
     schema = BillRequest.model_json_schema()
     schema["properties"]["lines"]["items"] = schema.pop("$defs")["BillLine"]
     return schema
+
+
+def _read_bill(body: bytearray, split: int) -> JSONResponse:
+    try:
+        lines = bill_prefill.prefill(bytes(body[:split]), bytes(body[split:]))
+        return _json({"lines": lines, "stored": False})
+    except subprocess.TimeoutExpired:
+        return _json({"code": "TIMEOUT", "message": "Reading the PDFs took too long. Enter the fees manually."}, 504)
+    except (ValueError, Invalid):
+        return _json({"code": "INVALID", "message": "Use a readable Loan Estimate and Closing Disclosure for the same loan."}, 422)
+    except OSError:
+        return _json({"code": "UNAVAILABLE", "message": "PDF reading is unavailable. Enter the fees manually."}, 503)
 
 
 def build_router(db: Database, settings: Settings) -> APIRouter:
@@ -342,6 +364,50 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
                       for name, _, description in CAPABILITIES] + [check],
         })
 
+    @api.post("/bill-prefill", openapi_extra={"requestBody": {"required": True, "content": {
+        "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
+    async def prefill_bill(request: Request, estimate_bytes: str = Header(
+        alias="X-Estimate-Bytes", pattern=r"^[1-9][0-9]{0,9}$", description="Byte length of the first PDF."
+    )) -> JSONResponse:
+        """Read a Loan Estimate followed by a Closing Disclosure (up to 1 MB each) for review.
+
+        An empty amount means the fee was absent on that form. A null amount needs review.
+        """
+        headers = request.headers
+        if (headers.get("content-type", "").partition(";")[0].strip().lower() != "application/octet-stream"
+                or headers.get("content-encoding", "identity").lower() != "identity"):
+            return _json({"code": "MEDIA_TYPE", "message": "Send the two PDFs as application/octet-stream."}, 415)
+        split = int(estimate_bytes)
+        length = headers.get("content-length")
+        if (len(headers.getlist("x-estimate-bytes")) != 1 or len(headers.getlist("content-length")) > 1
+                or length is not None and not re.fullmatch("[0-9]{1,10}", length)):
+            return _json({"code": "INVALID", "message": "Invalid PDF lengths."}, 422)
+        limit = split + bill_prefill.MAX_BYTES
+        too_large = {"code": "TOO_LARGE", "message": "Each PDF must be 1 MB or smaller."}
+        if split > bill_prefill.MAX_BYTES or length and int(length) > limit:
+            return _json(too_large, 413)
+        if not _IMPORT_SLOT.acquire(blocking=False):
+            return _json({"code": "BUSY", "message": "The PDF reader is busy. Try again shortly."}, 429)
+        worker = None
+        try:
+            body = bytearray()
+            async with asyncio.timeout(_UPLOAD_SECONDS):
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > limit:
+                        return _json(too_large, 413)
+                    body.extend(chunk)
+            if len(body) <= split or length and len(body) != int(length):
+                return _json({"code": "INVALID", "message": "Send two complete PDFs."}, 422)
+            worker = asyncio.get_running_loop().run_in_executor(None, _read_bill, body, split)
+            # A disconnected client cannot free the slot while its subprocess is still running.
+            worker.add_done_callback(lambda _: _IMPORT_SLOT.release())
+            return await asyncio.shield(worker)
+        except (TimeoutError, ClientDisconnect):
+            return _json({"code": "TIMEOUT", "message": "The upload did not finish. Try again."}, 408)
+        finally:
+            if worker is None:
+                _IMPORT_SLOT.release()
+
     @api.post("/bill-check")
     def check_own_bill(body: BillRequest) -> JSONResponse:
         try:
@@ -353,8 +419,8 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
         try:
             result = bill_check.check_bill(
                 [line.model_dump() for line in body.lines], credit_estimate=body.lender_credit_estimate,
-                credit_final=body.lender_credit_final, already_refunded=body.already_refunded,
-                closing_date=closed)
+                credit_final=body.lender_credit_final, cure_in_credit=body.cure_in_credit,
+                already_refunded=body.already_refunded, closing_date=closed, transaction_type=body.transaction_type)
         except DomainError as exc:
             return _json({"code": exc.code, "message": exc.message}, exc.status)
         return _json(result)

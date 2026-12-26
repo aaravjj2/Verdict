@@ -5,14 +5,18 @@
 .check input, .check select, .check textarea { width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--hair-2); padding: 10px; font: 16px var(--sans); }
 .check label { display: block; font-size: 13px; color: var(--ink-2); }
 .check fieldset { border: 1px solid var(--hair); margin: 24px 0; padding: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#pdfs { margin: 0; min-width: 0; }
+#pdfs label { min-width: 0; }
+#pdfs p { grid-column: 1 / -1; margin: 0; font-size: 14px; color: var(--ink-2); }
+#pdfs button { justify-self: start; }
 .check details { margin: 12px 0; }
 .check details textarea { margin: 8px 0; }
-.fee-row { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 8px 10px; align-items: end; border-top: 1px solid var(--hair); padding: 10px 0; }
+.fee-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 8px 10px; align-items: end; border-top: 1px solid var(--hair); padding: 10px 0; }
 .fee-row input, .fee-row select { padding: 8px 10px; }
 .fee-row button { padding: 8px 12px; }
-.fee-row .estimate input, .fee-row .final input, #credit-estimate, #credit-final, #refunded { text-align: right; font-variant-numeric: tabular-nums; }
+.fee-row .estimate input, .fee-row .final input, .fee-row .lender_paid input, #credit-estimate, #credit-final, #cure, #refunded { text-align: right; font-variant-numeric: tabular-nums; }
 .fee-row .kind { grid-column: 1 / -1; }
-.fee-row select:invalid { border-color: var(--brass); }
+.fee-row select:invalid, .fee-row input:invalid { border-color: var(--brass); }
 #bill > p:last-child { margin-bottom: 0; }
 .check dt { font-weight: 600; margin-top: 8px; }
 .check dd { margin: 0; color: var(--ink-2); }
@@ -21,6 +25,6 @@
 #result textarea { font: 14px/1.5 var(--mono); }
 @media (max-width: 620px) {
   .fee-row { grid-template-columns: 1fr 1fr; }
-  .fee-row .name { grid-column: 1 / -1; }
+  .fee-row .name, .fee-row .lender_paid { grid-column: 1 / -1; }
   .check fieldset { grid-template-columns: 1fr; }
 }
