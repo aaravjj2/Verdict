@@ -53,6 +53,7 @@ test("manifest publishes one public network, two named partner sites, BYOK route
   assert.deepEqual(manifest.actions.agentTools, EXPECTED_CAPABILITIES);
   assert.equal(manifest.actions.module, "./site-actions.js");
   assert.equal(manifest.actions.bridge, "./bridge/action-bridge.html");
+  assert.equal(manifest.actions.capabilities, "/v1/public/capabilities");
   // No credential-shaped values anywhere in the public manifest.
   const raw = JSON.stringify(manifest);
   assert.doesNotMatch(raw, /sk-[A-Za-z0-9]|otk_[A-Za-z0-9]|Bearer\s+[A-Za-z0-9]/);
@@ -254,6 +255,48 @@ test("partner sites can only be read, and every contact asks the visitor again",
     assert.equal(await engine.onConsent({}), expected);
   }
   assert.equal(removed.length, 4);
+});
+
+test("consent card shows full requestText as text on newest card only and scrolls safely", async () => {
+  const makeReq = (scrollHeight, clientHeight) => ({
+    textContent: "old",
+    style: {},
+    scrollHeight,
+    clientHeight,
+    tabIndex: undefined,
+  });
+  const olderReq = makeReq(10, 10);
+  const newerReq = makeReq(300, 120);
+  const cards = [
+    { querySelector: (s) => (s === ".ns-consent-req" ? olderReq : null) },
+    { querySelector: (s) => (s === ".ns-consent-req" ? newerReq : null) },
+  ];
+  const root = {
+    querySelectorAll: (selector) => (selector === ".ns-consent:not(.ns-action-window)" ? cards : []),
+  };
+  const longText = `${"question ".repeat(25)}<img src=x onerror=alert(1)>`;
+  const engine = { actions: new ActionRegistry(), onConsent: async () => "allow" };
+  limitPartners(engine, "http://127.0.0.1:8010", root);
+  await engine.onConsent({ requestText: longText });
+  assert.equal(olderReq.textContent, "old");
+  assert.equal(newerReq.textContent, `“${longText}”`);
+  assert.equal(newerReq.style.overflowWrap, "anywhere");
+  assert.equal(newerReq.style.maxHeight, "12em");
+  assert.equal(newerReq.style.overflowY, "auto");
+  assert.equal(newerReq.tabIndex, 0);
+
+  const shortReq = makeReq(40, 120);
+  cards.push({ querySelector: (s) => (s === ".ns-consent-req" ? shortReq : null) });
+  await engine.onConsent({ requestText: "Short question?" });
+  assert.equal(shortReq.textContent, "“Short question?”");
+  assert.equal(shortReq.tabIndex, undefined);
+});
+
+test("both landing and public agent pages advertise agent-manifest.json", async () => {
+  const agentHtml = await text("frontend/agent/index.html");
+  const rootHtml = await text("frontend/index.html");
+  assert.match(agentHtml, /<link rel="alternate" type="application\/json" title="Agent manifest" href="\.\/agent-manifest\.json">/);
+  assert.match(rootHtml, /<link rel="alternate" type="application\/json" title="Agent manifest" href="agent\/agent-manifest\.json">/);
 });
 
 test("public page has no inline script and wires the BYOK settings panel", async () => {

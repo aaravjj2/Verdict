@@ -25,23 +25,29 @@ const nameOf = (key) => NAMES[key] || key.replace(/_(minor|pct|pp)$/, "").replac
 const number = (text) => Number(String(text).replace(/,/g, ""));
 const cents = (amount) => `usd:${Number(Math.abs(amount).toFixed(4))}`;
 const rate = (value) => `pct:${Math.abs(Number(value))}`;
-const CURRENCY = { "€": "eur", eur: "eur", "£": "gbp", gbp: "gbp" };
+const FOREIGN_CODES = ["EUR", "GBP", "CHF", "CAD", "AUD", "JPY", "NZD", "SEK", "NOK", "DKK", "MXN", "BRL", "INR", "CNY", "HKD", "SGD", "KRW", "PLN", "ZAR"];
+const CURRENCY = Object.fromEntries([
+  ["€", "eur"], ["£", "gbp"],
+  ...FOREIGN_CODES.map((code) => [code.toLowerCase(), code.toLowerCase()]),
+]);
 const SYMBOLS = { eur: "€", gbp: "£" };
+const FOREIGN_RE = FOREIGN_CODES.join("|");
 const foreign = (unit, amount) => `${CURRENCY[unit.toLowerCase()]}:${Number(amount.toFixed(4))}`;
 const pct = (n) => (!n.includes(".") && (Number(n) === 10 || Number(n) === 100) ? null : rate(n));
 const SCALE = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6 };
 
 // Each way an answer may write a figure. A match is blanked out, so no later pattern reads it again.
 const PATTERNS = [
-  [/(€|£|\bEUR\b|\bGBP\b)\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?/gi, (unit, n, scale) => foreign(unit, number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
-  [/(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?\s*(€|£|EUR\b|GBP\b)/gi, (n, scale, unit) => foreign(unit, number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
+  [new RegExp(`(€|£|\\b(?:${FOREIGN_RE})\\b)\\s?(\\d[\\d,]*(?:\\.\\d+)?)(?:\\s?(k|thousand|m|million)\\b)?`, "gi"), (unit, n, scale) => foreign(unit, number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
+  [new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)(?:\\s?(k|thousand|m|million)\\b)?\\s*(€|£|(?:${FOREIGN_RE})\\b)`, "gi"), (n, scale, unit) => foreign(unit, number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
   [/(?:US\$|USD|\$)\s?[-−]?(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?/gi, (n, scale) => cents(number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
   [/(\d[\d,]*(?:\.\d+)?)(?:\s?(k|thousand|m|million)\b)?\s*USD\b/gi, (n, scale) => cents(number(n) * 100 * (SCALE[scale?.toLowerCase()] || 1))],
   [/(\d[\d,]*(?:\.\d+)?)\s*(?:minor units?|cents?\b|¢)/gi, (n) => cents(number(n))],
   [/_minor\W{1,5}(\d+)/gi, (n) => cents(number(n))],
-  [/(\d[\d,]*(?:\.\d+)?)\s*(?:US )?dollars?\b/gi, (n) => cents(number(n) * 100)],
+  [/(\d[\d,]*(?:\.\d+)?)\s*(?:(?:US )?dollars?|bucks?)\b/gi, (n) => cents(number(n) * 100)],
   [/(\d+(?:\.\d+)?)\s?(?:%|per ?cent\b|percentage points?\b|pp\b)/gi, (n) => pct(n)],
-  [/\b(\d{1,3}(?:,\d{3})+\.\d{2})\b/g, (n) => cents(number(n) * 100)],
+  // No unit written: only from 100 up, because "6.50 to 6.87%" is a rate.
+  [/(?<![A-Za-z\d.,])((?:\d{3,}|\d{1,3}(?:,\d{3})+)\.\d{2})(?![\d]|\.\d|\s?(?:%|per ?cent\b|percentage points?\b|pp\b))/gi, (n) => cents(number(n) * 100)],
 ];
 
 /** The distinct figures in a text, as "usd:<cents>", "eur:<cents>", "gbp:<cents>" and "pct:<rate>". */
@@ -64,7 +70,8 @@ export function figureText(figure) {
   const value = Number(raw);
   if (kind === "usd") return formatUsd(value);
   if (kind === "pct") return `${value}%`;
-  return `${SYMBOLS[kind]}${(value / 100).toLocaleString("en-US", value % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {})}`;
+  const formatted = (value / 100).toLocaleString("en-US", value % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {});
+  return SYMBOLS[kind] ? `${SYMBOLS[kind]}${formatted}` : `${kind.toUpperCase()} ${formatted}`;
 }
 
 /**
@@ -133,7 +140,7 @@ export function checkFigures(answer, ledger, question = "") {
   const typed = new Set(figuresIn(question));
   const out = { found: [], asked: [], missing: [] };
   for (const figure of figuresIn(answer)) {
-    if (/^(?:eur|gbp):/.test(figure)) {
+    if (!/^(?:usd|pct):/.test(figure)) {
       out.missing.push(figure);
       continue;
     }

@@ -33,7 +33,7 @@
 	@worker path /runtime/sandbox-worker.js
 	header @worker Content-Security-Policy "default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'"
 	@bridge path /bridge/*
-	header @bridge Content-Security-Policy-Report-Only "default-src 'self'; connect-src 'self' https://{$LENDER_HOST}; frame-ancestors https://{$LENDER_HOST}; object-src 'none'; base-uri 'none'"
+	header @bridge Content-Security-Policy-Report-Only "default-src 'self'; connect-src 'self' https://{$LENDER_HOST}; frame-ancestors *; object-src 'none'; base-uri 'none'"
 	@pages not path /bridge/* /runtime/sandbox-worker.js
 	header @pages Content-Security-Policy-Report-Only "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://{$LENDER_HOST} https://api.otari.ai https://eu.api.otari.ai https://otari.ai https://openrouter.ai; frame-src https://{$LENDER_HOST}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }

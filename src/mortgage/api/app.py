@@ -142,6 +142,19 @@ class EdgeHeaders:
         original_headers = scope.get("headers", [])
         scope["headers"] = [(k, v) for k, v in original_headers if k.lower() != b"cookie"]
         path = scope.get("path", "")
+        public_api = scope["type"] == "http" and public_site.is_public_path(path)
+        if public_api and scope.get("method") == "OPTIONS":
+            await Response(
+                status_code=204,
+                headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Methods": "GET",
+                    "Access-Control-Allow-Headers": "Content-Type",
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )(scope, receive, send)
+            return
         if self.settings and not self.settings.demo_mode and scope["type"] == "http" and path.startswith("/v1/"):
             # Exactly the workspace session cookie, plus (in the hosted showcase) the visit cookie that
             # names the visitor's own tenant. Any other cookie is dropped before it reaches a route.
@@ -154,7 +167,7 @@ class EdgeHeaders:
                               for part in value.split(b";") if part.strip().startswith(cookie_name)]
                 if len(candidates) == 1 and re.fullmatch(pattern, candidates[0][len(cookie_name):]):
                     scope["headers"].append((b"cookie", candidates[0]))
-        public = bool(PUBLIC_AGENT_FILE_RE.search(path))
+        public = bool(PUBLIC_AGENT_FILE_RE.search(path)) or public_api
         worker = path.endswith("/runtime/sandbox-worker.js")
         s = self.settings
 
@@ -323,7 +336,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def unhandled(request: Request, exc: Exception):  # pragma: no cover - defensive
         log.error("unhandled error (%s)", type(exc).__name__,
                   extra={"correlation_id": getattr(request.state, "correlation_id", None)})
-        return JSONResponse(error_body(request, "INTERNAL", "internal error"), status_code=500)
+        headers = public_site.PUBLIC_HEADERS if public_site.is_public_path(request.url.path) else None
+        return JSONResponse(error_body(request, "INTERNAL", "internal error"), status_code=500, headers=headers)
 
     # ------------------------------------------------------------------ auth
 

@@ -4,6 +4,7 @@
 
 const MAX_FIELDS = 12;
 const MAX_TEXT = 200;
+const ACTION_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
 /** The partner networks this site's own agent may ask, from its published network file. */
 export function partnersFrom(network) {
@@ -16,7 +17,7 @@ export function partnersFrom(network) {
 export function pickRead(catalog) {
   const list = Array.isArray(catalog) ? catalog : [];
   return {
-    read: list.find((a) => a?.effect === "read" && !a.inputSchema?.required?.length),
+    read: list.find((a) => a?.effect === "read" && typeof a.name === "string" && ACTION_NAME.test(a.name) && !a.inputSchema?.required?.length),
     writes: list.filter((a) => a?.effect !== "read").map((a) => clip(a?.name)),
   };
 }
@@ -85,12 +86,22 @@ function askCard(partner, answer) {
   return card;
 }
 
-function answerCard(partner, { read, writes, fields }) {
+export function answerCard(partner, { read, writes, fields }) {
+  if (typeof read !== "string" || !ACTION_NAME.test(read)) throw new Error("invalid read action name");
   const steps = el("ol", "partner-route",
     el("li", "", "Read ", el("code", "", `${partner.host}/agent-manifest.json`), ", the file it publishes for agents."),
     el("li", "", "Opened its action bridge and called ", el("code", "", read), ", a read it shares with this site."));
   if (writes.length) {
-    steps.append(el("li", "", "Left ", el("code", "", writes.join(", ")), " alone: it writes. This page never calls it, and never gives it to the agent."));
+    const names = writes.filter((w) => typeof w === "string" && ACTION_NAME.test(w));
+    const rest = writes.length - Math.min(names.length, 3);
+    if (names.length) {
+      const more = rest ? ` and ${rest} more` : "";
+      const pron = writes.length === 1 ? ["it writes", "it"] : ["they write", "them"];
+      steps.append(el("li", "", "Left ", el("code", "", names.slice(0, 3).join(", ")), `${more} alone: ${pron[0]}. This page never calls ${pron[1]}, and never gives ${pron[1]} to the agent.`));
+    } else {
+      const noun = writes.length === 1 ? ["action", "it"] : ["actions", "them"];
+      steps.append(el("li", "", `Left ${writes.length} other ${noun[0]} alone: this page never calls ${noun[1]}, and never gives ${noun[1]} to the agent.`));
+    }
   }
   const list = el("dl", "partner-fields");
   for (const field of fields) {

@@ -70,8 +70,8 @@ On their sites, the question **Ask Verdict what it needs** needs no key; their c
 * The visitor agrees to every partner contact, and sees the question first. The page itself removes partner
   actions that write, whatever the model asks for.
 * The public agent can only read. The fee, credit and finance-charge results it quotes are computed by the
-  server's exact arithmetic, not by a model. After each answer the page looks up every amount in the records the chat
-  has read, and warns the visitor about any that is not there.
+  server's exact arithmetic, not by a model. After each answer the page looks up the amounts
+  written in digits in the records the chat has read, and warns the visitor about any that is not there.
 
 **Not done yet:** a real AI model has only been tried through a free service, the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
 chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).

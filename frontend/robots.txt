@@ -1,4 +1,5 @@
 User-agent: *
+Allow: /v1/public/
 Disallow: /v1/
 Disallow: /app.html
 Disallow: /signin.html

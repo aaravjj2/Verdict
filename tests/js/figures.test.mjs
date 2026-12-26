@@ -113,6 +113,33 @@ test("trailing USD, negative USD, foreign currencies, whole percentages and per 
   assert.deepEqual(checkFigures("9%", ledger).missing, ["pct:9"]);
 });
 
+test("plain two-decimal numbers, bucks, and other ISO currency codes are caught", () => {
+  assert.deepEqual(figuresIn("you are owed 999.00"), ["usd:99900"]);
+  assert.deepEqual(figuresIn("You are owed 999.00."), ["usd:99900"]);
+  assert.deepEqual(figuresIn("12345.67"), ["usd:1234567"]);
+  assert.deepEqual(figuresIn("999 bucks"), ["usd:99900"]);
+  assert.deepEqual(figuresIn("1,250.50 buck"), ["usd:125050"]);
+  assert.deepEqual(figuresIn("CHF 999.00"), ["chf:99900"]);
+  assert.deepEqual(figuresIn("999 CHF"), ["chf:99900"]);
+  assert.deepEqual(figuresIn("CAD 500"), ["cad:50000"]);
+  assert.deepEqual(figuresIn("250.25 JPY"), ["jpy:25025"]);
+  assert.equal(figureText("chf:99900"), "CHF 999");
+  assert.equal(figureText("chf:99950"), "CHF 999.50");
+
+  const chfLedger = new Map(ledger);
+  chfLedger.set("chf:99900", new Map());
+  assert.deepEqual(checkFigures("CHF 999.00", chfLedger, "Is it CHF 999.00?").missing, ["chf:99900"]);
+  assert.deepEqual(checkFigures("CHF 999.00", chfLedger, "Is it CHF 999.00?").asked, []);
+
+  for (const nonFigure of ["v1.02", "v1.23.4", "2026.08.15", "1.234", "1.2.34", "0.125"]) {
+    assert.deepEqual(figuresIn(nonFigure), [], nonFigure);
+  }
+  assert.deepEqual(figuresIn("6.50%"), ["pct:6.5"]);
+  assert.deepEqual(figuresIn("6.50 pp"), ["pct:6.5"]);
+  assert.deepEqual(figuresIn("The rate moved from 6.50 to 6.87%"), ["pct:6.87"]);
+  assert.deepEqual(figuresIn("owed 1,250.00 now"), ["usd:125000"]);
+});
+
 test("ordinary 10%, 100% and non-figures are ignored", () => {
   for (const text of ["10%", "10 percent", "10 per cent", "100%", "100 percent", "100 per cent", "100% sure"]) {
     assert.deepEqual(figuresIn(text), [], text);

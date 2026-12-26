@@ -416,7 +416,8 @@ def test_rendered_origins_are_served_in_front_of_the_local_files(env, tmp_path):
     written = render.render(origins, out)
     render.verify(out)
     assert set(written["lender"]) == set(render.LENDER_FILES)
-    assert {"js/config.js", "bridge/bridge-actions.js", "bridge/write-window.js"} <= set(written["insurance"])
+    assert {"js/config.js", "bridge/write-window.js"} <= set(written["insurance"])
+    assert "bridge/bridge-actions.js" not in written["insurance"]
     c = client_for(env, serve_frontend=True, frontend_overlay_dir=out / "lender")
     peers_js = c.get("/workspace/js/peers.js").text
     assert "https://insurer.example.org" in peers_js and "localhost:8082" not in peers_js
@@ -424,6 +425,7 @@ def test_rendered_origins_are_served_in_front_of_the_local_files(env, tmp_path):
     assert "https://title.example.net" in json.dumps(manifest) and "[::1]:8083" not in json.dumps(manifest)
     agent = c.get("/agent/agent-manifest.json").json()
     assert agent["allowed_peers"] == ["https://insurer.example.org", "https://title.example.net"]
+    assert agent["actions"]["capabilities"] == "/v1/public/capabilities"
     desk = c.get("/agent/verdict_closing_desk.network.json").text
     assert "https://title.example.net/title_escrow_desk" in desk and "localhost:8082" not in desk
     assert c.get("/workspace/").status_code == 200  # everything else still comes from frontend/

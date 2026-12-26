@@ -20,6 +20,19 @@ export function limitPartners(engine, pageOrigin, root) {
   const ask = engine.onConsent;
   engine.onConsent = async (info) => {
     const answer = ask(info);
+    // runtime/ui.js truncates .ns-consent-req to 140 chars; restore the full text on the new card only.
+    const cards = root.querySelectorAll(".ns-consent:not(.ns-action-window)");
+    const req = cards[cards.length - 1]?.querySelector?.(".ns-consent-req");
+    if (req && info?.requestText) {
+      req.textContent = `\u201c${info.requestText}\u201d`;
+      if (req.style) {
+        req.style.overflowWrap = "anywhere";
+        req.style.maxHeight = "12em";
+        req.style.overflowY = "auto";
+      }
+      if (req.scrollHeight > req.clientHeight) req.tabIndex = 0;
+      cards[cards.length - 1].scrollIntoView?.({ block: "nearest" }); // it grew after the chat had scrolled
+    }
     root.querySelectorAll('.ns-consent [data-d="always"]').forEach((button) => button.remove());
     return (await answer) === "allow" ? "allow" : "decline";
   };

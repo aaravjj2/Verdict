@@ -29,12 +29,25 @@ DEMO_TENANT = "tenant-demo"  # tools/serve_demo.py and the test suite
 PUBLIC_READER_ID = "public-reader"
 PUBLIC_CORRELATION = "public-read"
 PUBLIC_HEADERS = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "Vary": "Origin"}
+UNITS = "Fields ending in _minor are whole US cents (USD); _pct are percent; _pp are percentage points."
+READINESS_VALUES: dict[str, str] = {
+    "COLLECTING": "The loan is still collecting documents and has not been checked yet.",
+    "EVALUATING": "The loan's documents are being checked.",
+    "HELD": "A blocking finding holds the loan until it is fixed or reviewed.",
+    "REVIEW_READY": "Blocking findings are cleared and a person can review the loan.",
+    "READY_FOR_EXTERNAL_REVIEW": "The loan is cleared for external review; nothing is released here.",
+    "COMPARISON_ONLY": "This case compares two disclosures only and is never cleared for closing.",
+}
 PROPOSALS_SHOWN = 10  # newest first; a long-running demonstration renews its lapsed correction every hour
 CASE_REF = re.compile(r"^SYN-[A-Z0-9]+-[0-9]{4,}$")
 TOLERANCE_RULES = ("TRID_ZERO", "TRID_TEN", "TRID_CURE", "APR_REGULAR", "FINANCE_CHARGE")
 _FLAGS = {"synthetic": True, "read_only": True, "release_allowed": False, "human_authorization_required": True}
 
 Reader = Callable[[Database, Settings, dict[str, Any]], dict[str, Any]]
+
+
+def is_public_path(path: str) -> bool:
+    return path == "/v1/public" or path.startswith("/v1/public/")
 
 
 def _json(body: dict[str, Any], status: int = 200) -> JSONResponse:
@@ -223,7 +236,9 @@ def _review_status(db: Database, settings: Settings, loan: dict[str, Any]) -> di
 # (name, reader, model-facing description). Order is the catalog's presentation order.
 CAPABILITIES: tuple[tuple[str, Reader, str], ...] = (
     ("get_case_status", _case_status,
-     "Read a synthetic closing case's current readiness, version, closing date, loan terms, cure credit, blocking reasons and pending proposal count. Call this first."),
+     "Read a synthetic closing case's current readiness, version, closing date, loan terms, cure_credit_minor "
+     "(the credit recorded so far, not what is owed — call explain_tolerance_findings for what is owed), "
+     "blocking reasons and pending proposal count. Call this first."),
     ("list_evidence_findings", _evidence_findings,
      "List the deterministic rule findings and stored amounts for the case's latest evaluation, scoped to this one synthetic case. Evidence references are ids only."),
     ("list_outstanding_evidence_requirements", _outstanding_requirements,
@@ -272,11 +287,12 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
             cases = _cases(conn, settings)
         refs = [c["external_ref"] for c in cases]
         if not refs:
-            return _json({"synthetic": True, "read_only": True, "items": [],
+            return _json({"synthetic": True, "read_only": True, "units": UNITS,
+                          "readiness_values": READINESS_VALUES, "items": [],
                           "reason": "No synthetic public demonstration cases are loaded on this server."})
         schema = _input_schema(refs)
         return _json({
-            "synthetic": True, "read_only": True,
+            "synthetic": True, "read_only": True, "units": UNITS, "readiness_values": READINESS_VALUES,
             "items": [{"name": name, "description": description, "method": "GET", "effect": "read",
                        "path": f"/v1/public/cases/{{case_ref}}/{name}", "input_schema": schema}
                       for name, _, description in CAPABILITIES],
@@ -289,11 +305,13 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
             return _json({"code": "UNKNOWN_CAPABILITY",
                           "message": f"Unknown public read capability {capability!r}."}, 404)
         with db.read() as conn:
-            loan = next((c for c in _cases(conn, settings) if c["external_ref"] == case_ref), None)
+            cases = _cases(conn, settings)
+        loan = next((c for c in cases if c["external_ref"] == case_ref), None)
         if loan is None:
             return _json({"code": "PUBLIC_CASE_NOT_FOUND",
                           "message": f"No synthetic public case named {case_ref!r} is available.",
-                          "capability": capability}, 404)
+                          "capability": capability,
+                          "case_refs": [c["external_ref"] for c in cases]}, 404)
         try:
             data = reader(db, settings, loan)
         except DomainError as exc:

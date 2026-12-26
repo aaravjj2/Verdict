@@ -31,7 +31,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Harborline's agent may ask one other site, the lender's public closing desk, what its sample cases still need. The visitor agrees before each contact, and the page accepts only that site's read actions. Harborline's own bridge shares one read and one write with the lender workspace only."
+    "note": "Harborline's agent may ask one other site, the lender's public closing desk, what its sample cases still need. The visitor agrees before each contact, and the page accepts only that site's read actions. Harborline's own bridge shares one public read with any site and one write with the lender workspace only."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",

@@ -7,18 +7,13 @@ import { PortalStore } from "../js/store.js";
 import { WriteWindow } from "./write-window.js";
 
 /**
- * Shares one read and one write with the lender workspace.
+ * Shares one public read with any site and one write with the lender workspace.
  *
  * The read runs here, in a hidden frame with no signed-in session: it returns only the
  * public evidence requirements. The write runs in a window on this site, where
  * Keystone's signed-in staff check it (write-window.js).
  */
 class BridgeActions {
-  /** The sites allowed to call these reads, as exact origins with the port. */
-  static CALLERS = [
-    "http://127.0.0.1:8010",
-  ];
-
   static registerActions(actions) {
     actions.register(BridgeActions.requirementsAction());
     actions.register(WriteWindow.definition());
@@ -30,7 +25,7 @@ class BridgeActions {
       description: "Read which fee revision fields Keystone can return for a TITLE_FEE_REVISION task, and what each means. Public metadata; no invoice or loan data. Changes nothing. Call it before submitting.",
       effect: "read",
       availability: "bridge",
-      callerOrigins: BridgeActions.CALLERS,
+      callerOrigins: ["*"],
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: BridgeActions.requirements,
     };

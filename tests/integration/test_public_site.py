@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from typing import get_args
 
 from fastapi.testclient import TestClient
 
+from mortgage import hosted_agent
 from mortgage.api.app import create_app
+from mortgage.contracts import LoanReadiness
+from mortgage.db import ROOT
 from mortgage.policy.firewall import Principal
 from mortgage.seed import FIXTURES
 from mortgage.services.loans import DEMO_DRAFT_RUN, Ctx, create_loan
@@ -65,6 +69,11 @@ def test_public_catalog_is_anonymous_read_only_and_scoped(env):
     assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"
     caps = r.json()
     assert [c["name"] for c in caps["items"]] == CAPABILITIES
+    assert "_minor" in caps["units"] and "_pct" in caps["units"] and "_pp" in caps["units"]
+    assert set(caps["readiness_values"]) == set(get_args(LoanReadiness))
+    assert all(isinstance(v, str) and v.strip() for v in caps["readiness_values"].values())
+    status_desc = caps["items"][0]["description"]
+    assert "recorded so far" in status_desc and "explain_tolerance_findings" in status_desc
     for cap in caps["items"]:
         assert cap["effect"] == "read" and cap["method"] == "GET"
         schema = cap["input_schema"]
@@ -171,6 +180,9 @@ def test_public_surface_refuses_writes_and_unknown_targets(env):
         r = env.client.get(bad)
         assert r.status_code == 404, (bad, r.status_code)
         assert r.headers["access-control-allow-origin"] == "*"
+    missing_case = env.client.get("/v1/public/cases/SYN-ZZZZ-9999/get_case_status").json()
+    assert missing_case["code"] == "PUBLIC_CASE_NOT_FOUND"
+    assert missing_case["case_refs"] == ["SYN-A-0001", "SYN-B-0002", "SYN-C-0003", "SYN-R-0004"]
     # A traversal attempt leaves the public namespace and meets the normal workspace auth gate.
     traversal = env.client.get("/v1/public/cases/../loans/loan-demo-001")
     assert traversal.status_code in (401, 403, 404)
@@ -188,7 +200,9 @@ def test_public_surface_is_closed_without_demo_data(env, tmp_path):
     assert workspace.get("/v1/public/cases").json()["items"] == []
     caps = workspace.get("/v1/public/capabilities").json()
     assert caps["items"] == [] and "No synthetic" in caps["reason"]
-    assert workspace.get("/v1/public/cases/SYN-A-0001/get_case_status").status_code == 404
+    assert "_minor" in caps["units"] and set(caps["readiness_values"]) == set(get_args(LoanReadiness))
+    missing = workspace.get("/v1/public/cases/SYN-A-0001/get_case_status")
+    assert missing.status_code == 404 and missing.json()["case_refs"] == []
 
     manifest = tmp_path / "demo.json"
     seeded = [{"loan_id": loan_id} for loan_id in SEEDED]
@@ -227,3 +241,60 @@ def test_a_case_made_by_a_signed_in_person_is_never_public(env, tmp_path):
         assert schema["properties"]["case_ref"]["enum"] == seeded_refs
         for name in CAPABILITIES:
             assert client.get(f"/v1/public/cases/SYN-MINE-0001/{name}").status_code == 404
+
+
+def test_robots_allows_public_api_and_hosted_manifest_keeps_capabilities(env):
+    lines = [line.strip() for line in (ROOT / "frontend" / "robots.txt").read_text(encoding="utf-8").splitlines()]
+    assert lines.index("Allow: /v1/public/") < lines.index("Disallow: /v1/")
+
+    for partners in (
+        {"insurance_origin": "http://localhost:8082", "title_origin": "http://[::1]:8083"},
+        {"insurance_origin": None, "title_origin": None},
+    ):
+        holder, out = hosted_agent.write_hosted_files(replace(env.settings, **partners))
+        try:
+            manifest = json.loads((out / "agent" / "agent-manifest.json").read_text(encoding="utf-8"))
+            assert manifest["actions"]["capabilities"] == "/v1/public/capabilities"
+        finally:
+            holder.cleanup()
+
+
+def test_public_cors_headers_on_every_response_without_duplicates(env):
+    for cors_origins in ((), ("https://partner.example",)):
+        app = create_app(replace(env.settings, cors_origins=cors_origins), env.db)
+
+        @app.get("/v1/public/boom")
+        def boom():
+            raise RuntimeError("boom")
+
+        client = TestClient(app, raise_server_exceptions=False)
+        origin = {"Origin": "https://stranger.example"}
+        for path in ("/v1/public/cases", "/v1/public/does-not-exist"):
+            pre = client.options(path, headers={**origin, "Access-Control-Request-Method": "GET",
+                                                "Access-Control-Request-Headers": "Content-Type"})
+            assert pre.status_code == 204, (cors_origins, path, pre.status_code)
+            assert pre.headers.get_list("access-control-allow-origin") == ["*"]
+            assert pre.headers["access-control-allow-methods"] == "GET"
+            assert pre.headers["access-control-allow-headers"] == "Content-Type"
+
+        for r in (
+            client.get("/v1/public/cases", headers=origin),
+            client.get("/v1/public/does-not-exist", headers=origin),
+            client.post("/v1/public/cases", headers=origin),
+            client.get("/v1/public/boom", headers=origin),
+        ):
+            assert r.headers.get_list("access-control-allow-origin") == ["*"], (cors_origins, r.url.path, r.status_code)
+
+        # Untrusted Host still returns 421 before public OPTIONS handling.
+        assert client.options("/v1/public/cases", headers={"Host": "evil.example"}).status_code == 421
+
+        # /v1/publicfoo is not part of /v1/public.
+        non_public = client.options("/v1/publicfoo", headers={**origin, "Access-Control-Request-Method": "GET"})
+        assert non_public.status_code != 204 or non_public.headers.get("access-control-allow-origin") != "*"
+
+        # Private API routes keep their exact configured origins.
+        priv = client.get("/v1/loans", headers=origin)
+        assert priv.headers.get("access-control-allow-origin") != "*"
+        if cors_origins:
+            allowed = client.options("/v1/loans", headers={"Origin": cors_origins[0], "Access-Control-Request-Method": "GET"})
+            assert allowed.headers.get("access-control-allow-origin") == cors_origins[0]

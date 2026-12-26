@@ -179,7 +179,8 @@ class InteropTest {
       const entries = [...registry.entries.values()];
       assert.equal(entries.length, 2, site);
       for (const entry of entries) {
-        assert.deepEqual(entry.callerOrigins, [LENDER], `${site}.${entry.name} must name the lender origin exactly`);
+        const expected = entry.effect === "read" ? ["*"] : [LENDER];
+        assert.deepEqual(entry.callerOrigins, expected, `${site}.${entry.name} callerOrigins`);
         assert.equal(entry.availability, "bridge");
       }
       const shared = entries.find((e) => e.name === write);
@@ -202,4 +203,4 @@ test("composition depth and cycles are bounded", InteropTest.testDepthAndCycleLi
 test("per-query partner budgets and the deadline are enforced", InteropTest.testPerQueryBudgets);
 test("every partner call crosses the consent boundary", InteropTest.testEveryPartnerCallCrossesTheConsentBoundary);
 test("published bundles carry no credentials", InteropTest.testPublishedBundlesCarryNoCredentials);
-test("peer bridges share exactly two actions with the exact lender origin", InteropTest.testPeerBridgesShareExactCallersOnly);
+test("peer bridges share public reads with any origin and writes with the exact lender origin", InteropTest.testPeerBridgesShareExactCallersOnly);
