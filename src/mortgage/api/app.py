@@ -411,6 +411,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
 
     # ------------------------------------------------------------------ ops
 
+    # /health is the same answer for hosts that keep some paths ending in "z" for themselves (Cloud Run does).
+    @app.get("/health", tags=["ops"])
     @app.get("/healthz", tags=["ops"])
     def healthz() -> dict[str, str]:
         return {"status": "alive"}

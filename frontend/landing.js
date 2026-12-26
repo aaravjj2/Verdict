@@ -23,6 +23,7 @@ const seen = () => { try { return sessionStorage.getItem(SEEN) === "1"; } catch 
 let frozen;
 let openedByVisitor = false;
 let checking = false;
+let checked = false;
 
 const isFilmOpen = () => document.body.dataset.intro === "playing";
 
@@ -41,6 +42,12 @@ function closeFilm() {
   filmWrap.setAttribute("aria-hidden", "true");
   paint();
   if (openedByVisitor) watchBtn.focus();
+  checkOnArrival();
+}
+
+// The sample case is checked once, after the film, so the request never competes with playback.
+function checkOnArrival() {
+  if (!checked) void checkSampleCase();
 }
 
 // A film that does not start, or stops moving part way, must not keep the page hidden.
@@ -64,8 +71,8 @@ function openFilm({ byVisitor }) {
     for (const source of film.querySelectorAll("source")) source.src = source.dataset.src;
     film.load();
     film.poster = matchMedia("(max-width: 700px)").matches
-      ? "dossier/assets/film/mobile-start.jpg"
-      : "dossier/assets/film/desktop-start.jpg";
+      ? "media/film/mobile-start.jpg"
+      : "media/film/desktop-start.jpg";
   }
   document.body.dataset.intro = "playing";
   controls.hidden = false;
@@ -113,6 +120,7 @@ function renderCaseResult(result) {
 async function checkSampleCase() {
   if (checking) return;
   checking = true;
+  checked = true;
   checkBtn.setAttribute("aria-disabled", "true"); // not "disabled": that would drop the keyboard focus
   checkBtn.textContent = "Checking the final bill…";
 
@@ -168,5 +176,5 @@ reduced.addEventListener?.("change", () => { if (reduced.matches) closeFilm(); }
 
 if (location.hash || reduced.matches || seen() || maybeSignedIn()) delete document.body.dataset.intro;
 else openFilm({ byVisitor: false });
-void checkSampleCase();
+if (!isFilmOpen()) checkOnArrival();
 if (maybeSignedIn()) session();

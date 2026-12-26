@@ -38,3 +38,10 @@ These prompts were inspected in a local reference library of the author, outside
 | Synthetic figures and copy | Stage contract in user request, with document layout authored here | Synthetic demonstration |
 
 The proposed ambientCG **Paper 001** texture was not found in the inspected local DevOS-Next tree, so the Blender file uses a documented procedural cotton-tooth shader. The proposed Poly Haven **Studio Small 09** folder contains a `SOURCE.json` receipt only; no local HDRI image was found there, so the render uses two authored area lights. The original KIMI hero models, portrait maps and licensed media are not available or cleared for this product. No substitute is represented as those original sources. No paid generation, external media download or third-party asset redistribution was used.
+
+## Opening film (2026-12-26)
+
+`media/film/desktop.mp4` and `mobile.mp4` show a closing disclosure for the synthetic case SYN-DEMO-0001. They are
+original: geometry, lighting and camera written as a Blender script and rendered with Blender 4.3.2 (EEVEE, software
+OpenGL), with this repository's own OFL fonts. They crossfade into the existing `*-settled.jpg` stills. No external
+footage, textures or music. The page plays them muted.
