@@ -1,15 +1,16 @@
 # Agentplace hand-off
 
 This tree is a complete, self-contained candidate: backend, product frontend, the production
-introduction, the operational tooling and the acceptance evidence. Nothing here is deployed, and no
-part of it depends on the machine it was assembled on.
+introduction, the operational tooling and the acceptance evidence. It is not deployed on Agentplace. A public
+demonstration runs on Vercel at <https://verdict-closing.vercel.app> (see [deploy/VERCEL.md](deploy/VERCEL.md)). No
+part of the tree depends on the machine it was assembled on.
 
 ## What was verified, on what
 
 | Gate | Command | Result |
 | --- | --- | --- |
 | Product acceptance, end to end in a browser | `uv run --with playwright python tools/verify_release.py` | 16/16 steps — `evidence/release/release-acceptance.json`, screenshots `01`–`16` |
-| Test suite | `uv run pytest` | see `KNOWN-LIMITATIONS.md` (recorded with the run) |
+| Test suite | `uv run pytest` | latest run in [README.md](README.md), "Verification in this release" |
 | API surface | `uv run python tools/export_openapi.py --check` | exports match the application, both modes |
 | Schema upgrade | `uv run python tools/migration_check.py --database <0014 copy> --report …` | 0015 + 0016 applied once, re-open no-op, rows preserved — `evidence/release/migrations.json` |
 | Workspace journey driver | `uv run --with playwright python tools/verify_workspace_integration.py` | passed — `evidence/integration/` |
@@ -17,7 +18,7 @@ part of it depends on the machine it was assembled on.
 
 Environment used: Windows 11, Python 3.13 (uv-managed), Chrome, loopback HTTP, disposable SQLite
 databases. Update, 24 December 2026: the three browser drivers, the full test suite and the OpenAPI check also pass on
-Linux with Chromium. macOS was not exercised.
+Linux with Chromium. macOS was not exercised. The table records the release run; migrations now run to 0023.
 
 ## What the acceptance run proves
 
@@ -64,10 +65,11 @@ Full detail: [QUICKSTART.md](QUICKSTART.md). Configuration: [.env.example](.env.
    audit chain must survive a restart; the acceptance run proves they do when the disk does.
 3. **TLS in front**, and `PUBLIC_ORIGIN` set to exactly the address users type. One host name per
    instance: `localhost` and `127.0.0.1` are different origins.
-4. **A single instance** while SQLite is the store. Horizontal scaling requires PostgreSQL, which is
-   not verified in this release.
-5. **No outbound network.** The application calls nothing: no model, no email, no payment, no vendor.
-   There is no API key to supply.
+4. **A single instance** while SQLite is the store. More than one server needs PostgreSQL; the full
+   Python suite passes on PostgreSQL 16, and the hosted demonstration uses PostgreSQL.
+5. **Outbound network only for optional features.** No email, payment or vendor call is made. The model
+   relay (`/v1/model-relay`) forwards a signed-in user's requests to an allowlisted AI provider with that
+   user's key, and `ARTIFACT_STORE=s3://…` calls the bucket. The server needs no provider API key.
 
 ## What is not known about Agentplace (please confirm before either option)
 
@@ -81,27 +83,27 @@ These were not verifiable from this tree and are the actual risks in the hand-of
   app checks `TRUSTED_HOSTS` and compares `Origin` to `PUBLIC_ORIGIN`.
 * Whether the platform proxies or buffers streaming responses (SSE freshness), and whether it enforces
   its own request timeout below the 25 s SSE wait.
-* Whether outbound requests are blocked by default (they are not needed, but a proxy could break the
-  loopback assumptions in local mode).
+* Whether outbound requests are blocked by default (only the model relay and S3 storage need them; a proxy
+  could also break the loopback assumptions in local mode).
 * Whether secret values can be injected as environment variables without being written into the image.
 * Whether a file larger than the sample disclosure (a few hundred kB) can be uploaded through the
   platform edge.
 
 ## What to change before any real use
 
-* The shipped invite-only workspace needs `DEMO_MODE=false`; `APP_ENV=production` as shipped requires
-  `DEMO_MODE=true` (the public synthetic sandbox), so the invite-only workspace cannot start in
-  production until that conflict is resolved (see `KNOWN-LIMITATIONS.md` and `PORTABILITY.md` §5).
+* The shipped invite-only workspace needs `DEMO_MODE=false`; `APP_ENV=production` requires
+  `DEMO_MODE=true` (the synthetic sandbox) or `SHOWCASE_MODE=true` (the guided showcase), so the invite-only
+  workspace cannot start in production until that conflict is resolved (see `KNOWN-LIMITATIONS.md` and `PORTABILITY.md` §5).
   `STATIC_DEMO_TOKENS` must stay `false`.
 * Replace the fixture rule pack only with a legally reviewed one, and re-run the acceptance driver.
-* Add an identity provider: today the only credential is a single-use invitation code, and there is no
+* Add an identity provider: today people sign in with an invitation code and then a passphrase, and there is no
   MFA, no password reset and no email delivery — the administrator hands codes over out of band.
 * Decide the audit retention story: the chain is tamper-evident, not WORM, and there are no external
   checkpoints.
 
 ## Files that matter
 
-* `tools/serve.py` — the only launch path.
+* `tools/serve.py` — the local launch path. The container files start `uvicorn` directly.
 * `tools/verify_release.py` — the acceptance driver that produced the evidence.
 * `evidence/release/` — report, screenshots, migration record.
 * `docs/production/DEPLOYMENT-ARCHITECTURE.md` — the deployment image and its gates.

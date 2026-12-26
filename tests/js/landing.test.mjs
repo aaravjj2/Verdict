@@ -48,7 +48,7 @@ test("buildCaseCheck turns a held case into three plain rows without codes or id
     result.rows.map((r) => r.value),
     ["$495.00", "$120.00", "$615.00"],
   );
-  assert.deepEqual(result.link, { label: "Ask the agent why", href: "agent/#assistant" });
+  assert.deepEqual(result.link, { label: "Ask the agent why", href: "agent/?ask=held#assistant" });
 
   const text = allText(result);
   assert.match(text, /held until a person decides/i);

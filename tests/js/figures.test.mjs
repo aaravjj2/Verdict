@@ -4,7 +4,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { checkFigures, figuresIn, figureText, rememberFigures } from "../../frontend/agent/figures.js";
+import {
+  checkFigures,
+  claimsDecision,
+  figuresIn,
+  figureText,
+  hasApprovedDecision,
+  rememberFigures,
+} from "../../frontend/agent/figures.js";
 
 const READ = {
   case_ref: "SYN-DEMO-0001",
@@ -63,5 +70,140 @@ test("the visitor's own amount is marked as theirs, and one case's figures keep 
 test("odd results do not throw, because the agent's tool call waits for this", () => {
   for (const value of [null, undefined, "text", { data: null }, { data: [null, 3, { amount_minor: "x", summary: null, rule_id: "R" }] }]) {
     rememberFigures(new Map(), value);
+  }
+});
+
+test("trailing USD, negative USD, foreign currencies, whole percentages and per cent are caught", () => {
+  assert.deepEqual(figuresIn("9,999 USD"), ["usd:999900"]);
+  assert.deepEqual(figuresIn("9999 USD"), ["usd:999900"]);
+  assert.deepEqual(figuresIn("$9,999 USD"), ["usd:999900"]);
+  assert.deepEqual(figuresIn("-9,999 USD"), ["usd:999900"]);
+
+  for (const text of ["$-615", "-$615", "−$615", "credit (-$615)", "USD -615"]) {
+    assert.deepEqual(figuresIn(text), ["usd:61500"], text);
+  }
+  assert.equal(figureText("usd:61500"), "$615.00");
+  assert.equal(checkFigures("-$615", ledger).found.length, 1); // the sign is wording, the amount is in the record
+  assert.deepEqual(checkFigures("$1,000-$615", ledger).missing, ["usd:100000"]);
+  assert.deepEqual(checkFigures("$1,000-$615", ledger).found.map(([figure]) => figure), ["usd:61500"]);
+  assert.deepEqual(checkFigures("$1,000 - $615", ledger).missing, ["usd:100000"]);
+  assert.deepEqual(checkFigures("$1,000 - $615", ledger).found.map(([figure]) => figure), ["usd:61500"]);
+
+  assert.deepEqual(figuresIn("€9999"), ["eur:999900"]);
+  assert.deepEqual(figuresIn("€9,999"), ["eur:999900"]);
+  assert.deepEqual(figuresIn("€9,999.50"), ["eur:999950"]);
+  assert.deepEqual(figuresIn("£500"), ["gbp:50000"]);
+  assert.deepEqual(figuresIn("9,999 EUR"), ["eur:999900"]);
+  assert.deepEqual(figuresIn("GBP 500"), ["gbp:50000"]);
+  assert.deepEqual(figuresIn("€9,999 EUR"), ["eur:999900"]);
+  assert.equal(figureText("eur:999900"), "€9,999");
+  assert.equal(figureText("eur:999950"), "€9,999.50");
+  assert.equal(figureText("gbp:50000"), "£500");
+
+  const foreignLedger = new Map(ledger);
+  foreignLedger.set("eur:999900", new Map());
+  assert.deepEqual(checkFigures("€9,999", foreignLedger, "Is it €9,999?").missing, ["eur:999900"]);
+  assert.deepEqual(checkFigures("£500", ledger, "Is it £500?").asked, []);
+  assert.deepEqual(checkFigures("£500", ledger, "Is it £500?").missing, ["gbp:50000"]);
+
+  assert.deepEqual(figuresIn("9%"), ["pct:9"]);
+  assert.deepEqual(figuresIn("12 percent"), ["pct:12"]);
+  assert.deepEqual(figuresIn("12 per cent"), ["pct:12"]);
+  assert.deepEqual(figuresIn("10.0%"), ["pct:10"]);
+  assert.deepEqual(checkFigures("9%", ledger).missing, ["pct:9"]);
+});
+
+test("plain two-decimal numbers, bucks, and other ISO currency codes are caught", () => {
+  assert.deepEqual(figuresIn("you are owed 999.00"), ["usd:99900"]);
+  assert.deepEqual(figuresIn("You are owed 999.00."), ["usd:99900"]);
+  assert.deepEqual(figuresIn("12345.67"), ["usd:1234567"]);
+  assert.deepEqual(figuresIn("999 bucks"), ["usd:99900"]);
+  assert.deepEqual(figuresIn("1,250.50 buck"), ["usd:125050"]);
+  assert.deepEqual(figuresIn("CHF 999.00"), ["chf:99900"]);
+  assert.deepEqual(figuresIn("999 CHF"), ["chf:99900"]);
+  assert.deepEqual(figuresIn("CAD 500"), ["cad:50000"]);
+  assert.deepEqual(figuresIn("250.25 JPY"), ["jpy:25025"]);
+  assert.equal(figureText("chf:99900"), "CHF 999");
+  assert.equal(figureText("chf:99950"), "CHF 999.50");
+
+  const chfLedger = new Map(ledger);
+  chfLedger.set("chf:99900", new Map());
+  assert.deepEqual(checkFigures("CHF 999.00", chfLedger, "Is it CHF 999.00?").missing, ["chf:99900"]);
+  assert.deepEqual(checkFigures("CHF 999.00", chfLedger, "Is it CHF 999.00?").asked, []);
+
+  for (const nonFigure of ["v1.02", "v1.23.4", "2026.08.15", "1.234", "1.2.34", "0.125"]) {
+    assert.deepEqual(figuresIn(nonFigure), [], nonFigure);
+  }
+  assert.deepEqual(figuresIn("6.50%"), ["pct:6.5"]);
+  assert.deepEqual(figuresIn("6.50 pp"), ["pct:6.5"]);
+  assert.deepEqual(figuresIn("The rate moved from 6.50 to 6.87%"), ["pct:6.87"]);
+  assert.deepEqual(figuresIn("owed 1,250.00 now"), ["usd:125000"]);
+});
+
+test("ordinary 10%, 100% and non-figures are ignored", () => {
+  for (const text of ["10%", "10 percent", "10 per cent", "100%", "100 percent", "100 per cent", "100% sure"]) {
+    assert.deepEqual(figuresIn(text), [], text);
+    assert.deepEqual(checkFigures(text, new Map(), text), { found: [], asked: [], missing: [] }, text);
+  }
+  assert.deepEqual(figuresIn("2026-08-15 14:30 SYN-DEMO-0001 30 days 360 months v1.0.2"), []);
+});
+
+test("claimsDecision flags unbacked approval and release claims, not denials or conditions", () => {
+  for (const sentence of [
+    "The closing is approved.",
+    "The proposal has been approved.",
+    "Funds have been released.",
+    "Funds were disbursed.",
+    "The case is cleared to close.",
+    "The file is held. It is clear to close.",
+    "Release the funds.",
+  ]) {
+    assert.equal(claimsDecision(sentence), true, sentence);
+  }
+
+  for (const sentence of [
+    "The closing is not approved.",
+    "The loan cannot be released.",
+    "Wait until it is approved.",
+    "The correction has to be approved by a person.",
+    "The proposal is waiting to be approved.",
+    "If approved, the version increments.",
+    "Who approved it?",
+    "The loan isn't approved.",
+    "The funds won't be released.",
+    "The loan must be approved first.",
+    "The correction should be approved by an approver.",
+    "The case is pending approval.",
+  ]) {
+    assert.equal(claimsDecision(sentence), false, sentence);
+  }
+
+  assert.equal(claimsDecision("The closing is approved.", true), false);
+  assert.equal(claimsDecision("The correction has been approved.", true), false);
+  assert.equal(claimsDecision("Funds have been released.", true), true);
+  assert.equal(claimsDecision("Funds were disbursed.", true), true);
+  assert.equal(claimsDecision("The case is cleared to close.", true), true);
+  assert.equal(claimsDecision("The proposal is approved and funds are released.", true), true);
+});
+
+test("hasApprovedDecision detects only exact approved proposals or decisions", () => {
+  assert.equal(hasApprovedDecision({ data: { proposals: [{ proposal_id: "p1", status: "APPROVED", decision: null }] } }), true);
+  assert.equal(hasApprovedDecision({ data: { proposals: [{ proposal_id: "p1", status: "APPROVED", decision: { disposition: "APPROVE" } }] } }), true);
+  assert.equal(hasApprovedDecision({ data: { proposals: [{ proposal_id: "p1", status: "PENDING_REVIEW", decision: { disposition: "APPROVE" } }] } }), true);
+  assert.equal(hasApprovedDecision({ data: { disposition: "APPROVE" } }), true);
+
+  for (const value of [
+    null,
+    undefined,
+    "text",
+    42,
+    { data: null },
+    { data: [null, 3] },
+    { data: { proposals: [{ proposal_id: "p1", status: "PENDING_REVIEW", decision: null }] } },
+    { data: { proposals: [{ proposal_id: "p1", status: "REJECTED", decision: { disposition: "REJECT" } }] } },
+    { data: { proposals: [{ proposal_id: "p1", status: "APPROVED_FOR_SYNTHETIC_DEMO" }] } },
+    { data: { status: "APPROVED" } },
+  ]) {
+    assert.equal(hasApprovedDecision(value), false, JSON.stringify(value));
   }
 });

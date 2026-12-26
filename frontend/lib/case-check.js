@@ -76,6 +76,6 @@ export function buildCaseCheck(payload) {
     state: "held",
     rows,
     note: "The file is held until a person decides.",
-    link: { label: "Ask the agent why", href: "agent/#assistant" },
+    link: { label: "Ask the agent why", href: "agent/?ask=held#assistant" },
   };
 }

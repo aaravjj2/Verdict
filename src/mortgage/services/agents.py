@@ -27,11 +27,12 @@ from ..canonical import DOMAIN_REQUEST, CanonicalizationError, domain_hash
 from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, DomainError, Forbidden, Invalid, NotFound
 from ..policy.firewall import Principal, authorize, authorize_loan, role_allows
-from . import audit, events, quotas
-from .loans import Ctx, get_loan_row, lock_loan
+from . import artifacts, audit, events, quotas
+from .loans import Ctx, get_loan_row, lock_loan, require_closing
+from .queries import ENDED_RUN_STATES, as_of_now
 from .sessions import RUN_AUTHORIZER_ROLES, issue_token, revoke_run_tokens, verify_delegation, verify_workspace_credential
 
-TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "BLOCKED", "STALE"}
+TERMINAL = ENDED_RUN_STATES
 AGENT_KIND_SERVICE_ROLE = {"closing_coordinator": "agent", "external_mcp": "agent", "title_escrow": "title_peer", "hazard_insurance": "insurance_peer"}
 MAX_STEPS_LIMIT = 60
 MAX_DURATION_LIMIT = 3600
@@ -53,10 +54,19 @@ def _clean_inference(raw: Any) -> dict[str, Any]:
     return out
 
 
+def _safe_args(raw: str | None) -> Any:
+    try:
+        value = loads(raw)
+    except (ValueError, RecursionError):
+        return {}
+    return {} if artifacts.exceeds_json_depth(value) else value
+
+
 def _run_view(conn, tenant_id: str, run_id: str, *, with_invocations: bool = True) -> dict[str, Any]:
     r = one(conn, "SELECT * FROM agent_run WHERE tenant_id = :t AND run_id = :r", t=tenant_id, r=run_id)
     if r is None:
         raise NotFound("agent run not found")
+    r = as_of_now(r)
     view = {k: r[k] for k in ("run_id", "loan_id", "agent_kind", "objective", "network_name", "network_digest", "network_origin",
                               "agent_principal_id", "authorized_by", "state", "state_reason", "loan_version_at_start", "max_steps",
                               "steps_used", "deadline_at", "correlation_id", "created_at", "updated_at")}
@@ -69,7 +79,7 @@ def _run_view(conn, tenant_id: str, run_id: str, *, with_invocations: bool = Tru
         view["invocations"] = [
             {**{k: i[k] for k in ("invocation_id", "seq", "agent_name", "classification", "status", "error_code",
                                   "loan_version", "duration_ms", "audit_event_id", "created_at")}, "tool": i["tool_name"],
-             "arguments": loads(i["args_json"]), "result": loads(i["result_json"])}
+             "arguments": _safe_args(i["args_json"]), "result": loads(i["result_json"])}
             for i in all_rows(conn, "SELECT * FROM agent_invocation WHERE tenant_id = :t AND run_id = :r ORDER BY seq", t=tenant_id, r=run_id)
         ]
     return view
@@ -111,9 +121,11 @@ def create_run(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     else:
         loan_id = None
     allowed = {c.name for c in gateway.capabilities_for(kind)}
-    requested = body.get("capabilities") or sorted(allowed)
-    if not isinstance(requested, list) or not all(isinstance(x, str) for x in requested):
-        raise Invalid("capabilities must be a list of names")
+    requested = body.get("capabilities")
+    if requested is None:
+        requested = sorted(allowed)
+    if not isinstance(requested, list) or not requested or not all(isinstance(x, str) for x in requested):
+        raise Invalid("capabilities must be a non-empty list of names")
     outside = sorted(set(requested) - allowed)
     if outside:
         raise Forbidden("capabilities outside this agent's permitted set", code="CAPABILITY_NOT_PERMITTED", details={"capabilities": outside})
@@ -144,6 +156,8 @@ def create_run(ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
     now = clock.now()
     deadline = clock.iso(now + timedelta(seconds=max_duration))
     with ctx.db.tx() as conn:
+        if loan_id:
+            require_closing(get_loan_row(conn, ctx.tenant_id, loan_id))
         if not ctx.settings.demo_mode:
             verify_delegation(conn, ctx.tenant_id, {"authorized_by": p.principal_id, "authority_token_hash": p.credential_digest,
                                                   "loan_id": loan_id, "agent_kind": kind}, lock=True)
@@ -350,8 +364,9 @@ def transition(ctx: Ctx, run_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 verify_workspace_credential(conn, ctx.principal, lock=True)
         if ctx.fence is not None:
             ctx.fence.check(conn)
-        if run["state"] in TERMINAL:
-            raise Conflict(f"run is {run['state']}", code="RUN_TERMINAL", details={"state": run["state"]})
+        state = as_of_now(run)["state"]
+        if state in TERMINAL:
+            raise Conflict(f"run is {state}", code="RUN_TERMINAL", details={"state": state})
         if gateway.is_evidence_review(run):
             if target != "FAILED":
                 raise Conflict("Complete Evidence Review by saving its validated report", code="REPORT_REQUIRED")
@@ -380,8 +395,9 @@ def cancel(ctx: Ctx, run_id: str, reason: str) -> dict[str, Any]:
                 verify_workspace_credential(conn, ctx.principal, lock=True)
             else:
                 verify_delegation(conn, ctx.tenant_id, run, lock=True)
-        if run["state"] in TERMINAL:
-            raise Conflict(f"run is {run['state']}", code="RUN_TERMINAL", details={"state": run["state"]})
+        state = as_of_now(run)["state"]
+        if state in TERMINAL:
+            raise Conflict(f"run is {state}", code="RUN_TERMINAL", details={"state": state})
         safe_reason = "Evidence review cancelled" if gateway.is_evidence_review(run) else (reason or "cancelled")[:300]
         _finish(conn, ctx, run, "CANCELLED", safe_reason)
         return _run_view(conn, ctx.tenant_id, run_id)
@@ -424,12 +440,17 @@ def invoke(ctx: Ctx, run_id: str, body: dict[str, Any], idem_key: str | None) ->
     tool = body.get("tool")
     agent_name = str(body.get("agent") or "unknown")[:80]
     raw_args = body.get("arguments") if body.get("arguments") is not None else {}
-    if idem_key is not None and not re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", idem_key):
+    if idem_key is not None and not (isinstance(idem_key, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", idem_key)):
         raise Invalid("invalid Idempotency-Key")
-    try:
-        args_hash = domain_hash(DOMAIN_REQUEST, {"tool": tool, "arguments": raw_args})
-    except CanonicalizationError as exc:
-        raise Invalid("capability arguments must use exact values, without floating-point numbers") from exc
+    too_deep = artifacts.exceeds_json_depth(raw_args)
+    if too_deep:
+        # Avoid recursing in domain_hash and avoid colliding with valid empty arguments.
+        args_hash = domain_hash(DOMAIN_REQUEST, {"tool": tool, "arguments_depth_exceeded": True})
+    else:
+        try:
+            args_hash = domain_hash(DOMAIN_REQUEST, {"tool": tool, "arguments": raw_args})
+        except CanonicalizationError as exc:
+            raise Invalid("capability arguments must use exact values, without floating-point numbers") from exc
 
     operation_key = None
     if isinstance(tool, str) and tool in DOMAIN_COMMITS and idem_key:
@@ -476,7 +497,7 @@ def invoke(ctx: Ctx, run_id: str, body: dict[str, Any], idem_key: str | None) ->
             raise Conflict(f"run is {run['state']}", code="RUN_TERMINAL", details={"state": run["state"], "reason": run["state_reason"]})
         if is_write and run["model_proposal_receipt"]:
             raise Forbidden("a model proposal is already awaiting independent review", code="HUMAN_APPROVAL_BOUNDARY")
-        if clock.iso() > run["deadline_at"]:
+        if clock.iso() >= run["deadline_at"]:
             _finish(conn, ctx, run, "FAILED", "DEADLINE_EXCEEDED")
             return {"status": "FAILED", "error_code": "DEADLINE_EXCEEDED", "run_state": "FAILED"}
         if run["steps_used"] >= run["max_steps"]:
@@ -496,6 +517,9 @@ def invoke(ctx: Ctx, run_id: str, body: dict[str, Any], idem_key: str | None) ->
     started = time.perf_counter()
     status, error_code, result, classification, loan_id = "SUCCEEDED", None, {}, "read", loan_scope
     try:
+        if too_deep:
+            classification = cap.classification if cap is not None else "read"
+            raise Invalid("arguments nested too deeply", code="INVALID_ARGUMENTS")
         if cap is None:
             raise DomainError(f"unknown capability {tool!r}", code="UNKNOWN_CAPABILITY", status=404)
         classification = cap.classification
@@ -540,7 +564,7 @@ def invoke(ctx: Ctx, run_id: str, body: dict[str, Any], idem_key: str | None) ->
         inv_id = new_id("inv")
         insert(conn, "agent_invocation", {
             "tenant_id": ctx.tenant_id, "invocation_id": inv_id, "run_id": run_id, "seq": seq, "agent_name": agent_name,
-            "tool_name": str(tool)[:80], "classification": classification, "args_json": dumps(raw_args if isinstance(raw_args, dict) else {}),
+            "tool_name": str(tool)[:80], "classification": classification, "args_json": dumps({} if too_deep or not isinstance(raw_args, dict) else raw_args),
             "args_hash": args_hash, "status": status, "result_json": dumps(result), "error_code": error_code, "loan_version": version,
             "idempotency_key": idem_key, "duration_ms": duration, "audit_event_id": audit_id, "created_at": clock.iso(),
         })

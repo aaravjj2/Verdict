@@ -2,12 +2,30 @@
  * endpoints: invite, PATCH role/activation/revoke_sessions, and reset. */
 import {
   api, comp, esc, me, role, canManage, actions, titleCase, shortDate, dateTime,
-  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy,
+  badge, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice, plural, roleLabel, roleName, busy, showing, showTop,
 } from "../core.js";
 
 const ROLES = ["closer", "approver", "auditor", "org_admin"];
+const SUBJECT = /^[A-Za-z0-9._@-]{1,100}$/; // the server's rule
+const subjectField = () => `<div class="field"><label for="invite-subject">User ID</label>
+  <input id="invite-subject" name="subject" placeholder="closer-two" autocomplete="off" maxlength="100" aria-describedby="invite-subject-error">
+  <span class="hint" id="invite-subject-error" role="alert"></span></div>`;
+
+/** Say what is wrong beside the field, until the person changes it. */
+function badSubject(input) {
+  if (SUBJECT.test(input.value.trim())) return false;
+  const say = (text) => {
+    input.parentElement.querySelector('[role="alert"]').textContent = text;
+    input.setAttribute("aria-invalid", String(Boolean(text)));
+  };
+  say("Use letters, numbers and . _ @ - with no spaces.");
+  input.addEventListener("input", () => say(""), { once: true });
+  input.focus();
+  return true;
+}
 
 export async function viewSettings() {
+  if (!showing("settings")) return;
   paint(skeleton(4));
   try {
     const [organization, members] = await Promise.all([
@@ -15,9 +33,11 @@ export async function viewSettings() {
       canManage() ? api.members().catch((error) => ({ error })) : Promise.resolve(null),
     ]);
     const items = members?.items || [];
+    if (!showing("settings")) return;
     paint(comp === "ledger" ? ledger(items, organization, members) : instrument(items, organization, members));
     wire();
   } catch (error) {
+    if (!showing("settings")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewSettings());
   }
@@ -31,31 +51,35 @@ const hasJoined = (member) => member.registered !== false || member.active !== f
 
 /** Only what the server will accept: someone who has not joined has no sessions and cannot be activated, a reset
  * needs an active or invited staff account, and an insurer or title agent is asked again from the case. */
-function controls(member) {
+function controls(member, last) {
   const id = esc(memberId(member));
   const joined = hasJoined(member);
   const button = (kind, label, extra = "") => `<button class="linkish" type="button" data-${kind}="${id}" data-name="${esc(member.display_name || "")}"${extra}>${label}</button>`;
   const peer = !ROLES.includes(member.role) ? ` data-peer` : "";
   return [
-    !joined ? button("active", "Cancel invitation", ` data-value="false" data-invited${peer}`)
+    last ? `<span class="fine">Only active administrator: invite another before deactivating or changing this account.</span>`
+      : !joined ? button("active", "Cancel invitation", ` data-value="false" data-invited${peer}`)
       : button("active", member.active === false ? "Activate" : "Deactivate", ` data-value="${member.active === false}"${peer}`),
     joined && member.active !== false ? button("revoke", "Revoke sessions") : "",
-    !peer && (!joined || member.active !== false) ? button("reset", joined ? "Reset / recover" : "New invitation code") : "",
+    !peer && (!joined || member.active !== false) ? button("reset", joined ? "Reset / recover" : "New invitation code", joined ? "" : " data-invited") : "",
   ].join("\n      ");
 }
 
 function memberRows(items) {
+  // The server keeps one active administrator, so the only one is not offered what it would refuse.
+  const admins = items.filter((member) => member.role === "org_admin" && member.active !== false);
+  const sole = admins.length === 1 ? admins[0] : null;
   return items.map((member) => `<tr>
     <td data-label="Member"><span class="who">${esc(member.display_name || "Unnamed")}</span>
       <span class="fine mono">${esc(member.subject || memberId(member) || "")}</span></td>
     <td data-label="Role">
-      ${canManage() && ROLES.includes(member.role) ? `<select data-role="${esc(memberId(member))}" data-name="${esc(member.display_name || "this person")}"${hasJoined(member) ? "" : " data-invited"} aria-label="Role for ${esc(member.display_name || "member")}">
+      ${canManage() && ROLES.includes(member.role) && member !== sole ? `<select data-role="${esc(memberId(member))}" data-name="${esc(member.display_name || "this person")}"${hasJoined(member) ? "" : " data-invited"} aria-label="Role for ${esc(member.display_name || "member")}">
         ${ROLES.map((value) => `<option value="${value}"${member.role === value ? " selected" : ""}>${esc(roleName(value))}</option>`).join("")}
       </select>` : esc(roleName(member.role))}
     </td>
     <td data-label="State">${!hasJoined(member) ? badge("Not joined yet", "mute") : badge(member.active === false ? "Inactive" : "Active", member.active === false ? "bad" : "ok")}</td>
     <td data-label="Actions" class="member-actions">
-      ${canManage() ? controls(member) : `<span class="fine">Read only</span>`}
+      ${canManage() ? controls(member, member === sole) : `<span class="fine">Read only</span>`}
     </td></tr>`).join("");
 }
 
@@ -76,7 +100,7 @@ function instrument(items, organization, members) {
         <p class="lede">Closing specialists prepare; independent approvers decide; auditors read. Administrators manage access and never decide a correction.</p></div>
       ${canManage() ? `<div class="i-head__act"><button class="btn btn--primary" type="button" data-invite>Invite a person</button></div>` : ""}
     </header>
-    ${members?.error ? errorNotice(members.error) : ""}
+    ${members?.error ? errorNotice(members.error, { retry: "Try again" }) : ""}
     <div class="people-grid">
       <section class="panel people-main">
         <div class="panel__head"><h2>People</h2>${items.length ? `<span>${esc(plural(items.filter((m) => m.active !== false).length, "active account"))}</span>` : ""}</div>
@@ -116,7 +140,7 @@ function ledger(items, organization, members) {
         <p><span>Approvers</span><strong>${esc(items.filter((m) => m.role === "approver" && m.active !== false).length)}</strong></p>
         <p><span>Closers</span><strong>${esc(items.filter((m) => m.role === "closer" && m.active !== false).length)}</strong></p></aside>
     </div>
-    ${members?.error ? errorNotice(members.error) : ""}
+    ${members?.error ? errorNotice(members.error, { retry: "Try again" }) : ""}
     <section class="l-sheet">
       <div class="l-col__head"><h2>Staff register</h2><span>${canManage() ? "Editable by this administrator" : "Read only"}</span></div>
       ${items.length ? `<table class="dt dt--l"><thead><tr><th>Member</th><th>Role</th><th>State</th><th>Controls</th></tr></thead>
@@ -127,7 +151,7 @@ function ledger(items, organization, members) {
         <h2>Issue an invitation</h2>
         <p>The code is single-use and expires. Verdict does not send it; deliver it through a trusted channel.</p>
         ${canManage() ? `<form data-invite-form class="people-form">
-          <label class="field"><span>User ID</span><input name="subject" placeholder="closer-two" required></label>
+          ${subjectField()}
           <label class="field"><span>Display name</span><input name="display_name" placeholder="Synthetic Closer" required></label>
           <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(roleName(value))}</option>`).join("")}</select></label>
           <button class="btn btn--primary" type="submit">Create invitation</button>
@@ -143,12 +167,28 @@ function ledger(items, organization, members) {
   </div>`;
 }
 
+/* A change offered for someone shown as not joined is refused by the server if they have joined since. */
+async function change(id, body, invited, name, done) {
+  try {
+    await api.patchMember(id, invited ? { ...body, expect_unregistered: true } : body);
+    toast(done, "ok");
+  } catch (error) {
+    if (error.code !== "ALREADY_JOINED") throw error;
+    sayJoined(name);
+  }
+  await viewSettings();
+}
+
+const sayJoined = (name) => toast(`${name || "This person"} has joined since this page was read. Nothing was changed.`, "bad");
+
 function wire() {
+  wireRetry(() => viewSettings());
   document.querySelector("[data-invite]")?.addEventListener("click", inviteSheet);
   const form = document.querySelector("[data-invite-form]");
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = form.querySelector("[type=submit]");
+    if (badSubject(form.querySelector('[name="subject"]'))) return;
     await busy(button, async () => {
       try {
         const result = await api.inviteMember({
@@ -174,11 +214,8 @@ function wire() {
           ? "An invitation code they have not used stops working; give them a new one afterwards."
           : "Their open sessions end, and the new role applies when they sign in again."}</p>`,
         confirm: "Change role",
-        onConfirm: async () => {
-          await api.patchMember(select.dataset.role, { role: next });
-          toast("Role updated on the server", "ok");
-          await viewSettings();
-        },
+        onConfirm: () => change(select.dataset.role, { role: next }, select.dataset.invited != null,
+          select.dataset.name, "Role updated on the server"),
       });
     });
     select.dataset.previous = select.value;
@@ -198,11 +235,8 @@ function wire() {
             : "Any request still waiting for them is closed, and the closing team can send a new one from the case."}</p>`}`,
         confirm: verb,
         tone: active ? "primary" : "danger",
-        onConfirm: async () => {
-          await api.patchMember(button.dataset.active, { active });
-          toast(active ? "Member activated" : invited != null ? "Invitation cancelled" : "Member deactivated", "ok");
-          await viewSettings();
-        },
+        onConfirm: () => change(button.dataset.active, { active }, invited != null, button.dataset.name,
+          active ? "Member activated" : invited != null ? "Invitation cancelled" : "Member deactivated"),
       });
     });
   });
@@ -230,8 +264,18 @@ function wire() {
           <p class="fine">The invitation code is shown once; Verdict does not deliver it.</p>`,
         confirm: "Issue recovery invitation",
         tone: "primary",
-        onConfirm: async () => {
-          const result = await api.resetMember(button.dataset.reset);
+        onConfirm: async ({ close }) => {
+          let result;
+          try {
+            result = await api.resetMember(button.dataset.reset, button.dataset.invited != null);
+          } catch (error) {
+            if (error.code !== "ALREADY_JOINED") throw error;
+            sayJoined(button.dataset.name);
+            close(); // before the redraw, which removes the button the dialog would return the focus to
+            await viewSettings();
+            showTop("h1");
+            return false;
+          }
           showCode("Recovery invitation issued", result, button.dataset.name || "");
         },
       });
@@ -243,7 +287,7 @@ function inviteSheet() {
   sheet({
     title: "Invite a person",
     body: `<p>The server issues a single-use code. Deliver it yourself; nothing is emailed by this workspace.</p>
-      <label class="field"><span>User ID</span><input name="subject" placeholder="closer-two" autocomplete="off"></label>
+      ${subjectField()}
       <label class="field"><span>Display name</span><input name="display_name" placeholder="Synthetic Closer" autocomplete="off"></label>
       <label class="field"><span>Role</span><select name="role">${ROLES.map((value) => `<option value="${value}">${esc(roleName(value))}</option>`).join("")}</select></label>
       <p class="fine">A person holds one role per organization. The administrator role manages access and cannot decide a correction.</p>`,
@@ -253,6 +297,7 @@ function inviteSheet() {
       const display_name = dialog.querySelector('[name="display_name"]').value.trim();
       const roleValue = dialog.querySelector('[name="role"]').value;
       if (!subject || !display_name) throw new Error("A user ID and display name are required.");
+      if (badSubject(dialog.querySelector('[name="subject"]'))) return false;
       const result = await api.inviteMember({ subject, display_name, role: roleValue });
       showCode("Invitation created", result, display_name, roleValue, subject);
     },
@@ -273,6 +318,8 @@ function showCode(title, result, name, roleValue = "", subjectValue = "") {
       <p class="fine">The person accepts it on the sign-in page, choosing their own passphrase.</p>`,
     confirm: "I have recorded the code",
     cancel: "Close",
+    keep: true,
     onConfirm: async () => { await viewSettings(); },
+    onCancel: () => viewSettings(),
   });
 }

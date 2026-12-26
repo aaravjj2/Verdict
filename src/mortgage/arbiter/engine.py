@@ -9,7 +9,7 @@ from .apr import round_pct
 from .rules import check_apr, check_dti_sensitivity, check_finance_charge, check_hazard_insurance, reconcile_trid
 from .types import RuleResult, Status
 
-ENGINE_VERSION = "arbiter-1.0.5"
+ENGINE_VERSION = "arbiter-1.0.6"
 CORRECTABLE = {"TRID_ZERO", "TRID_TEN", "TRID_CURE", "FINANCE_CHARGE", "APR_REGULAR"}
 EVIDENCE_RULES = {"HAZARD_INSURANCE"}
 

@@ -45,6 +45,17 @@ a { color: inherit; }
   radial-gradient(60% 80% at 100% 0%, rgba(199, 165, 106, .055), transparent 62%), var(--panel); }
 .access__folio { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 13px; border-bottom: 1px solid var(--line); margin-bottom: 30px; font-family: var(--mono); font-size: .69rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .access__inner { width: 100%; max-width: 480px; margin: 0 auto; }
+/* The ordinary intro, a status notice and the ready demonstration take turns in the same space, so the form
+ * below stays where it is while the page waits. Larger text may still make it taller. */
+.access__lead { display: grid; min-height: 470px; }
+.access__intro { display: flex; flex-direction: column; }
+.access__intro .access__route { flex: 1; grid-auto-rows: 1fr; margin: 18px 0 0; max-width: none; }
+.access__intro .access__route li { align-content: center; }
+body.has-demo .access__intro,
+body.demo-status-only .access__intro { display: none; }
+body.demo-status-only .access__lead { align-items: center; }
+body.demo-status-only .demo { width: 100%; }
+body.demo-status-only .demo > :not(#demo-status) { display: none; }
 #panel-eyebrow { margin-bottom: 11px; }
 #panel-title { margin: 0; font-family: var(--serif); font-size: clamp(2.2rem, 3.1vw, 3.1rem); font-weight: 500; line-height: .92; letter-spacing: -.035em; }
 .access__lede { max-width: 43ch; margin: 14px 0 0; color: var(--muted); font-size: .77rem; line-height: 1.72; }
@@ -85,13 +96,13 @@ a { color: inherit; }
 [hidden] { display: none !important; }
 
 /* Synthetic demonstration: the people on the file, one click each. */
-.demo { margin: 26px 0 4px; }
+.demo { margin: 0; }
 .demo__flag { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 14px; padding: 7px 0; border-top: 1px solid var(--brass); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: .69rem; letter-spacing: .09em; text-transform: uppercase; color: var(--brass-soft); }
 .demo__flag span + span { color: var(--muted); letter-spacing: .1em; text-align: right; }
 .demo h2 { margin: 0; font-family: var(--serif); font-weight: 400; font-size: clamp(1.55rem, 2.3vw, 2rem); line-height: 1.08; letter-spacing: -.01em; }
 .demo__lede { margin: 10px 0 0; color: var(--muted); font-size: .75rem; line-height: 1.65; max-width: 46ch; }
 .demo__people { list-style: none; margin: 18px 0 0; padding: 0; border-top: 1px solid var(--line); }
-.persona { appearance: none; width: 100%; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: "n who go" "n what what"; gap: 3px 12px; align-items: baseline; padding: 14px 4px 14px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; transition: background-color .18s ease, padding .18s ease; }
+.persona { appearance: none; width: 100%; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: "n who go" "n what what"; gap: 3px 12px; align-items: baseline; padding: 10px 4px 10px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; transition: background-color .18s ease, padding .18s ease; }
 .persona__n { grid-area: n; font-family: var(--mono); font-size: .69rem; letter-spacing: .05em; color: var(--muted); }
 .persona__who { grid-area: who; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .persona__who b { font-weight: 500; font-size: .84rem; }
@@ -110,7 +121,7 @@ a { color: inherit; }
 @keyframes demo-pulse { 50% { opacity: .25; } }
 .demo__or { display: flex; align-items: center; gap: 12px; margin: 26px 0 -8px; font-family: var(--mono); font-size: .69rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .demo__or::before, .demo__or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.has-demo .access__lede { display: none; }
+.button--retry { width: auto; min-height: 44px; margin-top: 12px; padding: 0 18px; }
 
 @media (max-width: 940px) {
   .access { grid-template-columns: 1fr; min-height: 0; }
@@ -118,19 +129,28 @@ a { color: inherit; }
   .access__statement { margin: 2px 0 0; }
   .access__statement h1 { font-size: clamp(2.45rem, 8vw, 3.6rem); }
   .access__statement > p:not(.eyebrow) { display: none; }
-  .access__route { display: none; }
   .access__foot { display: none; }
   .access__panel { padding: 30px 22px 48px; }
   .access__inner { max-width: none; }
   .access__folio { margin-bottom: 26px; }
+  .field input { font-size: 16px; } /* smaller makes iPhone Safari zoom in */
 }
 @media (max-width: 520px) {
-  .access__aside { min-height: 245px; }
+  .access__aside { min-height: 215px; }
   .access__statement h1 { font-size: 2.55rem; }
   .access__statement .eyebrow { margin-bottom: 10px; }
   .access__panel { padding: 24px 20px 44px; }
+  .access__intro .access__route { margin-top: 12px; }
+  .access__intro .access__route li { padding: 8px 0 9px; }
   .tabs [role="tab"] { flex: 1; padding-right: 0; }
   .tabs [role="tab"] + [role="tab"] { padding-left: 0; text-align: right; }
+  .demo__flag { margin-bottom: 10px; padding: 6px 0; }
+  .demo__lede { margin-top: 6px; line-height: 1.5; }
+  .demo__people { margin-top: 10px; }
+  .persona { padding: 6px 2px 6px 0; gap: 2px 8px; }
+  .persona__what { line-height: 1.4; }
+  .demo__fine { margin-top: 8px; font-size: .7rem; line-height: 1.45; }
+  .demo__or { margin: 12px 0 -4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }

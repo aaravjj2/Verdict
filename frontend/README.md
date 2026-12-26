@@ -2,7 +2,7 @@
 
 Independent Stage A–D creative studies for a **governed post-application mortgage closing coordination and compliance arbiter**. The figures are synthetic demonstration data. These pages neither process real mortgage transactions nor certify a regulatory implementation.
 
-Open `index.html` through a local HTTP server, then choose [Intaglio Guilloché](intaglio.html) or [Raking Light](raking-light.html). Each page contains a playable opening, a landing hero, and a closing-exception workspace. Replay, skip, provenance drawer, and the synthetic human-review request are functional. The request does not send data or release a file.
+Open [Intaglio Guilloché](intaglio.html) or [Raking Light](raking-light.html) through a local HTTP server. Each page contains a playable opening, a landing hero, and a closing-exception workspace. Replay, skip, provenance drawer, and the synthetic human-review request are functional. The request does not send data or release a file.
 
 ## Scenario and boundaries
 
@@ -18,22 +18,24 @@ The older title-fee correction `$1,261.00 → $800.00` remains a **separate regr
 
 ## Reproduce
 
-From `C:\Users\tld\DevOS\projects\mortgage`:
+From this `frontend/` folder, with Blender and Python installed:
 
 ```powershell
-& 'C:\Users\tld\DevOS\environment\DevOS-Next\tools\portable\blender\blender.exe' --background --factory-startup --python artwork\render_document.py
-& 'C:\Users\tld\DevOS\runtime\windows\python\Scripts\python.exe' -m http.server 8765
+blender --background --factory-startup --python artwork\render_document.py
+python -m http.server 8765
 ```
 
 In another terminal:
 
 ```powershell
-& 'C:\Users\tld\DevOS\runtime\windows\python\Scripts\python.exe' artwork\browser_acceptance.py
+python artwork\browser_acceptance.py
 ```
 
-The Blender script produced `assets/document-{initial,climax,settled}.png` and `artwork/closing-instrument.blend` using the RTX 5090 OptiX device. It uses original geometry, typography and procedural paper/slate texture; no external artwork is embedded. Chrome was tested by the installed Playwright Python package. The 32 composition screenshots and [machine-readable report](evidence/acceptance.json) are under `evidence/`.
+The Blender script produced `assets/document-{initial,climax,settled}.png` and `artwork/closing-instrument.blend` using the RTX 5090 OptiX device. It uses original geometry, typography and procedural paper/slate texture; no external artwork is embedded. Chrome was tested by the installed Playwright Python package. Its screenshots and report were written under `evidence/`, which is no longer in this tree.
 
 ## Review map
+
+The captures named below are not in this tree.
 
 - Opening: initial, climax and settled captures for each study at 1440×900 and 390×844.
 - Continuity: `document-initial.png`, `document-climax.png`, `document-settled.png` compare the physical light states; browser CSS crossfades those exact rendered states.

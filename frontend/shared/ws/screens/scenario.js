@@ -77,7 +77,7 @@ export function wireScenario({ loan, evaluation, selected }, canPrepare, prepare
   ].filter(([key]) => key !== "origination_fee_minor" || fee);
   host.innerHTML = `<details class="sim"><summary>Explore a financial scenario <span>Hypothetical · v${esc(loan.version)}</span></summary>
     <form><p class="fine">Selected finding · ${esc(ruleTitle(evaluation.findings.find(f => f.finding_id === selected)?.rule_id))}</p><p>Enter only the figures you want to replace. Blank fields keep the current terms. No changes are saved.</p>
-    <p class="fine">Payments stay fixed. Changing the note rate alone won’t change computed APR. Lender credit is for reference. Closing costs and cash to close are not projected.</p>
+    <p class="fine">A new loan amount or note rate is previewed with the payment that repays it. Lender credit is for reference. Closing costs and cash to close are not projected.</p>
     <div class="sim-fields">${fields.map(([key,label,value]) => `<label>${esc(label)}
       <span>Current · ${esc(key.endsWith("_pct") ? value == null ? "—" : value+"%" : plainMoney(value))}</span>
       <input name="${key}" inputmode="decimal" placeholder="Proposed ${key.endsWith("_pct") ? "%" : "USD"}"></label>`).join("")}</div>

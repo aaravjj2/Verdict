@@ -114,7 +114,7 @@ def current_cases(db: Database, workspace: dict[str, Any]) -> dict[str, Any]:
             WHERE tenant_id = :t AND task_id IN :ids""", tenant, [c["task_id"] for c in workspace["cases"] if c.get("task_id")])
     now = clock.iso()
     labels = {"HELD": "Needs correction", "COLLECTING": "Collecting documents", "EVALUATING": "Under review",
-              "REVIEW_READY": "Awaiting confirmation", "READY_FOR_EXTERNAL_REVIEW": "Ready for external review"}
+              "REVIEW_READY": "Ready for independent confirmation", "READY_FOR_EXTERNAL_REVIEW": "Ready for external review"}
     for case in workspace["cases"]:
         case.pop("story", None)
         case["title"] = "Status unavailable"

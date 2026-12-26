@@ -4,7 +4,7 @@
 import {
   api, badge, busy, can, comp, dateTime, errorNotice, esc, findingHeadline, isStale, me, notice,
   plainMoney, percent, plural, proposalChanges, readinessLabel, sheet, shortDate,
-  titleCase, toast, toneFor,
+  titleCase, toast, toneFor, wireRetry,
 } from "../core.js";
 import { DECISION_REASON_CODES, taskFields } from "../../../lib/contracts.js";
 import { actionLabel, actorName, changesTable, eventTitle, receiptMarkup, receiptReason, taskName } from "../presentation.js";
@@ -55,7 +55,22 @@ function documentPanel(doc, kind, loan) {
   </section>`;
 }
 
+function comparisonDocuments(artifacts) {
+  if (!artifacts.length) return `<p class="quiet">No document has been uploaded to this case yet.</p>`;
+  return `<table class="dt">
+    <caption class="sr-only">Documents on this comparison case</caption>
+    <thead><tr><th>Received</th><th>Document</th><th>Status</th><th><span class="sr-only">Source</span></th></tr></thead>
+    <tbody>${artifacts.map((artifact) => `<tr>
+      <td data-label="Received">${esc(dateTime(artifact.received_at))}</td>
+      <td data-label="Document">${esc(titleCase(artifact.kind.replace(/_/g, " ")))}<span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))}</span></td>
+      <td data-label="Status">${artifact.state === "EVIDENCE_ONLY" ? "Read for comparison" : `${intakeBadge(artifact.state)}${artifact.reason ? `<span class="fine">${esc(artifact.reason)}</span>` : ""}`}</td>
+      <td data-label="Source"><button class="btn btn--quiet" type="button" data-inspect-artifact="${esc(artifact.artifact_id)}">Inspect source</button></td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+}
+
 export function documents(data) {
+  if (data.loan.readiness === "COMPARISON_ONLY") return comparisonDocuments(data.artifacts || []);
   const docs = data.loan.snapshot?.disclosures || {};
   const next = data.loan.workflow;
   const mayEnterEstimate = next?.next_action === "ENTER_LOAN_ESTIMATE" && next.actionable_by_me;
@@ -108,6 +123,9 @@ const intakeBadge = (state) => {
   return badge(label, tone);
 };
 
+/* A dead intake job leaves the upload quarantined with a reason; it is no longer waiting on anyone's worker. */
+export const shownState = (artifact) => artifact.state === "QUARANTINED" && artifact.reason ? "FAILED" : artifact.state;
+
 /* What was uploaded is not the same as what is on the record. Three server
  * reads stay distinct here: the newest attempt, the document that governs, and
  * whether the case is actually held. */
@@ -116,10 +134,17 @@ function intakePanel(data) {
   const gate = disclosureGate(data.loan);
   const artifacts = data.artifacts || [];
   const reasons = workflow.disclosure_reasons || [];
-  const record = gate.record || null;
-  const attempt = gate.attempt || null;
   const held = gate.held;
+  const disclosures = artifacts.filter((a) => a.kind === "closing_disclosure")
+    .sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)));
+  const failed = (artifact) => Boolean(artifact) && shownState(artifact) === "FAILED";
+  const attempt = failed(disclosures[0]) ? "FAILED" : gate.attempt || null;
+  const record = failed(disclosures.find((a) => a.state !== "REJECTED")) ? "FAILED" : gate.record || null;
   const newest = [...artifacts].sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)))[0]?.artifact_id;
+
+  // The way back from a hold: the file that governs the current version, sent again unchanged.
+  const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
+  const accepted = held && (record === "EVIDENCE_ONLY" || record === "FAILED") && artifacts.find((artifact) => artifact.artifact_id === source);
 
   let line;
   if (held && !record) {
@@ -147,6 +172,7 @@ function intakePanel(data) {
       </dl>
     </header>
     <p class="intake__line">${esc(line)}</p>
+    ${accepted ? `<p class="intake__line">To go back to the accepted Closing Disclosure, send the accepted file again (${esc(String(accepted.source || "").replace(/^upload:/, ""))}, unchanged). The newer upload is set aside and the case can be checked again. To replace it instead, upload a corrected file Verdict can read.</p>` : ""}
     ${reasons.length ? `<ul class="intake__reasons">${reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
     ${artifacts.length ? `<div class="intake__register">
       <table class="dt dt--intake">
@@ -156,9 +182,9 @@ function intakePanel(data) {
           <td data-label="Received">${esc(dateTime(artifact.received_at))}</td>
           <td data-label="File"><span class="mono">${esc(artifact.artifact_id)}</span><span class="fine">${esc(String(artifact.source || "").replace(/^upload:/, ""))} · ${esc(artifact.field_count ?? 0)} fields · sha256 ${esc(String(artifact.sha256 || "").slice(0, 12))}…</span><button class="btn btn--quiet" type="button" data-inspect-artifact="${esc(artifact.artifact_id)}">Inspect source</button></td>
           <td data-label="Role on this case"><span class="art-role art-role--${esc(role.code)}">${esc(role.label)}</span>${role.latest ? `<span class="art-role art-role--latest">Latest attempt</span>` : ""}<span class="fine">${esc(role.note)}</span></td>
-          <td data-label="Intake state">${intakeBadge(artifact.state)}</td>
+          <td data-label="Intake state">${intakeBadge(shownState(artifact))}</td>
           <td data-label="Applied to" class="num">${artifact.applied_to_version != null ? `v${esc(artifact.applied_to_version)}` : "—"}</td>
-          <td data-label="Server reason"><span class="fine">${esc(artifact.reason || intakeLabel(artifact.state)[2])}</span></td>
+          <td data-label="Server reason"><span class="fine">${esc(artifact.reason || intakeLabel(shownState(artifact))[2])}</span></td>
         </tr>`; }).join("")}</tbody>
       </table>
     </div>` : ""}
@@ -173,7 +199,7 @@ const readinessSafe = (value) => titleCase(String(value || "").replace(/_/g, " "
  * failed upload never governed; a queued one is unresolved. */
 function artifactRole(artifact, data, newest) {
   const source = data.loan.snapshot?.disclosures?.cd?.source_artifact_id;
-  const state = String(artifact.state || "").toUpperCase();
+  const state = String(shownState(artifact) || "").toUpperCase();
   const latest = artifact.artifact_id === newest && artifact.artifact_id !== source;
   if (artifact.artifact_id === source) {
     const applied = artifact.applied_to_version;
@@ -461,7 +487,7 @@ function assistPanel(data) {
   </section>`;
 }
 
-function normalizeRun(raw, run = {}) {
+export function normalizeRun(raw, run = {}) {
   const state = raw.state && typeof raw.state === "object" ? raw.state : raw;
   return {
     run_id: raw.run_id || run.run_id,
@@ -471,10 +497,30 @@ function normalizeRun(raw, run = {}) {
     waiting: state.waiting ?? raw.waiting ?? null,
     decisions: raw.decisions || raw.items || [],
     steps: raw.steps_used ?? state.steps_used ?? run.steps_used,
-    max: raw.max_steps ?? run.max_steps,
+    max: raw.max_steps ?? state.max_steps ?? run.max_steps ?? run.max,
     authorizer: run.authorized_by,
     created: run.created_at,
   };
+}
+
+/** What one Confirm or Decline did, read from the server's decision on that exact step. */
+export function decisionToast(verb, digest, result) {
+  const outcome = (result.decisions || []).find((step) => step.digest === digest)?.outcome;
+  if (verb === "confirm" && outcome === "SUCCEEDED") return ["Step confirmed and written by the server", "ok"];
+  if (verb === "decline" && outcome === "DECLINED") return ["Step declined", "warn"];
+  if (outcome === "FAILED") return ["The server could not confirm the step. Check the run record.", "warn"];
+  if (outcome === "DENIED" || outcome === "REFUSED") return ["The server refused the step. Nothing was changed.", "warn"];
+  if (["FAILED", "CANCELLED", "BLOCKED", "AUTHORIZATION_ENDED"].includes(result.status)) return ["This run has ended. Nothing was changed by this click.", "warn"];
+  return ["The case moved on. Nothing was changed by this click.", "warn"];
+}
+
+/* The pressed button is gone after a repaint, so the keyboard focus goes to where the run now stands. */
+let focusStatus = false;
+function focusRun(host) {
+  const status = host.querySelector(".assist__status");
+  if (!status || (document.activeElement && document.activeElement !== document.body)) return;
+  status.tabIndex = -1;
+  status.focus({ preventScroll: true });
 }
 
 function pendingMarkup(pending, data, mine) {
@@ -534,71 +580,99 @@ export async function fillAssist(data) {
     if (!document.body.contains(host)) return;
     body.innerHTML = runMarkup(view, data);
     wireAssist(host, data, view);
+    if (focusStatus) { focusStatus = false; focusRun(host); }
+  };
+  const load = async () => {
+    try {
+      const runs = ((await api.agentRuns(data.loan.loan_id)).items || [])
+        .filter((run) => run.agent_kind === "closing_coordinator" && run.network_name === "offline_automation")
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+      if (!runs.length) { body.innerHTML = `<p class="fine">No run has been started on this case.</p>`; return; }
+      const latest = runs[0];
+      const read = async () => normalizeRun(await api.automation(latest.run_id), latest);
+      let shown = await read();
+      paintRun(shown);
+      // The case reloads the moment someone answers or decides; the run follows a little later. Look again a few times.
+      for (const wait of [2000, 4000, 8000]) {
+        if (!shown.waiting) break;
+        await new Promise((done) => setTimeout(done, wait));
+        if (!document.body.contains(host) || host.dataset.assistRun) break;
+        const now = await read();
+        if (now.status !== shown.status || now.message !== shown.message) paintRun(now);
+        shown = now;
+      }
+    } catch (error) {
+      if (can("agent.read") || can("agent.run")) {
+        body.innerHTML = errorNotice(error, { retry: "Try again" });
+        wireRetry(() => load());
+      } else {
+        body.innerHTML = `<p class="fine">Run records are not visible to this role.</p>`;
+      }
+    }
   };
   host.querySelector("[data-assist-start]")?.addEventListener("click", (event) => startAssist(event.currentTarget, data, paintRun, body));
-  try {
-    const runs = ((await api.agentRuns(data.loan.loan_id)).items || [])
-      .filter((run) => run.agent_kind === "closing_coordinator" && run.network_name === "offline_automation")
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-    if (!runs.length) { body.innerHTML = `<p class="fine">No run has been started on this case.</p>`; return; }
-    const latest = runs[0];
-    const read = async () => normalizeRun(await api.automation(latest.run_id), latest);
-    let shown = await read();
-    paintRun(shown);
-    // The case reloads the moment someone answers or decides; the run follows a little later. Look again a few times.
-    for (const wait of [2000, 4000, 8000]) {
-      if (!shown.waiting) break;
-      await new Promise((done) => setTimeout(done, wait));
-      if (!document.body.contains(host) || host.dataset.assistRun) break;
-      const now = await read();
-      if (now.status !== shown.status || now.message !== shown.message) paintRun(now);
-      shown = now;
-    }
-  } catch (error) {
-    body.innerHTML = can("agent.read") || can("agent.run") ? errorNotice(error) : `<p class="fine">Run records are not visible to this role.</p>`;
-  }
+  await load();
 }
 
 async function startAssist(button, data, paintRun, body) {
   button.closest("[data-assist]").dataset.assistRun = "new";
   await busy(button, async () => {
     body.innerHTML = `<p class="fine">Reading the case with the closing rules…</p>`;
+    let run, meta;
     try {
-      const run = await api.createAgentRun({
+      run = await api.createAgentRun({
         agent_kind: "closing_coordinator", loan_id: data.loan.loan_id, objective: "Advance this closing file to its next governed step",
         network_name: "offline_automation", inference: ASSIST_INFERENCE, max_steps: 60, max_duration_seconds: 3600,
         consent: { granted: true, statement: "I authorize the deterministic closing coordinator to read this case and prepare steps. Every write waits for my confirmation.", origins: [] },
       });
       // The run token is deliberately dropped: the cookie session is the authorizer's credential here.
-      const meta = { run_id: run.run_id, authorized_by: me()?.principal_id, created_at: run.created_at, max_steps: run.max_steps };
+      meta = { run_id: run.run_id, authorized_by: me()?.principal_id, created_at: run.created_at, max_steps: run.max_steps };
       await api.resumeAutomation(run.run_id, {});
-      paintRun(normalizeRun(await api.automation(run.run_id), meta));
     } catch (error) {
       body.innerHTML = errorNotice(error);
+      return;
     }
+    const readRun = async () => {
+      try {
+        paintRun(normalizeRun(await api.automation(run.run_id), meta));
+      } catch (error) {
+        body.innerHTML = errorNotice(error, { retry: "Try again" });
+        wireRetry(() => readRun());
+      }
+    };
+    await readRun();
   });
 }
 
 function wireAssist(host, data, view) {
+  const body = host.querySelector("[data-assist-body]");
   const repaint = async () => {
-    const now = normalizeRun(await api.automation(view.run_id), { ...view, authorized_by: view.authorizer, created_at: view.created });
-    host.querySelector("[data-assist-body]").innerHTML = runMarkup(now, data);
-    wireAssist(host, data, now);
+    try {
+      const now = normalizeRun(await api.automation(view.run_id), { ...view, authorized_by: view.authorizer, created_at: view.created });
+      body.innerHTML = runMarkup(now, data);
+      wireAssist(host, data, now);
+      focusRun(host);
+    } catch (error) {
+      body.querySelector("[data-assist-read-error]")?.remove();
+      body.insertAdjacentHTML("beforeend", `<div data-assist-read-error>${errorNotice(error, { retry: "Try again" })}</div>`);
+      wireRetry(() => repaint());
+    }
   };
   const decide = (verb) => async (event) => {
     const button = event.currentTarget;
     await busy(button, async () => {
       try {
-        const result = normalizeRun(await api.resumeAutomation(view.run_id, { [verb]: button.dataset[verb === "confirm" ? "assistConfirm" : "assistDecline"] }), view);
+        const digest = button.dataset[verb === "confirm" ? "assistConfirm" : "assistDecline"];
+        const result = normalizeRun(await api.resumeAutomation(view.run_id, { [verb]: digest }), view);
         const wrote = (result.decisions || []).some((step) => step.kind === "write" && step.outcome === "SUCCEEDED");
-        toast(verb === "confirm" ? (wrote ? "Step confirmed and written by the server" : "Step confirmed") : "Step declined", wrote ? "ok" : "warn");
-        if (wrote) await reloadCase("correction");
+        toast(...decisionToast(verb, digest, result));
+        if (wrote) { focusStatus = true; await reloadCase("correction"); }
         else {
           await repaint();
         }
       } catch (error) {
         if (error.code === "RUN_AUTHORIZATION_ENDED") return repaint();
-        host.querySelector("[data-assist-body]").insertAdjacentHTML("beforeend", errorNotice(error));
+        body.insertAdjacentHTML("beforeend", errorNotice(error));
       }
     });
   };
@@ -704,7 +778,8 @@ export async function fillEvaluations(data) {
       ${trail}
       <p class="fine">Each row is that evaluation's own server result. A highlighted figure differs from the run below it; the interface does not compute the difference.</p>`;
   } catch (error) {
-    host.innerHTML = `<p class="panel__k">Reconciliations</p>${errorNotice(error)}`;
+    host.innerHTML = `<p class="panel__k">Reconciliations</p>${errorNotice(error, { retry: "Try again" })}`;
+    wireRetry(() => fillEvaluations(data));
   }
 }
 
@@ -722,7 +797,8 @@ export async function fillCorrectionPreview(data) {
       ${refused ? `<p class="impact__warn">The server's policy would refuse this correction: ${esc((preview.policy_preview.reasons || []).join("; ") || "no reason given")}.</p>` : ""}
       <p class="fine">${esc(preview.note || "Preview only; nothing was stored.")} After approval the server creates a new version and the case must be reconciled again.</p>`;
   } catch (error) {
-    host.innerHTML = `<p class="panel__k">Impact preview</p>${errorNotice(error)}`;
+    host.innerHTML = `<p class="panel__k">Impact preview</p>${errorNotice(error, { retry: "Try again" })}`;
+    wireRetry(() => fillCorrectionPreview(data));
   }
 }
 
@@ -750,6 +826,10 @@ function timelineEvent(event, loanId) {
       return { kind: "document", title: "Evidence recorded", body: "Kept as supporting evidence; no committed value changed.", doc };
     case "artifact.rejected":
       return { kind: "document", title: "Document refused", body: (d.reasons || []).join("; ") || "The server refused this intake.", doc };
+    case "artifact.intake_failed":
+      return { kind: "document", title: "Document could not be read", body: d.reason || "Send the same file again.", doc };
+    case "artifact.set_aside":
+      return { kind: "document", title: "Upload set aside", body: "The accepted Closing Disclosure was sent again.", doc };
     case "evaluation.completed": {
       const failing = d.failing_rules || [];
       const action = failing.length ? `. Not cleared: ${failing.map(ruleTitle).join(", ")}` : ". Every check is clear";
@@ -939,7 +1019,7 @@ export function wireRecord() {
   document.querySelectorAll("[data-receipt]").forEach((button) => {
     button.addEventListener("click", async () => {
       const url = button.dataset.receipt || `/v1/tasks/${encodeURIComponent(button.dataset.task)}/submissions/${encodeURIComponent(button.dataset.submission)}`;
-      await busy(button, async () => {
+      const load = async () => {
         try {
           const receipt = await api.receipt(url);
           sheet({
@@ -951,9 +1031,11 @@ export function wireRecord() {
             closeOnly: true,
           });
         } catch (error) {
-          sheet({ title: "Receipt not available", body: errorNotice(error), cancel: "Close", closeOnly: true });
+          const failed = sheet({ title: "Receipt not available", body: errorNotice(error, { retry: "Try again" }), cancel: "Close", closeOnly: true });
+          wireRetry(() => { failed.close(); return load(); });
         }
-      });
+      };
+      await busy(button, load);
     });
   });
 

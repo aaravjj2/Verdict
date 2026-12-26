@@ -8,7 +8,7 @@ from hashlib import scrypt
 from threading import BoundedSemaphore
 
 from .. import organizations
-from ..db import all_rows, clock, execute, insert, new_id, one
+from ..db import all_rows, clock, execute, insert, loads, new_id, one
 from ..errors import Conflict, Forbidden, Invalid, NotFound, RateLimited, Unauthenticated
 from ..policy.firewall import authorize
 from . import audit, sessions
@@ -17,6 +17,7 @@ STAFF_ROLES = ("org_admin", "closer", "approver", "auditor")
 COOKIE = "verdict_workspace"
 SESSION_SECONDS = 8 * 3600
 _PASSWORD_SLOTS = BoundedSemaphore(4)
+PASSWORD_WAIT_SECONDS = 3  # one check takes about 0.1 s, so a room signing in together waits instead of being refused
 INVITATION_TTL = timedelta(hours=24)
 ORG_CHAIN = "organization"
 
@@ -26,7 +27,7 @@ def subject_key(tenant_id, subject):
 
 
 def digest_password(password, salt):
-    if not _PASSWORD_SLOTS.acquire(blocking=False):
+    if not _PASSWORD_SLOTS.acquire(timeout=PASSWORD_WAIT_SECONDS):
         raise RateLimited("authentication is busy")
     try:
         return scrypt(password.encode("utf-8"), salt=bytes.fromhex(salt), n=2**15,
@@ -49,14 +50,30 @@ def admit_authentication(db, client_address):
 
 
 def lock_org(conn, db, tenant_id):
-    row = one(conn, "SELECT * FROM tenant WHERE tenant_id = :t AND operation_mode = 'workspace'" + db.for_update(), t=tenant_id)
+    # NO KEY: a member who holds their own membership can still insert rows that reference the organization.
+    lock = "" if db.is_sqlite else " FOR NO KEY UPDATE"
+    row = one(conn, "SELECT * FROM tenant WHERE tenant_id = :t AND operation_mode = 'workspace'" + lock, t=tenant_id)
     if row is None:
         raise NotFound("workspace organization not found")
     return row
 
 
+def login_name(tenant_id, idp_subject):
+    """The User ID a person types to sign in."""
+    return idp_subject.removeprefix(f"workspace:{tenant_id}:human:")
+
+
+def keep_demonstration_people(conn, tenant_id, subject):
+    """A showcase visit's one-click entry signs in as its seeded people; a reset or deactivation would end that."""
+    visit = one(conn, "SELECT manifest_json FROM showcase_visit WHERE tenant_id = :t", t=tenant_id)
+    seeded = loads(visit["manifest_json"])["personas"] if visit and visit["manifest_json"] else []
+    if any(p["subject"].lower() == subject for p in seeded):
+        raise Conflict("The demonstration's own people stay as they are. Invite someone to try this.",
+                       code="DEMONSTRATION_PERSONA")
+
+
 def lock_member(conn, db, tenant_id, principal_id):
-    row = one(conn, """SELECT m.*, p.display_name, p.kind FROM membership m
+    row = one(conn, """SELECT m.*, p.display_name, p.kind, p.idp_subject FROM membership m
                         JOIN principal p ON p.principal_id = m.principal_id
                         WHERE m.tenant_id = :t AND m.principal_id = :p""" + db.for_update(),
               t=tenant_id, p=principal_id)
@@ -124,19 +141,23 @@ def invite_staff(ctx, subject, display_name, role):
         return invitation
 
 
-def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None):
+def recover_member(conn, db, tenant_id, principal_id, actor, correlation_id=None, expect_unregistered=False):
     member = lock_member(conn, db, tenant_id, principal_id)
     if member["role"] not in STAFF_ROLES:
         raise NotFound("workspace staff member not found")
+    subject = login_name(tenant_id, member["idp_subject"])
+    keep_demonstration_people(conn, tenant_id, subject)
     registered = one(conn, "SELECT 1 FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
                      t=tenant_id, p=principal_id)
+    if registered and expect_unregistered:
+        raise Conflict("this person has joined since the page was read", code="ALREADY_JOINED")
     if registered and not member["active"]:
         raise Conflict("activate the member before issuing account recovery", code="MEMBER_INACTIVE")
     invitation = new_invitation(conn, tenant_id, principal_id, "reset" if registered else "enroll", actor)
     invitation["audit_receipt"] = record(conn, db, tenant_id, actor, "organization.credential_invited",
                                          {"principal_id": principal_id, "invitation_id": invitation["invitation_id"]},
                                          correlation_id)
-    return invitation
+    return {**invitation, "subject": subject, "role": member["role"]}
 
 
 def operator_recover(db, tenant_id, principal_id):
@@ -182,6 +203,7 @@ def accept(db, invitation_code, password, old_browser_token):
     hashed = digest_password(password, salt)
     with db.tx() as conn:
         lock_org(conn, db, row["tenant_id"])
+        revoke_other_browser(conn, old_browser_token, row["tenant_id"], row["principal_id"])
         member = lock_member(conn, db, row["tenant_id"], row["principal_id"])
         current = one(conn, "SELECT * FROM workspace_invitation WHERE token_hash = :h" + db.for_update(), h=digest)
         if not _redeemable(current) or (current["purpose"] == "reset" and not member["active"]):
@@ -210,6 +232,7 @@ def login(db, tenant_id, subject, password, old_browser_token):
     if row is None or not hmac.compare_digest(row["password_hash"], candidate):
         raise Unauthenticated("invalid workspace credentials")
     with db.tx() as conn:
+        revoke_other_browser(conn, old_browser_token, tenant_id, row["principal_id"])
         member = lock_member(conn, db, tenant_id, row["principal_id"])
         current = one(conn, "SELECT password_hash FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
                       t=tenant_id, p=row["principal_id"])
@@ -224,6 +247,14 @@ def revoke_browser(conn, browser_token):
                 h=sessions.token_digest(browser_token))
 
 
+def revoke_other_browser(conn, browser_token, tenant_id, principal_id):
+    """Someone else's session in this browser is ended before this member is locked: their own change to this
+    member holds that credential first. This member's own session waits for the membership, as every write does."""
+    if not one(conn, "SELECT 1 FROM credential WHERE token_hash = :h AND tenant_id = :t AND principal_id = :p",
+               h=sessions.token_digest(browser_token or ""), t=tenant_id, p=principal_id):
+        revoke_browser(conn, browser_token)
+
+
 def organization(ctx):
     authorize(ctx.principal, "organization.read")
     with ctx.db.read() as conn:
@@ -233,25 +264,32 @@ def organization(ctx):
 def list_members(ctx, after, limit):
     authorize(ctx.principal, "organization.manage")
     with ctx.db.read() as conn:
-        rows = all_rows(conn, """SELECT m.principal_id, p.display_name, m.role, m.active, m.task_scope_id,
+        rows = all_rows(conn, """SELECT m.principal_id, p.display_name, p.idp_subject AS subject, m.role, m.active, m.task_scope_id,
                     EXISTS (SELECT 1 FROM workspace_password w WHERE w.tenant_id = m.tenant_id
                             AND w.principal_id = m.principal_id) AS registered
                     FROM membership m JOIN principal p ON p.principal_id = m.principal_id
                     WHERE m.tenant_id = :t AND p.kind = 'human' AND m.principal_id > :a
                     ORDER BY m.principal_id LIMIT :n""", t=ctx.tenant_id, a=after, n=limit + 1)
     next_after = rows[limit - 1]["principal_id"] if len(rows) > limit else None
-    return {"items": [{**r, "active": bool(r["active"]), "registered": bool(r["registered"])} for r in rows[:limit]],
+    return {"items": [{**r, "subject": login_name(ctx.tenant_id, r["subject"]), "active": bool(r["active"]),
+                       "registered": bool(r["registered"])} for r in rows[:limit]],
             "next_after": next_after}
 
 
-def change_member(ctx, principal_id, role, active, revoke_sessions):
+def change_member(ctx, principal_id, role, active, revoke_sessions, expect_unregistered=False):
     from . import tasks
 
     with ctx.db.tx() as conn:
         require_admin(conn, ctx)
+        member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
         if active is False:
             tasks.lock_open_request_loans(conn, ctx, principal_id)
-        member = lock_member(conn, ctx.db, ctx.tenant_id, principal_id)
+        # accept() takes the same organization lock, so nobody can join between this read and the change.
+        if expect_unregistered and one(conn, "SELECT 1 FROM workspace_password WHERE tenant_id = :t AND principal_id = :p",
+                                       t=ctx.tenant_id, p=principal_id):
+            raise Conflict("this person has joined since the page was read", code="ALREADY_JOINED")
+        if active is False:
+            keep_demonstration_people(conn, ctx.tenant_id, login_name(ctx.tenant_id, member["idp_subject"]))
         if role is not None and (role not in STAFF_ROLES or member["role"] not in STAFF_ROLES):
             raise Invalid("counterparty role is fixed to the evidence request")
         target_role = role or member["role"]

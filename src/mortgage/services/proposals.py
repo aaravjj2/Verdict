@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Connection, bindparam, text
+from sqlalchemy import Connection, String, bindparam, text
 from sqlalchemy.exc import IntegrityError
 
 from ..canonical import DOMAIN_INTENT, DOMAIN_REQUEST, domain_hash
@@ -26,7 +26,7 @@ from ..policy import rule_pack as packs
 from ..policy.firewall import authorize, authorize_loan, check_proposal, prohibited_reasons
 from . import audit, events, idempotency
 from .evaluations import get_evaluation
-from .loans import (Ctx, DISCLOSURE_HOLD, digest_of, get_version, lock_loan, new_version, page_rows, snapshot_hash, state_digest,
+from .loans import (Ctx, DISCLOSURE_HOLD, digest_of, get_version, lock_loan, new_version, page_rows, require_closing, snapshot_hash, state_digest,
                     unresolved_disclosure)
 
 DECISION_REASON_CODES = {"VERIFIED_CORRECTION", "EVIDENCE_INSUFFICIENT", "POLICY_CONCERN", "READY_CONFIRMED", "OTHER"}
@@ -47,7 +47,7 @@ def _field_lookup(conn: Connection, tenant_id: str, loan_id: str, ops: list[dict
         text("""SELECT fe.field_id, fe.integrity, fe.sensitivity FROM field_evidence fe
                 JOIN artifact a ON a.tenant_id = fe.tenant_id AND a.artifact_id = fe.artifact_id
                 WHERE fe.tenant_id = :t AND fe.field_id IN :ids AND a.loan_id = :l""")
-        .bindparams(bindparam("ids", expanding=True)),
+        .bindparams(bindparam("ids", expanding=True, type_=String)),
         {"t": tenant_id, "ids": ids, "l": loan_id},
     ).mappings()
     return {row["field_id"]: dict(row) for row in rows}
@@ -56,6 +56,7 @@ def _field_lookup(conn: Connection, tenant_id: str, loan_id: str, ops: list[dict
 def record_block(ctx: Ctx, loan_id: str, action_type: str, reasons: list[str], intent_digest: str, version: int) -> dict[str, Any]:
     """Persist a BLOCKED receipt in its own transaction (the request itself fails)."""
     with ctx.db.tx() as conn:
+        lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)  # before the audit chain, as everywhere
         env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="policy.blocked",
                            actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, intent_hash=intent_digest,
                            details={"action_type": action_type, "reasons": reasons, "outcome": "BLOCKED",
@@ -83,6 +84,7 @@ def create_proposal(ctx: Ctx, loan_id: str, body: dict[str, Any], idem_key: str 
             if prior:
                 return prior
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+        require_closing(loan)
         lookup = _field_lookup(conn, ctx.tenant_id, loan_id, ops)
         inherent = prohibited_reasons(action_type, ops, lookup)
         if inherent:

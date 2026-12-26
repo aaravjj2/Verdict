@@ -13,14 +13,16 @@ import { OutputPass } from "./vendor/postprocessing/OutputPass.js";
 
 const canvas = document.getElementById("stage");
 const storyNode = document.getElementById("story");
-const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+let reduced = motion.matches;
 const params = new URLSearchParams(location.search);
 
+const leave = () => location.replace("../index.html");
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
 } catch {
-  location.replace("../index.html");
+  leave();
   throw new Error("WebGL unavailable");
 }
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -28,7 +30,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x050607);
 scene.fog = new THREE.FogExp2(0x050607, 0.011);
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const lightRoom = () => { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; };
+lightRoom();
 scene.environmentIntensity = 0.35;
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 400);
 scene.add(camera);
@@ -96,7 +99,10 @@ const group = (...children) => { const g = new THREE.Group(); if (children.lengt
 
 const loader = new FontLoader();
 const load = (name) => loader.loadAsync(new URL(`fonts/${name}.typeface.json`, import.meta.url).href);
-const [serif, serifBold, mono] = await Promise.all([load("gentilis_regular"), load("gentilis_bold"), load("figures_mono")]);
+const [serif, serifBold, mono] = await Promise.race([
+  Promise.all([load("gentilis_regular"), load("gentilis_bold"), load("figures_mono")]),
+  new Promise((_, refuse) => setTimeout(refuse, 15000, new Error("The letters did not arrive"))),
+]).catch((error) => { leave(); throw error; });
 
 /* Extruded, centred text. Wraps at `max` world units; its group exposes `fade(0..1)`. */
 function text(str, size, { font = serif, color = IVORY, emissive = 0.55, max = Infinity, depth = size * 0.16, align = 0 } = {}) {
@@ -438,8 +444,11 @@ function button(label, action, { w = 1.1, primary = false } = {}) {
   const face = box(w, 0.34, 0.08, primary ? metal(GOLD, { emissive: GOLD, emissiveIntensity: 0.25 }) : metal(0x171c21, { roughness: 0.45 }), 0.04);
   const t = text(label, 0.13, { font: serifBold, color: primary ? INK : IVORY, emissive: primary ? 0 : 0.5, depth: 0.02 });
   t.position.z = 0.06;
-  const g = group(face, t);
-  g.userData = { action, face, label };
+  const ring = box(w + 0.09, 0.43, 0.04, glow(IVORY, 0.9), 0.05); // shown while the keyboard is on it
+  ring.position.z = -0.03;
+  ring.visible = false;
+  const g = group(face, t, ring);
+  g.userData = { action, face, label, ring };
   face.userData.button = g;
   return g;
 }
@@ -501,7 +510,7 @@ canvas.addEventListener("keydown", (e) => {
     e.preventDefault();
     focus = next;
     storyNode.textContent = `${list[focus].userData.label} button. Press Enter.`;
-  } else if (e.key === "Enter") (buttons()[focus] || (now >= FINAL ? enter : null))?.userData.action();
+  } else if (e.key === "Enter") (buttons()[focus] || enter).userData.action();
 });
 // A paused or finished picture is not being redrawn, so show the new focus or state now.
 for (const type of ["keydown", "pointerup"]) canvas.addEventListener(type, () => render());
@@ -524,6 +533,7 @@ function toggleSound() {
   }
   audio.resume();
   master.gain.linearRampToValueAtTime(soundOn ? 0.16 : 0, audio.currentTime + 0.6);
+  storyNode.textContent = `Sound ${soundOn ? "on" : "off"}.`;
 }
 function strike(chapter) {
   if (!soundOn || !audio) return;
@@ -605,10 +615,9 @@ function update(t) {
 
   beams.forEach((beam, r) => {
     const k = out(ramp(t, 12 + r * 0.9, 13.4 + r * 0.9)) * (1 - ramp(t, 39, 40)) + ramp(t, 75 + r * 0.3, 76 + r * 0.3) * (1 - gone);
-    const from = estimate.localToWorld(v3(portrait ? 2.05 : 2.0, 1.45 - r * 1.02, 0.25));
-    const to = disclosure.localToWorld(v3(portrait ? 2.05 : -2.0, 1.45 - r * 1.02, 0.25));
-    if (portrait) { from.x += 0.1 + r * 0.12; to.x += 0.1 + r * 0.12; }
-    span(beam, from, to, clamp(k) * (1 - clamp(aside * 4)));
+    const from = estimate.localToWorld(v3(2.0, 1.45 - r * 1.02, 0.25));
+    const to = disclosure.localToWorld(v3(-2.0, 1.45 - r * 1.02, 0.25));
+    span(beam, from, to, portrait ? 0 : clamp(k) * (1 - clamp(aside * 4))); // stacked pages have no facing rows to join
   });
 
   /* the unpromised line leaves the page and demands attention */
@@ -750,7 +759,10 @@ function update(t) {
   progress.scale.x = Math.max(0.001, (view.w * 0.96) * clamp(t / END));
   progress.position.x = -view.w * 0.48 + progress.scale.x / 2;
   const list = buttons();
-  for (const bt of [skip, pause, play, nextStill, sound, enter, meet, replay]) bt.position.z = list[focus] === bt ? 0.25 : 0;
+  for (const bt of [skip, pause, play, nextStill, sound, enter, meet, replay]) {
+    bt.position.z = list[focus] === bt ? 0.06 : 0;
+    bt.userData.ring.visible = list[focus] === bt;
+  }
 
   if (c !== lastChapter) {
     lastChapter = c;
@@ -763,7 +775,16 @@ function update(t) {
 }
 
 /* ── loop ────────────────────────────────────────────────────────────────── */
-function render() { update(now); composer.render(); }
+let last = 0, frames = 0, slow = 0, spent = 0, pending = 0;
+const moving = () => playing && !document.hidden && now < END && !renderer.getContext().isContextLost();
+/* Frames are asked for only while the picture moves. */
+function wake() {
+  if (pending || !moving()) return;
+  last = performance.now();
+  frames = slow = spent = 0;
+  pending = requestAnimationFrame(step);
+}
+function render() { update(now); composer.render(); wake(); }
 function seek(t) { now = clamp(t, 0, END); focus = -1; render(); }
 function setPlaying(value) { playing = value; render(); }
 
@@ -788,12 +809,12 @@ if (params.has("t")) playing = false;
 resize();
 document.body.dataset.ready = "1";
 
-let last = performance.now(), frames = 0, slow = 0, spent = 0;
-renderer.setAnimationLoop((stamp) => {
+function step(stamp) {
+  pending = 0;
+  if (!moving()) return;
   const gap = Math.max(0, (stamp - last) / 1000);
   last = stamp;
-  // At the end nothing moves, so nothing is drawn until something is asked for.
-  if (!playing || document.hidden || now >= END) { frames = slow = spent = 0; return; }
+  pending = requestAnimationFrame(step);
   now = Math.min(END, now + Math.min(0.25, gap));
   render();
   // Judge a run of frames, not one: a single stall (a shader compiling) is not a slow machine.
@@ -803,4 +824,13 @@ renderer.setAnimationLoop((stamp) => {
   const tooSlow = slow / frames > 0.75;
   frames = slow = spent = 0;
   if (tooSlow && quality < QUALITY.length - 1) { quality += 1; applyQuality(); resize(); }
-});
+}
+document.addEventListener("visibilitychange", wake);
+motion.addEventListener("change", () => { reduced = motion.matches; setPlaying(playing && !reduced); });
+
+/* The graphics chip can take the picture away. Usually it comes back at once; if not, the main page needs no 3D. */
+let gone = 0;
+const giveUp = () => { if (document.hidden) gone = setTimeout(giveUp, 4000); else leave(); };
+canvas.addEventListener("webglcontextlost", (event) => { event.preventDefault(); clearTimeout(gone); gone = setTimeout(giveUp, 4000); });
+canvas.addEventListener("webglcontextrestored", () => { clearTimeout(gone); lightRoom(); render(); });
+if (renderer.getContext().isContextLost()) gone = setTimeout(giveUp, 4000); // lost while the scene was being built

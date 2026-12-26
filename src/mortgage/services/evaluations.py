@@ -11,11 +11,12 @@ from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
 from ..errors import Conflict, NotFound
 from ..policy import rule_pack as packs
 from . import audit, events
-from .loans import Ctx, DISCLOSURE_HOLD, get_version, lock_loan, stale_pending_proposals, unresolved_disclosure
+from .loans import Ctx, DISCLOSURE_HOLD, get_version, lock_loan, require_closing, stale_pending_proposals, unresolved_disclosure
 
 
 def run_evaluation(conn: Connection, ctx: Ctx, loan_id: str, expected_version: int, rule_pack_id: str | None = None) -> dict[str, Any]:
     loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+    require_closing(loan)
     if loan["current_version"] != expected_version:
         raise Conflict("expected_version is stale", code="STALE_VERSION",
                        details={"expected_version": expected_version, "current_version": loan["current_version"]})
@@ -66,6 +67,10 @@ def run_evaluation(conn: Connection, ctx: Ctx, loan_id: str, expected_version: i
 
     readiness = result["status"]  # HELD | REVIEW_READY
     reason = result.get("held_reason")
+    # An approval of this version outlives a re-check that still passes (a new version already resets readiness).
+    was_ready = loan["readiness"] == "READY_FOR_EXTERNAL_REVIEW"
+    if was_ready and readiness == "REVIEW_READY":
+        readiness = loan["readiness"]
     execute(conn, """UPDATE loan SET readiness = :r, readiness_reason = :rr, latest_evaluation_id = :e, updated_at = :n
                      WHERE tenant_id = :t AND loan_id = :l""", r=readiness, rr=reason, e=eval_id, n=now, t=ctx.tenant_id, l=loan_id)
     stale_pending_proposals(conn, ctx, loan_id, expected_version, "loan was re-evaluated")
@@ -74,7 +79,7 @@ def run_evaluation(conn: Connection, ctx: Ctx, loan_id: str, expected_version: i
                        policy_pack_id=pack["rule_pack_id"] if pack else None,
                        input_hashes=[ver["snapshot_hash"], inputs_hash], result_hash=out["result_hash"],
                        details={"evaluation_id": eval_id, "loan_version": expected_version, "status": result["status"],
-                                "reused": bool(existing),
+                                "reused": bool(existing), **({"withdrew_readiness": True} if was_ready and readiness == "HELD" else {}),
                                 "failing_rules": [f["rule_id"] for f in result["findings"] if f["status"] in ("FAIL", "UNKNOWN")]})
     events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="evaluation.completed", loan_version=expected_version,
                 actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, causation_id=env["event_id"],

@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, bindparam, text
+from sqlalchemy import Connection, String, bindparam, text
 
 from ..canonical import DOMAIN_SNAPSHOT, domain_hash
 from ..db import Database, Settings, all_rows, clock, dumps, execute, insert, loads, one
@@ -26,6 +26,9 @@ DISCLOSURE_HOLD_SQL = "(" + ", ".join(f"'{state}'" for state in DISCLOSURE_HOLD_
 
 
 DEMO_DRAFT_RUN = "demo-draft"
+# A case opened to compare documents: the purpose recorded at creation, and the readiness every view reports for it.
+COMPARISON = "COMPARISON"
+COMPARISON_ONLY = "COMPARISON_ONLY"
 
 
 @dataclass
@@ -52,6 +55,11 @@ def lock_loan(conn: Connection, db: Database, tenant_id: str, loan_id: str) -> d
     if row is None:
         raise NotFound("loan not found")
     return row
+
+
+def require_closing(loan: dict[str, Any]) -> None:
+    if loan["purpose"] == COMPARISON:
+        raise Conflict("this case only compares documents; closing steps do not apply to it", code=COMPARISON_ONLY)
 
 
 def get_loan_row(conn: Connection, tenant_id: str, loan_id: str) -> dict[str, Any]:
@@ -113,7 +121,7 @@ def disclosure_gate(conn: Connection, tenant_id: str, loan_id: str) -> dict[str,
     """
     latest = latest_disclosure(conn, tenant_id, loan_id)
     if latest is None:
-        return {"state": None, "artifact_id": None, "hold": False, "reasons": [], "of_record_state": None}
+        return {"state": None, "artifact_id": None, "hold": False, "reasons": [], "of_record_state": None, "failed": False}
     record = document_of_record(conn, tenant_id, loan_id)
     hold = record is None or record["state"] in DISCLOSURE_HOLD_STATES
     reasons: list[str] = []
@@ -121,7 +129,9 @@ def disclosure_gate(conn: Connection, tenant_id: str, loan_id: str) -> dict[str,
         if row and row.get("reason") and row["reason"] not in reasons:
             reasons.append(row["reason"])
     return {"state": latest["state"], "artifact_id": latest["artifact_id"], "hold": hold, "reasons": reasons,
-            "of_record_state": record["state"] if record else None}
+            "of_record_state": record["state"] if record else None,
+            # Only a dead intake job leaves a reason on a quarantined upload.
+            "failed": bool(record and record["state"] == "QUARANTINED" and record["reason"])}
 
 
 def unresolved_disclosure(conn: Connection, tenant_id: str, loan_id: str) -> bool:
@@ -138,7 +148,7 @@ def get_version(conn: Connection, tenant_id: str, loan_id: str, version: int) ->
     return {**row, "snapshot": snap}
 
 
-def create_loan(conn: Connection, ctx: Ctx, snapshot: dict[str, Any], run_id: str) -> dict[str, Any]:
+def create_loan(conn: Connection, ctx: Ctx, snapshot: dict[str, Any], run_id: str, *, purpose: str = "CLOSING") -> dict[str, Any]:
     loan = snapshot["loan"]
     now = clock.iso()
     if one(conn, "SELECT 1 AS x FROM loan WHERE tenant_id = :t AND loan_id = :l", t=ctx.tenant_id, l=loan["loan_id"]):
@@ -148,6 +158,7 @@ def create_loan(conn: Connection, ctx: Ctx, snapshot: dict[str, Any], run_id: st
         "product_type": loan["product_type"], "currency": loan["currency"], "closing_date": loan["closing_date"],
         "current_version": 1, "readiness": "COLLECTING", "readiness_reason": "NO_EVALUATION_FOR_CURRENT_VERSION",
         "latest_evaluation_id": None, "last_event_seq": 0, "run_id": run_id, "created_at": now, "updated_at": now,
+        "purpose": purpose,
     })
     h = snapshot_hash(snapshot)
     insert(conn, "loan_version", {
@@ -353,7 +364,7 @@ def split_proposals(p: Principal, loan: dict, proposals: list[dict], *, disclosu
 def page_rows(conn: Connection, sql: str, tenant_id: str, ids: list[str]):
     if not ids:
         return []
-    query = text(sql).bindparams(bindparam("ids", expanding=True))
+    query = text(sql).bindparams(bindparam("ids", expanding=True, type_=String))
     return [dict(row) for row in conn.execute(query, {"t": tenant_id, "ids": ids}).mappings()]
 
 
@@ -366,9 +377,10 @@ DISCLOSURE_OF_RECORD_STATE = f"""(SELECT pr.state FROM artifact a
     WHERE a.tenant_id = l.tenant_id AND a.loan_id = l.loan_id AND a.kind = 'closing_disclosure'
       AND pr.state <> '{DISCLOSURE_REFUSED}'
     ORDER BY a.received_at DESC, a.artifact_id DESC LIMIT 1)"""
+DISCLOSURE_OF_RECORD_REASON = DISCLOSURE_OF_RECORD_STATE.replace("SELECT pr.state", "SELECT pr.reason")
 # SQL twin of disclosure_gate, so a list filter, a dashboard total, an approval row and the case view can never
 # disagree about the hold. No disclosure at all is not a hold; a refusal with no document of record is.
-DISCLOSURE_HELD = (f"CASE WHEN {LATEST_DISCLOSURE_STATE} IS NULL THEN 0 "
+DISCLOSURE_HELD = (f"CASE WHEN l.purpose = '{COMPARISON}' OR {LATEST_DISCLOSURE_STATE} IS NULL THEN 0 "
                    f"WHEN {DISCLOSURE_OF_RECORD_STATE} IS NULL THEN 1 "
                    f"WHEN {DISCLOSURE_OF_RECORD_STATE} IN {DISCLOSURE_HOLD_SQL} THEN 1 ELSE 0 END")
 
@@ -397,11 +409,13 @@ def loan_filters(p: Principal, *, readiness=None, search=None):
     if "*" not in p.loan_scope:
         where += " AND l.loan_id IN :scope"
         params["scope"] = p.loan_scope
-    if readiness:
+    if readiness == COMPARISON_ONLY:
+        where += f" AND l.purpose = '{COMPARISON}'"
+    elif readiness:
         if readiness == "HELD":
             where += f" AND (l.readiness = :readiness OR {DISCLOSURE_HELD} = 1)"
         else:
-            where += f" AND l.readiness = :readiness AND {DISCLOSURE_HELD} = 0"
+            where += f" AND l.readiness = :readiness AND {DISCLOSURE_HELD} = 0 AND l.purpose <> '{COMPARISON}'"
         params["readiness"] = readiness
     if search and search.strip():
         where += " AND (LOWER(l.external_ref) LIKE :q ESCAPE '!' OR LOWER(l.loan_id) LIKE :q ESCAPE '!')"
@@ -413,7 +427,7 @@ def loan_filters(p: Principal, *, readiness=None, search=None):
 def run_loan_query(conn, sql, params):
     statement = text(sql)
     if "scope" in params:
-        statement = statement.bindparams(bindparam("scope", expanding=True))
+        statement = statement.bindparams(bindparam("scope", expanding=True, type_=String))
     return conn.execute(statement, params).mappings()
 
 
@@ -429,6 +443,7 @@ def loan_page_data(conn: Connection, p: Principal, loans: list[dict], *, snapsho
     snapshot_column = ", v.snapshot_json" if snapshots else ""
     states = {row["loan_id"]: row for row in page_rows(conn, f"""SELECT l.loan_id,
         {LATEST_DISCLOSURE_STATE} AS disclosure_state, {DISCLOSURE_OF_RECORD_STATE} AS disclosure_of_record_state,
+        {DISCLOSURE_OF_RECORD_REASON} AS disclosure_of_record_reason,
         {DISCLOSURE_HELD} AS disclosure_held, v.snapshot_hash,
         e.evaluation_id, e.result_json {snapshot_column}
         FROM loan l LEFT JOIN loan_version v ON v.tenant_id = l.tenant_id AND v.loan_id = l.loan_id
@@ -454,13 +469,14 @@ def loan_page_data(conn: Connection, p: Principal, loans: list[dict], *, snapsho
         decidable, blocked = split_proposals(p, loan, visible, disclosure_hold=hold, now=now)
         view = format_loan(p, loan, ev, hold, decidable, blocked)
         view["state_digest"] = digest_of(state["snapshot_hash"]) if state["snapshot_hash"] else None
-        gate = {"hold": hold, "state": state["disclosure_state"], "of_record_state": state["disclosure_of_record_state"]}
+        gate = {"hold": hold, "state": state["disclosure_state"], "of_record_state": state["disclosure_of_record_state"],
+                "failed": state["disclosure_of_record_state"] == "QUARANTINED" and bool(state["disclosure_of_record_reason"])}
         yield view, ev["result"] if ev else {}, loads(state.get("snapshot_json")) or {}, pending, gate
 
 
 def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
     gate = disclosure_gate(conn, p.tenant_id, loan["loan_id"])
-    disclosure_hold = gate["hold"]
+    disclosure_hold = gate["hold"] and loan["purpose"] != COMPARISON
     ev = None if disclosure_hold else _latest_eval(conn, p.tenant_id, loan)
     decidable, undecidable = decidable_proposals(conn, p, loan, disclosure_hold=disclosure_hold)
     view = format_loan(p, loan, ev, disclosure_hold, decidable, undecidable)
@@ -482,6 +498,7 @@ def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: b
             view["workflow"] = closing_workflow(view, p, ver["snapshot"], pending=pending, disclosure_state=gate["state"],
                                                 disclosure_reasons=gate["reasons"],
                                                 disclosure_of_record_state=gate["of_record_state"], awaiting=awaiting,
+                                                disclosure_failed=gate["failed"],
                                                 recommended=ev["result"].get("recommended_actions", []) if ev else [])
         view["versions"] = [
             {"version": r["version"], "cause": r["cause"], "snapshot_hash": r["snapshot_hash"], "created_by": r["created_by"], "created_at": r["created_at"]}
@@ -494,7 +511,7 @@ def loan_view(conn: Connection, p: Principal, loan: dict[str, Any], *, detail: b
 def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool, disclosure_state: str | None = None,
                     disclosure_reasons: list[str] | None = None,
                     disclosure_of_record_state: str | None = None, awaiting: list[dict] | None = None,
-                    recommended: list[str] | None = None) -> dict:
+                    recommended: list[str] | None = None, disclosure_failed: bool = False) -> dict:
     """The authoritative next step, derived from the same state and policy the write routes enforce.
 
     Every advertised operation is one the API actually offers; there is no frontend-only state machine.
@@ -510,6 +527,13 @@ def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool,
                      for t in (awaiting or [])]
     disclosures = snapshot.get("disclosures") or {}
     actions = set(view["allowed_actions"])
+    if view["readiness"] == COMPARISON_ONLY:
+        # Nothing is missing and nobody is asked: the documents are the whole case.
+        return {"stage": COMPARISON_ONLY, "next_action": None, "next_action_for_role": None, "actionable_by_me": False,
+                "responsible_role": "none", "missing_information": [], "blockers": [], "awaiting": [],
+                "available_operations": sorted(actions), "required_version": view["version"], "required_evaluation_id": None,
+                "disclosure_state": disclosure_state, "disclosure_of_record_state": disclosure_of_record_state,
+                "disclosure_reasons": list(disclosure_reasons or [])}
     missing = [name for name, present in (("disclosures.le", disclosures.get("le")),
                                           ("disclosures.cd", disclosures.get("cd")),
                                           ("evaluation", view["latest_evaluation_id"])) if not present]
@@ -521,7 +545,8 @@ def closing_workflow(view: dict, p: Principal, snapshot: dict, *, pending: bool,
         stage = "DISCLOSURE_PROCESSING_OR_REVIEW"
         # Who must act depends on the upload that governs the loan, not on the newest one: a refusal on top of an
         # intake still being processed leaves the case waiting for the worker.
-        processing = (disclosure_of_record_state or disclosure_state or "QUARANTINED") == "QUARANTINED"
+        processing = (not disclosure_failed
+                      and (disclosure_of_record_state or disclosure_state or "QUARANTINED") == "QUARANTINED")
         role = "system" if processing else "closer"
         suggested = None if processing else "UPLOAD_ARTIFACT"
         allowed = suggested is not None and suggested in actions
@@ -594,4 +619,7 @@ def format_loan(p: Principal, loan: dict, ev: dict | None, disclosure_hold: bool
         "demo_mode": p.demo_mode,
         "run_id": loan["run_id"],
     }
+    if loan["purpose"] == COMPARISON:
+        view.update(readiness=COMPARISON_ONLY, readiness_reason=None, blocking_reasons=[],
+                    allowed_actions=[a for a in actions if a == "UPLOAD_ARTIFACT"])
     return view

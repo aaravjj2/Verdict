@@ -1,6 +1,7 @@
 // Starts the chat on Kilo's free models, which need no account or key. The button only fills in the
 // runtime's own saved setup, so the runtime stays unchanged and the settings panel shows what is in use.
 
+import { DRAFT_KEY } from "./examples.js";
 import { getSelectedByokProfile, loadTabByokSetup, saveTabByokSetup, upsertByokProfile } from "./runtime/byok.js";
 
 export const FREE_SETUP = Object.freeze({
@@ -55,6 +56,9 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
       if (status) status.textContent = "This browser blocks storage, so the free chat cannot be connected.";
       return;
     }
+    try {
+      sessionStorage.setItem(DRAFT_KEY, document.querySelector("#ns-input")?.value || "");
+    } catch { /* blocked storage: the question is not kept */ }
     location.hash = "assistant";
     reload();
   });

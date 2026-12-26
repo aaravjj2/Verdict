@@ -14,7 +14,7 @@ Updated 2026-12-05. Isolated candidate at `/lab/r18/`; nothing committed, pushed
 | Integrated journey case | `http://127.0.0.1:8768/lab/r18/app.html#/loans/loan-aff2e88e8a56f13f/examine` |
 | Counterparty receipt | `http://127.0.0.1:8768/lab/r18/app.html#/task/task-74dd995939a141dc` |
 | Frontend source | `frontend/lab/r18/` |
-| Running API | `C:/Users/tld/DevOS/projects/Verdict-backend-refinement` on 8094 |
+| Running API | `<projects>/Verdict-backend-refinement` on 8094 |
 | Same-origin proxy | `tools/lab_server.py`, 8768 → 8094 |
 
 The original dossier remains the default introduction. Round 13 Candidate A, Candidate B and the

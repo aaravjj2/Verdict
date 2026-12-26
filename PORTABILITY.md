@@ -12,15 +12,16 @@ existing environment values win over the file.
 
 | Variable | Effect | Local default |
 | --- | --- | --- |
-| `APP_ENV` | `local` / `staging` / `production`; production tightens origins and secrets | `local` |
+| `APP_ENV` | `local` / `production`; production tightens origins and secrets | `local` |
 | `DATABASE_URL` | SQLAlchemy URL: SQLite file or `postgresql+psycopg://…` | `var/mortgage.db`; `var/data/verdict.db` with `.env.example` |
 | `ARTIFACT_DIR` | Directory for uploaded and quarantined documents | `var/artifacts`; `var/data/artifacts` with `.env.example` |
 | `DEMO_MODE` | `true` = legacy demo identities and tokens; `false` = the invite-only workspace | `false` from the launcher and `tools/provision_workspace.py`; a worker started by hand must be given it |
+| `SHOWCASE_MODE` | `true` = the guided showcase, a separate synthetic organization for each visitor; not together with `DEMO_MODE` | `false` |
 | `PUBLIC_ORIGIN` | The one origin a browser write is accepted from | derived from `--host/--port` |
 | `TITLE_ORIGIN`, `INSURANCE_ORIGIN` | The two counterparty sites, when they are hosted separately | empty |
 | `TRUSTED_HOSTS` | `Host` header allowlist | loopback names |
 | `CORS_ORIGINS`, `PARTNER_ORIGINS` | Extra `connect-src` / frame sources | empty |
-| `MODEL_ROUTER_ORIGINS` | The only AI providers the browser and the relay may contact, comma-separated. Setting it replaces the default list. For a model on the same computer, include for example `http://localhost:11434` (local use only; a production server takes HTTPS alone) | Otari (3), OpenRouter, OpenAI, Anthropic, Google, Groq, Free-Pi |
+| `MODEL_ROUTER_ORIGINS` | The only AI providers the browser and the relay may contact, comma-separated. Setting it replaces the default list. For a model on the same computer, include for example `http://localhost:11434` (local use only; a production server takes HTTPS alone) | Otari (3), OpenRouter, OpenAI, Anthropic, Google, Groq, Free-Pi, Kilo |
 | `VIEW_URL_SECRET` | HMAC key for short-lived artifact view links (≥32 chars in production) | empty locally |
 | `CSP_MODE`, `HSTS` | Browser policy (`enforce` / `report` / `off`) | `enforce`, `false` |
 | `SERVE_FRONTEND`, `FRONTEND_OVERLAY_DIR` | Whether the app serves `frontend/`, and an overlay directory in front of it | `false`, empty |
@@ -61,10 +62,10 @@ existing environment values win over the file.
 
 | Need | Behaviour |
 | --- | --- |
-| Long-lived HTTP process | Required. Uvicorn serves the API and the static product; there is no serverless handler. |
+| HTTP process | Required. Uvicorn serves the API and the static product; there is no function handler. The process can run in a serverless container that is stopped when idle, as on Vercel ([deploy/VERCEL.md](deploy/VERCEL.md)). |
 | Worker process | Required for uploads, deliveries and sweeps. The launcher starts one child; on a platform with no process supervision, run `python -m mortgage.worker.main` as a second service with the same environment, `DEMO_MODE=false` included. |
-| Persistent filesystem | Required for the SQLite file and `ARTIFACT_DIR`. Both must survive a restart — the acceptance run proves state and audit head survive one. |
-| Outbound network | Not required for this release. No inference, no email, no payment, no vendor call is made. |
+| Persistent filesystem | Required for the SQLite file and `ARTIFACT_DIR`. Both must survive a restart — the acceptance run proves state and audit head survive one. With PostgreSQL and `ARTIFACT_STORE=database`, as on Vercel, durable state is in the database. |
+| Outbound network | Needed only for optional features: the model relay (`/v1/model-relay`) sends a signed-in user's requests to an allowlisted AI provider with that user's key, and `ARTIFACT_STORE=s3://…` calls the bucket. No email, payment or vendor call is made. |
 | Scheduled jobs | Not required; retention and expiry are swept by the worker on its poll interval. |
 | TLS | Required for anything but loopback: the cookie is `Secure` over HTTPS, and production mode refuses plain HTTP origins. |
 | Time zone | All timestamps are stored and served in UTC (`tzdata` is a dependency); the machine zone is irrelevant. |
@@ -88,13 +89,12 @@ recoverable: the next worker reclaims the job after the lease expires.
 
 ## 5 · Known configuration conflict (read before deploying)
 
-`config.py` requires `DEMO_MODE=true` when `APP_ENV=production` ("this deployment is a synthetic
-sandbox"), while the invite-only workspace product needs `DEMO_MODE=false` (the launcher's default) and
-its provisioning command refuses demo mode. **Therefore `APP_ENV=production` does not start the released
-product.** This release runs verified with `APP_ENV=local` behind TLS, or with `APP_ENV=staging`, and
-that is what the acceptance evidence covers. Resolving the conflict is a product decision (either the
-workspace is promoted out of sandbox mode, or `APP_ENV=production` is redefined); it was deliberately
-not changed here because it alters a security posture.
+`config.py` accepts `APP_ENV=production` only with `DEMO_MODE=true` (the synthetic sandbox) or
+`SHOWCASE_MODE=true` (the guided showcase). The invite-only workspace needs `DEMO_MODE=false` (the launcher's
+default), and its provisioning command refuses demo mode. **Therefore `APP_ENV=production` does not start the
+invite-only workspace.** It runs with `APP_ENV=local`, which is what the acceptance evidence covers. The hosted
+demonstration runs `APP_ENV=production` with `SHOWCASE_MODE=true`. Resolving the conflict for the invite-only
+workspace is a product decision; it was not changed because it alters a security posture.
 
 ## 6 · Storage options
 
@@ -122,18 +122,17 @@ The backend stays where its tested process model holds, and Agentplace hosts the
 state, but it needs a cookie/CORS decision (see §3), and the "narrow" API must be chosen with the same
 policy checks — not a proxy that bypasses them. Nothing in Option B is implemented here.
 
-Neither option was implemented or deployed. The choice belongs to the receiving team.
+Neither option was implemented. What is deployed today is the guided showcase on Vercel (§8). The choice belongs to the receiving team.
 
-## 8 · Docker assets are pre-release scaffolding
+## 8 · Container files
 
-`Dockerfile` and `deploy/compose.prod.yml` are carried over from the backend's production notes and
-were **not built or run in this release** (no image was produced, no container started). They are kept
-because they document the intended process model, not because they were verified here.
+* `Dockerfile` with `deploy/compose.showcase.yml` — the guided showcase with PostgreSQL. Tested on one machine
+  (see [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md)), and the CI job `showcase` builds and rehearses it. The image
+  starts `uvicorn` with two workers; the Compose file runs the queue worker as a separate service.
+* `Dockerfile.vercel` — the hosted demonstration: one container with the worker inside it
+  ([deploy/VERCEL.md](deploy/VERCEL.md)).
+* `deploy/compose.prod.yml` — three origins with TLS. Prepared, not yet run against a live server
+  ([deploy/README.md](deploy/README.md)). It pins `APP_ENV=production`, and `deploy/.env.example` sets
+  `DEMO_MODE=true`, so it runs the synthetic sandbox, not the invite-only workspace (§5).
 
-* The image now launches the release's own entry point (`python tools/serve.py`) instead of a bare
-  `uvicorn --workers 2`, which would have served neither the product frontend nor the worker; and the
-  `COPY` list no longer names a file that does not exist in this tree.
-* `deploy/compose.prod.yml` still pins `APP_ENV=production`, which §5 explains the workspace product
-  cannot start under, and PostgreSQL, which §6 records as unverified. Treat the file as a sketch to be
-  corrected by whoever runs it. The verified deployment path is the launcher on one host
-  ([QUICKSTART.md](QUICKSTART.md)).
+To run on one machine without containers, use the launcher ([QUICKSTART.md](QUICKSTART.md)).

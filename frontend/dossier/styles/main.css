@@ -276,6 +276,25 @@ body[data-settled="true"] .topbar-actions {
   color: #090b10;
 }
 
+.dossier-disclaimer {
+  position: relative;
+  z-index: 2;
+  margin: var(--masthead-height, 65px) 0 0;
+  padding: 12px clamp(16px, 3.2vw, 44px);
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  background: var(--surface);
+  border-bottom: 1px solid var(--brass-dim);
+}
+
+.dossier-disclaimer a {
+  color: var(--brass-bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* =========================================================================
    BEAT 1–5 HERO FILM STAGE (Sticky KIMI-Style Recede Container)
    ========================================================================= */

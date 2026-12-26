@@ -2,19 +2,19 @@
 
 ## Production evidence inspected, unchanged
 
-- `C:\Users\tld\DevOS\environment\DevOS-Next\research\herdr\outputs\creative\MORTGAGE-INTRO-4-FINALISTS.md`
-- `...\outputs\creative\CREATIVE-PRODUCTION-SELECTION.md`
-- `...\outputs\technical\TECHNICAL-PRODUCTION-SELECTION.md`
-- `...\research\herdr\inputs\KIMI-Reconstruction-Specification.txt` and `config\frontend-intelligence\frms\research\kimi.md`
-- `...\outputs\consolidated\visual-studies\` HTML prototypes and actual 1440×900 / 390×844 screenshots; the existing intaglio climax and raking settled desktop images were visually inspected.
-- `...\outputs\overnight-20261130\prototype\` and `technical\` timing/accessibility/acceptance notes.
-- `config\frontend-intelligence\frms\PACKAGE-CONTRACT.md`, `CINEMATIC-PRODUCTION.md` and `VERIFICATION.md`.
+These are files in a local research folder of the author, outside this repository:
+
+- the creative shortlist `MORTGAGE-INTRO-4-FINALISTS.md`, `CREATIVE-PRODUCTION-SELECTION.md` and `TECHNICAL-PRODUCTION-SELECTION.md`
+- `KIMI-Reconstruction-Specification.txt` and the research note `kimi.md`
+- HTML prototypes of visual studies and their 1440×900 / 390×844 screenshots; the existing intaglio climax and raking settled desktop images were visually inspected
+- prototype, timing, accessibility and acceptance notes dated 2026-11-30
+- `PACKAGE-CONTRACT.md`, `CINEMATIC-PRODUCTION.md` and `VERIFICATION.md`
 
 The original research directories were read only. The KIMI specification informed **exact timing, composition breakpoints, a settled handoff, and distinct reduced-motion behavior**. Its code, brand artwork, asset paths and identity were not copied. Its original source and asset licensing are not established by the supplied reconstruction prompt.
 
 ## Nine Scrolltide references inspected
 
-These prompts were inspected under `C:\Users\tld\DevOS\shared\references\scrolltide-ai-studio\plugins\ai-studio\skills\scrolltide-ai-studio\library`. They are composition references only; no reference code, media, logos, typefaces or proprietary artwork was copied.
+These prompts were inspected in a local reference library of the author, outside this repository. They are composition references only; no reference code, media, logos, typefaces or proprietary artwork was copied.
 
 | Reference | Relevant mechanism considered | Study use |
 | --- | --- | --- |

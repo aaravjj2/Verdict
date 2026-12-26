@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Annotated, Any, Literal
+from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -30,9 +31,10 @@ class WorkspaceIdentity(Strict):
     loan_scope: list[str]
     actions: list[str]
     peer: bool
+    login_subject: str | None = None
 
 
-LoanReadiness = Literal["COLLECTING", "EVALUATING", "HELD", "REVIEW_READY", "READY_FOR_EXTERNAL_REVIEW"]
+LoanReadiness = Literal["COLLECTING", "EVALUATING", "HELD", "REVIEW_READY", "READY_FOR_EXTERNAL_REVIEW", "COMPARISON_ONLY"]
 
 
 class LoanSummary(Strict):
@@ -298,8 +300,10 @@ class AuditPage(ServerRecord):
     integrity_note: str
 
 
-MinorAmount = Annotated[int, Field(ge=0, le=999_999_999_999)]
-DecimalRate = Annotated[str, Field(pattern=r"^[0-9]{1,3}(\.[0-9]{1,8})?$")]
+MAX_MINOR = 999_999_999_999
+DECIMAL_RATE_PATTERN = r"^[0-9]{1,3}(\.[0-9]{1,8})?$"
+MinorAmount = Annotated[int, Field(ge=0, le=MAX_MINOR)]
+DecimalRate = Annotated[str, Field(pattern=DECIMAL_RATE_PATTERN)]
 
 
 class LoanTerms(Strict):
@@ -348,6 +352,14 @@ class LoanCreate(Strict):
     external_ref: str = Field(pattern=r"^SYN-[A-Z0-9-]{1,54}$")
     terms: LoanTerms
     loan_estimate: LoanEstimate | None = None
+    # COMPARISON: the case only compares uploaded documents. Its terms are placeholders that nothing checks.
+    purpose: Literal["CLOSING", "COMPARISON"] = "CLOSING"
+
+    @model_validator(mode="after")
+    def comparison_has_no_estimate(self) -> "LoanCreate":
+        if self.purpose == "COMPARISON" and self.loan_estimate is not None:
+            raise ValueError("a comparison case records no Loan Estimate; upload the document instead")
+        return self
 
 
 class LoanDraftUpdate(Strict):
@@ -570,6 +582,13 @@ class ServicingTerms(Strict):
     monthly_escrow_cents: int = Field(ge=0)
     initial_escrow_balance_cents: int
 
+    @field_validator("borrower_timezone")
+    @classmethod
+    def valid_timezone(cls, value: str) -> str:
+        if value not in available_timezones():
+            raise ValueError(f"unknown timezone: {value}")
+        return value
+
 
 class ClosingConfirmedEvent(Strict):
     """Signed by a trusted external issuer (Ed25519). Verdict never confirms funding itself."""
@@ -588,6 +607,13 @@ class ClosingConfirmedEvent(Strict):
 class SimulateConfirmationRequest(Strict):
     checklist_overrides: dict[str, bool] | None = None
     borrower_timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("borrower_timezone")
+    @classmethod
+    def valid_timezone(cls, value: str | None) -> str | None:
+        if value is not None and value not in available_timezones():
+            raise ValueError(f"unknown timezone: {value}")
+        return value
 
 
 # --------------------------------------------------------------------------- inbound servicing assist (PRD §18)

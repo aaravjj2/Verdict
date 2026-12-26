@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import subprocess
 import sys
 import zlib
@@ -9,9 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from mortgage.arbiter.types import MAX_MINOR
 from mortgage.db import all_rows, execute
+from mortgage.policy.firewall import check_proposal
 from mortgage.services import artifacts
-from tests.conftest import ADMIN, CLOSER, TITLE, auth
+from tests.conftest import ADMIN, CLOSER, FIX, TITLE, auth
 from tests.integration.test_prd_backend import SAM, boarded, future_utc, intake, post
 
 LOAN = "loan-demo-001"
@@ -179,3 +183,105 @@ def test_financial_outcome_does_not_report_uncomputed_charge_changes_as_zero(env
     """FIN-05."""
     outcome = env.client.get(f"/v1/loans/{LOAN}/financial-outcome", headers=CLOSER).json()
     assert not {"lender_charge_change_minor", "third_party_charge_change_minor", "credit_change_minor"} & set(outcome)
+
+
+def test_proposal_refuses_amounts_the_engine_cannot_read_back(env):
+    """Committing one would leave every later evaluation UNKNOWN and the case stuck."""
+    env.upload(LOAN, "scenario_a/closing_disclosure.json", "closing_disclosure")
+    env.worker.run_until_idle()
+    env.evaluate(LOAN)
+    refused = env.propose(LOAN, [{"op": "set_cure_credit", "amount_minor": MAX_MINOR + 1}], expect=403)
+    assert refused["details"]["reasons"] == [f"CURE_ABOVE_SUPPORTED_AMOUNT:0:max={MAX_MINOR}"]
+    env.propose(LOAN, [{"op": "set_cure_credit", "amount_minor": MAX_MINOR}])
+
+
+@pytest.mark.parametrize("op, computed, reason", [
+    ({"op": "set_fee_amount", "fee_key": "a", "amount_minor": MAX_MINOR + 1, "source_submission_id": "s"}, {},
+     f"FEE_ABOVE_SUPPORTED_AMOUNT:0:max={MAX_MINOR}"),
+    ({"op": "set_disclosed_terms", "apr_pct": "7.0000", "finance_charge_minor": MAX_MINOR + 1, "amount_financed_minor": 1},
+     {"apr_pct": "7.0000", "finance_charge_minor": MAX_MINOR + 1, "amount_financed_minor": 1},
+     "TERMS_UNSUPPORTED_AMOUNT:0:finance_charge_minor"),
+    ({"op": "set_disclosed_terms", "apr_pct": "7.0000", "finance_charge_minor": 1, "amount_financed_minor": -1},
+     {"apr_pct": "7.0000", "finance_charge_minor": 1, "amount_financed_minor": -1},
+     "TERMS_UNSUPPORTED_AMOUNT:0:amount_financed_minor"),
+])
+def test_other_operations_refuse_figures_the_engine_cannot_read_back(op, computed, reason):
+    snapshot = {"disclosures": {"cd": {"fees": [{"fee_key": "a", "amount_minor": 1}], "disclosed": {}}},
+                "evidence": {"fee_revisions": {"a": {"submission_id": "s", "fields": {"amount_minor": MAX_MINOR + 1}}}}}
+    result = check_proposal(action_type="CORRECTION", ops=[op], snapshot=snapshot, field_lookup={},
+                            evaluation={"result": {"status": "BLOCKED", "computed": computed}},
+                            rule_pack={"allowed_actions": ["CORRECTION"]})
+    assert result.reasons == [reason] and result.new_snapshot is None
+
+
+def _audit_details(env, event_type):
+    items = env.client.get(f"/v1/loans/{LOAN}/audit", headers=CLOSER).json()["items"]
+    return [e["details"] for e in items if e["event_type"] == event_type]
+
+
+def test_field_correction_audit_traces_old_and_new_values(env):
+    artifact_id, fields = _fields(env)
+    field = next(f for f in fields if f["source_region"]["json_pointer"] == "/closing_disclosure/fees/2/amount_minor")
+    url = f"/v1/artifacts/{artifact_id}/fields/{field['field_id']}"
+    old = field["normalized_value"]
+    assert env.client.patch(url, headers=CLOSER, json={"review_status": "corrected", "normalized_value": old + 1}).status_code == 200
+    details = _audit_details(env, "artifact.field_confirmed")[-1]
+    assert details["updates"] == ["review_status", "normalized_value_json"]
+    assert details["changes"] == {"review_status": {"old": "VALIDATED", "new": "corrected"},
+                                  "normalized_value_json": {"old": old, "new": old + 1}}
+    text = next(f for f in fields if f["source_region"]["json_pointer"].endswith("/apr_pct"))
+    url = f"/v1/artifacts/{artifact_id}/fields/{text['field_id']}"
+    with env.db.tx() as conn:
+        execute(conn, "UPDATE artifact_processing SET state = 'EVIDENCE_ONLY' WHERE artifact_id = :a", a=artifact_id)
+    refused = env.client.patch(url, headers=CLOSER, json={"normalized_value": "9" * 501})
+    assert refused.status_code == 422, refused.text
+    assert len(_audit_details(env, "artifact.field_confirmed")) == 1
+    # An over-long value already stored is not quoted either.
+    with env.db.tx() as conn:
+        execute(conn, "UPDATE field_evidence SET normalized_value_json = :v WHERE field_id = :f", v=f'"{"9" * 501}"', f=text["field_id"])
+    assert env.client.patch(url, headers=CLOSER, json={"normalized_value": "7.125"}).status_code == 200
+    change = _audit_details(env, "artifact.field_confirmed")[-1]["changes"]["normalized_value_json"]
+    assert set(change["old"]) == {"omitted_sha256"} and change["new"] == "7.125"
+
+
+def test_reassessing_a_lender_explanation_is_audited(env):
+    loan = f"/v1/loans/{LOAN}"
+    question = post(env, loan + "/questions", {"explanation": "x", "question_text": "y?"}, who=CLOSER)
+    explanation = post(env, f"{loan}/questions/{question['question_id']}/explanations", {"explanation_text": "z"}, who=CLOSER)
+    for assessment in ("accepted", "rejected"):
+        r = env.client.patch(f"{loan}/explanations/{explanation['explanation_id']}/assess", headers=CLOSER,
+                             json={"assessment": assessment})
+        assert r.status_code == 200, r.text
+    assert [(d["old_assessment"], d["new_assessment"]) for d in _audit_details(env, "explanation.assessed")] == [
+        (None, "accepted"), ("accepted", "rejected")]
+
+
+def test_only_a_difference_the_server_can_compute_is_confirmed(env):
+    loan = f"/v1/loans/{LOAN}"
+    original, _ = _fields(env)
+    document = json.loads((FIX / "scenario_a" / "closing_disclosure.json").read_text())
+    before = document["closing_disclosure"]["fees"][2]["amount_minor"]
+    document["closing_disclosure"]["fees"][2]["amount_minor"] = before + 700
+    uploaded = env.client.post(loan + "/artifacts", headers=CLOSER, json={
+        "kind": "closing_disclosure", "mime": "application/json", "filename": "revised.json",
+        "content_base64": base64.b64encode(json.dumps(document).encode()).decode()})
+    assert uploaded.status_code == 202, uploaded.text
+    env.worker.run_until_idle()
+    revised = uploaded.json()["artifact_id"]
+    fields = env.client.get(f"/v1/artifacts/{revised}/evidence", headers=CLOSER).json()["fields"]
+    field = next(f for f in fields if f["source_region"]["json_pointer"] == "/closing_disclosure/fees/2/amount_minor")
+    question = post(env, loan + "/questions", {"explanation": "x", "question_text": "y?"}, who=CLOSER)
+    link = {"question_id": question["question_id"], "artifact_id": revised, "field_id": field["field_id"],
+            "discrepancy_type": "arithmetic"}
+
+    def outcome():
+        r = env.client.get(loan + "/financial-outcome", headers=CLOSER).json()
+        return r["confirmed_differences"], r["total_discrepancy_amount_minor"]
+    for invented in ({"difference_minor": 999999},
+                     {"original_value": "0", "revised_value": str(before + 700), "difference_minor": before + 700},
+                     {"original_value": str(before), "revised_value": str(before + 700), "difference_minor": 1}):
+        post(env, loan + "/discrepancies", {**link, **invented}, who=CLOSER)
+    assert outcome() == (0, 0)
+    post(env, loan + "/discrepancies", {**link, "original_value": str(before), "revised_value": str(before + 700),
+                                        "difference_minor": 700}, who=CLOSER)
+    assert outcome() == (1, 700)

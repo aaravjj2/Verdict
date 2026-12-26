@@ -60,7 +60,7 @@ export class App {
     try {
       items = await PortalStore.assignedTasks();
     } catch (error) {
-      this.tasks.append(el("p", `Could not load tasks: ${error.code || error.message}`, "error"));
+      this.tasks.append(el("p", error.status ? `Could not load tasks: ${error.code || error.message}` : error.message, "error"));
       return;
     }
     if (!items.length) {
@@ -93,8 +93,18 @@ export class App {
     const button = el("button", "Submit fee revision");
     button.addEventListener("click", async () => {
       button.disabled = true;
-      const result = await this.submitEvidence({ task_id: taskId });
-      this.detail.append(el("p", result.ok ? `Submitted: ${result.submission_id} (${result.state}).` : result.reason, result.ok ? "ok" : "error"));
+      let result;
+      try {
+        result = await this.submitEvidence({ task_id: taskId });
+      } catch {
+        result = { ok: false, reason: "Could not reach the lender's control plane." };
+      }
+      const note = el("p", result.ok ? `Submitted: ${result.submission_id} (${result.state}).` : result.reason, result.ok ? "ok" : "error");
+      if (!result.ok) {
+        note.setAttribute("role", "alert");
+        button.disabled = false;
+      }
+      this.detail.append(note);
     });
     this.detail.append(button);
   }

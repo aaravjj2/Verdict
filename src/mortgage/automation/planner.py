@@ -238,7 +238,7 @@ def plan(w: World) -> Step:
     cds = [a for a in w.evidence or [] if a.get("kind") == "closing_disclosure"]
     if "REQUIRED_DISCLOSURE_UNRESOLVED" in codes:
         latest = cds[0] if cds else None
-        if latest and latest.get("state") == "QUARANTINED":
+        if latest and latest.get("state") == "QUARANTINED" and not latest.get("reason"):
             return _wait(DISCLOSURE, "DISCLOSURE.PROCESSING", f"Closing disclosure {latest['artifact_id']} is still being processed by the worker.",
                          "WAITING_FOR_EVIDENCE", artifact_ids=[latest["artifact_id"]], loan_version=v)
         detail = f" {latest['artifact_id']} was {latest.get('state')}: {latest.get('reason') or 'no reason recorded'}." if latest else ""

@@ -2,7 +2,7 @@
  * The passphrase never leaves the request body and is never stored. */
 import { api } from "./lib/api.js";
 import "./lib/demo-link.js";
-import { mountDemoPersonas } from "./lib/demo-personas.js";
+import { mountDemoPersonas, showCookieNotice, showDemoRetry, showDemoWaking, retryableDemoFailure } from "./lib/demo-personas.js";
 
 const params = new URLSearchParams(location.search);
 const requested = params.get("next") || "app.html";
@@ -10,19 +10,46 @@ const next = requested.startsWith("#/") ? "app.html" + requested
   : /^[a-z0-9._-]+\.html(#.*)?$/i.test(requested) ? requested : "app.html";
 const notices = document.getElementById("notices");
 
+const SESSION_RETRY_MS = 3000;
+const SESSION_MAX_RETRIES = 40; // about two minutes from the first transient failure
+
 // Invitation links and already signed-in browsers never need the synthetic account picker.
 if (!params.has("code") && params.get("tab") !== "invite") {
-  api.sessionStatus().then(({ signed_in }) => {
-    if (signed_in) return location.replace("app.html");
-    return mountDemoPersonas({
-      destination: (persona) => (params.get("next") ? next
-        : /^#\/[A-Za-z0-9/_-]*$/.test(persona.lands_on || "") ? `app.html${persona.lands_on}` : "app.html"),
-    });
-  }).catch(() => {}); // The ordinary sign-in form remains available offline.
+  const destination = (persona) => (params.get("next") ? next
+    : /^#\/[A-Za-z0-9/_-]*$/.test(persona.lands_on || "") ? `app.html${persona.lands_on}` : "app.html");
+  if (globalThis.navigator?.cookieEnabled === false) {
+    showCookieNotice(); // no session check or workspace read can persist without cookies
+  } else {
+    let retries = 0;
+    let timer = null;
+    const checkSession = () => {
+      if (timer != null) clearTimeout(timer);
+      timer = null;
+      api.sessionStatus().then(({ signed_in }) => {
+        if (signed_in) return location.replace("app.html");
+        // Workspace failures retry inside mountDemoPersonas; keep this catch for the session check only.
+        void mountDemoPersonas({ destination }).catch(() => {});
+        return undefined;
+      }).catch((error) => {
+        if (!retryableDemoFailure(error)) return;
+        if (retries >= SESSION_MAX_RETRIES) {
+          showDemoRetry(() => {
+            retries = 0;
+            checkSession();
+          });
+          return;
+        }
+        showDemoWaking();
+        retries += 1;
+        timer = setTimeout(checkSession, SESSION_RETRY_MS);
+      });
+    };
+    checkSession();
+  }
 }
 
 const NOTICES = {
-  expired: ["notice--warn", "Your session ended", "You were signed out after a time without activity. Sign in again to continue."],
+  expired: ["notice--warn", "Your session ended", "This session is no longer valid. Sign in again to continue."],
   signedout: ["notice--ok", "Signed out", "Your session has ended and cannot be used again."],
   invite_expired: ["notice--warn", "That invitation has expired", "Invitations last at most 24 hours. Ask your administrator for a replacement."],
   invitation_required: ["notice--warn", "An invitation is needed", "You cannot register here. Open the invitation your organization sent."],
@@ -129,6 +156,13 @@ document.getElementById("signin-form").addEventListener("submit", async (event) 
     location.replace(next);
   } catch (error) {
     restore();
+    // The server's own message for a badly formed User ID is its pattern.
+    if (error.status === 422 && /\bsubject:/.test(error.message)) {
+      setError("subject", "A User ID uses letters, numbers and . _ @ - with no spaces, such as closer-two. It is not your name.");
+      box.innerHTML = `<div class="notice notice--danger"><h3>Check the User ID</h3><p>That is not the form of a User ID. Nothing was saved.</p></div>`;
+      document.getElementById("subject").focus();
+      return;
+    }
     if (error.status === 401) {
       box.innerHTML = `<div class="notice notice--danger"><h3>Those details were not accepted</h3>
         <p>The organization ID, user ID or passphrase did not match. The passphrase is case sensitive. Nothing was saved.</p></div>`;
@@ -169,7 +203,8 @@ document.getElementById("invite-form").addEventListener("submit", async (event) 
     restore();
     if (error.code === "INVITATION_EXPIRED" || error.status === 410) {
       box.innerHTML = `<div class="notice notice--warn"><h3>This invitation expired</h3><p>Ask your administrator for a replacement. Earlier codes are invalidated when one is reissued.</p></div>`;
-    } else if (error.status === 401 || error.code === "INVITATION_INVALID") {
+    } else if (error.status === 401 || error.code === "INVITATION_INVALID"
+        || (error.status === 422 && /\binvitation_code:/.test(error.message))) {
       box.innerHTML = `<div class="notice notice--danger"><h3>That code is not valid</h3><p>Check for a missing character, or ask for a new invitation. A code works once.</p></div>`;
     } else if (error.status === 0) {
       box.innerHTML = `<div class="notice notice--danger"><h3>Local workspace unavailable</h3><p>No response from the API on this origin.</p></div>`;

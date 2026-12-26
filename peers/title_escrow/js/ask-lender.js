@@ -36,6 +36,8 @@ async function contact() {
   const manifest = await response.json();
   if (manifest.actions?.version !== 1) throw new Error("no shared actions");
   const client = new ActionBridgeClient(sameOriginAsset(LENDER.href, manifest.actions.bridge), "Verdict");
+  // Closing the client ends every request that still waits, so a silent site cannot hold the page.
+  const limit = setTimeout(() => client.dispose(), 30_000);
   try {
     await client.connect();
     const catalog = await client.request("catalog");
@@ -48,6 +50,7 @@ async function contact() {
     }
     return { checked: answers.length, waiting: waitingFor(answers, SITE.taskKind) };
   } finally {
+    clearTimeout(limit);
     client.dispose();
   }
 }

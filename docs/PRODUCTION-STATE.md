@@ -33,9 +33,9 @@ unified product so later sessions do not re-litigate consolidation or repeat ver
 
 ## Canonical checkout consolidation · 2026-12-12
 
-* **Permanent canonical checkout**: `C:\Users\Aarav\DevOS\projects\Verdict` on `main` (released from `gentle-engine` without deleting any worktree).
+* **Permanent canonical checkout**: `<projects>\Verdict` on `main` (released from `gentle-engine` without deleting any worktree).
 * **Published baseline**: `76ea74b3714abc413379d7cff52f04b994b5f6e0`. [GitHub CI run `48988107201`](https://github.com/aaravjj2/Verdict/actions/runs/48988107201) passed all 5 jobs (`python-sqlite`, `python-postgres`, `javascript`, `docker`, `showcase`).
-* **Environment & runtime**: existing `.venv` at `C:\Users\Aarav\DevOS\projects\Verdict\.venv` resolves `mortgage` directly from this checkout (SQLAlchemy `2.1.9`). Ignored `keys.env` and `var/` (`astra-integrated`, `astra-journey`, `astra-v4`, `demo`, `journey`, `mobile`, `v5-release`) were copied from `gentle-engine` without overwriting destination config or displaying secrets. `http://127.0.0.1:8179` (`var/v5-release`) is running from the canonical directory; `/dossier/` → `/signin.html` → `/app.html` verified `SYN-DEMO-0001` at `v4` (`READY_FOR_EXTERNAL_REVIEW`, `$615.00` cured, `$0.00` shortfall, `$0.00` understatement, `7.1288%` APR, 25 audit events, 0 console errors, 0 overflow).
+* **Environment & runtime**: existing `.venv` at `<projects>\Verdict\.venv` resolves `mortgage` directly from this checkout (SQLAlchemy `2.1.9`). Ignored `keys.env` and `var/` (`astra-integrated`, `astra-journey`, `astra-v4`, `demo`, `journey`, `mobile`, `v5-release`) were copied from `gentle-engine` without overwriting destination config or displaying secrets. `http://127.0.0.1:8179` (`var/v5-release`) is running from the canonical directory; `/dossier/` → `/signin.html` → `/app.html` verified `SYN-DEMO-0001` at `v4` (`READY_FOR_EXTERNAL_REVIEW`, `$615.00` cured, `$0.00` shortfall, `$0.00` understatement, `7.1288%` APR, 25 audit events, 0 console errors, 0 overflow).
 * **Legacy `/workspace/` interface**: `/app.html` is the primary operational workspace. Do **not** redirect `/workspace/` blindly yet — it is still referenced by `frontend/dossier/src/main.js`, 3 integration tests (`test_agent_security.py`, `test_m6_remediation.py`, `test_operations.py`), and 9 scripts in `tools/`.
 * **Preserved worktrees (none removed)**:
   * `gentle-engine` (detached at `76ea74b`, 0 active processes): eligible for retirement after owner sign-off.
@@ -405,7 +405,7 @@ approval, release, funding, a wrong revision or another case's data.
 | Item | State |
 | --- | --- |
 | Publication | GitHub `main`. OpenCode handed over local `6a4dc1e` with published `7018de7` as its ancestor. Verify the remote tip with `git ls-remote origin refs/heads/main`. |
-| Tested checkout | `C:/Users/Aarav/.codex/worktrees/verdict-v3/Verdict`, local `codex/verdict-v3`. Product commits `67fccf2` and `c1efa2b`. |
+| Tested checkout | `<codex folder>/worktrees/verdict-v3/Verdict`, local `codex/verdict-v3`. Product commits `67fccf2` and `c1efa2b`. |
 | Runtime | Existing OpenCode Python 3.13 environment with candidate `src` on `PYTHONPATH`. Synthetic API, worker and frontend at `http://127.0.0.1:8155`, deterministic provider at `:8154`. |
 | Preserved sessions | OpenCode `:8100` and its clean `main` checkout are in use. The earlier Codex worktree's uncommitted Verify patch remains there. Its recovery feature already reached this history via `bff57df`. |
 | Ownership | Lead integrated the workspace and borrower UI. Independent domain and product reviewers checked financial sources, exact deltas and Requests. Creative review produced the FRMS packet and found the desktop source-link defect. |
@@ -495,7 +495,7 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 
 * Demo API on `http://127.0.0.1:8100` from `var/journey` (synthetic demo, may be restarted).
 * Local OpenAI-compatible mock provider on `http://127.0.0.1:8141`
-  (`C:\Users\Aarav\AppData\Local\Temp\opencode\freepi_mock.py`). Synthetic only; no real key.
+  (`<local temp folder>\opencode\freepi_mock.py`). Synthetic only; no real key.
   The demo server must be started with `MODEL_ROUTER_ORIGINS` including both
   `https://inference.freepi.ai` and `http://127.0.0.1:8141` for the mock to pass CSP.
 
@@ -555,7 +555,7 @@ blocks the compiled wheel). Do not recreate `.venv`; do not upgrade SQLAlchemy.
 
 ## Consolidation and production verification — 2026-12-15
 
-Scope: the real checkout at `C:\Users\Aarav\DevOS\projects\Verdict`. No clone, branch, worktree or
+Scope: the real checkout at `<projects>\Verdict`. No clone, branch, worktree or
 force operation was created. Canonical `main` is the only branch.
 
 ### Git — VERIFIED

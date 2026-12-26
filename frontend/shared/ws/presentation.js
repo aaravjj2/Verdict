@@ -7,6 +7,7 @@ import { badge, dateTime, esc, plainMoney, titleCase, toneFor } from "./core.js"
 import { TASK_KINDS, taskLabel } from "../../lib/contracts.js";
 
 export function caseAmounts(loan) {
+  if (loan.readiness === "COMPARISON_ONLY") return '<span class="quiet">Not calculated</span>';
   const row = (label, amount, alert = false) => amount == null ? "" :
     `<span><span>${label}</span><b class="num${alert ? " num--bad" : ""}">${esc(plainMoney(amount))}</b></span>`;
   const due = loan.cure_shortfall_minor;
@@ -80,6 +81,8 @@ const EVENT_TITLE = {
   "artifact.evidence_only": "Evidence recorded",
   "artifact.rejected": "Document refused",
   "artifact.requeued": "Document sent for reading again",
+  "artifact.set_aside": "Upload set aside",
+  "artifact.intake_failed": "Document could not be read",
   "artifact.field_confirmed": "Document field confirmed",
   "evidence.received": "Evidence received",
   "evidence.requeued": "Evidence sent for reading again",
@@ -102,6 +105,7 @@ const EVENT_TITLE = {
   "commit.applied": "Approved change applied",
   "question.created": "Lender question saved",
   "question.status_changed": "Lender question updated",
+  "explanation.assessed": "Lender response assessed",
   "discrepancy.linked": "Difference linked to a question",
   "agent.run.authorized": "Investigation authorized",
   "agent.run.completed": "Investigation completed",

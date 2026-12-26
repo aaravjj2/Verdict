@@ -61,6 +61,11 @@ def _issue(conn, tenant_id, pid, role, ttl_hours):
     return {"tenant_id": tenant_id, "principal_id": pid, "role": role, "expires_at": expires, "token": token}
 
 
+def _member_lock(db: Database) -> str:
+    # Only the membership: locking the joined organization too can deadlock with an administrator's change.
+    return "" if db.is_sqlite else " FOR UPDATE OF m"
+
+
 def rotate(db: Database, tenant_id: str, principal_id: str, ttl_hours: int) -> dict:
     if not 1 <= ttl_hours <= 720:
         raise Invalid("invalid workspace credential lifetime")
@@ -68,7 +73,7 @@ def rotate(db: Database, tenant_id: str, principal_id: str, ttl_hours: int) -> d
         member = one(conn, """SELECT m.role FROM membership m JOIN tenant t ON t.tenant_id = m.tenant_id
                              JOIN principal p ON p.principal_id = m.principal_id
                              WHERE m.tenant_id = :t AND m.principal_id = :p AND m.active = 1
-                             AND t.operation_mode = 'workspace' AND p.kind = 'human'""" + db.for_update(),
+                             AND t.operation_mode = 'workspace' AND p.kind = 'human'""" + _member_lock(db),
                      t=tenant_id, p=principal_id)
         if member is None:
             raise NotFound("active workspace member not found")
@@ -84,7 +89,7 @@ def _revoke(conn, tenant_id, principal_id):
 def revoke(db: Database, tenant_id: str, principal_id: str) -> dict:
     with db.tx() as conn:
         if not one(conn, """SELECT 1 FROM membership m JOIN tenant t ON t.tenant_id = m.tenant_id
-                            WHERE m.tenant_id = :t AND m.principal_id = :p AND t.operation_mode = 'workspace'""" + db.for_update(),
+                            WHERE m.tenant_id = :t AND m.principal_id = :p AND t.operation_mode = 'workspace'""" + _member_lock(db),
                    t=tenant_id, p=principal_id):
             raise NotFound("workspace member not found")
         count = _revoke(conn, tenant_id, principal_id)

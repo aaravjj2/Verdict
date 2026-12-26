@@ -275,7 +275,7 @@ def test_workspace_mode_and_delegation(tmp_path, case):
         closer = organizations.enroll(db, tenant, "closer", "Closer", "closer", 1)
         loan = read(client.post("/v1/loans", headers=auth(closer, "loan"), json={
             "external_ref": "SYN-AUTH-001",
-            "terms": {"principal_minor": 10000000, "payment_minor": 75000, "term_months": 360,
+            "terms": {"principal_minor": 10000000, "payment_minor": 63207, "term_months": 360,
                       "note_rate_pct": "6.500", "closing_date": "2026-12-15"},
         }), 201)
         if case == "mode":
@@ -316,7 +316,7 @@ def test_agent_reconciles_a_committed_task_after_receipt_failure(tmp_path, monke
         peer = organizations.enroll(db, tenant, "peer", "Insurer", "insurance_peer", 1)
         loan = read(client.post("/v1/loans", headers=auth(closer, "loan"), json={
             "external_ref": "SYN-RECEIPT-001",
-            "terms": {"principal_minor": 10000000, "payment_minor": 75000, "term_months": 360,
+            "terms": {"principal_minor": 10000000, "payment_minor": 63207, "term_months": 360,
                       "note_rate_pct": "6.500", "closing_date": "2026-12-15"},
         }), 201)
         run = read(client.post("/v1/agent-runs", headers=auth(closer), json={

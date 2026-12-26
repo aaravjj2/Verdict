@@ -76,6 +76,7 @@
     "version": 1,
     "module": "./site-actions.js",
     "bridge": "./bridge/action-bridge.html",
+    "capabilities": "/v1/public/capabilities",
     "agentTools": [
       "get_case_status",
       "list_evidence_findings",

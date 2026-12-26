@@ -1,7 +1,7 @@
 import {
   api, comp, esc, canCreateLoan, canDecide, shortDate,
   badge, statusBadge, paint, skeleton, errorNotice, wireRetry, plural,
-  titleCase,
+  titleCase, showing, announce, working, bookmark, view, focusHeading,
 } from "../core.js";
 
 import { actionLabel, caseAmounts } from "../presentation.js";
@@ -11,8 +11,9 @@ const FILTERS = [
   ["HELD", "Held"],
   ["EVALUATING", "In review"],
   ["READY_FOR_EXTERNAL_REVIEW", "Ready for external review"],
-  ["REVIEW_READY", "Awaiting confirmation"],
+  ["REVIEW_READY", "Ready for confirmation"],
   ["COLLECTING", "Collecting documents"],
+  ["COMPARISON_ONLY", "Comparison only"],
 ];
 
 const ACTION_FILTERS = [
@@ -47,6 +48,7 @@ function urgency(days) {
 }
 
 function nextActionCell(loan) {
+  if (loan.readiness === "COMPARISON_ONLY") return `<a href="#/verify/${esc(loan.loan_id)}">Open comparison</a>`;
   const wf = loan.workflow || {};
   if (wf.awaiting?.length) return wf.awaiting.map(t => t.kind === "INSURANCE_BINDER" ? "Waiting on insurer" : "Waiting on title agent").join(" · ");
   const action = wf.next_action_for_role || wf.next_action;
@@ -66,6 +68,7 @@ function needsAction(loan) {
 const stale = loan => loan.review_version != null && loan.review_version !== loan.version;
 const financial = loan => loan.cure_shortfall_minor > 0 || loan.finance_charge_understatement_minor > 0;
 function priority(loan) {
+  if (loan.readiness === "COMPARISON_ONLY") return 5; // never ahead of a closing file
   const mine = loan.workflow?.actionable_by_me;
   if (financial(loan) || loan.blocking_finding_count) return mine ? 0 : 1;
   if (mine) return 2;
@@ -93,45 +96,75 @@ function work(loan) {
   return links.join(" · ");
 }
 
-export async function viewPortfolio() {
+function announceCount() {
+  const count = showing("loans") && document.querySelector("#portfolio-results .pager span");
+  if (count) announce(count.textContent);
+}
+
+/* A redraw asked for from this screen: afterwards the focus goes back to the control that asked. */
+async function redraw() {
+  const active = document.activeElement;
+  const back = view()?.contains(active) ? bookmark(active) : null;
+  const open = document.querySelector(".folio-filters")?.open;
+  await viewPortfolio(open);
+  announceCount();
+  if (!showing("loans") || document.activeElement !== document.body) return;
+  const target = back?.() || document.querySelector('[data-filters] [type="submit"]');
+  if (!target) return focusHeading();
+  // On a phone the filters are folded away after a redraw.
+  (target.checkVisibility?.() === false ? document.querySelector(".folio-filters summary") : target)?.focus();
+}
+
+export async function viewPortfolio(filtersOpen) {
+  if (!showing("loans")) return;
   paint(skeleton(5));
   const params = {limit:100};
   if (query.q) params.q = query.q;
   if (query.readiness) params.readiness = query.readiness;
   try {
     const page = await api.portfolio(params);
+    if (!showing("loans")) return;
     function render() {
       paint(shell(page));
+      const folded = document.querySelector(".folio-filters");
+      if (folded && filtersOpen) folded.open = true;
       const form = document.querySelector("[data-filters]");
       form.onsubmit = event => {
         event.preventDefault();
         Object.assign(query, Object.fromEntries(new FormData(form)));
         query.q = query.q.trim();
-        viewPortfolio();
+        redraw();
       };
       document.querySelectorAll("[data-clear]").forEach(button => button.addEventListener("click", () => {
         Object.assign(query, {q:"", readiness:"", action:"", sort:"priority"});
-        viewPortfolio();
+        redraw();
       }));
       document.querySelector("[data-more]")?.addEventListener("click", async event => {
         const button = event.currentTarget;
-        button.disabled = true;
+        const release = working(button);
+        if (!release) return;
         try {
           const next = await api.portfolio({...params, cursor:page.next_cursor});
           if (!button.isConnected) return;
           page.items.push(...next.items);
           page.next_cursor = next.next_cursor;
+          const held = document.activeElement === button;
           render();
+          announceCount();
+          // The button is drawn again, or gone with the last page: then the first newly loaded case.
+          if (held) (document.querySelector("[data-more]")
+            || document.querySelector(`#portfolio-results a[href="#/loans/${next.items[0]?.loan_id}/examine"]`))?.focus();
         } catch (error) {
-          button.disabled = false;
+          release();
           button.insertAdjacentHTML("afterend", errorNotice(error));
         }
       });
     }
     render();
   } catch (error) {
+    if (!showing("loans")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
-    wireRetry(viewPortfolio);
+    wireRetry(redraw);
   }
 }
 
@@ -161,7 +194,7 @@ function shell(page) {
     if (query.action === "financial") return financial(loan);
     if (query.action === "review") return !stale(loan) && loan.unreviewed_claims;
     if (query.action === "stale") return stale(loan);
-    if (query.action === "closing") return Boolean(urgency(daysUntil(loan.closing_date)));
+    if (query.action === "closing") return loan.readiness !== "COMPARISON_ONLY" && Boolean(urgency(daysUntil(loan.closing_date)));
     return true;
   }) : [...items];
   const total = actionItems.length;
@@ -181,14 +214,16 @@ function shell(page) {
     ${query.q || query.readiness || query.action || query.sort !== "priority" ? '<button type="button" class="linkish" data-clear>Reset</button>' : ""}
   </form>`;
 
-  const queue = ledger ? "" : actionSummary(actionItems);
+  // The action filter, the order and these counts see only what has been loaded.
+  const scope = page.next_cursor ? ` in the first ${items.length} loaded` : "";
+  const queue = ledger ? "" : actionSummary(actionItems) + (scope ? `<p class="fine">Counted${scope}.</p>` : "");
   const filtered = query.q || query.readiness || query.action || query.sort !== "priority";
   const table = `<div id="portfolio-results">${actionItems.length ? register(actionItems, total) : empty(page)}
-    <div class="pager"><span>${total} matching in ${items.length} loaded</span>${page.next_cursor ? '<button type="button" class="btn" data-more>Load more cases</button>' : ""}</div></div>`;
+    <div class="pager"><span>${total} matching in ${scope ? "the first " : ""}${items.length} loaded</span>${page.next_cursor ? '<button type="button" class="btn" data-more>Load more cases</button>' : ""}</div></div>`;
 
   if (ledger) {
     return `<div class="page portfolio portfolio--l">
-      <header class="l-folio"><p>Verdict · portfolio register</p><p>${esc(plural(total, "case"))} matching</p></header>
+      <header class="l-folio"><p>Verdict · portfolio register</p><p>${esc(plural(total, "case"))} matching${scope}</p></header>
       <div class="l-portfolio-head">
         <div><p class="kicker">Portfolio</p><h1>Every closing file this organization holds.</h1>
           <p class="deck">Readiness describes where the file stands. Cure is the fee tolerance remedy the server
@@ -204,17 +239,17 @@ function shell(page) {
 
   return `<div class="page portfolio portfolio--i">
     <header class="i-head">
-      <div><p class="kicker">Portfolio · ${esc(plural(total, "case"))}</p><h1>Loans</h1>
+      <div><p class="kicker">Portfolio · ${esc(plural(total, "case"))}${scope}</p><h1>Loans</h1>
         <p class="lede">Open a case to examine the disclosure difference, its evidence and the correction.</p></div>
       <div class="i-head__act">${canCreateLoan() ? `<a class="btn btn--primary" href="#/loans/new">New loan</a>` : ""}</div>
     </header>
     <details class="folio-filters"${matchMedia("(min-width: 1031px)").matches ? " open" : ""}>
-      <summary>Search and filters <span>${filtered ? "Filters applied" : "Blockers first"}</span></summary>
+      <summary>Search and filters <span>${filtered ? "Filters applied" : "Blockers first"}${scope}</span></summary>
       ${filters}
     </details>
     ${queue ? `<div class="folio__queue-bar">${queue}</div>` : ""}
     <div class="i-portfolio-summary">
-      <span><b>${esc(total)}</b> matching</span>
+      <span><b>${esc(total)}</b> matching${scope}</span>
       <span class="fine">Readiness is server-reported · cure is server-computed</span>
       <a class="linkish" href="#/overview">Back to overview</a>
     </div>
@@ -241,13 +276,14 @@ function register(items, total) {
     <thead><tr><th>Case</th><th>Closing</th><th>Status</th><th class="num">Blockers</th><th class="num">Evidence</th><th class="num">Approvals</th><th>Next action</th><th class="num">Financial review</th><th class="num">Version</th><th><span class="sr-only">Open</span></th></tr></thead>
     <tbody>${items.map((loan) => {
 
-      const days = daysUntil(loan.closing_date);
+      // Its closing date is a placeholder, so it is neither shown nor counted down to.
+      const days = loan.readiness === "COMPARISON_ONLY" ? null : daysUntil(loan.closing_date);
       const urg = urgency(days);
       return `<tr>
         <td data-label="Case"><a href="#/loans/${esc(loan.loan_id)}/examine">${esc(loan.external_ref || loan.loan_id)}</a>
           ${urg ? `<br><span class="badge badge--${esc(urg.tone)}" >${esc(urg.label)}</span>` : ""}
-          <span class="fine folio-product">${esc(loan.product_type ? loan.product_type.replace(/_/g, " ").toLowerCase() : "")}</span></td>
-        <td data-label="Closing">${esc(shortDate(loan.closing_date))}</td>
+          <span class="fine folio-product">${esc(loan.readiness === "COMPARISON_ONLY" ? "document comparison" : loan.product_type ? loan.product_type.replace(/_/g, " ").toLowerCase() : "")}</span></td>
+        <td data-label="Closing">${days == null ? '<span class="quiet">—</span>' : esc(shortDate(loan.closing_date))}</td>
         <td data-label="Status">${statusBadge(loan.readiness)}</td>
         <td data-label="Blockers" class="num${loan.blocking_finding_count ? "" : " no-work"}">${loan.blocking_finding_count ? '<span class="badge badge--bad">' + esc(loan.blocking_finding_count) + '</span>' : '<span class="quiet">—</span>'}</td>
         <td data-label="Evidence" class="num${loan.open_task_count ? "" : " no-work"}">${loan.open_task_count ? '<span class="badge badge--warn">' + esc(loan.open_task_count) + '</span>' : '<span class="quiet">—</span>'}</td>

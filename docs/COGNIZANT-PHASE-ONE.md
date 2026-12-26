@@ -1,5 +1,12 @@
 # Cognizant Open Agentic Web — Phase One
 
+> **Note added 2026-12-25.** This is the record of 19 December; the text below is unchanged. Since then:
+> the work has been pushed to GitHub; a public demonstration is deployed at <https://verdict-closing.vercel.app>
+> ([deploy/VERCEL.md](../deploy/VERCEL.md)); free AI models have answered in the chat through Kilo; and the server
+> has a relay (`/v1/model-relay`) that forwards a signed-in workspace user's model requests with their own key.
+> The public agent's chat still runs in the visitor's browser. Current state: [README](../README.md) and
+> [KNOWN-LIMITATIONS](../KNOWN-LIMITATIONS.md).
+
 Recorded 2026-12-19 by the Freebuff cloud implementation agent (this chat). Base commit
 `5616ce237aca23d04e5c615ff8f8b0b737c5ce0f` on `main`; the milestone commit is local only and was
 not pushed (this sandbox has no GitHub credentials).

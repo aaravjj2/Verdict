@@ -34,10 +34,16 @@ export async function taskReceipt(taskId, submissionId, receiptUrl = null) {
 export const comp = document.documentElement.dataset.composition === "ledger" ? "ledger" : "instrument";
 
 export const me = () => store.me || {};
-/** Who did it, from an audit reference such as "principal:…" or "agent:…:run_…". */
-export const actorName = (ref, none = "") => !ref ? none : String(ref).includes("system") ? "System"
-  : String(ref).startsWith("agent:") ? "An agent"
-    : String(ref).includes(me().principal_id || "∅") ? "You" : "Another account";
+/** Who did it, from an audit reference such as "principal:…" or "agent:…:run_…".
+ * `names` is the audit page's actor_names, where a screen has read it. */
+export const actorName = (ref, none = "", names = {}) => {
+  if (!ref) return none;
+  const id = String(ref).replace(/^principal:/, "");
+  if (id.includes("system")) return "System";
+  if (id.startsWith("agent:")) return "An agent";
+  if (id === me().principal_id) return "You";
+  return Object.hasOwn(names, id) ? names[id] : "Another account";
+};
 export const role = () => me().role || "";
 export const principal = () => me().principal_id || "";
 export const actions = () => me().actions || [];
@@ -76,7 +82,7 @@ export function nav() {
   const allowed = {
     overview: true,
     loans: canLoans(),
-    verify: true,
+    verify: canLoans(),
     tasks: role() === "closer" || can("task.read_assigned") || can("task.read_any"),
     approvals: canDecide(),
     activity: canAudit(),
@@ -142,7 +148,10 @@ export function mountShell() {
         <main class="view" id="view" tabindex="-1"></main>
         ${comp === "ledger" ? colophon : ""}
       </div>
+      <div class="sr-only" id="ws-said" role="status"></div>
     </div>`;
+
+  keepFocusClear(root.querySelector(".strip"), root.querySelector(".rail"));
 
   document.querySelectorAll("[data-signout]").forEach((button) => button.addEventListener("click", () => {
     sheet({
@@ -159,10 +168,25 @@ export function mountShell() {
   }));
 }
 
+/* A focused control must not stop under the sticky strip or the fixed bottom bar. Their heights change with
+ * width, wrapping and the safe area, so they are measured. */
+function keepFocusClear(strip, rail) {
+  if (!globalThis.ResizeObserver) return;
+  const style = document.documentElement.style;
+  const measure = () => {
+    style.scrollPaddingTop = strip ? `${strip.offsetHeight + 6}px` : "";
+    style.scrollPaddingBottom = rail && getComputedStyle(rail).position === "fixed" ? `${rail.offsetHeight + 6}px` : "";
+  };
+  const watch = new ResizeObserver(measure);
+  for (const bar of [strip, rail]) if (bar) watch.observe(bar);
+}
+
 export const view = () => document.getElementById("view");
 
 export function paint(html) {
-  const node = view();
+  // Before mountShell() there is no #view; paint into #app so boot's loading/error shows. Once mounted,
+  // #view inside #app wins so a shell is never overwritten.
+  const node = view() || document.getElementById("app");
   if (node) node.innerHTML = html;
 }
 
@@ -182,23 +206,56 @@ export function bookmark(node) {
 
 const ROUTE_TITLES = {
   overview: "Overview", loans: "Loans", tasks: "Tasks", approvals: "Approvals",
-  activity: "Activity", settings: "People & access", task: "Evidence request", newloan: "New loan",
+  activity: "Activity", settings: "People & access", task: "Evidence request", newloan: "New loan", verify: "Verify Documents",
 };
 
-export function setRoute(name) {
+export const CASE_TITLES = {
+  examine: "Findings", agent: "Investigation", documents: "Documents",
+  correction: "Correction", requests: "Evidence requests", history: "Review package",
+};
+
+let route = "";
+/** False once the person has moved to another screen: a late reply or redraw must not paint over it. */
+export const showing = (name) => !route || route === name;
+
+export function setRoute(name, tab) {
+  route = name;
   document.querySelectorAll("[data-nav]").forEach((link) => {
     const id = link.dataset.nav;
     const active = id === name || (name === "loan" && id === "loans") || (name === "newloan" && id === "loans") || (name === "task" && id === "task");
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  const title = name === "loan" ? "Loan workspace" : ROUTE_TITLES[name] || "Workspace";
+  const title = name === "loan" ? CASE_TITLES[tab] || CASE_TITLES.examine : ROUTE_TITLES[name] || "Workspace";
   document.title = `${title} · ${comp === "ledger" ? "Verdict Plumb" : "Verdict Blackglass"}`;
+}
+
+/** Say something to a screen reader. The region is part of the shell, so it exists before its text changes. */
+export function announce(text) {
+  const region = document.getElementById("ws-said");
+  if (!region) return;
+  region.textContent = "";
+  setTimeout(() => { region.textContent = text; }, 50); // the same words twice must be said twice
 }
 
 export function focusView() {
   const node = view();
   if (node) node.focus({ preventScroll: true });
+}
+
+/** Focus a heading of the screen without scrolling; the view itself when it has none. */
+export function focusHeading(selector = "h1") {
+  const heading = view()?.querySelector(selector);
+  if (!heading) return focusView();
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+/** After navigation. `from` had the focus when it started: anything focused since (by the screen or the person) stays. */
+export function focusScreen(from) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== from && active !== view()) return;
+  if (!document.querySelector('[role="dialog"]')) focusHeading();
 }
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
@@ -431,8 +488,11 @@ globalThis.addEventListener?.("verdict:session-ended", () => setTimeout(() => {
 
 export function errorNotice(error, { retry = "" } = {}) {
   const status = error?.status;
+  if (error?.code === "GATEWAY") {
+    return notice("The server is not answering yet", `<p>${error.write ? esc(error.message) : "The server is waking up or briefly unavailable. Try again in a moment."}</p>`, "warn", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
+  }
   if (status === 0) {
-    return notice("Workspace unavailable", "<p>The browser could not reach the API on this origin. Nothing was saved.</p>", "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
+    return notice(error.write ? "Connection lost" : "Workspace unavailable", `<p>${error.write ? esc(error.message) : "The browser could not reach the API on this origin."}</p>`, "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
   }
   if (status === 401) {
     return notice("Session ended", "<p>The server ended this session. Sign in again; unsent fields in this page are kept until you leave.</p>", "warn", `<a class="btn" href="${signInAgain()}">Sign in again</a>`);
@@ -450,8 +510,11 @@ export function errorNotice(error, { retry = "" } = {}) {
   return notice("That request did not complete", `<p>${esc(error?.message || "The server returned an error.")}</p>${error?.correlation ? `<p class="fine">Reference ${esc(error.correlation)}</p>` : ""}`, "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
 }
 
+/* Each button keeps the first action it is given: another panel's retry must never run this one's. */
 export function wireRetry(fn) {
   document.querySelectorAll("[data-retry]").forEach((button) => {
+    if (button.dataset.wired) return;
+    button.dataset.wired = "1";
     button.addEventListener("click", () => fn(), { once: true });
   });
 }
@@ -467,15 +530,12 @@ export function skeleton(rows = 4) {
 /* A small modal that awaits the confirm handler and reports failures inline.
  * Core's dialog closes optimistically; approval and submission must not. */
 /** After an action replaces the page: start at its top, with the heading focused so it is also announced. */
-export function showTop() {
+export function showTop(selector) {
   window.scrollTo(0, 0);
-  const heading = document.querySelector("main h1");
-  if (!heading) return;
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+  focusHeading(selector);
 }
 
-export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false }) {
+export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", tone = "primary", onConfirm, onCancel, width = "", closeOnly = false, focusHeading = false, keep = false }) {
   const previous = document.activeElement;
   const again = previous && bookmark(previous);
   const wrapper = document.createElement("div");
@@ -508,7 +568,8 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
     if (reason === "cancel") onCancel?.();
   };
   function onKey(event) {
-    if (event.key === "Escape") { event.preventDefault(); close("cancel"); }
+    // `keep`: what the dialog shows cannot be read again, so a stray Escape or backdrop click must not lose it.
+    if (event.key === "Escape") { event.preventDefault(); if (!keep) close("cancel"); }
     if (event.key !== "Tab") return;
     const items = focusables();
     if (!items.length) return;
@@ -522,7 +583,7 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   document.addEventListener("keydown", onKey);
   window.addEventListener("hashchange", onLeave);
   wrapper.addEventListener("click", (event) => {
-    if (event.target === wrapper) close("cancel");
+    if (event.target === wrapper && !keep) close("cancel");
     if (event.target.closest("[data-close]")) close("cancel");
     if (event.target.closest("[data-confirm]")) submit();
   });
@@ -567,16 +628,26 @@ export function tabRow(items, active, hrefBase) {
     <a href="${hrefBase}/${id}" class="tab"${id === active ? ' aria-current="page"' : ""}>${esc(label)}${count != null ? `<span class="tab__n">${esc(count)}</span>` : ""}</a>`).join("")}</nav>`;
 }
 
-export async function busy(button, work) {
-  if (!button || button.disabled) return;
-  const label = button.textContent;
-  button.disabled = true;
+/** Mark a pressed button as working and get back its release; null if it is already unavailable.
+ * aria-disabled, not disabled: a disabled button drops the keyboard focus to the page body. */
+export function working(button) {
+  if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return null;
+  button.setAttribute("aria-disabled", "true");
   button.setAttribute("aria-busy", "true");
+  return () => {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+  };
+}
+
+export async function busy(button, work) {
+  const release = working(button);
+  if (!release) return;
+  const label = button.textContent;
   button.textContent = "Working…";
   try { return await work(); }
   finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
+    release();
     button.textContent = label;
   }
 }

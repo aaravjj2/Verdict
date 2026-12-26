@@ -2036,6 +2036,15 @@
               }
             ]
           },
+          "purpose": {
+            "default": "CLOSING",
+            "enum": [
+              "CLOSING",
+              "COMPARISON"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "terms": {
             "$ref": "#/components/schemas/LoanTerms"
           }
@@ -2121,7 +2130,8 @@
               "EVALUATING",
               "HELD",
               "REVIEW_READY",
-              "READY_FOR_EXTERNAL_REVIEW"
+              "READY_FOR_EXTERNAL_REVIEW",
+              "COMPARISON_ONLY"
             ],
             "title": "Readiness",
             "type": "string"
@@ -2403,7 +2413,8 @@
               "EVALUATING",
               "HELD",
               "REVIEW_READY",
-              "READY_FOR_EXTERNAL_REVIEW"
+              "READY_FOR_EXTERNAL_REVIEW",
+              "COMPARISON_ONLY"
             ],
             "title": "Readiness",
             "type": "string"
@@ -3507,6 +3518,17 @@
             },
             "title": "Loan Scope",
             "type": "array"
+          },
+          "login_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Subject"
           },
           "organization_id": {
             "title": "Organization Id",
@@ -5635,7 +5657,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },
@@ -6035,6 +6058,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 2147483647,
               "minimum": 0,
               "title": "Cursor",
               "type": "integer"
@@ -7382,7 +7406,7 @@
             "required": false,
             "schema": {
               "default": 12,
-              "maximum": 360,
+              "maximum": 600,
               "minimum": 1,
               "title": "Count",
               "type": "integer"
@@ -8219,6 +8243,8 @@
             "name": "version",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "title": "Version",
               "type": "integer"
             }
@@ -8556,7 +8582,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },
@@ -8961,7 +8988,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },

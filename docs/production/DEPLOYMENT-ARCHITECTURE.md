@@ -72,7 +72,7 @@ In addition, with `APP_ENV=production`:
 | `SESSION_CREATION_PER_MINUTE` | `20` | New sessions per client address per minute, shared by all processes |
 | `SESSIONS_PER_HOUR` | `600` | New sessions per hour for everyone, shared by all processes |
 | `MAX_ACTIVE_SESSIONS` | `1000` | Unexpired sessions at once. Beyond it: 429 `SESSION_CAPACITY` |
-| `MAX_RUNS_PER_TENANT`, `MAX_ARTIFACTS_PER_TENANT`, `MAX_TASKS_PER_TENANT` | `200`, `200`, `500` | Per public session. Beyond them: 429 `QUOTA_EXCEEDED` |
+| `MAX_RUNS_PER_TENANT`, `MAX_ARTIFACTS_PER_TENANT`, `MAX_TASKS_PER_TENANT`, `MAX_RECORDS_PER_TENANT` | `200`, `200`, `500`, `500` | Per public session; the last one counts offers, questions, explanations, listed documents and discrepancies separately. Beyond them: 429 `QUOTA_EXCEEDED` |
 | `WORKER_POLL_SECONDS` | `1.0` | Worker loop interval |
 
 `.env.example` lists the same variables with local and production values. The effective configuration (no secrets and no database URL) is logged once at startup as the `configuration` record.
@@ -158,6 +158,7 @@ Tested in `tests/integration/test_durable_automation.py` (14 tests): tab closed,
 
 - **Jobs.** Claims are compare-and-set with a 30 s lease. Every completion write checks `lease_owner` and `attempt`. Transient failures retry with jittered exponential backoff (capped at 60 s) up to `max_attempts`, then become `DEAD`. Permanent failures go straight to `DEAD`.
 - **Outbox.** Deliveries use claim tokens (`SKIP LOCKED` on PostgreSQL) and idempotency keys. Uncertain outcomes become `UNCERTAIN` and are resolved by read-back, never re-sent.
+- **Row lock order.** A transaction that locks several rows takes them in this order: organization (`tenant`), `membership`, `credential`, `demo_session`, `loan`, then a proposal or task, then the audit chain head. A revocation locks the partner's membership before the loan. Two writers go around it without waiting in a circle: sign-in ends another person's browser session before locking the member, and the session sweep skips (`SKIP LOCKED`) a session whose memberships or credentials are held.
 - **Heartbeat.** Each worker upserts a `worker_heartbeat` row (`RUNNING`, `STOPPING`, `STOPPED`) every pass.
 - **Graceful shutdown.** `SIGTERM` and `SIGINT` (and `SIGBREAK` on Windows) set the stop event. The job in hand finishes and records its outcome, nothing new is claimed, and the heartbeat ends `STOPPED`. Anything interrupted harder is recovered by lease expiry.
 - **Each pass.** The worker queues waiting runs that have new events, runs jobs, reconciles uncertain deliveries, expires proposals and tasks, ends expired sessions, and drops old rate windows. Each part runs even if an earlier one failed.

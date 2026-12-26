@@ -22,7 +22,7 @@ EVENT_TYPES = {
     "artifact.field_confirmed",
     "offer.received", "offer.selected", "document.received",
     "question.created", "question.status_changed",
-    "explanation.received", "discrepancy.linked",
+    "explanation.received", "explanation.assessed", "discrepancy.linked",
     "evidence.claim_reviewed",
 }
 SCHEMA_VERSION = 1

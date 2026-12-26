@@ -4,7 +4,7 @@ import { dashboardAccessDeniedGuidance } from "./ledger-model.js";
 import { replayIntro } from "../app.js";
 
 const READINESS_ORDER = ["HELD", "COLLECTING", "REVIEW_READY", "READY_FOR_EXTERNAL_REVIEW"];
-const READINESS_LABEL = { HELD: "Held", COLLECTING: "Collecting", REVIEW_READY: "Review ready", READY_FOR_EXTERNAL_REVIEW: "Ready for external review" };
+const READINESS_LABEL = { HELD: "Held", COLLECTING: "Collecting", REVIEW_READY: "Ready for independent confirmation", READY_FOR_EXTERNAL_REVIEW: "Ready for external review" };
 
 export async function render({ api, me, outlet, onCleanup, onPermissionDenied, onClearBadges, registerDenialHandler }) {
   const isAbort = (err) => err?.name === "AbortError";

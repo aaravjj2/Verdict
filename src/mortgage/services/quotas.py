@@ -12,7 +12,11 @@ from ..db import Settings, one
 from ..errors import RateLimited, Unauthenticated
 
 LIMITS = {"agent_run": ("max_runs_per_tenant", "agent runs"), "artifact": ("max_artifacts_per_tenant", "documents"),
-          "task": ("max_tasks_per_tenant", "tasks")}
+          "task": ("max_tasks_per_tenant", "tasks"), "mortgage_offer": ("max_records_per_tenant", "offers"),
+          "financial_question": ("max_records_per_tenant", "questions"),
+          "lender_explanation": ("max_records_per_tenant", "explanations"),
+          "document_history": ("max_records_per_tenant", "listed documents"),
+          "discrepancy_link": ("max_records_per_tenant", "discrepancies")}
 
 
 def lock_tenant(conn: Connection, tenant_id: str) -> bool:

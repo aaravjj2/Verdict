@@ -7,7 +7,7 @@
 import {
   api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
-  plural, proposalChanges, loanBundle, busy, statusBadge, findingHeadline, actorName,
+  plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, actorName, showing,
 } from "../core.js";
 import { changeLabel, changeValue, changesTable, snapshotValue } from "../presentation.js";
 
@@ -38,6 +38,7 @@ let decisionRequest = 0;
 
 /* `flash` is the decision this person just recorded: { headline, html }. Any other visit starts without one. */
 export async function viewApprovals(loanId, flash = null) {
+  if (!showing("approvals")) return;
   state.flash = flash;
   if (!canDecide()) {
     paint(`<div class="page appr"><header class="i-head"><div><p class="kicker">Independent approval</p><h1>Approvals</h1></div></header>
@@ -48,6 +49,7 @@ export async function viewApprovals(loanId, flash = null) {
   paint(skeleton(4));
   try {
     const page = await api.approvals();
+    if (!showing("approvals")) return;
     /* A proposal written against an older version is still shown, marked stale:
      * hiding it would make the queue disagree with the record. */
     const items = (page.items || []).filter((item) => /^(PENDING|STALE)/.test(String(item.status || "")));
@@ -68,6 +70,7 @@ export async function viewApprovals(loanId, flash = null) {
     if (!items.some((item) => item.proposal_id === state.selected)) state.selected = items[0].proposal_id;
     await render();
   } catch (error) {
+    if (!showing("approvals")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewApprovals(loanId, flash));
   }
@@ -203,7 +206,7 @@ async function paintDecision(scroll = false) {
   }
 }
 
-function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueItem) {
+function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames }, queueItem) {
   const changes = proposalChanges(proposal, loan);
   const stale = proposal.expected_version !== loan.version;
   const mine = proposal.created_by === me().principal_id;
@@ -257,7 +260,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks }, queueIte
         <div><dt>Proposal version</dt><dd>v${esc(proposal.expected_version)}</dd></div>
         <div><dt>Case version now</dt><dd${stale ? ' class="num--bad"' : ""}>v${esc(loan.version)}</dd></div>
         <div><dt>Intent expires</dt><dd>${esc(proposal.intent?.expires_at ? dateTime(proposal.intent.expires_at) : "—")}</dd></div>
-        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposal.intent?.proposed_by, "Another account"))} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
+        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposal.intent?.proposed_by, "Another account", actorNames))} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
       </dl>
       ${eligible ? notice("Eligible for your decision", "<p>The server lists this proposal as eligible for your decision.</p>", "ok")
         : notice("Decision unavailable", `<p>${esc(blockerMessage)}</p>`, "warn")}
@@ -354,9 +357,30 @@ async function fillDecisionReview(host, loan) {
   }
 }
 
+/* The dialog closes first: closing it afterwards would put the focus back on the button it was opened from. */
+async function showResult(close, flash) {
+  close();
+  await viewApprovals(undefined, flash);
+  // With proposals left, the page heading is the queue's; the result is in the notice above it.
+  if (location.hash.startsWith("#/approvals")) showTop(document.querySelector(".appr-empty") ? "h1" : "#appr-flash .notice__title");
+}
+
 function wireDecision(proposal, { loan }) {
   const status = document.getElementById("decision-status");
   const caseReference = esc(loan.external_ref || proposal.loan_id);
+
+  // A refused or unanswered decision leaves the page behind the dialog possibly out of date.
+  let outdated = false;
+  const decide = (body) => api.decide(proposal.proposal_id, body).catch((error) => {
+    outdated ||= error.status === 409 || error.status === 0;
+    status.innerHTML = "";
+    throw error;
+  });
+  const reread = async () => {
+    if (!outdated) return;
+    await viewApprovals();
+    if (location.hash.startsWith("#/approvals")) showTop("h1");
+  };
 
   document.querySelector("[data-approve]")?.addEventListener("click", () => {
     sheet({
@@ -367,9 +391,10 @@ function wireDecision(proposal, { loan }) {
         <p class="fine">Case <strong>${caseReference}</strong> · version v${esc(proposal.expected_version)} · intent ${esc(String(proposal.intent_hash || "").slice(0, 20))}…</p>`,
       confirm: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness" : "Approve",
       tone: "primary",
-      onConfirm: async () => {
+      onCancel: reread,
+      onConfirm: async ({ close }) => {
         status.innerHTML = `<div class="loading" role="status">Recording the decision</div>`;
-        const result = await api.decide(proposal.proposal_id, {
+        const result = await decide({
           decision: "APPROVE",
           expected_version: proposal.expected_version,
           intent_hash: proposal.intent_hash,
@@ -406,7 +431,8 @@ function wireDecision(proposal, { loan }) {
         toast("Decision recorded on the server", "ok");
         state.selected = null;
         const ref = loan.external_ref || "The case";
-        await viewApprovals(undefined, { headline: readinessDecision ? `${ref} is confirmed ready.` : `${ref}: correction approved.`, html });
+        await showResult(close, { headline: readinessDecision ? `${ref} is confirmed ready.` : `${ref}: correction approved.`, html });
+        return false;
       },
     });
   });
@@ -425,10 +451,11 @@ function wireDecision(proposal, { loan }) {
         <p class="fine">This is a REJECT decision, not a dismissed dialog.</p>`,
       confirm: "Reject proposal",
       tone: "danger",
-      onConfirm: async ({ dialog }) => {
+      onCancel: reread,
+      onConfirm: async ({ dialog, close }) => {
         const reason_code = dialog.querySelector('[name="reason"]')?.value || "EVIDENCE_INSUFFICIENT";
         status.innerHTML = `<div class="loading" role="status">Recording the rejection</div>`;
-        const result = await api.decide(proposal.proposal_id, {
+        const result = await decide({
           decision: "REJECT",
           expected_version: proposal.expected_version,
           intent_hash: proposal.intent_hash,
@@ -440,7 +467,8 @@ function wireDecision(proposal, { loan }) {
           <p class="fine">The proposer must prepare a new proposal against the current version.</p>`, "warn");
         toast("Rejection recorded on the server", "warn");
         state.selected = null;
-        await viewApprovals(undefined, { headline: `${loan.external_ref || "The case"}: proposal rejected.`, html });
+        await showResult(close, { headline: `${loan.external_ref || "The case"}: proposal rejected.`, html });
+        return false;
       },
     });
   });

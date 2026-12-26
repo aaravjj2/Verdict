@@ -16,7 +16,8 @@ function page() {
   button.textContent = "Chat free, no key";
   const status = { textContent: "" };
   const box = { hidden: true, querySelector: (s) => (s === "#free-chat-status" ? status : button) };
-  globalThis.document = { querySelector: (s) => (s === "#free-chat" ? box : null), cookie: "" };
+  const input = { value: "my question" };
+  globalThis.document = { querySelector: (s) => ({ "#free-chat": box, "#ns-input": input })[s] || null, cookie: "" };
   globalThis.location = { hostname: "verdict.test", origin: "https://verdict.test", hash: "" };
   globalThis.localStorage = storage();
   globalThis.sessionStorage = storage();
@@ -46,6 +47,7 @@ test("the free chat is chosen only by a click, and only without another provider
   const setup = loadTabByokSetup();
   assert.deepEqual([setup.router, setup.model, setup.key], [FREE_SETUP.router, FAST_MODEL, FREE_SETUP.key]);
   assert.equal(isPlaceholderModel(setup.model), false);
+  assert.equal(sessionStorage.getItem("verdict-agent-question"), "my question", "the question waits out the reload");
 });
 
 test("the page may contact the free provider and says where messages go", async () => {

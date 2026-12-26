@@ -4,6 +4,7 @@
 
 const MAX_FIELDS = 12;
 const MAX_TEXT = 200;
+const ACTION_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
 /** The partner networks this site's own agent may ask, from its published network file. */
 export function partnersFrom(network) {
@@ -16,7 +17,7 @@ export function partnersFrom(network) {
 export function pickRead(catalog) {
   const list = Array.isArray(catalog) ? catalog : [];
   return {
-    read: list.find((a) => a?.effect === "read" && !a.inputSchema?.required?.length),
+    read: list.find((a) => a?.effect === "read" && typeof a.name === "string" && ACTION_NAME.test(a.name) && !a.inputSchema?.required?.length),
     writes: list.filter((a) => a?.effect !== "read").map((a) => clip(a?.name)),
   };
 }
@@ -42,6 +43,8 @@ async function contact(partner) {
   const manifest = await response.json();
   if (manifest.actions?.version !== 1) throw new Error("no shared actions");
   const client = new ActionBridgeClient(sameOriginAsset(partner.base, manifest.actions.bridge), partner.label);
+  // Closing the client ends every request that still waits, so a silent site cannot hold the page.
+  const limit = setTimeout(() => client.dispose(), 30_000);
   try {
     await client.connect();
     const { read, writes } = pickRead(await client.request("catalog"));
@@ -51,6 +54,7 @@ async function contact(partner) {
     if (!fields.length) throw new Error("no fields in the answer");
     return { read: clip(read.name), writes, fields };
   } finally {
+    clearTimeout(limit);
     client.dispose();
   }
 }
@@ -82,12 +86,22 @@ function askCard(partner, answer) {
   return card;
 }
 
-function answerCard(partner, { read, writes, fields }) {
+export function answerCard(partner, { read, writes, fields }) {
+  if (typeof read !== "string" || !ACTION_NAME.test(read)) throw new Error("invalid read action name");
   const steps = el("ol", "partner-route",
     el("li", "", "Read ", el("code", "", `${partner.host}/agent-manifest.json`), ", the file it publishes for agents."),
     el("li", "", "Opened its action bridge and called ", el("code", "", read), ", a read it shares with this site."));
   if (writes.length) {
-    steps.append(el("li", "", "Left ", el("code", "", writes.join(", ")), " alone: it writes. This page never calls it, and never gives it to the agent."));
+    const names = writes.filter((w) => typeof w === "string" && ACTION_NAME.test(w));
+    const rest = writes.length - Math.min(names.length, 3);
+    if (names.length) {
+      const more = rest ? ` and ${rest} more` : "";
+      const pron = writes.length === 1 ? ["it writes", "it"] : ["they write", "them"];
+      steps.append(el("li", "", "Left ", el("code", "", names.slice(0, 3).join(", ")), `${more} alone: ${pron[0]}. This page never calls ${pron[1]}, and never gives ${pron[1]} to the agent.`));
+    } else {
+      const noun = writes.length === 1 ? ["action", "it"] : ["actions", "them"];
+      steps.append(el("li", "", `Left ${writes.length} other ${noun[0]} alone: this page never calls ${noun[1]}, and never gives ${noun[1]} to the agent.`));
+    }
   }
   const list = el("dl", "partner-fields");
   for (const field of fields) {
@@ -98,6 +112,25 @@ function answerCard(partner, { read, writes, fields }) {
   return el("div", "partner-card", el("h3", "", `${partner.name} answered`), list,
     el("h4", "", "How this page asked"), steps,
     el("p", "", "It works the other way too: that site can ask Verdict what it is waiting for. ", site, "."));
+}
+
+function holdPartners(section) {
+  if (typeof location === "undefined" || location.hash !== "#partners") return;
+  section.scrollIntoView?.({ behavior: "instant" });
+  if (typeof ResizeObserver === "undefined" || typeof addEventListener !== "function") return;
+  const main = document.querySelector("main");
+  if (!main) return;
+  const watch = new ResizeObserver(() => section.scrollIntoView?.({ behavior: "instant" }));
+  // shortcut: dragging the scrollbar raises none of these, so the hold also ends after 10 seconds.
+  const events = ["wheel", "touchstart", "pointerdown", "keydown", "input"];
+  const release = () => {
+    clearTimeout(timer);
+    watch.disconnect();
+    for (const type of events) removeEventListener(type, release, true);
+  };
+  for (const type of events) addEventListener(type, release, { capture: true, passive: true });
+  const timer = setTimeout(release, 10000);
+  watch.observe(main);
 }
 
 /** Fill #partners on /agent/. It stays hidden when this site has no partner to ask. */
@@ -144,4 +177,7 @@ export async function initAskPartner() {
   };
   buttons.replaceChildren(...partners.map((p) => button(`Ask ${p.name}`, () => ask(p))));
   section.hidden = false;
+  const link = document.querySelector("#partners-link");
+  if (link) link.hidden = false;
+  holdPartners(section);
 }

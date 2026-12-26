@@ -16,15 +16,15 @@ import {
   api, esc, loanBundle, plainMoney, titleCase, findingHeadline,
   bookmark, paint, loading, errorNotice,
   wireRetry, sheet, toast, notice, plural,
-  busy, toBase64,
+  busy, toBase64, focusHeading, setRoute, working,
 } from "../core.js";
-import { nextActionView } from "../guidance.js";
+import { nextActionView, noCheckReason } from "../guidance.js";
 import { actorName, changeLabel, changesTable, changeValue, fieldLabel, receiptReason, taskName } from "../presentation.js";
 import { calcBlock, evidenceBlock, examine, ruleTitle, selectedFinding, setExamView } from "./investigation-exam.js";
 import { frame, TABS } from "./investigation-frame.js";
 import { evidenceAgent, fillEvidenceAgent } from "./evidence-agent.js";
 import { openEvidenceInspector } from "../evidence-inspector.js";
-import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, wireRecord } from "./investigation-record.js";
+import { correction, documents, fillAssist, fillCorrectionPreview, fillEvaluations, history, requests, setCaseReload, shownState, wireRecord } from "./investigation-record.js";
 import { createLiveStream, pollUntil } from "../live.js";
 import { wireRevisionComparison } from "./revision-comparison.js";
 import { wireScenario, matchesCorrection, consequences } from "./scenario.js";
@@ -82,7 +82,7 @@ export async function viewInvestigation(loanId, tab = "examine", selectedFinding
     if (context !== refreshContext) return;
     state.loanId = loanId;
     state.data = data;
-    state.tab = TABS.some(([id]) => id === tab) ? tab : "examine";
+    state.tab = data.loan.readiness === "COMPARISON_ONLY" ? "documents" : TABS.some(([id]) => id === tab) ? tab : "examine";
     state.selected = data.findings.some((finding) => finding.finding_id === selectedFindingId)
       ? selectedFindingId : firstFail(data.findings);
     paint(frame(data, state.tab));
@@ -220,6 +220,8 @@ function keepWork(data, shown) {
     keep(active, (now) => {
       if (document.activeElement !== document.body) return;
       if (now.matches("button") && JSON.stringify(now.dataset) !== JSON.stringify(active.dataset)) return;
+      // A focused heading was made focusable by script; its redrawn copy is not yet.
+      if (active.getAttribute("tabindex") === "-1") now.tabIndex = -1;
       now.focus({ preventScroll: true });
       if (caret?.[0] != null) now.setSelectionRange(...caret);
     });
@@ -296,6 +298,8 @@ function renderBody() {
     state.selected = firstFail(findings);
   }
   const actions = caseActions(state.data);
+  const held = host.contains(document.activeElement) ? document.activeElement : null;
+  const again = held && sameControl(held);
   host.innerHTML = {
     examine: (data) => examine(data, state.selected, actions),
     agent: evidenceAgent,
@@ -308,7 +312,37 @@ function renderBody() {
   wireScenario({...state.data, selected: state.selected}, actions.prepare && !actions.pending, prepareCorrection);
   focusFee();
   afterRender();
+  if (held) {
+    const now = again?.();
+    if (now) {
+      now.focus({ preventScroll: true });
+      now.scrollIntoView?.({ block: "nearest" }); // a redrawn pane starts at its top again
+    } else focusHeading(".exam h2");
+  }
   requestAnimationFrame(markScrollable);
+}
+
+/* Finds the same control after a redraw by its data attributes (several may share them, so also by position). */
+export function sameControl(node) {
+  const marks = [...node.attributes].filter((item) => item.name.startsWith("data-"));
+  if (!marks.length) return null;
+  const selector = node.localName + marks.map((item) => `[${item.name}="${CSS.escape(item.value)}"]`).join("");
+  const at = [...document.querySelectorAll(selector)].indexOf(node);
+  return () => document.querySelectorAll(selector)[at] || null;
+}
+
+/* One region outside the redrawn screen, so a change to it is read. */
+function announce(text) {
+  let node = document.getElementById("ws-announce");
+  if (!node) {
+    node = document.createElement("p");
+    node.id = "ws-announce";
+    node.className = "sr-only";
+    node.setAttribute("role", "status");
+    document.body.appendChild(node);
+  }
+  node.textContent = "";
+  setTimeout(() => { node.textContent = text; }, 100);
 }
 
 /* Linked selection: a fee chosen in any comparison is marked in every table and evidence entry
@@ -343,7 +377,7 @@ function afterRender() {
     if (id) {
       sessionStorage.removeItem("verdict-focus-artifact");
       const row = document.getElementById(`art-${id}`);
-      if (row) { row.classList.add("is-focus"); row.scrollIntoView({ block: "center" }); }
+      if (row) { row.classList.add("is-focus"); row.tabIndex = -1; row.focus({ preventScroll: true }); row.scrollIntoView({ block: "center" }); }
     }
   }
 }
@@ -362,9 +396,13 @@ function wireBody() {
   document.querySelectorAll("[data-txn-revision]").forEach((button) => {
     button.addEventListener("click", () => compareRevision?.(Number(button.dataset.txnRevision)));
   });
-  const inspectSource = (event) => openEvidenceInspector({
-    artifactId: event.currentTarget.dataset.inspectSource, loanId: state.loanId,
-  });
+  const inspectSource = (event) => {
+    const finding = selectedFinding(state.data, state.selected);
+    openEvidenceInspector({
+      artifactId: event.currentTarget.dataset.inspectSource, loanId: state.loanId,
+      findingId: finding?.finding_id, ref: event.currentTarget.dataset.inspectRef, refs: finding?.evidence_refs,
+    });
+  };
   document.querySelectorAll("#inv-body [data-inspect-source]").forEach((button) => button.addEventListener("click", inspectSource));
   document.querySelectorAll("[data-exam-view]").forEach((button) => {
     button.addEventListener("click", () => { setExamView(button.dataset.examView); renderBody(); });
@@ -398,11 +436,15 @@ function wireBody() {
     button.addEventListener("click", () => document.querySelector("[data-evals]")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   });
   document.querySelectorAll("[data-finding]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      const changed = state.selected !== button.dataset.finding;
       state.selected = button.dataset.finding;
       if (button.dataset.feeKey) state.fee = button.dataset.feeKey;
       renderBody();
-      if (window.matchMedia("(max-width: 900px)").matches) {
+      // A finding button is read again with its own name; a fee row does not name the finding.
+      if (changed && button.localName === "tr") announce(`Showing ${ruleTitle(selectedFinding(state.data, state.selected).rule_id)}`);
+      // From the keyboard (no click count) the page stays put, so the focused control stays in sight.
+      if (event.detail && window.matchMedia("(max-width: 900px)").matches) {
         requestAnimationFrame(() => document.querySelector(".exam")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
       }
     });
@@ -439,16 +481,19 @@ function wireBody() {
       const host = button.closest(".prop")?.querySelector(".prop__detail");
       if (!host) return;
       if (!host.hidden) { host.hidden = true; button.textContent = "Inspect intent →"; return; }
-      button.disabled = true;
-      try {
-        const proposal = await api.proposal(button.dataset.proposal);
-        host.innerHTML = `<pre class="tech__pre">${esc(JSON.stringify({ intent: proposal.intent, intent_hash: proposal.intent_hash, decision: proposal.decision }, null, 2))}</pre>`;
-        host.hidden = false;
-        button.textContent = "Hide intent";
-      } catch (error) {
-        host.innerHTML = errorNotice(error);
-        host.hidden = false;
-      } finally { button.disabled = false; }
+      const load = () => busy(button, async () => {
+        try {
+          const proposal = await api.proposal(button.dataset.proposal);
+          host.innerHTML = `<pre class="tech__pre">${esc(JSON.stringify({ intent: proposal.intent, intent_hash: proposal.intent_hash, decision: proposal.decision }, null, 2))}</pre>`;
+          host.hidden = false;
+          return true;
+        } catch (error) {
+          host.innerHTML = errorNotice(error, { retry: "Try again" });
+          host.hidden = false;
+          wireRetry(async () => { if (await load()) button.textContent = "Hide intent"; });
+        }
+      });
+      if (await load()) button.textContent = "Hide intent"; // busy() has just put the old label back
     });
   });
 
@@ -460,6 +505,7 @@ async function reload(tab = state.tab) {
   const data = await loanBundle(state.loanId);
   state.data = data;
   state.tab = tab;
+  setRoute("loan", tab);
   paint(frame(data, state.tab));
   renderBody();
   stream?.setCursor(data.loan.event_cursor);
@@ -499,7 +545,14 @@ async function prepareCorrection(button, scenario) {
     preview = await api.correctionPreview(loanId);
   } catch (error) {
     const status = document.getElementById("action-status") || document.getElementById("corr-status");
-    if (status) status.innerHTML = errorNotice(error);
+    if (status) {
+      status.innerHTML = errorNotice(error, { retry: "Try again" });
+      wireRetry(async () => {
+        status.innerHTML = loading("Reading the correction preview");
+        await prepareCorrection(button, scenario);
+        if (status.innerHTML.includes("Reading the correction preview")) status.innerHTML = "";
+      });
+    }
     return;
   }
   if (state.loanId !== loanId || state.tab !== tab) return;
@@ -567,8 +620,19 @@ async function prepareCorrection(button, scenario) {
 
 async function proposeReady(button) {
   await busy(button, async () => {
+    const status = () => document.getElementById("corr-status") || document.getElementById("action-status");
+    let current;
     try {
-      const current = await api.loan(state.loanId);
+      current = await api.loan(state.loanId);
+    } catch (error) {
+      const host = status();
+      if (host) {
+        host.innerHTML = errorNotice(error, { retry: "Try again" });
+        wireRetry(() => proposeReady(button));
+      } else toast(error.message, "bad");
+      return;
+    }
+    try {
       const evaluationId = current.latest_evaluation_id;
       const result = await api.createProposal(state.loanId, {
         action_type: "READY_FOR_EXTERNAL_REVIEW",
@@ -580,8 +644,8 @@ async function proposeReady(button) {
       toast(`Readiness proposal ${result.proposal_id || ""} sent for confirmation`, "ok");
       await reload("correction");
     } catch (error) {
-      const status = document.getElementById("corr-status") || document.getElementById("action-status");
-      if (status) status.innerHTML = errorNotice(error);
+      const host = status();
+      if (host) host.innerHTML = errorNotice(error);
       else toast(error.message, "bad");
     }
   });
@@ -651,20 +715,27 @@ function requestEvidence(reissue, recommended = false) {
       const result = await api.requestTask(loanId, body);
       sessionStorage.removeItem("verdict-request-context");
       sessionStorage.removeItem("verdict-request-finding");
+      const redraw = async () => {
+        if (state.loanId === loanId && location.hash.startsWith(`#/loans/${loanId}/`)) await reload("requests");
+      };
       sheet({
         title: "Request created — record the code now",
         body: `<p>Give this single-use code to ${esc(display_name)} through a trusted channel. It is not delivered by the system and will not be shown again in this interface.</p>
           <p class="invite-code mono">${esc(result.invitation_code || "—")}</p>
           <dl class="corr__figs">
             <div><dt>Task</dt><dd class="mono">${esc(result.task_id || "—")}</dd></div>
-            <div><dt>Sign in as</dt><dd class="mono">${esc(result.login_subject || "—")}</dd></div>
+          </dl>
+          <p>To come back later, they sign in with these and the passphrase they choose when they accept the code.</p>
+          <dl class="corr__figs">
+            <div><dt>Organization ID</dt><dd class="mono">${esc(result.tenant_id || "—")}</dd></div>
+            <div><dt>User ID</dt><dd class="mono">${esc(result.login_subject || "—")}</dd></div>
           </dl>
           <p class="fine">The request grants access to permitted submission fields for this case only.</p>`,
         confirm: "I have recorded the code",
         cancel: "Close",
-        onConfirm: async () => {
-          if (state.loanId === loanId && location.hash.startsWith(`#/loans/${loanId}/`)) await reload("requests");
-        },
+        keep: true,
+        onConfirm: redraw,
+        onCancel: redraw,
       });
       /* The code sheet now sits above this one; closing this dialog releases
        * its listener and focus trap so it cannot be left covering the page. */
@@ -687,6 +758,10 @@ async function downloadReview(button) {
       const chain = await api.verifyAudit(loanId);
       const current = await api.loan(loanId);
       if (!button.isConnected || state.loanId !== loanId) return;
+      if (!current.latest_evaluation_id) {
+        output.innerHTML = notice("No review to download", `<p>${esc(noCheckReason(current))}</p>`, "warn");
+        return;
+      }
       if (!evaluation?.is_current || evaluation.loan_version !== loan.version || current.version !== loan.version
           || current.latest_evaluation_id !== evaluation.evaluation_id || current.event_cursor !== loan.event_cursor
           || !chain.valid || !chain.head_hash || audit.items.length !== chain.checked
@@ -701,7 +776,10 @@ async function downloadReview(button) {
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
       output.innerHTML = notice("Review downloaded", `<p>${chain.checked} verified events. Open the saved file to print or save as PDF.</p>`, "ok");
     } catch (error) {
-      if (output.isConnected) output.innerHTML = errorNotice(error);
+      if (output.isConnected) {
+        output.innerHTML = errorNotice(error, { retry: "Try again" });
+        wireRetry(() => downloadReview(button));
+      }
     }
   });
 }
@@ -806,7 +884,7 @@ function wireUpload() {
     status.innerHTML = `<p class="fine">${esc(file.name)} ready · ${Math.round(file.size / 1024)} KB</p>`;
   });
 
-  form.querySelector("[data-sample]")?.addEventListener("click", async () => {
+  const loadSample = async () => {
     status.innerHTML = loading("Loading the synthetic disclosure");
     try {
       const response = await fetch("samples/closing_disclosure.json", { cache: "no-store" });
@@ -818,21 +896,24 @@ function wireUpload() {
       submit.disabled = false;
       status.innerHTML = `<p class="fine">Sample loaded for ${esc(state.data.loan.external_ref)} · ${Math.round(text.length / 1024)} KB</p>`;
     } catch (error) {
-      status.innerHTML = errorNotice(error);
+      status.innerHTML = errorNotice(error, { retry: "Try again" });
+      wireRetry(() => loadSample());
     }
-  });
+  };
+  form.querySelector("[data-sample]")?.addEventListener("click", loadSample);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!payload) return;
-    submit.disabled = true;
+    const release = working(submit);
+    if (!release) return;
     status.innerHTML = loading("Uploading the disclosure");
     let receipt;
     try {
       receipt = await api.uploadArtifact(state.loanId, { kind: "closing_disclosure", ...payload });
     } catch (error) {
       status.innerHTML = errorNotice(error, { retry: "Re-read the case" });
-      submit.disabled = false;
+      release();
       wireRetry(() => reload("documents"));
       return;
     }
@@ -850,35 +931,38 @@ function wireUpload() {
           const page = await api.artifacts(state.loanId).catch(() => ({ items: [] }));
           return (page.items || []).find((item) => item.artifact_id === artifactId);
         },
-        (item) => terminal.has(String(item.state || "").toUpperCase()),
+        (item) => terminal.has(String(shownState(item) || "").toUpperCase()),
       )
       : { value: undefined };
 
     await reload("documents");
     const host = document.getElementById("upload-status");
     if (!host) return;
+    // The form was drawn again around the pressed button: the outcome takes the focus.
+    host.tabIndex = -1;
+    if (document.activeElement === document.body) host.focus();
     const item = outcome.value;
     if (!item) {
       host.innerHTML = notice("Received, still processing", `<p>The upload was accepted, but the server has not reported a final intake state within 18 seconds. This page will not claim completion.</p>
         <p class="fine">The case stream keeps listening; the intake register above updates when the server finishes.</p>`, "warn",
         `<button class="btn" type="button" data-action="reread">Re-read the case</button>`);
       document.querySelector('[data-action="reread"]')?.addEventListener("click", () => reload("documents"), { once: true });
-      submit.disabled = false;
+      release();
       return;
     }
-    const [label, tone] = INTAKE_RESULT[String(item.state || "").toUpperCase()] || ["Intake recorded", "info"];
+    const [label, tone] = INTAKE_RESULT[String(shownState(item) || "").toUpperCase()] || ["Intake recorded", "info"];
     const current = state.data.loan;
     const record = current.workflow?.disclosure_of_record_state;
     const intakeHeld = current.readiness === "HELD" && String(current.readiness_reason || "") === "REQUIRED_DISCLOSURE_UNRESOLVED";
     const heldOnFindings = current.readiness === "HELD" && !intakeHeld;
     host.innerHTML = notice(
       label,
-      `<p>${outcomeMessage(item, current, record, intakeHeld)}</p>
+      `<p>${receipt.set_aside ? `This is the accepted Closing Disclosure. ${receipt.set_aside.length === 1 ? "The newer upload was" : "The newer uploads were"} set aside, and the case can be checked again.` : outcomeMessage(item, current, record, intakeHeld)}</p>
        <p class="fine">Artifact <span class="mono">${esc(item.artifact_id)}</span> · state <span class="mono">${esc(item.state)}</span>${item.applied_to_version != null ? ` · applied to v${esc(item.applied_to_version)}` : ""}${intakeHeld ? " · the case is held on disclosure intake" : heldOnFindings ? " · the case is held on its findings, not on intake" : " · the case is not held"}</p>`,
       tone,
       intakeHeld ? `<a class="btn" href="#/loans/${esc(state.loanId)}/documents">Read the held case</a>` : "",
     );
-    submit.disabled = false;
+    release();
   });
 }
 
@@ -895,5 +979,6 @@ function outcomeMessage(item, loan, record, held) {
   if (state === "REJECTED") {
     return `The server refused this upload. ${record === "APPLIED" ? "The closing disclosure already on record remains in force." : "No disclosure of record exists yet, so the case remains unresolved."}${reason ? ` Reason: ${reason}` : ""}`;
   }
+  if (shownState(item) === "FAILED") return esc(item.reason);
   return `The server reports ${esc(state || "an intake state")} for this upload.${reason ? ` Reason: ${reason}` : ""}`;
 }

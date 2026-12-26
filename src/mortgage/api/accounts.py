@@ -61,6 +61,11 @@ class MemberChange(Strict):
     role: Role | None = None
     active: bool | None = None
     revoke_sessions: bool = False
+    expect_unregistered: bool = False  # the page showed someone who has not joined; refuse if they have since
+
+
+class MemberReset(Strict):
+    expect_unregistered: bool = False  # as for MemberChange
 
 
 class CounterpartyInvite(Strict):
@@ -102,9 +107,15 @@ class InvitationView(Strict):
     audit_receipt: AuditReceipt
 
 
+class RecoveryInvitationView(InvitationView):
+    subject: str
+    role: str
+
+
 class Member(Strict):
     principal_id: str
     display_name: str
+    subject: str
     role: str
     active: bool
     registered: bool
@@ -224,17 +235,19 @@ def router(db: Database, context):
         response.headers["Cache-Control"] = "no-store"
         return accounts.invite_staff(c, body.subject, body.display_name, body.role)
 
-    @routes.post("/organization/members/{principal_id}/reset", status_code=201, response_model=InvitationView)
-    def reset(principal_id: str, response: Response, c: Ctx = Depends(context)):
+    @routes.post("/organization/members/{principal_id}/reset", status_code=201, response_model=RecoveryInvitationView)
+    def reset(principal_id: str, response: Response, body: MemberReset | None = None, c: Ctx = Depends(context)):
         response.headers["Cache-Control"] = "no-store"
         with c.db.tx() as conn:
             accounts.require_admin(conn, c)
-            return accounts.recover_member(conn, c.db, c.tenant_id, principal_id, c.principal.ref(), c.correlation_id)
+            return accounts.recover_member(conn, c.db, c.tenant_id, principal_id, c.principal.ref(), c.correlation_id,
+                                           bool(body and body.expect_unregistered))
 
     @routes.patch("/organization/members/{principal_id}")
     def change(principal_id: str, body: MemberChange, c: Ctx = Depends(context)):
         if body.role is None and body.active is None and not body.revoke_sessions:
             raise Invalid("supply a role, activation change, or session revocation")
-        return accounts.change_member(c, principal_id, body.role, body.active, body.revoke_sessions)
+        return accounts.change_member(c, principal_id, body.role, body.active, body.revoke_sessions,
+                                      body.expect_unregistered)
 
     return routes

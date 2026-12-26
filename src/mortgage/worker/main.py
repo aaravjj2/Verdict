@@ -18,6 +18,7 @@ from threading import Event
 from typing import Any
 
 from .. import automation
+from ..automation import engine as automation_engine
 from ..adapters.base import (
     DeliveryAdapter,
     DeliveryOutcomeUnknown,
@@ -60,6 +61,8 @@ class Worker:
     # ------------------------------------------------------------------ jobs
 
     def claim(self) -> dict[str, Any] | None:
+        exhausted: list[dict[str, Any]] = []
+        claimed = None
         lock = "" if self.db.is_sqlite else " FOR UPDATE SKIP LOCKED"
         with self.db.tx() as conn:
             now_dt = clock.now()
@@ -79,10 +82,14 @@ class Worker:
                 if n == 1:
                     row = one(conn, "SELECT * FROM job WHERE job_id = :j", j=c["job_id"])
                     if row["attempt"] > row["max_attempts"]:
-                        execute(conn, "UPDATE job SET state = 'DEAD', last_error = :e WHERE job_id = :j", e="retry budget exhausted", j=row["job_id"])
+                        exhausted.append(row)
                         continue
-                    return row
-        return None
+                    claimed = row
+                    break
+        # Buried after the claim commits: it takes a loan lock, which must not be taken while holding other job rows.
+        for row in exhausted:
+            self._finish(row, "DEAD", error="retry budget exhausted")
+        return claimed
 
     def heartbeat(self, job_id: str) -> bool:
         with self.db.tx() as conn:
@@ -92,6 +99,7 @@ class Worker:
                            now=clock.iso()) == 1
 
     def _finish(self, job: dict[str, Any], state: str, error: str | None = None, retry: bool = False) -> None:
+        ingest = job["kind"] == "ingest_artifact"
         with self.db.tx() as conn:
             if retry and job["attempt"] < job["max_attempts"]:
                 delay = min(2 ** job["attempt"], 60) * random.uniform(0.5, 1.5)
@@ -104,9 +112,15 @@ class Worker:
                 return
             if retry:
                 state = "DEAD"
-            execute(conn, """UPDATE job SET state = :s, last_error = :e, lease_owner = NULL, lease_expires_at = NULL, updated_at = :n
+            payload = loads(job["payload_json"]) if ingest and state == "DEAD" else None
+            if payload:  # loan before job, the order upload() takes them
+                lock_loan(conn, self.db, job["tenant_id"], payload["loan_id"])
+            finished = execute(conn, """UPDATE job SET state = :s, last_error = :e, lease_owner = NULL, lease_expires_at = NULL, updated_at = :n
                 WHERE job_id = :j AND lease_owner = :w AND attempt = :a AND state = 'RUNNING'""",
                     s=state, e=error, n=clock.iso(), j=job["job_id"], w=self.worker_id, a=job["attempt"])
+            if payload and finished:
+                artifacts.intake_failed(conn, self._ctx(job["tenant_id"], job["correlation_id"]),
+                                        payload["artifact_id"], payload["loan_id"])
             if state == "DEAD":
                 metrics.inc("jobs_dead_lettered")
 
@@ -324,7 +338,12 @@ class Worker:
                            t=ds["tenant_id"], n=tx_now)["n"]
                 leased = one(conn, """SELECT COUNT(*) AS n FROM automation_state WHERE tenant_id = :t AND lease_owner IS NOT NULL
                                       AND lease_expires_at >= :n""", t=ds["tenant_id"], n=tx_now)["n"]
-                if live or leased:
+                # A request or sign-in still running holds one of these rows: leave the session for the next pass, never wait.
+                skip = "" if self.db.is_sqlite else " FOR UPDATE SKIP LOCKED"
+                busy = False
+                for rows in ("SELECT principal_id FROM membership WHERE tenant_id = :t", "SELECT token_hash FROM credential WHERE tenant_id = :t"):
+                    busy = busy or len(all_rows(conn, rows + skip, t=ds["tenant_id"])) < len(all_rows(conn, rows, t=ds["tenant_id"]))
+                if live or leased or busy:
                     counts["kept_live"] += 1
                     continue
                 execute(conn, "DELETE FROM credential WHERE tenant_id = :t AND (revoked = 1 OR expires_at < :n)", t=ds["tenant_id"], n=tx_now)
@@ -347,14 +366,21 @@ class Worker:
         run's fence, so repeated scans and duplicate events for the same state queue a single job."""
         queued = 0
         for s in automation.due_for_resume(self.db, limit):
+            dead = False
             with self.db.tx() as conn:
                 key = f"automation:{s['tenant_id']}:{s['run_id']}:{s['fence']}"
-                if one(conn, "SELECT job_id FROM job WHERE dedupe_key = :k", k=key):
-                    continue
-                events.enqueue_job(conn, tenant_id=s["tenant_id"], kind="advance_automation", dedupe_key=key,
-                                   payload={"run_id": s["run_id"], "loan_id": s["loan_id"], "fence": s["fence"], "wake_seq": s.get("wake_seq")},
-                                   correlation_id=new_id("corr"), max_attempts=AUTOMATION_JOB_ATTEMPTS)
-                queued += 1
+                job = one(conn, "SELECT job_id, state FROM job WHERE dedupe_key = :k", k=key)
+                if job:
+                    dead = job["state"] == "DEAD"
+                else:
+                    events.enqueue_job(conn, tenant_id=s["tenant_id"], kind="advance_automation", dedupe_key=key,
+                                       payload={"run_id": s["run_id"], "loan_id": s["loan_id"], "fence": s["fence"], "wake_seq": s.get("wake_seq")},
+                                       correlation_id=new_id("corr"), max_attempts=AUTOMATION_JOB_ATTEMPTS)
+                    queued += 1
+            if dead:
+                # Exit the transaction above before _mark acquires its own SQLite write lock.
+                automation_engine._mark(self.db, s["tenant_id"], s["run_id"], s["fence"], "RESUME_LIMIT",
+                                        "Automatic resume failed; continue it from the workspace.")
         return queued
 
     # ------------------------------------------------------------------ liveness

@@ -2237,6 +2237,15 @@
               }
             ]
           },
+          "purpose": {
+            "default": "CLOSING",
+            "enum": [
+              "CLOSING",
+              "COMPARISON"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "terms": {
             "$ref": "#/components/schemas/LoanTerms"
           }
@@ -2322,7 +2331,8 @@
               "EVALUATING",
               "HELD",
               "REVIEW_READY",
-              "READY_FOR_EXTERNAL_REVIEW"
+              "READY_FOR_EXTERNAL_REVIEW",
+              "COMPARISON_ONLY"
             ],
             "title": "Readiness",
             "type": "string"
@@ -2604,7 +2614,8 @@
               "EVALUATING",
               "HELD",
               "REVIEW_READY",
-              "READY_FOR_EXTERNAL_REVIEW"
+              "READY_FOR_EXTERNAL_REVIEW",
+              "COMPARISON_ONLY"
             ],
             "title": "Readiness",
             "type": "string"
@@ -2772,6 +2783,10 @@
             "title": "Role",
             "type": "string"
           },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
           "task_scope_id": {
             "anyOf": [
               {
@@ -2787,6 +2802,7 @@
         "required": [
           "principal_id",
           "display_name",
+          "subject",
           "role",
           "active",
           "registered",
@@ -2808,6 +2824,11 @@
               }
             ],
             "title": "Active"
+          },
+          "expect_unregistered": {
+            "default": false,
+            "title": "Expect Unregistered",
+            "type": "boolean"
           },
           "revoke_sessions": {
             "default": false,
@@ -2862,6 +2883,18 @@
           "next_after"
         ],
         "title": "MemberPage",
+        "type": "object"
+      },
+      "MemberReset": {
+        "additionalProperties": false,
+        "properties": {
+          "expect_unregistered": {
+            "default": false,
+            "title": "Expect Unregistered",
+            "type": "boolean"
+          }
+        },
+        "title": "MemberReset",
         "type": "object"
       },
       "ModelContract": {
@@ -3332,6 +3365,64 @@
           "counts"
         ],
         "title": "QueuePage",
+        "type": "object"
+      },
+      "RecoveryInvitationView": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_receipt": {
+            "$ref": "#/components/schemas/AuditReceipt"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "invitation_code": {
+            "title": "Invitation Code",
+            "type": "string"
+          },
+          "invitation_id": {
+            "title": "Invitation Id",
+            "type": "string"
+          },
+          "principal_id": {
+            "title": "Principal Id",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "enroll",
+              "reset",
+              "task"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invitation_id",
+          "tenant_id",
+          "principal_id",
+          "purpose",
+          "expires_at",
+          "invitation_code",
+          "audit_receipt",
+          "subject",
+          "role"
+        ],
+        "title": "RecoveryInvitationView",
         "type": "object"
       },
       "ReviewUsage": {
@@ -3929,6 +4020,17 @@
             },
             "title": "Loan Scope",
             "type": "array"
+          },
+          "login_subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login Subject"
           },
           "organization_id": {
             "title": "Organization Id",
@@ -5917,7 +6019,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },
@@ -6335,6 +6438,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 2147483647,
               "minimum": 0,
               "title": "Cursor",
               "type": "integer"
@@ -7824,7 +7928,7 @@
             "required": false,
             "schema": {
               "default": 12,
-              "maximum": 360,
+              "maximum": 600,
               "minimum": 1,
               "title": "Count",
               "type": "integer"
@@ -8697,6 +8801,8 @@
             "name": "version",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
               "title": "Version",
               "type": "integer"
             }
@@ -9268,12 +9374,29 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MemberReset"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvitationView"
+                  "$ref": "#/components/schemas/RecoveryInvitationView"
                 }
               }
             },
@@ -9359,7 +9482,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },
@@ -9773,7 +9897,8 @@
                     "EVALUATING",
                     "HELD",
                     "REVIEW_READY",
-                    "READY_FOR_EXTERNAL_REVIEW"
+                    "READY_FOR_EXTERNAL_REVIEW",
+                    "COMPARISON_ONLY"
                   ],
                   "type": "string"
                 },

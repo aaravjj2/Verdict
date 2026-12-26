@@ -11,6 +11,7 @@ This is synthetic role switching for a demo sandbox, not identity verification.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -99,7 +100,31 @@ class WorkspaceWriteDatabase:
             yield conn
 
 
+def _withdrawn(conn: Connection, cred: dict) -> bool:
+    """Did this session end because the closing team withdrew the one request it was for?"""
+    return one(conn, """SELECT 1 AS x FROM membership m JOIN task k ON k.tenant_id = m.tenant_id AND k.task_id = m.task_scope_id
+                        WHERE m.tenant_id = :t AND m.principal_id = :p AND k.access_revoked_at IS NOT NULL""",
+               t=cred["tenant_id"], p=cred["principal_id"]) is not None
+
+
+def may_still_read(conn: Connection, p: Principal, token: str, loan_id: str) -> bool:
+    """One read for a long-lived response: is the credential it began with still good for this case?"""
+    row = one(conn, """SELECT m.role, m.loan_scope_json, c.expires_at, c.loan_scope_json AS credential_scope
+                       FROM membership m LEFT JOIN credential c ON c.tenant_id = m.tenant_id
+                            AND c.principal_id = m.principal_id AND c.token_hash = :h AND c.revoked = 0
+                       WHERE m.tenant_id = :t AND m.principal_id = :p AND m.active = 1""",
+              h=token_digest(token), t=p.tenant_id, p=p.principal_id)
+    if row is None or row["role"] != p.role:
+        return False
+    if row["expires_at"] is None:
+        return p.demo_mode and token.startswith("demo:")  # the static demo identities have no credential row
+    scopes = [loads(s) for s in (row["loan_scope_json"], row["credential_scope"]) if s is not None]
+    return clock.iso() < row["expires_at"] and all("*" in s or loan_id in s for s in scopes)
+
+
 def _resolve_principal(conn: Connection, cred: dict | None, demo_mode: bool | None = None) -> Principal:
+    if cred is not None and cred["revoked"] and cred["kind"] == "session" and _withdrawn(conn, cred):
+        raise Unauthenticated("the closing team withdrew this request", code="REQUEST_WITHDRAWN")
     if cred is None or cred["revoked"] or clock.iso() >= cred["expires_at"]:
         raise Unauthenticated("unknown, revoked or expired credential")
     is_demo = cred["operation_mode"] == "demo"
@@ -153,25 +178,30 @@ def _lock_admission(conn: Connection) -> None:
 def _admit_session_conn(conn: Connection, settings: Settings, client: str) -> datetime:
     _lock_admission(conn)
     now = clock.now()
-    minute = clock.iso(now.replace(second=0, microsecond=0))
-    hour = clock.iso(now.replace(minute=0, second=0, microsecond=0))
+    minute_start = now.replace(second=0, microsecond=0)
+    hour_start = now.replace(minute=0, second=0, microsecond=0)
+    minute = clock.iso(minute_start)
+    hour = clock.iso(hour_start)
     who = token_digest(client)[:16]
     # Places are held for hours, so one client that never stops asking gets an eighth of the hour's admissions.
     share = max(settings.sessions_per_hour // 8, settings.session_creation_per_minute)
-    windows = ((f"session:client:{who}", minute, settings.session_creation_per_minute, "per minute from this client"),
-               (f"session:client-hour:{who}", hour, share, "per hour from this client"),
-               ("session:all", hour, settings.sessions_per_hour, "per hour"))
-    for bucket, start, limit, label in windows:
+    next_minute, next_hour = minute_start + timedelta(minutes=1), hour_start + timedelta(hours=1)
+    windows = ((f"session:client:{who}", minute, next_minute, settings.session_creation_per_minute, "client", "per minute from this client"),
+               (f"session:client-hour:{who}", hour, next_hour, share, "client", "per hour from this client"),
+               ("session:all", hour, next_hour, settings.sessions_per_hour, "all", "per hour"))
+    for bucket, start, end, limit, scope, label in windows:
+        retry_after = max(1, math.ceil((end - now).total_seconds()))
+        details = {"limit": limit, "scope": scope, "retry_after_seconds": retry_after}
         if limit <= 0:
-            raise RateLimited(f"too many new sessions {label}; try again shortly", details={"limit": limit})
+            raise RateLimited(f"too many new sessions {label}; try again shortly", details=details)
         execute(conn, """INSERT INTO rate_window (bucket, window_start, hits) VALUES (:b, :w, 1)
                          ON CONFLICT (bucket, window_start) DO UPDATE SET hits = rate_window.hits + 1""", b=bucket, w=start)
         if one(conn, "SELECT hits FROM rate_window WHERE bucket = :b AND window_start = :w", b=bucket, w=start)["hits"] > limit:
-            raise RateLimited(f"too many new sessions {label}; try again shortly", details={"limit": limit})
+            raise RateLimited(f"too many new sessions {label}; try again shortly", details=details)
     active = one(conn, "SELECT COUNT(*) AS n FROM demo_session WHERE expires_at > :n AND ended_at IS NULL", n=clock.iso(now))["n"]
     if active >= settings.max_active_sessions:
         raise RateLimited("the sandbox is at its session capacity; try again later", code="SESSION_CAPACITY",
-                          details={"limit": settings.max_active_sessions})
+                          details={"limit": settings.max_active_sessions, "scope": "all"})
     return now
 
 

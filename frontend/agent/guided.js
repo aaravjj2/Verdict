@@ -118,20 +118,41 @@ export function buildAnswer(capability, data) {
         };
       }
       const checked = findings.length;
-      const failedCount = findings.filter((f) => f && f.status === "FAIL").length;
-      const unknownCount = findings.filter((f) => f && f.status === "UNKNOWN").length;
+      const problems = findings.filter((f) => f && (f.status === "FAIL" || f.status === "UNKNOWN"));
+      const failedCount = problems.filter((f) => f.status === "FAIL").length;
+      const unknownCount = problems.filter((f) => f.status === "UNKNOWN").length;
       const problemCount = failedCount + unknownCount;
       const blocking = findings.filter((f) => f && Boolean(f.blocking));
-      const items = blocking.map((f) => {
+      const formatFinding = (f) => {
         const id = f.rule_id ? String(f.rule_id) : "UNKNOWN_RULE";
         const statusWord = f.status === "UNKNOWN" ? "could not be confirmed" : "failed";
         return `${describeRule(id)} (${id}) — ${statusWord}`;
-      });
+      };
+      const lead = `${problemCount} of ${checked} ${plural(checked, "check", "checks")} failed or are unknown (${failedCount} failed, ${unknownCount} unknown).`;
+      if (blocking.length > 0) {
+        return {
+          lead,
+          metrics: [],
+          items: blocking.map(formatFinding),
+          note: `${blocking.length} blocking ${plural(blocking.length, "finding", "findings")}:`,
+        };
+      }
+      if (problemCount === 0) {
+        return { lead, metrics: [], items: [], note: "No blocking findings." };
+      }
+      const isCovered = (f) => f.status === "FAIL" && !f.blocking && /^TRID_/.test(String(f.rule_id || ""));
+      const coveredCount = problems.filter(isCovered).length;
+      const uncovered = problems.filter((f) => !isCovered(f));
+      const note = uncovered.length === 0
+        ? `The recorded credit covers ${plural(coveredCount, "it", "them")}. Nothing holds the case.`
+        : coveredCount > 0
+          ? `The recorded credit covers ${coveredCount} of them. Nothing holds the case. Not covered by the credit:`
+          : "Nothing holds the case. Not covered by the credit:";
       return {
-        lead: `${problemCount} of ${checked} ${plural(checked, "check", "checks")} failed or are unknown (${failedCount} failed, ${unknownCount} unknown).`,
+        lead,
         metrics: [],
-        items,
-        note: blocking.length === 0 ? "No blocking findings." : `${blocking.length} blocking ${plural(blocking.length, "finding", "findings")}:`,
+        items: uncovered.map(formatFinding),
+        note,
       };
     }
 
@@ -380,6 +401,13 @@ export async function initGuidedCheck() {
     status.dataset.state = state;
   };
 
+  // aria-disabled, not disabled: the focused button must keep the focus while it runs.
+  const setRunning = (on) => {
+    running = on;
+    if (on) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
+  };
+
   const resetAll = (caseRef) => {
     for (const cap of READ_CAPABILITIES) {
       resetStep(stepEls.get(cap), cap, caseRef);
@@ -390,7 +418,7 @@ export async function initGuidedCheck() {
 
   select.addEventListener("change", () => {
     runToken += 1;
-    running = false;
+    setRunning(false);
     const ref = currentCase();
     resetAll(ref);
     if (ref) {
@@ -407,8 +435,7 @@ export async function initGuidedCheck() {
     if (!caseRef || running) return;
 
     const myRun = ++runToken;
-    running = true;
-    button.disabled = true;
+    setRunning(true);
     resetAll(caseRef);
 
     for (let i = 0; i < READ_CAPABILITIES.length; i += 1) {
@@ -432,8 +459,7 @@ export async function initGuidedCheck() {
           msg.textContent = error?.message || "The request failed.";
           answer.replaceChildren(msg);
         }
-        running = false;
-        button.disabled = false;
+        setRunning(false);
         setStatus(`Stopped at step ${i + 1} of ${READ_CAPABILITIES.length} (${cap}): ${error?.message || "request failed"}.`, "error");
         return;
       }
@@ -446,8 +472,7 @@ export async function initGuidedCheck() {
     }
 
     if (myRun !== runToken) return;
-    running = false;
-    button.disabled = false;
+    setRunning(false);
     setStatus(`All ${READ_CAPABILITIES.length} read-only checks finished for ${caseRef}.`, "done");
   });
 

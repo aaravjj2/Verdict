@@ -10,7 +10,7 @@ import { actionLabel } from "./presentation.js";
  * the sentence that explains the server's next step. */
 const NEXT = {
   ENTER_LOAN_ESTIMATE: "Record the agreed terms and the estimate that will be the tolerance baseline.",
-  UPLOAD_ARTIFACT: "The previous upload was refused. Upload the lender's current disclosure for this case.",
+  UPLOAD_ARTIFACT: "The previous upload was not accepted. Upload the lender's current disclosure for this case.",
   UPLOAD_CLOSING_DISCLOSURE: "The estimate is on the case. Intake the lender's disclosure and let the server process it.",
   RUN_EVALUATION: "Ask the server to compare the Closing Disclosure against the Loan Estimate.",
   REQUEST_EVIDENCE: "Ask a counterparty to confirm only the fields this case permits.",
@@ -72,6 +72,15 @@ export function disclosureGate(loan = {}) {
     : loan.snapshot?.disclosures?.cd ? "APPLIED" : null;
   const held = loan.readiness === "HELD" && String(loan.readiness_reason || "") === DISCLOSURE_HOLD_REASON;
   return { attempt, record, held, refused: Boolean(attempt && !["APPLIED", "PARSED"].includes(attempt)) };
+}
+
+export function noCheckReason(loan = {}) {
+  if (loan.readiness === "COMPARISON_ONLY") return "This case has no current check: it only compares documents, so there is no review to download.";
+  const why = loan.readiness === "HELD" && loan.readiness_reason === DISCLOSURE_HOLD_REASON
+    ? ["The latest Closing Disclosure upload has not been accepted, so the case is held.", ...(loan.workflow?.disclosure_reasons || [])].join(" ")
+      + " The Documents tab shows what to send."
+    : `No check has been run on version ${loan.version}. Run the check, then download the review.`;
+  return `This case has no current check. ${why}`;
 }
 
 export function journeySteps(loan = {}, evaluation = null, proposals = []) {

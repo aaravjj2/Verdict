@@ -2,13 +2,14 @@
  * case's chain, verify it with the server, read decisions and evidence. */
 import {
   api, comp, esc, can, loanBundle, optional, money, plainMoney, shortDate, dateTime, titleCase,
-  badge, toneFor, paint, skeleton, errorNotice, wireRetry, notice, plural, statusBadge, loading, busy, actorName,
+  badge, toneFor, paint, skeleton, errorNotice, wireRetry, notice, plural, statusBadge, loading, busy, actorName, showing,
 } from "../core.js";
 import { taskName, eventTitle } from "../presentation.js";
 
 const state = { q: "", selected: null };
 
-export async function viewActivity() {
+export async function viewActivity(chose = false) {
+  if (!showing("activity")) return;
   paint(skeleton(5));
   try {
     const [loansPage, dashboard] = await Promise.all([
@@ -20,12 +21,27 @@ export async function viewActivity() {
     if (state.selected && !loans.some((loan) => loan.loan_id === state.selected)) state.selected = null;
     let detail = null;
     if (state.selected) detail = await loanBundle(state.selected).catch(optional(null));
+    if (!showing("activity")) return;
     paint(comp === "ledger" ? ledger(loans, dashboard, detail) : instrument(loans, dashboard, detail));
     wire();
+    if (chose) showRecord();
   } catch (error) {
+    if (!showing("activity")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewActivity());
   }
+}
+
+/* Focus the chosen case's record. Scroll to it only where it is stacked with the list, not beside it. */
+function showRecord() {
+  const heading = document.querySelector(".record__head h2");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  const record = document.querySelector(".record").getBoundingClientRect();
+  const list = document.querySelector(".audit-list").getBoundingClientRect();
+  if (record.left >= list.right) return;
+  heading.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 function searchBar(ledger = false) {
@@ -42,7 +58,7 @@ function caseList(loans, ledger = false) {
   return `<div class="audit-list${ledger ? " audit-list--l" : ""}" role="group" aria-label="Cases">
     ${loans.map((loan) => `<button type="button" class="audit-item${loan.loan_id === state.selected ? " is-selected" : ""}" data-case="${esc(loan.loan_id)}" aria-pressed="${loan.loan_id === state.selected}">
       <span class="audit-item__ref">${esc(loan.external_ref || "Case")}</span>
-      <span class="audit-item__meta">v${esc(loan.version)} · ${esc(shortDate(loan.closing_date))}</span>
+      <span class="audit-item__meta">v${esc(loan.version)}${loan.readiness === "COMPARISON_ONLY" ? "" : ` · ${esc(shortDate(loan.closing_date))}`}</span>
       <span class="audit-item__state">${statusBadge(loan.readiness)}</span>
     </button>`).join("")}
   </div>`;
@@ -97,24 +113,24 @@ function overviewRecord(dashboard, loans, ledger = false) {
   </${ledger ? "div" : "section"}>`;
 }
 
-function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger = false) {
+function record({ loan, evaluation, findings, tasks, proposals, audit, actorNames }, ledger = false) {
   const events = [...audit].sort((a, b) => Number(b.seq) - Number(a.seq));
   const decisions = proposals.filter((proposal) => ["APPROVED", "REJECTED"].includes(proposal.status));
   return `<article class="record${ledger ? " record--l" : ""}">
     <header class="record__head">
       <div><p class="kicker">Case record</p><h2>${esc(loan.external_ref || "Case")}</h2>
-        <p class="fine">${esc(titleCase(loan.product_type || ""))} · closing ${esc(shortDate(loan.closing_date))} · version ${esc(loan.version)}</p></div>
+        <p class="fine">${loan.readiness === "COMPARISON_ONLY" ? "Document comparison" : `${esc(titleCase(loan.product_type || ""))} · closing ${esc(shortDate(loan.closing_date))}`} · version ${esc(loan.version)}</p></div>
       <div class="record__state">${statusBadge(loan.readiness)}
         <button class="btn" type="button" data-verify="${esc(loan.loan_id)}">Verify chain</button></div>
     </header>
     <div id="verify-output" role="status" aria-live="polite"></div>
 
-    <div class="record__grid">
+    ${loan.readiness === "COMPARISON_ONLY" ? "" : `<div class="record__grid">
       <section>
         <p class="panel__k">Decision history</p>
         ${decisions.length ? decisions.map((proposal) => `<div class="decision">
           <p><strong>${esc(titleCase(proposal.status))}</strong> · ${esc(titleCase(proposal.action_type))} · v${esc(proposal.expected_version)}</p>
-          <p class="fine">${esc(proposal.status_reason || "no reason code")} · ${esc(proposal.intent?.proposed_by || "proposer not reported")}</p>
+          <p class="fine">${esc(proposal.status_reason || "no reason code")} · ${esc(actorName(proposal.intent?.proposed_by, "proposer not reported", actorNames))}</p>
           <p class="fine">${esc(proposal.intent?.reason || "")}</p>
         </div>`).join("") : `<p class="quiet">No decision recorded on this case.</p>`}
       </section>
@@ -134,18 +150,24 @@ function record({ loan, evaluation, findings, tasks, proposals, audit }, ledger 
           <p class="fine">${esc(plural((task.submissions || []).length, "submission"))} · expires ${esc(shortDate(task.expires_at))}</p>
         </div>`).join("") : `<p class="quiet">No counterparty request on this case.</p>`}
       </section>
-    </div>
+    </div>`}
 
     <section class="record__timeline">
       <p class="panel__k">Audit chain · ${esc(plural(events.length, "event"))}</p>
       ${events.length ? `<ol class="timeline">${events.map((event) => `<li>
         <div class="timeline__meta"><span class="mono">#${esc(event.seq)}</span><time>${esc(dateTime(event.occurred_at_utc || event.occurred_at))}</time></div>
         <div class="timeline__body"><h3>${esc(eventTitle(event.event_type))}</h3>
-          <p class="fine">${esc(actorName(event.actor_ref, "Server"))}${event.loan_version == null ? "" : ` · loan version ${esc(event.loan_version)}`}</p>
+          <p class="fine">${esc(actorName(event.actor_ref, "Server", actorNames))}${event.loan_version == null ? "" : ` · loan version ${esc(event.loan_version)}`}</p>
           <details class="tech"><summary>Receipt</summary><pre>${esc(JSON.stringify(event, null, 2))}</pre></details></div>
       </li>`).join("")}</ol>` : `<p class="quiet">No events.</p>`}
     </section>
   </article>`;
+}
+
+/* A search redraws the whole screen: the focus goes back to the search box. */
+async function search() {
+  await viewActivity();
+  if (showing("activity") && document.activeElement === document.body) document.querySelector('[data-search] [name="q"]')?.focus();
 }
 
 function wire() {
@@ -153,10 +175,10 @@ function wire() {
     event.preventDefault();
     state.q = event.target.querySelector('[name="q"]').value.trim();
     state.selected = null;
-    viewActivity();
+    search();
   });
   document.querySelector("[data-clear]")?.addEventListener("click", () => {
-    state.q = ""; state.selected = null; viewActivity();
+    state.q = ""; state.selected = null; search();
   });
   // The list was drawn again: bring the chosen case back into its view without moving the page.
   const list = document.querySelector(".audit-index .audit-list");
@@ -165,7 +187,7 @@ function wire() {
   document.querySelectorAll("[data-case]").forEach((button) => {
     button.addEventListener("click", () => {
       state.selected = button.dataset.case;
-      viewActivity();
+      viewActivity(true);
     });
   });
   document.querySelector("[data-verify]")?.addEventListener("click", async (event) => {

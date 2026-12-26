@@ -1,16 +1,20 @@
 """Create and edit a synthetic closing draft through immutable loan versions."""
 
+from decimal import Decimal
+
 from sqlalchemy import Connection
 from sqlalchemy.exc import IntegrityError
 
+from ..arbiter.rules import payment_problem
 from ..arbiter.types import InputError, normalize_disclosure
 from ..canonical import DOMAIN_REQUEST, domain_hash
 from ..contracts import LoanCreate, LoanDraftUpdate
 from ..db import clock, execute, new_id, one
 from ..errors import Conflict, Forbidden, Invalid
 from ..policy.firewall import authorize, authorize_loan
+from ..policy import rule_pack as packs
 from . import audit, idempotency
-from .loans import DEMO_DRAFT_RUN, Ctx, create_loan, get_loan_row, get_version, latest_disclosure, loan_view, lock_loan, new_version, snapshot_hash
+from .loans import DEMO_DRAFT_RUN, Ctx, create_loan, get_loan_row, get_version, latest_disclosure, loan_view, lock_loan, new_version, require_closing, snapshot_hash
 
 
 def _estimate(estimate, closing_date: str):
@@ -22,6 +26,19 @@ def _estimate(estimate, closing_date: str):
         return normalize_disclosure(estimate.model_dump())
     except InputError as exc:
         raise Invalid(str(exc), code="INVALID_ESTIMATE") from exc
+
+
+def _require_rules(conn: Connection, closing_date: str) -> None:
+    """A closing that no rule pack covers could never be checked, so the case is refused before it exists."""
+    if packs.select_pack(conn, "FIXED_RATE_PURCHASE", closing_date) is None:
+        raise Invalid(f"No rules cover a closing on {closing_date}. The earliest closing date that can be checked is "
+                      f"{packs.earliest_date(conn, 'FIXED_RATE_PURCHASE')}.", code="CLOSING_DATE_UNSUPPORTED")
+
+
+def _require_repaying_payment(terms) -> None:
+    problem = payment_problem(terms.principal_minor, Decimal(terms.note_rate_pct), terms.payment_minor, terms.term_months)
+    if problem:
+        raise Invalid(problem, code="PAYMENT_DOES_NOT_REPAY")
 
 
 def _response(conn: Connection, ctx: Ctx, loan_id: str) -> dict:
@@ -41,10 +58,14 @@ def create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
 
 
 def _create_digest(request: LoanCreate) -> str:
-    return domain_hash(DOMAIN_REQUEST, {"route": "loans.create", "body": request.model_dump()})
+    body = request.model_dump()
+    if request.purpose == "CLOSING":
+        del body["purpose"]  # keeps the digest of requests stored before the field existed
+    return domain_hash(DOMAIN_REQUEST, {"route": "loans.create", "body": body})
 
 
 def _require_active_demo_session(conn: Connection, ctx: Ctx) -> None:
+    idempotency.lock_caller(conn, ctx)
     session = one(conn, """SELECT expires_at, ended_at FROM demo_session WHERE tenant_id = :t"""
                   + ctx.db.for_update(), t=ctx.tenant_id)
     if session is None or session["ended_at"] is not None or session["expires_at"] <= clock.iso():
@@ -64,7 +85,9 @@ def _create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
         prior = idempotency.lookup(conn, ctx, key, digest)
         if prior:
             return prior
-        one(conn, "SELECT tenant_id FROM tenant WHERE tenant_id = :t" + ctx.db.for_update(), t=ctx.tenant_id)
+        if request.purpose == "CLOSING":  # a comparison case is never checked
+            _require_rules(conn, request.terms.closing_date)
+            _require_repaying_payment(request.terms)
         if one(conn, "SELECT 1 FROM loan WHERE tenant_id = :t AND external_ref = :r",
                t=ctx.tenant_id, r=request.external_ref):
             raise Conflict("a loan with this reference already exists", code="LOAN_REF_EXISTS")
@@ -79,7 +102,8 @@ def _create(ctx: Ctx, request: LoanCreate, key: str) -> tuple[int, dict]:
             "insurance_requirement": {"required": True, "minimum_coverage_basis": "PRINCIPAL"},
             "evidence": {},
         }
-        create_loan(conn, ctx, snapshot, DEMO_DRAFT_RUN if ctx.settings.demo_mode else "workspace")
+        create_loan(conn, ctx, snapshot, DEMO_DRAFT_RUN if ctx.settings.demo_mode else "workspace",
+                    purpose=request.purpose)
         result = _response(conn, ctx, loan_id)
         idempotency.store(conn, ctx, key, "loans.create", digest, 201, result)
     return 201, result
@@ -107,6 +131,7 @@ def _update(ctx: Ctx, loan_id: str, request: LoanDraftUpdate, key: str) -> tuple
         if prior:
             return prior
         row = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
+        require_closing(row)
         if ctx.settings.demo_mode and row["run_id"] != DEMO_DRAFT_RUN:
             raise Forbidden("the demo sample terms are fixed", code="DEMO_SAMPLE_FIXED")
         version = row["current_version"]
@@ -117,6 +142,8 @@ def _update(ctx: Ctx, loan_id: str, request: LoanDraftUpdate, key: str) -> tuple
         if snapshot["disclosures"].get("cd") is not None or latest_disclosure(conn, ctx.tenant_id, loan_id):
             raise Conflict("draft terms are locked after a Closing Disclosure is received", code="DRAFT_LOCKED")
         if request.terms is not None:
+            _require_rules(conn, request.terms.closing_date)
+            _require_repaying_payment(request.terms)
             snapshot["loan"].update(request.terms.model_dump())
         closing_date = snapshot["loan"]["closing_date"]
         if request.loan_estimate is not None:

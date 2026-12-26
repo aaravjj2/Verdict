@@ -9,7 +9,10 @@ calls, so a same-origin relay is the only way to use them without weakening the 
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
+import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -24,7 +27,50 @@ from ..services.loans import Ctx
 
 MAX_RELAY_BODY = 512 * 1024
 MAX_RELAY_RESPONSE = 4 * 1024 * 1024
+TOTAL_SECONDS = 60
+_SLOTS = threading.BoundedSemaphore(8)
 SUFFIX = {"models": "/models", "chat/completions": "/chat/completions"}
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("relay deadline exceeded")
+    return left
+
+
+def _set_timeout(fp, timeout: float) -> None:
+    raw = getattr(getattr(fp, "fp", None), "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        sock.settimeout(timeout)
+
+
+def _read_limited(fp, limit: int, deadline: float) -> bytes:
+    buf = bytearray()
+    reader = getattr(fp, "read1", fp.read)
+    while True:
+        _set_timeout(fp, _remaining(deadline))
+        chunk = reader(min(65536, limit + 1 - len(buf)))
+        if not chunk:
+            return bytes(buf)
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise _TooLarge()
+
+
+def _reject_constant(token: str):
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
+def _parse_json(payload: bytes, default: dict):
+    if not payload:
+        return default
+    return json.loads(payload, parse_constant=_reject_constant)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -46,27 +92,59 @@ def _target(base: str, allowed: tuple[str, ...], suffix: str) -> str:
 
 
 def _forward(method: str, url: str, authorization: str, body: bytes | None) -> JSONResponse:
-    headers = {"Authorization": authorization, "Accept": "application/json", "User-Agent": "Verdict-model-relay/1"}
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=body, method=method, headers=headers)
-    opener = urllib.request.build_opener(_NoRedirect)
+    if not _SLOTS.acquire(blocking=False):
+        return JSONResponse({"error": {"message": "too many relay requests in flight"}}, status_code=429)
     try:
-        with opener.open(request, timeout=60) as response:
-            payload = response.read(MAX_RELAY_RESPONSE + 1)
-            if len(payload) > MAX_RELAY_RESPONSE:
-                return JSONResponse({"error": {"message": "provider response too large"}}, status_code=502)
-            return JSONResponse(json.loads(payload) if payload else {}, status_code=response.status)
-    except urllib.error.HTTPError as exc:
-        payload = exc.read(MAX_RELAY_RESPONSE)
+        headers = {"Authorization": authorization, "Accept": "application/json", "User-Agent": "Verdict-model-relay/1"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=body, method=method, headers=headers)
+        opener = urllib.request.build_opener(_NoRedirect)
+        deadline = time.monotonic() + TOTAL_SECONDS
         try:
-            parsed = json.loads(payload) if payload else {"error": {"message": "provider error"}}
+            with opener.open(request, timeout=_remaining(deadline)) as response:
+                try:
+                    payload = _read_limited(response, MAX_RELAY_RESPONSE, deadline)
+                except _TooLarge:
+                    return JSONResponse({"error": {"message": "provider response too large"}}, status_code=502)
+                except TimeoutError:
+                    return JSONResponse({"error": {"message": "provider timed out"}}, status_code=504)
+                except (http.client.IncompleteRead, OSError):
+                    return JSONResponse({"error": {"message": "provider returned an incomplete response"}}, status_code=502)
+                try:
+                    parsed = _parse_json(payload, {})
+                    return JSONResponse(parsed, status_code=response.status)
+                except (ValueError, TypeError):
+                    return JSONResponse({"error": {"message": "provider returned invalid JSON"}}, status_code=502)
+        except urllib.error.HTTPError as exc:
+            status = exc.code if 400 <= exc.code < 600 else 502
+            with exc:
+                if exc.fp is None:
+                    return JSONResponse({"error": {"message": "provider error"}}, status_code=status)
+                try:
+                    payload = _read_limited(exc.fp, MAX_RELAY_RESPONSE, deadline)
+                except _TooLarge:
+                    return JSONResponse({"error": {"message": "provider response too large"}}, status_code=502)
+                except TimeoutError:
+                    return JSONResponse({"error": {"message": "provider timed out"}}, status_code=504)
+                except (http.client.IncompleteRead, OSError):
+                    return JSONResponse({"error": {"message": "provider returned an incomplete error"}}, status_code=status)
+            try:
+                parsed = _parse_json(payload, {"error": {"message": "provider error"}})
+                # A provider error body is untrusted; never add the key or local details to it.
+                return JSONResponse(parsed, status_code=status)
+            except (ValueError, TypeError):
+                return JSONResponse({"error": {"message": "provider returned a non-JSON error"}}, status_code=status)
+        except TimeoutError:
+            return JSONResponse({"error": {"message": "provider timed out"}}, status_code=504)
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                return JSONResponse({"error": {"message": "provider timed out"}}, status_code=504)
+            return JSONResponse({"error": {"message": "provider unreachable from this server"}}, status_code=502)
         except Exception:
-            parsed = {"error": {"message": "provider returned a non-JSON error"}}
-        # A provider error body is untrusted; never add the key or local details to it.
-        return JSONResponse(parsed, status_code=exc.code if 400 <= exc.code < 600 else 502)
-    except Exception:
-        return JSONResponse({"error": {"message": "provider unreachable from this server"}}, status_code=502)
+            return JSONResponse({"error": {"message": "provider unreachable from this server"}}, status_code=502)
+    finally:
+        _SLOTS.release()
 
 
 def _key(provider_key: str | None) -> str:
@@ -101,4 +179,4 @@ def router(ctx):
     return routes
 
 
-__all__ = ["router", "MAX_RELAY_BODY"]
+__all__ = ["router", "MAX_RELAY_BODY", "TOTAL_SECONDS"]

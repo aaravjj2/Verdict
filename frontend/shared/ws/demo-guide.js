@@ -6,7 +6,7 @@
  * next step is a correction, the server's correction preview) to say what is wrong, why the case is
  * held, who acts next, what evidence is outstanding, which amounts are affected and what the next
  * step changes. It computes nothing: every figure is the server's. */
-import { api, apiOrigin } from "../../lib/api.js";
+import { api, apiOrigin, apartFromScreen as own } from "../../lib/api.js";
 import { badge, canLoans, esc, findingHeadline, isPeer, me, plainMoney, readinessLabel, sheet, shortDate, toneFor } from "./core.js";
 import { nextActionView, stageCopy } from "./guidance.js";
 import { actionLabel, changesTable, taskName } from "./presentation.js";
@@ -51,15 +51,15 @@ function routeFor(item) {
 
 /* A failed read rejects: fillLive then says the case could not be read, instead of reporting an empty record. */
 async function readCase(item) {
-  const loan = await api.loan(item.loan_id);
+  const loan = await own(() => api.loan(item.loan_id));
   const workflow = loan.workflow || {};
-  const [evaluation, tasks, proposals] = await Promise.all([
+  const [evaluation, tasks, proposals] = await own(() => Promise.all([
     loan.latest_evaluation_id ? api.evaluation(loan.latest_evaluation_id) : null,
     api.tasks(item.loan_id).then((page) => page.items || []),
     api.proposals(item.loan_id).then((page) => page.items || []),
-  ]);
+  ]));
   const preview = workflow.next_action_for_role === "PROPOSE_CORRECTION"
-    ? await api.correctionPreview(item.loan_id) : null;
+    ? await own(() => api.correctionPreview(item.loan_id)) : null;
   return { loan, workflow, evaluation, tasks, proposals, preview };
 }
 

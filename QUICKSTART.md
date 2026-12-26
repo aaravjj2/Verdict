@@ -1,7 +1,7 @@
 # Quickstart
 
-Everything below runs on the loopback interface with a disposable SQLite database. No network access,
-no paid service and no external account is involved.
+After the install, everything below runs on the loopback interface with a disposable SQLite database. No
+paid service and no external account is involved.
 
 ## 1 · Install
 
@@ -14,16 +14,20 @@ uv sync --locked          # Python 3.13 + the exact locked dependency set (dev g
 
 ## Hosted coding environments
 
-A hosted Codex/Agentplace workspace may be a sparse checkout. Dependency installation does not restore
-omitted repository paths. Check the paths required by a test before interpreting its result: in this
-workspace, `tests/js/interop.test.mjs` and some manifest checks require `peers/hazard_insurance/`, which
-was absent. Those tests stop with `ENOENT`; do not create placeholder files to make them appear green.
-Run the full test and acceptance suites only from a complete checkout with the documented browser
-runtime. In a hosted session, browser interaction and screenshots must use the host-managed browser.
-After a VM restart, re-check that Python 3.13, `uv`, the repository and its venv are still present; a
-shell/cache path from an earlier session is not a durable project dependency.
+A hosted Codex/Agentplace workspace may be a sparse checkout that holds only part of this repository.
+`uv sync --locked` reproduces the Python dependencies, but not omitted files or a browser runtime.
+Check the paths a test needs before you read its result. For example, `tests/js/interop.test.mjs` reads
+`peers/hazard_insurance/`, which is part of the repository. A checkout that omits it stops with `ENOENT`
+before testing behavior. That is an incomplete checkout, not a pass and not an application defect; do not
+create placeholder files. The sparse clone in the [README](README.md) leaves out `evidence/` and
+`frontend/v3-performance/`; the full test suite needs a complete clone.
 
-For reproducibility, keep the checkout on the intended base revision, run `uv sync --locked`, then run
+Run the full test and acceptance suites only from a complete checkout with the documented browser
+runtime. In a hosted session, use the host-managed browser for interaction and screenshots rather than
+installing a local one. After a VM restart, check again that Python 3.13, `uv`, the repository and its
+venv are still present; a shell or cache path from an earlier session is not a durable dependency.
+
+To reproduce a result, keep the checkout on the intended base revision, run `uv sync --locked`, then run
 `uv run pytest`, `node --test tests/js/*.test.mjs`, `uv run python tools/export_openapi.py --check`
 and `uv run --with playwright python tools/verify_release.py` where a browser is available (PORTABILITY.md §2). Record
 missing-path or browser-runtime blockers separately from product test failures.

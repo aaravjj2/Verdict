@@ -60,8 +60,10 @@ def test_partners_name_the_lender_they_were_started_for():
     try:
         assert set(env) == set(SETTINGS)
         for name in ("INSURANCE_ORIGIN", "TITLE_ORIGIN"):
-            answer = httpx.get(f"{env[name]}/bridge/bridge-actions.js", trust_env=False)
-            assert answer.status_code == 200 and "http://127.0.0.1:8123" in answer.text and ":8010" not in answer.text
+            writer = httpx.get(f"{env[name]}/bridge/write-window.js", trust_env=False)
+            assert writer.status_code == 200 and "http://127.0.0.1:8123" in writer.text and ":8010" not in writer.text
+            reader = httpx.get(f"{env[name]}/bridge/bridge-actions.js", trust_env=False)
+            assert reader.status_code == 200 and '["*"]' in reader.text and ":8010" not in reader.text
         lender = Path(env["FRONTEND_OVERLAY_DIR"])
         text = "".join(p.read_text() for p in lender.rglob("*.json"))
         assert env["INSURANCE_ORIGIN"] in text and env["TITLE_ORIGIN"] in text

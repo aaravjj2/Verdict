@@ -37,6 +37,14 @@ export function strictNetworkErrors(network, entry, manifest) {
   return errors;
 }
 
+/** Whether `url` goes to the chosen AI provider: the same origin, and a path at or below its base address. */
+export function isProviderUrl(url, base) {
+  try {
+    const target = new URL(url), root = new URL(base);
+    return target.origin === root.origin && `${target.pathname}/`.startsWith(`${root.pathname.replace(/\/+$/, "")}/`);
+  } catch { return false; }
+}
+
 export const SpecGuard = {
   /** Make the runtime's compile step, which every top and partner network passes through, strict. */
   guardCompile(Engine) {

@@ -86,7 +86,8 @@ def test_production_configuration_is_accepted_only_when_complete(tmp_path):
 
 def test_environment_parsing_validates_at_startup(monkeypatch, tmp_path):
     for k in ("APP_ENV", "PUBLIC_ORIGIN", "TITLE_ORIGIN", "INSURANCE_ORIGIN", "TRUSTED_HOSTS", "VIEW_URL_SECRET", "STATIC_DEMO_TOKENS",
-              "CORS_ORIGINS", "MODEL_ROUTER_ORIGINS", "PARTNER_ORIGINS", "HSTS", "CSP_MODE"):
+              "CORS_ORIGINS", "MODEL_ROUTER_ORIGINS", "PARTNER_ORIGINS", "HSTS", "CSP_MODE",
+              "DEMO_MODE", "SHOWCASE_MODE", "SYNTHETIC_DEMO_MANIFEST"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'x.db'}")
     local = Settings.from_env()
@@ -256,6 +257,26 @@ def test_each_session_has_resource_quotas_and_the_local_tenant_does_not(env):
         assert c.post("/v1/agent-runs", headers=CLOSER, json=body).status_code == 201
 
 
+def test_a_session_cannot_fill_the_transaction_workspace(env):
+    c = client_for(env, max_records_per_tenant=1)
+    who, loan = session_closer(c), "/v1/loans/loan-demo-001"
+
+    def full(path, body):
+        first, second = (c.post(loan + path, headers=who, json=body) for _ in range(2))
+        assert first.status_code == 201, first.text
+        assert second.status_code == 429 and second.json()["code"] == "QUOTA_EXCEEDED", second.text
+        return first.json()
+
+    full("/offers", {"lender_name": "Acme", "external_ref": "O-1", "note_rate_pct": "6.500", "principal_minor": 40000000,
+                     "term_months": 360, "monthly_payment_minor": 252827})
+    question = full("/questions", {"explanation": "x", "question_text": "y?"})
+    full(f"/questions/{question['question_id']}/explanations", {"explanation_text": "x"})
+    sample = c.get("/v1/demo/samples/scenario-a-closing-disclosure", headers=who).json()
+    artifact = c.post(loan + "/artifacts", headers=who, json={"kind": "closing_disclosure", "mime": "application/json",
+                                                              "filename": "cd.json", "content_base64": sample["content_base64"]}).json()
+    full("/documents/history", {"artifact_id": artifact["artifact_id"], "document_kind": "closing_disclosure"})
+
+
 # ------------------------------------------------------------------ session retention
 
 
@@ -395,7 +416,8 @@ def test_rendered_origins_are_served_in_front_of_the_local_files(env, tmp_path):
     written = render.render(origins, out)
     render.verify(out)
     assert set(written["lender"]) == set(render.LENDER_FILES)
-    assert {"js/config.js", "bridge/bridge-actions.js", "bridge/write-window.js"} <= set(written["insurance"])
+    assert {"js/config.js", "bridge/write-window.js"} <= set(written["insurance"])
+    assert "bridge/bridge-actions.js" not in written["insurance"]
     c = client_for(env, serve_frontend=True, frontend_overlay_dir=out / "lender")
     peers_js = c.get("/workspace/js/peers.js").text
     assert "https://insurer.example.org" in peers_js and "localhost:8082" not in peers_js
@@ -403,6 +425,7 @@ def test_rendered_origins_are_served_in_front_of_the_local_files(env, tmp_path):
     assert "https://title.example.net" in json.dumps(manifest) and "[::1]:8083" not in json.dumps(manifest)
     agent = c.get("/agent/agent-manifest.json").json()
     assert agent["allowed_peers"] == ["https://insurer.example.org", "https://title.example.net"]
+    assert agent["actions"]["capabilities"] == "/v1/public/capabilities"
     desk = c.get("/agent/verdict_closing_desk.network.json").text
     assert "https://title.example.net/title_escrow_desk" in desk and "localhost:8082" not in desk
     assert c.get("/workspace/").status_code == 200  # everything else still comes from frontend/

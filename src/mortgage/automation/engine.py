@@ -15,6 +15,7 @@ step, so a retried confirmation after an interruption cannot write twice.
 from __future__ import annotations
 
 import dataclasses
+from datetime import timedelta
 from typing import Any
 
 from ..db import (
@@ -47,6 +48,7 @@ WAKE_EVENTS = ("evidence.received", "evaluation.completed", "commit.applied", "d
                "proposal.expired", "task.submitted", "task.validated", "task.rejected", "task.expired", "readiness.changed")
 # A run the worker resumed this often stops being resumed automatically; the closer can still continue it.
 MAX_WORKER_RESUMES = 25
+ERROR_BACKOFF_SECONDS = 30
 LAPSED = "This run's time to act has passed, or its authorization ended. What it already sent or proposed still stands."
 
 
@@ -384,15 +386,19 @@ def resume_as_authorizer(ctx: Ctx, run_id: str, body: dict[str, Any]) -> dict[st
 
 def due_for_resume(db: Database, limit: int = 50) -> list[dict[str, Any]]:
     """Waiting runs with a relevant loan event they have not seen, or that paused mid-way (PROGRESS)."""
-    now = clock.iso()
+    now_dt = clock.now()
+    now = clock.iso(now_dt)
+    retry_cutoff = clock.iso(now_dt - timedelta(seconds=ERROR_BACKOFF_SECONDS))
     states = ", ".join(f"'{s}'" for s in RESUMABLE)
     ended = ", ".join(f"'{s}'" for s in sorted(STOP_STATES))
     kinds = ", ".join(f"'{e}'" for e in WAKE_EVENTS)
     with db.read() as conn:
         rows = all_rows(conn, f"""SELECT s.tenant_id, s.run_id, s.loan_id, s.status, s.event_cursor, s.fence, s.resumes, r.agent_principal_id
             FROM automation_state s JOIN agent_run r ON r.tenant_id = s.tenant_id AND r.run_id = s.run_id
-            WHERE s.status IN ({states}) AND r.state NOT IN ({ended}) AND (s.lease_owner IS NULL OR s.lease_expires_at < :now)
-            ORDER BY s.updated_at LIMIT :n""", now=now, n=limit)
+            WHERE s.status IN ({states}) AND r.state NOT IN ({ended})
+              AND (s.lease_owner IS NULL OR s.lease_expires_at < :now)
+              AND (s.last_error IS NULL OR s.updated_at <= :retry_cutoff)
+            ORDER BY s.updated_at LIMIT :n""", now=now, retry_cutoff=retry_cutoff, n=limit)
         due = []
         for s in rows:
             if s["status"] != "PROGRESS":
@@ -460,15 +466,16 @@ def decisions(ctx: Ctx, run_id: str) -> dict[str, Any]:
         state = read_state(conn, ctx.tenant_id, run_id)
         # A paused run keeps its last state after its time is up. Nothing can continue it, so it is not reported as waiting.
         lapsed = False
-        if state is not None and not run["terminal"]:
+        stored = one(conn, "SELECT state FROM agent_run WHERE tenant_id = :t AND run_id = :r", t=ctx.tenant_id, r=run_id)
+        if state is not None and stored["state"] not in STOP_STATES:
             try:
                 sessions.run_principal(conn, ctx.tenant_id, run_id)
             except Unauthenticated:
                 lapsed = True
     durable = None
     if state is not None:
-        status = run["state"] if run["terminal"] else "AUTHORIZATION_ENDED" if lapsed else state["status"]
-        message = run["state_reason"] if run["terminal"] and run["state_reason"] else LAPSED if lapsed else state["message"]
+        status = "AUTHORIZATION_ENDED" if lapsed else run["state"] if run["terminal"] else state["status"]
+        message = LAPSED if lapsed else run["state_reason"] if run["terminal"] and run["state_reason"] else state["message"]
         over = run["terminal"] or lapsed
         durable = {"status": status, "message": message,
                    "pending": None if over else loads(state["pending_json"]),

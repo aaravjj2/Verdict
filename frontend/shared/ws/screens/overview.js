@@ -10,7 +10,7 @@ import {
   api, store, comp, esc, me, role, isAdmin, canCreateLoan, canDecide, can, canLoans,
   money, plainMoney, signedMoney, shortDate, dateTime, ago, titleCase, readinessLabel,
   badge, statusBadge, toneFor, paint, skeleton, errorNotice, wireRetry, plural,
-  findingHeadline, optional, roleName, actorName,
+  findingHeadline, optional, roleName, actorName, showing,
 } from "../core.js";
 
 import { comparePriority } from "./portfolio.js";
@@ -148,6 +148,7 @@ function emptyLedger() {
 
 async function adminOverview() {
   const members = await api.members();
+  if (!showing("overview")) return;
   const items = members.items || [];
   const active = items.filter((member) => member.active !== false);
   const byRole = active.reduce((acc, member) => { acc[member.role] = (acc[member.role] || 0) + 1; return acc; }, {});
@@ -243,6 +244,7 @@ const actions = () => me().actions || [];
 /* ── the daily workspace ────────────────────────────────────────────────── */
 
 export async function viewOverview() {
+  if (!showing("overview")) return;
   paint(skeleton(5));
   try {
     if (isAdmin()) return await adminOverview();
@@ -258,7 +260,7 @@ export async function viewOverview() {
       return;
     }
 
-    const focus = loans[0];
+    const focus = loans.find((loan) => loan.readiness !== "COMPARISON_ONLY");
     let focusDetail = null;
     if (focus) {
       const [loan, evaluation] = await Promise.all([
@@ -272,13 +274,19 @@ export async function viewOverview() {
       cure: focus,
       findings: focus ? findingsFor(dashboard, focus.loan_id) : [],
     };
+    if (!showing("overview")) return;
     paint(comp === "ledger" ? ledgerOverview(data) : instrumentOverview(data));
   } catch (error) {
+    if (!showing("overview")) return;
     console.error(error);
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewOverview());
   }
 }
+
+// A comparison case's closing date is a placeholder, and it is not a closing file.
+const closingDate = (loan) => loan.readiness === "COMPARISON_ONLY" ? "—" : esc(shortDate(loan.closing_date));
+const closingFiles = (dashboard) => (dashboard.loan_count || 0) - (dashboard.by_readiness?.COMPARISON_ONLY || 0);
 
 function queueRows(items, { ledger = false } = {}) {
   if (!items.length) {
@@ -316,7 +324,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
       <div>
         <p class="kicker">${esc(new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }))} · ${esc(orgName())}</p>
         <h1>${greeting()}, ${esc(firstName())}.</h1>
-        <p class="lede">${dashboard.loan_count ? `${plural(dashboard.loan_count, "closing file")} in view. ${held ? `${held} held.` : "No file is held."}` : "No closing files yet."} ${ready ? `${ready} awaiting external review.` : ""}</p>
+        <p class="lede">${closingFiles(dashboard) ? `${plural(closingFiles(dashboard), "closing file")} in view. ${held ? `${held} held.` : "No file is held."}` : "No closing files yet."} ${ready ? `${ready} awaiting external review.` : ""}</p>
       </div>
       <div class="i-head__act">
         ${canCreateLoan() ? `<a class="btn btn--primary" href="#/loans/new">New loan</a>` : ""}
@@ -384,7 +392,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
         <tbody>${loans.map((loan) => {
           return `<tr>
             <td data-label="Case"><a href="#/loans/${esc(loan.loan_id)}/examine">${esc(loan.external_ref || loan.loan_id)}</a></td>
-            <td data-label="Closing">${esc(shortDate(loan.closing_date))}</td>
+            <td data-label="Closing">${closingDate(loan)}</td>
             <td data-label="Status">${statusBadge(loan.readiness)}</td>
             <td data-label="Financial review" class="num">${caseAmounts(loan)}</td>
             <td data-label="Version" class="num">v${esc(loan.version)}</td></tr>`;
@@ -409,7 +417,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
   const shortfall = cure?.cure_shortfall_minor ?? evaluation?.amounts?.trid_cure_shortfall_minor;
   const statusPhrase = focusLoan?.readiness === "HELD" ? "held"
     : focusLoan?.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "ready for external review"
-      : focusLoan?.readiness === "REVIEW_READY" ? "awaiting independent confirmation"
+      : focusLoan?.readiness === "REVIEW_READY" ? "ready for independent confirmation"
         : "in preparation";
 
   return `<div class="page dash dash--l">
@@ -456,7 +464,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
       <aside class="l-col l-col--narrow">
         <div class="l-col__head"><h2>Marginalia</h2><span>Portfolio state</span></div>
         <dl class="l-margin">
-          <div><dt>Files in view</dt><dd>${esc(dashboard.loan_count ?? loans.length)}</dd></div>
+          <div><dt>Files in view</dt><dd>${esc(dashboard.loan_count == null ? loans.length : closingFiles(dashboard))}</dd></div>
           <div><dt>Held</dt><dd${held ? ' class="num--bad"' : ""}>${esc(held)}</dd></div>
           <div><dt>Ready for external review</dt><dd>${esc(ready)}</dd></div>
           <div><dt>Blocking findings</dt><dd>${esc(dashboard.open_blocking_finding_count || 0)}</dd></div>
@@ -475,7 +483,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
         <tbody>${loans.map((loan) => {
           return `<tr>
             <td data-label="Case"><a href="#/loans/${esc(loan.loan_id)}/examine">${esc(loan.external_ref || loan.loan_id)}</a></td>
-            <td data-label="Closing">${esc(shortDate(loan.closing_date))}</td>
+            <td data-label="Closing">${closingDate(loan)}</td>
             <td data-label="Status">${statusBadge(loan.readiness)}</td>
             <td data-label="Financial review" class="num">${caseAmounts(loan)}</td>
             <td data-label="Version" class="num">v${esc(loan.version)}</td>

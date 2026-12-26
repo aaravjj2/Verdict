@@ -1,5 +1,11 @@
 # Cognizant Open Agentic Web — Phase Two: Cross-Origin Peer Interoperability
 
+> **Note added 2026-12-25.** This is the record of 19 December; the text below is unchanged. Since then:
+> the work has been pushed to GitHub; the lender and both partner sites are deployed as a public demonstration
+> ([deploy/VERCEL.md](../deploy/VERCEL.md)); free AI models have been used with the partner sites through Kilo; and
+> the server has a relay (`/v1/model-relay`) that forwards a signed-in workspace user's model requests with their
+> own key. Current state: [README](../README.md) and [KNOWN-LIMITATIONS](../KNOWN-LIMITATIONS.md).
+
 Recorded 2026-12-19 on the public `main` base commit `323dcd2a98f2b04e89d9dc7fd927973d10e4f71d`.
 All data is synthetic. The Three.js experience, the landing page and the financial rules were not changed.
 

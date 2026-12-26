@@ -7,7 +7,7 @@ import {
   api, comp, esc, isPeer, can, role, shortDate, titleCase,
   badge, toneFor, paint, skeleton, loading, errorNotice, wireRetry, notice, toast,
   plural, busy, me, taskReceipt,
-  showTop, signInAgain,
+  showTop, signInAgain, showing, working, focusHeading,
 } from "../core.js";
 import { taskFields } from "../../../lib/contracts.js";
 import { comparePriority } from "./portfolio.js";
@@ -32,13 +32,15 @@ async function loadReceipts(task, submissionId = null) {
 
 export async function viewTasks() {
   if (isPeer()) return viewTask(null);
+  if (!showing("tasks")) return;
   paint(skeleton(4));
   try {
     const [queuePage, loansPage] = await Promise.all([
       api.queue({ mine: true, limit: 500 }),
       api.portfolio({ limit: 500 }),
     ]);
-    const loans = (loansPage.items || []).sort(comparePriority);
+    // A comparison case can hold no request.
+    const loans = (loansPage.items || []).filter(l => l.readiness !== "COMPARISON_ONLY").sort(comparePriority);
     const withRequests = loans.filter(l => l.open_task_count).concat(loans.filter(l => !l.open_task_count).slice(0, 8));
     const pages = await Promise.all(withRequests.map(loan => api.tasks(loan.loan_id)));
     const requests = pages.flatMap((page, index) => (page.items || []).map((task) => ({
@@ -49,8 +51,10 @@ export async function viewTasks() {
     const queue = (queuePage.items || []).filter(item => item.actionable_by_me);
     const order = new Map(loans.map((loan, i) => [loan.loan_id, i]));
     queue.sort((a, b) => (order.get(a.loan_id) ?? Infinity) - (order.get(b.loan_id) ?? Infinity));
+    if (!showing("tasks")) return;
     paint(comp === "ledger" ? ledger(requests, queue, withRequests.length) : instrument(requests, queue, withRequests.length));
   } catch (error) {
+    if (!showing("tasks")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
     wireRetry(() => viewTasks());
   }
@@ -59,7 +63,8 @@ export async function viewTasks() {
 function requestTable(requests, ledger = false) {
   if (!requests.length) {
     return `<div class="quiet quiet--box"><p>No evidence has been requested.</p>
-      <p class="fine">Open a case, select a finding, and request only what the counterparty can authoritatively confirm.</p>
+      <p class="fine">${can("task.create") ? "Open a case, select a finding, and request only what the counterparty can authoritatively confirm."
+        : "Requests appear here once a closing specialist sends one."}</p>
       <a class="btn" href="#/loans">Open a case</a></div>`;
   }
   return `<table class="dt${ledger ? " dt--l" : ""}">
@@ -75,7 +80,7 @@ function requestTable(requests, ledger = false) {
 
 function queueList(queue) {
   if (!queue.length) {
-    return `<div class="quiet"><p>No action is assigned to you.</p><p class="fine">Open a case to examine its findings or prepare a correction.</p></div>`;
+    return `<div class="quiet"><p>No action is assigned to you.</p><p class="fine">${can("proposal.create") || can("proposal.decide") ? "Open a case to examine its findings or prepare a correction." : "Open a case to read its record."}</p></div>`;
   }
   return `<div class="rows">${queue.map((item) => `<a class="row" href="#/loans/${esc(item.loan_id)}/examine">
     <span class="row__ref">${esc(item.loan_ref || "Case")}</span>
@@ -149,13 +154,13 @@ const hints = {
 function fieldMarkup(name, field) {
   const id = `tf-${name}`;
   const hint = hints[name];
-  const attributes = `id="${id}" name="${esc(name)}"${field.required ? " required" : ""}${hint ? ` aria-describedby="${id}-hint"` : ""}`;
+  const attributes = `id="${id}" name="${esc(name)}"${field.required ? " required" : ""} aria-describedby="${hint ? `${id}-hint ` : ""}${id}-error"`;
   const input = field.type === "enum"
     ? `<select ${attributes}><option value="">Choose a status</option>
         ${field.options.map(value => `<option value="${esc(value)}">${esc(titleCase(value))}</option>`).join("")}</select>`
     : `<input ${attributes} ${field.type === "money" ? 'inputmode="decimal"' : field.type === "date" ? 'type="date"' : name === "open_exception" ? 'placeholder="Describe the issue"' : ""}>`;
   return `<div class="field"><label for="${id}">${esc(field.label)}${field.required ? " *" : ""}</label>
-    ${input}${hint ? `<span class="hint" id="${id}-hint">${esc(hint)}</span>` : ""}</div>`;
+    ${input}${hint ? `<span class="hint" id="${id}-hint">${esc(hint)}</span>` : ""}<span class="error" id="${id}-error"></span></div>`;
 }
 
 export function evidenceAmount(text) {
@@ -208,7 +213,7 @@ export async function viewTask(taskId) {
 /* A revoked request is not a missing page: the closing team ended access to
  * this one request. Anything already submitted stays on the lender's case. */
 function ended(error) {
-  const signedOut = error?.status === 401;
+  const signedOut = error?.status === 401 && error.code !== "REQUEST_WITHDRAWN";
   return `<div class="page peer peer--ended">
     <header class="peer__head">
       <p class="kicker">Evidence request · closed to this account</p>
@@ -277,6 +282,14 @@ function peer(task) {
           : latest ? receiptMarkup([latest]) : `<div class="quiet"><p>${validated ? "The server records this request as validated, but its receipt is not available here yet." : "The request cannot be submitted in its current state."}</p>${validated ? `<button class="btn" type="button" data-retry-receipts>Read receipt from the server</button>` : ""}</div>`}
       </section>
       <aside class="peer__side">
+        ${me().login_subject ? `<section class="panel">
+          <p class="panel__k">To come back later</p>
+          <p>Sign in with these and the passphrase you chose.</p>
+          <dl class="corr__figs">
+            <div><dt>Organization ID</dt><dd class="mono">${esc(me().tenant_id)}</dd></div>
+            <div><dt>User ID</dt><dd class="mono">${esc(me().login_subject)}</dd></div>
+          </dl>
+        </section>` : ""}
         <section class="panel">
           <p class="panel__k">${validated ? "The request on record" : "What this request is for"}</p>
           <p>${validated
@@ -301,10 +314,14 @@ function peer(task) {
 function wirePeer(task) {
   const retry = document.querySelector("[data-retry-receipts]");
   if (retry) retry.addEventListener("click", async () => {
-    retry.disabled = true;
+    if (!working(retry)) return;
     retry.textContent = "Reading…";
     state.notice = "";
     await viewTask(task.task_id === undefined ? null : task.task_id);
+    // The whole page was drawn again around the pressed button.
+    if (document.activeElement !== document.body) return;
+    const again = document.querySelector("[data-retry-receipts]");
+    if (again) again.focus(); else focusHeading();
   });
   const form = document.querySelector("[data-task-form]");
   if (!form) return;
@@ -323,6 +340,7 @@ function wirePeer(task) {
       node.required = status === "BOUND";
       node.labels[0].textContent = node.required ? `${label} *` : label;
       node.removeAttribute("aria-invalid");
+      form.querySelector(`#${node.id}-error`)?.replaceChildren();
     }
     form.querySelector("#task-error").replaceChildren();
   };
@@ -341,6 +359,8 @@ function wirePeer(task) {
       const node = form.querySelector(`[name="${name}"]`);
       const raw = (node?.value || "").trim();
       node?.removeAttribute("aria-invalid");
+      const under = form.querySelector(`#tf-${name}-error`);
+      if (under) under.textContent = "";
       const amount = field.type === "money" && raw ? evidenceAmount(raw) : null;
       let error;
       if (node.required && !raw) error = `${field.label} is required.`;
@@ -349,6 +369,8 @@ function wirePeer(task) {
       if (field.type === "date" && !node.validity.valid) error = "Enter a valid start date.";
       if (error) {
         node.setAttribute("aria-invalid", "true");
+        // Said under the field too: on a phone the summary by the button is off screen.
+        if (under) under.textContent = error;
         problems.push(esc(error));
       } else if (raw) fields[name] = field.type === "money" ? amount : raw;
     }
@@ -358,6 +380,14 @@ function wirePeer(task) {
       return;
     }
     const button = form.querySelector("[type=submit]");
+    // What the server holds now, drawn in place of the form.
+    const showRecorded = async (fresh, submissionId) => {
+      try { state.receipts = await loadReceipts(fresh, submissionId); state.receiptError = null; }
+      catch (error) { state.receipts = []; state.receiptError = error; }
+      paint(peer(fresh));
+      wirePeer(fresh);
+      showTop();
+    };
     await busy(button, async () => {
       try {
         const result = await api.submitTask(task.task_id, { fields });
@@ -370,18 +400,27 @@ function wirePeer(task) {
           result.state === "VALIDATED" ? "ok" : "warn");
         let fresh = task;
         try { fresh = await api.task(task.task_id) || task; } catch { /* the accepted submission is already durable */ }
-        try { state.receipts = await loadReceipts(fresh, submissionId); state.receiptError = null; }
-        catch (error) { state.receipts = []; state.receiptError = error; }
         toast(result.state === "VALIDATED" ? "Evidence submitted" : "Submitted with reasons", result.state === "VALIDATED" ? "ok" : "warn");
-        paint(peer(fresh));
-        wirePeer(fresh);
-        showTop();
+        await showRecorded(fresh, submissionId);
       } catch (error) {
+        if (error.code === "REQUEST_WITHDRAWN") {
+          errorBox.innerHTML = notice("This request was withdrawn", "<p>The closing team withdrew this request, so your answer was not recorded.</p>", "warn");
+          return;
+        }
         if (error.code === "TASK_STALE") {
           errorBox.innerHTML = notice("This request is closed", "<p>The case changed what this request asked about, so your answer was not recorded. Ask the closing team for a new request.</p>", "warn");
           return;
         }
-        errorBox.innerHTML = errorNotice(error, { retry: "Try again" });
+        let failure = error;
+        if (error.code === "TASK_NOT_OPEN" && ["SUBMITTED", "VALIDATED", "REJECTED"].includes(error.details?.state)) {
+          try {
+            const fresh = await api.task(task.task_id);
+            state.notice = notice("This request was already answered", "<p>What you entered here was not recorded. The receipt shown is the server's record of the earlier answer.</p>", "warn");
+            await showRecorded(fresh, null);
+            return;
+          } catch (readError) { failure = readError; }
+        }
+        errorBox.innerHTML = errorNotice(failure, { retry: "Try again" });
         wireRetry(() => form.requestSubmit());
       }
     });

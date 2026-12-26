@@ -23,8 +23,8 @@ browser ──HTTP──►  uvicorn  (tools/serve.py)
   process; there is no horizontal scaling on SQLite.
 * **Migrations** are applied by whichever process opens the database first, under a process lock plus
   `BEGIN IMMEDIATE`, and recorded in `schema_migrations`. They are idempotent: a second start applies
-  nothing. `db/migrations/` holds 0001–0016; three have dialect-specific variants for SQLite and
-  PostgreSQL.
+  nothing. `db/migrations/` holds 0001–0024; seven of them (0002, 0004, 0008, 0013, 0015, 0018, 0019) have
+  separate SQLite and PostgreSQL files, 31 files in all.
 
 ## Authority model
 
@@ -40,7 +40,9 @@ browser ──HTTP──►  uvicorn  (tools/serve.py)
 
 * `loan` + `loan_version` — the case is the version history. A version is written for every accepted
   state change; nothing is mutated in place. `GET /v1/loans/{id}` returns the current snapshot and
-  `latest_evaluation_id`.
+  `latest_evaluation_id`. A loan created with purpose `COMPARISON` (Verify Documents) reports readiness
+  `COMPARISON_ONLY`: uploads are kept as evidence, and evaluations, proposals, requests, draft edits and agent
+  runs are refused.
 * `evaluation` — immutable output of the arbiter for one version: amounts, APR, findings, and
   `release_allowed` (always false).
 * `artifact` — an uploaded document with its lifecycle (`QUARANTINED → INGESTED / REFUSED`,

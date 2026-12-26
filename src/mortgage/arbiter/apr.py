@@ -54,6 +54,16 @@ def present_value(payment_minor: int, n: int, i: Decimal) -> Decimal:
     return Decimal(payment_minor) * (Decimal(1) - one_plus ** (-n)) / i
 
 
+def level_payment(principal_minor: int, annual_rate_pct: Decimal, n_periods: int) -> Decimal:
+    """The unrounded monthly payment that repays the principal at the note rate, in minor units."""
+    with localcontext() as ctx:
+        ctx.prec = PRECISION
+        i = annual_rate_pct / 1200
+        if i == 0:
+            return Decimal(principal_minor) / n_periods
+        return principal_minor * i / (1 - (1 + i) ** -n_periods)
+
+
 def solve_regular_apr(
     amount_financed_minor: int,
     payment_minor: int,

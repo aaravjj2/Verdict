@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from contextlib import nullcontext
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
@@ -33,6 +34,7 @@ from ..errors import Conflict, Forbidden, Invalid, NotFound
 from ..policy.firewall import authorize_loan
 from . import audit, events, quotas
 from .loans import (
+    COMPARISON,
     Ctx,
     accepted_disclosure,
     get_loan_row,
@@ -40,6 +42,7 @@ from .loans import (
     lock_loan,
     new_version,
     stale_pending_proposals,
+    unresolved_disclosure,
 )
 
 ALLOWED_MIME = {"application/json", "application/pdf"}
@@ -48,7 +51,24 @@ EXECUTABLE_MAGIC = [b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce",
 PDF_ACTIVE = [b"/JavaScript", b"/JS", b"/Launch", b"/EmbeddedFile", b"/OpenAction", b"/AA", b"/XFA"]
 PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
 VIEW_TTL_SECONDS = 300
+MAX_JSON_DEPTH = 50
 DIGITS = re.compile(r"\d")
+
+
+def exceeds_json_depth(value: Any, limit: int = MAX_JSON_DEPTH) -> bool:
+    """Iterative nesting check for JSON-like values; avoids Python recursion limits."""
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict):
+            if depth > limit:
+                return True
+            stack.extend((v, depth + 1) for v in item.values())
+        elif isinstance(item, (list, tuple)):
+            if depth > limit:
+                return True
+            stack.extend((v, depth + 1) for v in item)
+    return False
 
 
 # ----------------------------------------------------------------------------- object store
@@ -60,7 +80,7 @@ class ObjectStore:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def put(self, data: bytes) -> tuple[str, str]:
+    def put(self, data: bytes, conn: Connection | None = None) -> tuple[str, str]:
         digest = sha256_bytes(data)
         key = f"sha256/{digest[:2]}/{digest}"
         path = self.root / key
@@ -112,7 +132,7 @@ class S3ObjectStore:
     def _key(self, key: str) -> str:
         return f"{self.prefix}/{key}" if self.prefix else key
 
-    def put(self, data: bytes) -> tuple[str, str]:
+    def put(self, data: bytes, conn: Connection | None = None) -> tuple[str, str]:
         digest = sha256_bytes(data)
         key = f"sha256/{digest[:2]}/{digest}"
         try:
@@ -137,11 +157,12 @@ class DatabaseObjectStore:
     def __init__(self, db: Any) -> None:
         self.db = db
 
-    def put(self, data: bytes) -> tuple[str, str]:
+    def put(self, data: bytes, conn: Connection | None = None) -> tuple[str, str]:
+        """With `conn`, the bytes commit or roll back with the caller's rows (SQLite allows one writer anyway)."""
         digest = sha256_bytes(data)
         key = f"sha256/{digest[:2]}/{digest}"
-        with self.db.tx() as conn:
-            execute(conn, "INSERT INTO artifact_blob (object_key, data) VALUES (:k, :d) ON CONFLICT (object_key) DO NOTHING", k=key, d=data)
+        with nullcontext(conn) if conn is not None else self.db.tx() as tx:
+            execute(tx, "INSERT INTO artifact_blob (object_key, data) VALUES (:k, :d) ON CONFLICT (object_key) DO NOTHING", k=key, d=data)
         return digest, key
 
     def get(self, key: str, expected_sha: str) -> bytes:
@@ -178,16 +199,16 @@ def _json_object(data: bytes) -> dict[str, Any]:
             raise ValueError("duplicate JSON keys")
         return obj
 
-    def check_text(value: Any) -> None:
+    def check_text(value: Any, depth: int = 1) -> None:
         if isinstance(value, str):
             value.encode("utf-8")  # half of a character pair is valid JSON and cannot be stored
             if "\0" in value:
                 raise ValueError("text contains a null character")
         elif isinstance(value, (list, dict)):
-            for item in value:
-                check_text(item)
-            if isinstance(value, dict):
-                check_text(list(value.values()))
+            if depth > MAX_JSON_DEPTH:  # deeper than this cannot be serialised back to a reader
+                raise ValueError("JSON nested too deeply")
+            for item in value if isinstance(value, list) else (*value, *value.values()):
+                check_text(item, depth + 1)
 
     def nonfinite(_value: str) -> None:
         raise ValueError("non-finite JSON constant")
@@ -244,12 +265,17 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
             )
             if baseline is None and le_uploaded is None:
                 raise Conflict("enter the Loan Estimate before uploading a Closing Disclosure", code="ESTIMATE_REQUIRED")
-    digest, key = store.put(data)
+    digest = sha256_bytes(data)
     with ctx.db.tx() as conn:
         quotas.lock_tenant(conn, ctx.tenant_id)
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
         existing = one(conn, "SELECT a.artifact_id, p.state, p.job_id FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id WHERE a.tenant_id = :t AND a.loan_id = :l AND a.sha256 = :s",
                        t=ctx.tenant_id, l=loan_id, s=digest)
+        if not existing:
+            quotas.check(conn, ctx.settings, ctx.tenant_id, "artifact")
+        # Stored only once nothing can refuse the upload; a duplicate restores bytes that went missing.
+        # shortcut: a file or S3 write runs under the loan lock; reserve the row first if uploads ever queue on it.
+        _, key = store.put(data, conn)
         if existing:
             now = clock.iso()
             requeued = False
@@ -261,6 +287,8 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
                                                       lease_expires_at = NULL, run_after = :n, updated_at = :n
                                            WHERE job_id = :j AND state = 'DEAD'""", n=now, j=job["job_id"]) == 1
                 if requeued:
+                    execute(conn, "UPDATE artifact_processing SET reason = NULL, updated_at = :n WHERE tenant_id = :t AND artifact_id = :a",
+                            n=now, t=ctx.tenant_id, a=existing["artifact_id"])
                     env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="artifact.requeued",
                                        actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, input_hashes=[digest],
                                        details={"artifact_id": existing["artifact_id"], "job_id": job["job_id"],
@@ -269,9 +297,10 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
                                 loan_version=loan["current_version"], actor_ref=ctx.principal.ref(),
                                 correlation_id=ctx.correlation_id, causation_id=env["event_id"],
                                 payload={"artifact_id": existing["artifact_id"], "state": "QUARANTINED"})
+            set_aside = _return_to_accepted(conn, ctx, loan, existing["artifact_id"]) if kind == "closing_disclosure" else []
             return {"artifact_id": existing["artifact_id"], "sha256": digest, "state": existing["state"],
-                    "job_id": existing["job_id"], "duplicate": True, "requeued": requeued}
-        quotas.check(conn, ctx.settings, ctx.tenant_id, "artifact")
+                    "job_id": existing["job_id"], "duplicate": True, "requeued": requeued,
+                    **({"set_aside": set_aside} if set_aside else {})}
         artifact_id = new_id("art")
         now = clock.iso()
         insert(conn, "artifact", {
@@ -299,11 +328,64 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
         return {"artifact_id": artifact_id, "sha256": digest, "state": "QUARANTINED", "job_id": job_id, "duplicate": False}
 
 
+SET_ASIDE = "set aside: the accepted Closing Disclosure was sent again"
+
+
+def _return_to_accepted(conn: Connection, ctx: Ctx, loan: dict[str, Any], artifact_id: str) -> list[str]:
+    """The way back from a hold: sending the governing file again refuses the newer uploads that could not be applied.
+
+    Caller holds the loan lock. An upload still being read is left alone, and so is everything when the file sent
+    is not the one that governs.
+    """
+    loan_id, version = loan["loan_id"], loan["current_version"]
+    accepted = accepted_disclosure(conn, ctx.tenant_id, loan_id)
+    if accepted is None or accepted["artifact_id"] != artifact_id:
+        return []
+    newer = all_rows(conn, """SELECT a.artifact_id, a.sha256, p.reason
+        FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id
+        WHERE a.tenant_id = :t AND a.loan_id = :l AND a.kind = 'closing_disclosure' AND (p.state = 'EVIDENCE_ONLY' OR (p.state = 'QUARANTINED' AND p.reason IS NOT NULL))
+          AND (a.received_at > :r OR (a.received_at = :r AND a.artifact_id > :a))
+        ORDER BY a.received_at, a.artifact_id""", t=ctx.tenant_id, l=loan_id, r=accepted["received_at"], a=artifact_id)
+    for row in newer:
+        execute(conn, "UPDATE artifact_processing SET state = 'REJECTED', reason = :r, updated_at = :n WHERE tenant_id = :t AND artifact_id = :a",
+                r="; ".join(filter(None, [row["reason"], SET_ASIDE])), n=clock.iso(), t=ctx.tenant_id, a=row["artifact_id"])
+        env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="artifact.set_aside",
+                           actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, input_hashes=[row["sha256"]],
+                           details={"artifact_id": row["artifact_id"], "reason": SET_ASIDE, "accepted_artifact_id": artifact_id})
+        events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="evidence.received", loan_version=version,
+                    actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id, causation_id=env["event_id"],
+                    payload={"artifact_id": row["artifact_id"], "state": "REJECTED"})
+    # A check that was skipped while the case was held has no other way to run.
+    if newer and loan["latest_evaluation_id"] is None and not unresolved_disclosure(conn, ctx.tenant_id, loan_id):
+        events.enqueue_job(conn, tenant_id=ctx.tenant_id, kind="evaluate_loan", payload={"loan_id": loan_id, "version": version},
+                           dedupe_key=f"evaluate:{ctx.tenant_id}:{loan_id}:{version}:after:{newer[-1]['artifact_id']}",
+                           correlation_id=ctx.correlation_id)
+    return [row["artifact_id"] for row in newer]
+
+
 # ----------------------------------------------------------------------------- ingest (worker)
 
 
 class PermanentIngestError(Exception):
     pass
+
+
+INTAKE_FAILED = "Verdict could not read this file. Send the same file again."
+
+
+def intake_failed(conn: Connection, ctx: Ctx, artifact_id: str, loan_id: str) -> None:
+    """Say on the artifact that its intake job is dead. Caller holds the loan lock and writes the job in this transaction."""
+    if execute(conn, """UPDATE artifact_processing SET reason = :r, updated_at = :n
+               WHERE tenant_id = :t AND artifact_id = :a AND state = 'QUARANTINED'""",
+               r=INTAKE_FAILED, n=clock.iso(), t=ctx.tenant_id, a=artifact_id) != 1:
+        return
+    loan = get_loan_row(conn, ctx.tenant_id, loan_id)
+    env = audit.append(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="artifact.intake_failed",
+                       actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                       details={"artifact_id": artifact_id, "reason": INTAKE_FAILED})
+    events.emit(conn, ctx.db, tenant_id=ctx.tenant_id, loan_id=loan_id, event_type="evidence.received",
+                loan_version=loan["current_version"], actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
+                causation_id=env["event_id"], payload={"artifact_id": artifact_id, "state": "QUARANTINED"})
 
 
 def _field(ctx_tenant: str, artifact_id: str, pointer: str, value: Any, *, sensitivity: str,
@@ -346,7 +428,8 @@ def _run_parser(parser_name: str, data: bytes) -> dict[str, Any]:
         result = subprocess.run([sys.executable, "-I", str(parser)], input=data,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True, env=env)
         return json.loads(result.stdout)
-    except (subprocess.SubprocessError, OSError, ValueError):
+    # A timeout or a failure to start says nothing about the file, so it reaches the worker and is retried.
+    except (subprocess.CalledProcessError, ValueError):
         return {}
 
 
@@ -431,6 +514,10 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
             # they record a mismatch reason instead of being refused — see below.
             reasons.append("artifact refers to a different loan")
             state = "REJECTED"
+        elif art["mime"] == "application/json" and art["kind"] != "title_notice" and obj.get(art["kind"]) is None:
+            # A structured export with no section holds nothing a person could read in its place, so it must not hold the case.
+            reasons.append(f'the file has no "{art["kind"]}" section, so there is nothing to read')
+            state = "REJECTED"
         elif art["kind"] == "closing_disclosure" and obj.get("closing_disclosure") is not None:
             # Synthetic CD JSON/PDF: structured disclosure with schema validation.
             try:
@@ -454,9 +541,13 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
                 if problem:
                     reasons.append(problem)
                     state = "REJECTED"
-            if state != "REJECTED":
+            if state != "REJECTED" and loan["purpose"] == COMPARISON:
+                reasons.append("closing disclosure recorded for comparison only; no state applied")
+            elif state != "REJECTED":
                 snap = copy.deepcopy(ver["snapshot"])
                 snap["disclosures"]["cd"] = {**cd, "source_artifact_id": artifact_id, "source_sha256": art["sha256"]}
+                # A counterparty's fee answer was about the disclosure this one replaces; the submission itself stays on record.
+                (snap.get("evidence") or {}).pop("fee_revisions", None)
                 for f in fields:
                     f["review_status"] = "VALIDATED"
                 state = "APPLIED"

@@ -1,6 +1,6 @@
 /* Record the draft terms and enter the Loan Estimate here or later. */
 import {
-  api, comp, esc, can, canCreateLoan, titleCase, plainMoney, paint, loading, errorNotice, sheet, toast, notice,
+  api, comp, esc, can, canCreateLoan, titleCase, plainMoney, paint, loading, errorNotice, wireRetry, sheet, toast, notice, working,
 } from "../core.js";
 import { LE_FEE_TEMPLATE, assertFee } from "../../../lib/contracts.js";
 import { toMinor } from "../../../lib/format.js";
@@ -44,13 +44,13 @@ export async function viewNewLoan(loanId) {
   let loan = null;
   if (loanId) {
     paint(loading("Reading the draft"));
-    try { loan = await api.loan(loanId); } catch (error) { paint(errorNotice(error)); return; }
+    try { loan = await api.loan(loanId); } catch (error) { paint(errorNotice(error, { retry: "Try again" })); wireRetry(() => viewNewLoan(loanId)); return; }
     if (loan.workflow?.next_action !== "ENTER_LOAN_ESTIMATE" || !loan.workflow.actionable_by_me) {
       paint(notice("Loan Estimate entry is unavailable", "<p>Open the case to see its current state.</p>", "bad"));
       return;
     }
   }
-  draft = freshDraft();
+  const active = loanId ? freshDraft() : draft;
   const caseDocs = loan ? "#/loans/" + encodeURIComponent(loan.loan_id) + "/documents" : "#/loans";
   const ledger = comp === "ledger";
   paint(`<div class="page newloan${ledger ? " newloan--l" : ""}">
@@ -77,12 +77,12 @@ export async function viewNewLoan(loanId) {
         <section class="panel nl-section" ${loan ? "hidden" : ""}>
           <div class="panel__head"><h2><span class="nl-n">01</span> Terms</h2><span>What was agreed</span></div>
           <div class="nl-fields">
-            ${inputRow("reference", "Case reference", draft.reference, "Must begin SYN-. It is how the team finds the file.")}
-            ${inputRow("principal", "Loan amount", draft.principal, "Principal before fees.")}
-            ${inputRow("rate", "Note rate (%)", draft.rate, "For example 6.875.")}
-            ${inputRow("payment", "Monthly payment", draft.payment, "Principal and interest.")}
-            ${inputRow("term", "Term (months)", draft.term, "360 for thirty years.")}
-            ${inputRow("closing", "Scheduled closing", draft.closing, "YYYY-MM-DD.")}
+            ${inputRow("reference", "Case reference", active.reference, "Must begin SYN-. It is how the team finds the file.")}
+            ${inputRow("principal", "Loan amount", active.principal, "Principal before fees.")}
+            ${inputRow("rate", "Note rate (%)", active.rate, "For example 6.875.")}
+            ${inputRow("payment", "Monthly payment", active.payment, "Principal and interest.")}
+            ${inputRow("term", "Term (months)", active.term, "360 for thirty years.")}
+            ${inputRow("closing", "Scheduled closing", active.closing, "YYYY-MM-DD.")}
           </div>
           ${loan ? "" : `<div class="nl-submit"><button class="btn" type="submit" data-save-draft>Save terms only</button>
             <span class="fine">Add the Loan Estimate later.</span></div>`}
@@ -91,19 +91,20 @@ export async function viewNewLoan(loanId) {
         <section class="panel nl-section">
           <div class="panel__head"><h2><span class="nl-n">02</span> Loan Estimate</h2><span>The tolerance baseline</span></div>
           <div class="nl-fields">
-            ${inputRow("issued", "Issued on", draft.issued, "YYYY-MM-DD.")}
-            ${inputRow("apr", "Disclosed APR (%)", draft.apr, "As printed on the estimate.")}
-            ${inputRow("financeCharge", "Finance charge", draft.financeCharge, "Total, in dollars.")}
-            ${inputRow("amountFinanced", "Amount financed", draft.amountFinanced, "As printed on the estimate.")}
+            ${inputRow("issued", "Issued on", active.issued, "YYYY-MM-DD.")}
+            ${inputRow("apr", "Disclosed APR (%)", active.apr, "As printed on the estimate.")}
+            ${inputRow("financeCharge", "Finance charge", active.financeCharge, "Total, in dollars.")}
+            ${inputRow("amountFinanced", "Amount financed", active.amountFinanced, "As printed on the estimate.")}
           </div>
           <table class="dt dt--fees">
             <caption class="sr-only">Loan Estimate fees</caption>
             <thead><tr><th>Fee</th><th>Section</th><th>Tolerance</th><th class="num">Estimate</th></tr></thead>
-            <tbody>${draft.fees.map((fee, index) => `<tr>
+            <tbody>${active.fees.map((fee, index) => `<tr>
               <td data-label="Fee">${esc(fee.label)}</td>
               <td data-label="Section" class="mono">${esc(fee.section)}</td>
               <td data-label="Tolerance">${esc(titleCase(fee.tolerance_category))}</td>
-              <td data-label="Estimate" class="num"><input aria-label="${esc(fee.label)} amount" data-fee="${index}" value="${esc(fee.amount)}" inputmode="decimal"></td></tr>`).join("")}</tbody>
+              <td data-label="Estimate" class="num"><input id="fee-${index}" aria-label="${esc(fee.label)} amount" aria-describedby="fee-${index}-error" data-fee="${index}" value="${esc(fee.amount)}" inputmode="decimal">
+                <span class="error" id="fee-${index}-error" data-error="fee-${index}" role="alert"></span></td></tr>`).join("")}</tbody>
           </table>
           <p class="fine">These five fees are the supported synthetic template. Their classification comes from the server's own
             accepted sets; the estimate is not inferred from a document.</p>
@@ -133,8 +134,21 @@ export async function viewNewLoan(loanId) {
       </aside>
     </form>
   </div>`);
-  wire(loan);
+  wire(loan, active);
 }
+
+const MAX_MINOR = 999_999_999_999; // the server's limit on a typed amount
+/** What is wrong with a money field, or "". `missing` is said for anything that is not an amount. */
+export function moneyProblem(text, missing, zeroAllowed = false) {
+  const minor = toMinor(text);
+  if (minor > MAX_MINOR) return "Enter $9,999,999,999.99 or less.";
+  return minor > 0 || (zeroAllowed && minor === 0) ? "" : missing;
+}
+
+export const toReference = (value) => value.toUpperCase();
+/** As the server reads a rate (contracts.py), up to the 30% this form takes. */
+export const validRate = (value) => /^\d{1,3}(\.\d{1,8})?$/.test(value) && Number(value) <= 30;
+export const validTerm = (value) => /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 600;
 
 function readValue(id) { return document.querySelector(`#${id}`)?.value.trim() || ""; }
 
@@ -144,10 +158,15 @@ function setError(id, message) {
   document.querySelector(`#${id}`)?.setAttribute("aria-invalid", String(Boolean(message)));
 }
 
-function wire(existing) {
-  draft.fees.forEach((fee, index) => {
+function wire(existing, active) {
+  ["reference", "principal", "rate", "payment", "term", "closing", "issued", "apr", "financeCharge", "amountFinanced"].forEach((id) => {
+    document.querySelector(`#${id}`)?.addEventListener("input", (event) => {
+      active[id] = event.target.value.trim();
+    });
+  });
+  active.fees.forEach((fee, index) => {
     document.querySelector(`[data-fee="${index}"]`)?.addEventListener("input", (event) => {
-      draft.fees[index].amount = event.target.value.trim();
+      active.fees[index].amount = event.target.value.trim();
     });
   });
   document.querySelector("[data-loan-form]")?.addEventListener("submit", async (event) => {
@@ -159,29 +178,34 @@ function wire(existing) {
     errorBox.innerHTML = "";
     ["reference", "principal", "rate", "payment", "term", "closing", "issued", "apr", "financeCharge", "amountFinanced"].forEach((id) => setError(id, ""));
     const values = {
-      reference: readValue("reference"), principal: readValue("principal"), rate: readValue("rate"),
+      reference: toReference(readValue("reference")), principal: readValue("principal"), rate: readValue("rate"),
       payment: readValue("payment"), term: readValue("term"), closing: readValue("closing"),
       issued: readValue("issued"), apr: readValue("apr"), financeCharge: readValue("financeCharge"),
       amountFinanced: readValue("amountFinanced"),
     };
     let invalid = false;
+    const money = (id, missing) => {
+      const problem = moneyProblem(values[id], missing);
+      if (problem) { setError(id, problem); invalid = true; }
+    };
     if (!existing) {
-      if (!/^SYN-[A-Za-z0-9-]{3,}$/.test(values.reference)) { setError("reference", "Use a reference beginning SYN-."); invalid = true; }
-      if (!(toMinor(values.principal) > 0)) { setError("principal", "Enter the loan amount."); invalid = true; }
-      if (!Number(values.rate) || Number(values.rate) > 30) { setError("rate", "Enter a rate between 0 and 30."); invalid = true; }
-      if (!(toMinor(values.payment) > 0)) { setError("payment", "Enter the monthly payment."); invalid = true; }
-      if (!/^\d{3,4}$/.test(values.term)) { setError("term", "Term is months, for example 360."); invalid = true; }
+      document.querySelector("#reference").value = values.reference;
+      if (!/^SYN-[A-Z0-9-]{1,54}$/.test(values.reference)) { setError("reference", "Use a reference beginning SYN-."); invalid = true; }
+      money("principal", "Enter the loan amount.");
+      if (!validRate(values.rate)) { setError("rate", "Enter a rate from 0 to 30."); invalid = true; }
+      money("payment", "Enter the monthly payment.");
+      if (!validTerm(values.term)) { setError("term", "Enter a whole number of months from 1 to 600."); invalid = true; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.closing)) { setError("closing", "Use YYYY-MM-DD."); invalid = true; }
     }
     if (!termsOnly) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(values.issued)) { setError("issued", "Use YYYY-MM-DD."); invalid = true; }
-      if (!Number(values.apr)) { setError("apr", "Enter the disclosed APR."); invalid = true; }
-      if (!(toMinor(values.amountFinanced) > 0)) { setError("amountFinanced", "Enter the estimate's amount financed."); invalid = true; }
-      if (!(toMinor(values.financeCharge) > 0)) { setError("financeCharge", "Enter the finance charge."); invalid = true; }
-      draft.fees.forEach((fee, index) => {
-        const wrong = !(toMinor(fee.amount) >= 0);
-        invalid ||= wrong;
-        document.querySelector(`[data-fee="${index}"]`)?.setAttribute("aria-invalid", String(wrong));
+      if (!validRate(values.apr) || !Number(values.apr)) { setError("apr", "Enter the disclosed APR, up to 30."); invalid = true; }
+      money("amountFinanced", "Enter the estimate's amount financed.");
+      money("financeCharge", "Enter the finance charge.");
+      active.fees.forEach((fee, index) => {
+        const problem = moneyProblem(fee.amount, "Enter an amount.", true);
+        invalid ||= Boolean(problem);
+        setError(`fee-${index}`, problem);
       });
     }
     if (invalid) {
@@ -193,8 +217,7 @@ function wire(existing) {
     const button = event.submitter || document.querySelector("[data-create]");
     const buttonLabel = button.textContent;
     submitting = true;
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
+    const release = working(button);
     button.textContent = "Saving…";
     try {
       const body = {
@@ -214,7 +237,7 @@ function wire(existing) {
             apr_pct: values.apr,
             finance_charge_minor: toMinor(values.financeCharge),
           },
-          fees: draft.fees.map((fee) => assertFee({
+          fees: active.fees.map((fee) => assertFee({
             fee_key: fee.fee_key,
             label: fee.label,
             section: fee.section,
@@ -229,6 +252,7 @@ function wire(existing) {
       const loan = existing
         ? await api.saveLoanEstimate(existing.loan_id, { expected_version: existing.version, loan_estimate: body.loan_estimate })
         : await api.createLoan(body);
+      if (!existing) draft = freshDraft();
       if (!form.isConnected) return;
       if (existing || termsOnly) {
         toast(existing ? "Loan Estimate saved on version " + loan.version : loan.external_ref + " created at version " + loan.version, "ok");
@@ -253,12 +277,21 @@ function wire(existing) {
       });
     } catch (error) {
       errorBox.innerHTML = errorNotice(error);
-      if (error.code === "LOAN_REF_EXISTS") errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
+      if (error.code === "CLOSING_DATE_UNSUPPORTED") { setError("closing", error.message); document.querySelector("#closing")?.focus(); }
+      if (error.code === "LOAN_REF_EXISTS") {
+        setError("reference", "That case reference already exists in this organization.");
+        document.querySelector("#reference")?.focus();
+        errorBox.insertAdjacentHTML("beforeend", `<p class="fine">That case reference already exists in this organization. Change it and submit again.</p>`);
+        // It may be this person's own earlier try, whose answer was lost. The list holds only what they may see.
+        const found = await api.portfolio({ q: values.reference, limit: 100 }).catch(() => null);
+        const match = found?.items?.find((item) => item.external_ref === values.reference);
+        if (match) errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(match.loan_id)}/examine">Open ${esc(values.reference)}</a> if an earlier try was saved.</p>`);
+      }
+      if (error.code === "PAYMENT_DOES_NOT_REPAY") { setError("payment", error.message); document.querySelector("#payment")?.focus(); }
       if (error.code === "STALE_VERSION" && existing) {
         errorBox.insertAdjacentHTML("beforeend", `<p><a href="#/loans/${esc(existing.loan_id)}/documents">Reread the case</a></p>`);
       }
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
+      release?.();
       button.textContent = buttonLabel;
     } finally {
       submitting = false;
