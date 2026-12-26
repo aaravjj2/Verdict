@@ -184,7 +184,9 @@ function keepFocusClear(strip, rail) {
 export const view = () => document.getElementById("view");
 
 export function paint(html) {
-  const node = view();
+  // Before mountShell() there is no #view; paint into #app so boot's loading/error shows. Once mounted,
+  // #view inside #app wins so a shell is never overwritten.
+  const node = view() || document.getElementById("app");
   if (node) node.innerHTML = html;
 }
 
@@ -486,6 +488,9 @@ globalThis.addEventListener?.("verdict:session-ended", () => setTimeout(() => {
 
 export function errorNotice(error, { retry = "" } = {}) {
   const status = error?.status;
+  if (error?.code === "GATEWAY") {
+    return notice("The server is not answering yet", `<p>${error.write ? esc(error.message) : "The server is waking up or briefly unavailable. Try again in a moment."}</p>`, "warn", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
+  }
   if (status === 0) {
     return notice(error.write ? "Connection lost" : "Workspace unavailable", `<p>${error.write ? esc(error.message) : "The browser could not reach the API on this origin."}</p>`, "bad", retry ? `<button class="btn" type="button" data-retry>${esc(retry)}</button>` : "");
   }

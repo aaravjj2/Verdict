@@ -149,6 +149,12 @@ async function request(url, { method = "GET", body, idempotency, headers: extra,
   }
   if (!response.ok) {
     const error = new ApiError(response.status, payload);
+    // No message: the hosting in front of Verdict answered, so nobody knows whether a write arrived.
+    if ([502, 503, 504].includes(response.status) && !payload?.message) {
+      error.code = "GATEWAY";
+      error.write = method !== "GET" && !changesNothing;
+      if (error.write) error.message = LOST;
+    }
     // The sign-in page also gets this for a wrong passphrase; it has its own words for that.
     if (error.code === "UNAUTHENTICATED") {
       error.message = "Your session ended, so nothing was saved. Sign in again.";

@@ -92,28 +92,65 @@ export class AssistantMount {
 
   /** Fills the case list and capability list from the public read-only endpoints. */
   static async loadOverview() {
+    if (AssistantMount.overviewRun) return AssistantMount.overviewRun;
+    AssistantMount.overviewRun = AssistantMount.runOverview().finally(() => { AssistantMount.overviewRun = null; });
+    return AssistantMount.overviewRun;
+  }
+
+  static async runOverview() {
     const casesList = document.querySelector("#public-cases");
     const capsList = document.querySelector("#public-capabilities");
-    try {
-      const [casesRes, capsRes] = await Promise.all([
-        fetch(new URL("../v1/public/cases", siteBase), { cache: "no-store", credentials: "omit" }),
-        fetch(new URL("../v1/public/capabilities", siteBase), { cache: "no-store", credentials: "omit" }),
-      ]);
-      const cases = await casesRes.json();
-      const caps = await capsRes.json();
-      AssistantMount.fillCases(casesList, cases.items || []);
-      AssistantMount.fillCapabilities(capsList, caps.items || []);
-    } catch (error) {
-      if (casesList) AssistantMount.replaceChildren(casesList, [AssistantMount.note("Case list unavailable. Start the server with the synthetic demo data.")]);
-      if (capsList) AssistantMount.replaceChildren(capsList, [AssistantMount.note("Capability list unavailable.")]);
-      console.error("Public case overview failed", error);
+    // Plain loading text replaces the static page copy immediately, before any request.
+    AssistantMount.setOverviewNote(casesList, capsList, "Loading cases…", "Loading tools…");
+    const waits = [2000, 4000, 8000, 15000];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const [casesRes, capsRes] = await Promise.all([
+          fetch(new URL("../v1/public/cases", siteBase), { cache: "no-store", credentials: "omit" }),
+          fetch(new URL("../v1/public/capabilities", siteBase), { cache: "no-store", credentials: "omit" }),
+        ]);
+        if (!casesRes.ok || !capsRes.ok) throw new Error("Overview request failed");
+        const [cases, caps] = await Promise.all([casesRes.json(), capsRes.json()]);
+        AssistantMount.fillCases(casesList, cases.items || []);
+        AssistantMount.fillCapabilities(capsList, caps.items || []);
+        return;
+      } catch (error) {
+        if (attempt >= waits.length) {
+          AssistantMount.fillOverviewError(casesList, capsList);
+          console.error("Public case overview failed", error);
+          return;
+        }
+        AssistantMount.setOverviewNote(casesList, capsList, "Still loading cases…", "Still loading tools…");
+        await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+      }
     }
+  }
+
+  static setOverviewNote(casesList, capsList, casesText, capsText) {
+    if (casesList) AssistantMount.replaceChildren(casesList, [AssistantMount.note(casesText)]);
+    if (capsList) AssistantMount.replaceChildren(capsList, [AssistantMount.note(capsText)]);
+  }
+
+  static fillOverviewError(casesList, capsList) {
+    if (casesList) AssistantMount.replaceChildren(casesList, [AssistantMount.errorItem("The case list could not be loaded.")]);
+    if (capsList) AssistantMount.replaceChildren(capsList, [AssistantMount.errorItem("The tool list could not be loaded.")]);
+  }
+
+  static errorItem(text) {
+    const li = AssistantMount.note(text);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute?.("type", "button");
+    button.textContent = "Try again";
+    button.addEventListener?.("click", () => { void AssistantMount.loadOverview(); });
+    li.append(button);
+    return li;
   }
 
   static fillCases(list, items) {
     if (!list) return;
     if (!items.length) {
-      AssistantMount.replaceChildren(list, [AssistantMount.note("No synthetic cases are loaded on this server. Start it with the synthetic demo data.")]);
+      AssistantMount.replaceChildren(list, [AssistantMount.note("No sample cases are available right now.")]);
       return;
     }
     AssistantMount.replaceChildren(list, items.map((item) => {
@@ -130,7 +167,7 @@ export class AssistantMount {
   static fillCapabilities(list, items) {
     if (!list) return;
     if (!items.length) {
-      AssistantMount.replaceChildren(list, [AssistantMount.note("No public capabilities are available without synthetic case data.")]);
+      AssistantMount.replaceChildren(list, [AssistantMount.note("No tools are available right now.")]);
       return;
     }
     AssistantMount.replaceChildren(list, items.map((item) => {

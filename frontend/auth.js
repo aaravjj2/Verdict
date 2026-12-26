@@ -2,7 +2,7 @@
  * The passphrase never leaves the request body and is never stored. */
 import { api } from "./lib/api.js";
 import "./lib/demo-link.js";
-import { mountDemoPersonas } from "./lib/demo-personas.js";
+import { mountDemoPersonas, showCookieNotice, showDemoRetry, showDemoWaking, retryableDemoFailure } from "./lib/demo-personas.js";
 
 const params = new URLSearchParams(location.search);
 const requested = params.get("next") || "app.html";
@@ -10,15 +10,42 @@ const next = requested.startsWith("#/") ? "app.html" + requested
   : /^[a-z0-9._-]+\.html(#.*)?$/i.test(requested) ? requested : "app.html";
 const notices = document.getElementById("notices");
 
+const SESSION_RETRY_MS = 3000;
+const SESSION_MAX_RETRIES = 40; // about two minutes from the first transient failure
+
 // Invitation links and already signed-in browsers never need the synthetic account picker.
 if (!params.has("code") && params.get("tab") !== "invite") {
-  api.sessionStatus().then(({ signed_in }) => {
-    if (signed_in) return location.replace("app.html");
-    return mountDemoPersonas({
-      destination: (persona) => (params.get("next") ? next
-        : /^#\/[A-Za-z0-9/_-]*$/.test(persona.lands_on || "") ? `app.html${persona.lands_on}` : "app.html"),
-    });
-  }).catch(() => {}); // The ordinary sign-in form remains available offline.
+  const destination = (persona) => (params.get("next") ? next
+    : /^#\/[A-Za-z0-9/_-]*$/.test(persona.lands_on || "") ? `app.html${persona.lands_on}` : "app.html");
+  if (globalThis.navigator?.cookieEnabled === false) {
+    showCookieNotice(); // no session check or workspace read can persist without cookies
+  } else {
+    let retries = 0;
+    let timer = null;
+    const checkSession = () => {
+      if (timer != null) clearTimeout(timer);
+      timer = null;
+      api.sessionStatus().then(({ signed_in }) => {
+        if (signed_in) return location.replace("app.html");
+        // Workspace failures retry inside mountDemoPersonas; keep this catch for the session check only.
+        void mountDemoPersonas({ destination }).catch(() => {});
+        return undefined;
+      }).catch((error) => {
+        if (!retryableDemoFailure(error)) return;
+        if (retries >= SESSION_MAX_RETRIES) {
+          showDemoRetry(() => {
+            retries = 0;
+            checkSession();
+          });
+          return;
+        }
+        showDemoWaking();
+        retries += 1;
+        timer = setTimeout(checkSession, SESSION_RETRY_MS);
+      });
+    };
+    checkSession();
+  }
 }
 
 const NOTICES = {

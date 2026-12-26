@@ -22,11 +22,6 @@
       <h1>The file is held.<br><em>Find out why.</em></h1>
       <p>Compare the estimate with the final bill, ask for the papers that are missing, and have a second
         person approve the correction. No money moves here.</p>
-      <ol class="access__route" aria-label="Access route">
-        <li><span>01</span><b>Invitation</b><small>A single-use code from your administrator.</small></li>
-        <li><span>02</span><b>Workspace</b><small>Your role decides what you can see and do.</small></li>
-        <li><span>03</span><b>First file</b><small>The loan terms, the estimate, then the final bill.</small></li>
-      </ol>
     </div>
     <div class="access__foot">
       <span>Made-up people and loans</span>
@@ -37,19 +32,28 @@
   <main class="access__panel" id="form-panel">
     <header class="access__folio"><span>Verdict access</span><span>01 — enter</span></header>
     <div class="access__inner">
-      <p class="eyebrow" id="panel-eyebrow">Workspace access</p>
-      <h1 id="panel-title">Sign in</h1>
-      <p class="access__lede" id="panel-lede">Use the organization ID, user ID and passphrase you were given.</p>
+      <div class="access__lead">
+        <div class="access__intro">
+          <p class="eyebrow" id="panel-eyebrow">Workspace access</p>
+          <h1 id="panel-title">Sign in</h1>
+          <p class="access__lede" id="panel-lede">Use the organization ID, user ID and passphrase you were given.</p>
+          <ol class="access__route" aria-label="Access route">
+            <li><span>01</span><b>Invitation</b><small>A single-use code from your administrator.</small></li>
+            <li><span>02</span><b>Workspace</b><small>Your role decides what you can see and do.</small></li>
+            <li><span>03</span><b>First file</b><small>The loan terms, the estimate, then the final bill.</small></li>
+          </ol>
+        </div>
 
-      <section class="demo" id="demo-personas" aria-labelledby="demo-title" hidden>
-        <p class="demo__flag"><span>Synthetic demonstration</span><span id="demo-org"></span></p>
-        <h2 id="demo-title">Enter as one of the people on the file.</h2>
-        <p class="demo__lede" id="demo-lede">Four sample cases are already under way. Each person sees only what their job allows.</p>
-        <div id="demo-status" role="status" aria-live="polite"></div>
-        <ol class="demo__people" id="demo-people"></ol>
-        <p class="demo__fine">The people and loans are made up. Nothing here moves money or releases a document.</p>
-        <p class="demo__or"><span>or sign in with your own account</span></p>
-      </section>
+        <section class="demo" id="demo-personas" aria-labelledby="demo-title" hidden>
+          <p class="demo__flag"><span>Synthetic demonstration</span><span id="demo-org"></span></p>
+          <h2 id="demo-title">Enter as one of the people on the file.</h2>
+          <p class="demo__lede" id="demo-lede">Four sample cases are already under way. Each person sees only what their job allows.</p>
+          <div id="demo-status" role="status" aria-live="polite"></div>
+          <ol class="demo__people" id="demo-people"></ol>
+          <p class="demo__fine">The people and loans are made up. Nothing here moves money or releases a document.</p>
+          <p class="demo__or"><span>or sign in with your own account</span></p>
+        </section>
+      </div>
 
       <div class="tabs" role="tablist" aria-label="Access method">
         <button type="button" role="tab" id="tab-signin" aria-controls="pane-signin" aria-selected="true" data-tab="signin">Sign in</button>
@@ -59,7 +63,7 @@
       <div id="notices" role="status" aria-live="polite"></div>
 
       <section id="pane-signin" role="tabpanel" aria-labelledby="tab-signin">
-        <form id="signin-form" novalidate>
+        <form id="signin-form" method="post" novalidate>
           <div class="field" id="f-tenant">
             <label for="tenant_id">Organization ID <span class="req">*</span></label>
             <input id="tenant_id" name="tenant_id" autocomplete="organization" aria-describedby="tenant-hint tenant-error" required>
@@ -84,7 +88,7 @@
       </section>
 
       <section id="pane-invite" role="tabpanel" aria-labelledby="tab-invite" hidden>
-        <form id="invite-form" novalidate>
+        <form id="invite-form" method="post" novalidate>
           <div class="field" id="f-code">
             <label for="invitation_code">Invitation code <span class="req">*</span></label>
             <input id="invitation_code" name="invitation_code" autocomplete="one-time-code" aria-describedby="code-hint code-error" required>

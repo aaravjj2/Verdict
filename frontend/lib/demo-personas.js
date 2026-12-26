@@ -12,11 +12,133 @@ const ROLE_LABEL = {
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const RETRY_MS = 3000;
+const MAX_RETRIES = 40; // 40 * 3s = about two minutes from the first transient failure.
+const BUSY_RETRY_MS = 30000;
+const WAKE_HTML = `<div class="notice"><p>The demonstration is waking up. This can take a few seconds.</p></div>`;
+const COOKIE_HTML = `<div class="notice notice--warn"><h3>Cookies are blocked</h3>
+  <p>Allow cookies for this site, then reload.</p>
+  <p><a class="text-link" href="agent/">Try the public agent meanwhile</a>. It needs no workspace.</p></div>`;
+const AGENT_LINK = `<a class="text-link" href="agent/">Try the public agent meanwhile</a>`;
+const BUSY_HTML = `<div class="notice"><h3>The demonstration is busy right now</h3>
+  <p>Each visitor gets a separate workspace, and no more can open at the moment. This page tries again every 30 seconds.</p>
+  <p>${AGENT_LINK}. It needs no workspace.</p></div>`;
+
+let statusMode = "";
+let statusTarget = null;
+let workspaceTimer = null;
+let workspaceRetries = 0;
+let workspaceRun = 0;
+let activeDestination = null;
+
+/** Network failures (status 0) and HTTP 5xx are the only transient failures retried here. */
+export const retryableDemoFailure = (error) => error?.status === 0
+  || (typeof error?.status === "number" && error.status >= 500);
+
+function formatWait(seconds) {
+  if (seconds < 90) {
+    const whole = Math.ceil(seconds);
+    return `${whole} ${whole === 1 ? "second" : "seconds"}`;
+  }
+  const minutes = Math.ceil(seconds / 60);
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
+
+function clientNoticeHtml(seconds) {
+  return `<div class="notice notice--warn"><h3>The demonstration is full for now</h3>
+    <p>Too many people on this network have opened the demonstration. You can try again in ${esc(formatWait(seconds))}.</p>
+    <p>${AGENT_LINK}. It needs no workspace.</p></div>`;
+}
+
+function setDemoStatus(html, mode, { force = false } = {}) {
+  const section = document.getElementById("demo-personas");
+  const status = document.getElementById("demo-status");
+  if (!section || !status) return;
+  if (statusTarget !== status) {
+    statusTarget = status;
+    statusMode = "";
+  }
+  section.hidden = false;
+  document.body.classList.remove("has-demo");
+  document.body.classList.add("demo-status-only");
+  // Waking text is written once on entering the waiting state, not on every retry.
+  if (force || statusMode !== mode || !status.innerHTML) status.innerHTML = html;
+  statusMode = mode;
+}
+
+export function showDemoWaking() {
+  setDemoStatus(WAKE_HTML, "waking");
+}
+
+export function showCookieNotice() {
+  setDemoStatus(COOKIE_HTML, "cookies");
+}
+
+export function showDemoRetry(retry) {
+  const html = `<div class="notice notice--warn"><h3>The demonstration is not answering yet</h3>
+    <p>You can still sign in with your own account.</p>
+    <button type="button" class="button button--retry" data-demo-retry>Try again</button></div>`;
+  setDemoStatus(html, "error", { force: true });
+  const status = document.getElementById("demo-status");
+  status?.querySelector?.("[data-demo-retry]")?.addEventListener("click", retry, { once: true });
+}
+
+function clearTimer() {
+  if (workspaceTimer != null) clearTimeout(workspaceTimer);
+  workspaceTimer = null;
+}
+
+function schedule(ms, destination, waiting = true) {
+  clearTimer();
+  workspaceTimer = setTimeout(() => {
+    workspaceTimer = null;
+    mountDemoPersonas({ destination, waiting });
+  }, ms);
+}
+
+function hideDemo() {
+  clearTimer();
+  workspaceRetries = 0;
+  const section = document.getElementById("demo-personas");
+  const status = document.getElementById("demo-status");
+  if (section) section.hidden = true;
+  if (status) status.innerHTML = "";
+  statusMode = "";
+  document.body.classList.remove("has-demo", "demo-status-only");
+}
+
 async function readWorkspace() {
-  const response = await fetch(`${apiOrigin}/v1/demo/workspace`, { headers: { Accept: "application/json" }, credentials: "include", cache: "no-store" });
-  if (response.status === 429) return { synthetic: true, status: "full" }; // the hosted visitor limits
-  if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
-  return response.ok ? response.json() : null;
+  let response;
+  try {
+    response = await fetch(`${apiOrigin}/v1/demo/workspace`, { headers: { Accept: "application/json" }, credentials: "include", cache: "no-store" });
+  } catch (cause) {
+    const error = new Error("The demonstration did not answer.");
+    error.status = 0;
+    error.cause = cause;
+    throw error;
+  }
+  if (response.status === 0) {
+    const error = new Error("The demonstration did not answer.");
+    error.status = 0;
+    throw error;
+  }
+  if (response.status === 429) {
+    let payload = null;
+    try { payload = await response.json(); } catch { payload = null; }
+    const details = payload && typeof payload === "object" ? payload.details : null;
+    const seconds = details?.retry_after_seconds;
+    const validWait = details?.scope === "client" && typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0;
+    return validWait
+      ? { synthetic: true, status: "client", retryAfterSeconds: seconds }
+      : { synthetic: true, status: "full" };
+  }
+  if (response.status >= 500) {
+    const error = new Error(`HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  if (!response.ok) return null;
+  return response.json();
 }
 
 function caseFor(workspace, persona) {
@@ -36,7 +158,9 @@ export async function enterPersona(workspace, persona) {
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    const error = new Error(payload?.message || "This demonstration refused the sign-in.");
+    const error = new Error(response.status === 404
+      ? "Allow cookies for this site, then reload."
+      : payload?.message || "This demonstration refused the sign-in.");
     error.status = response.status;
     throw error;
   }
@@ -45,45 +169,86 @@ export async function enterPersona(workspace, persona) {
 }
 
 /** Mounts the persona picker. `destination(persona)` returns the page to open after sign-in. */
-export async function mountDemoPersonas({ destination, waiting = false }) {
+export async function mountDemoPersonas({ destination, waiting = false } = {}) {
   const section = document.getElementById("demo-personas");
   if (!section) return;
-  const again = (ms) => setTimeout(() => mountDemoPersonas({ destination, waiting: true }), ms);
+  activeDestination = destination;
+  const run = ++workspaceRun;
+  if (globalThis.navigator?.cookieEnabled === false) {
+    clearTimer();
+    workspaceRetries = 0;
+    showCookieNotice();
+    return;
+  }
+  if (!waiting) {
+    clearTimer();
+    workspaceRetries = 0;
+  }
   let workspace;
   try {
     workspace = await readWorkspace();
-  } catch {
-    if (waiting) again(3000); // One failed read must not leave the page preparing for ever.
-    return; // No demonstration on this origin: the ordinary sign-in stands alone.
+  } catch (error) {
+    if (run !== workspaceRun) return;
+    if (!retryableDemoFailure(error)) {
+      hideDemo();
+      return;
+    }
+    if (workspaceRetries >= MAX_RETRIES) {
+      clearTimer();
+      showDemoRetry(() => {
+        workspaceRetries = 0;
+        mountDemoPersonas({ destination: activeDestination });
+      });
+      return;
+    }
+    showDemoWaking();
+    workspaceRetries += 1;
+    schedule(RETRY_MS, destination, true);
+    return;
   }
-  if (!workspace?.synthetic) return;
+  if (run !== workspaceRun) return;
+  if (!workspace?.synthetic) {
+    hideDemo();
+    return;
+  }
+  workspaceRetries = 0;
   section.hidden = false;
-  document.body.classList.add("has-demo");
   const status = document.getElementById("demo-status");
   const list = document.getElementById("demo-people");
-  document.getElementById("demo-lede").hidden = workspace.status === "full";
 
   if (workspace.status === "full") {
     list.innerHTML = "";
-    status.innerHTML = `<div class="notice"><h3>The demonstration is busy right now</h3>
-      <p>Each visitor gets a separate workspace, and no more can open at the moment. This page tries again every 30 seconds.</p>
-      <p><a class="text-link" href="agent/">Try the public agent meanwhile</a>. It needs no workspace.</p></div>`;
-    again(30000);
+    setDemoStatus(BUSY_HTML, "full");
+    schedule(BUSY_RETRY_MS, destination, true);
+    return;
+  }
+  if (workspace.status === "client") {
+    list.innerHTML = "";
+    setDemoStatus(clientNoticeHtml(workspace.retryAfterSeconds), `client:${workspace.retryAfterSeconds}`);
+    schedule(workspace.retryAfterSeconds * 1000, destination, true);
     return;
   }
 
   if (workspace.status !== "ready") {
     list.innerHTML = "";
-    status.innerHTML = workspace.status === "failed"
+    const failed = workspace.status === "failed";
+    const html = failed
       ? `<div class="notice notice--danger"><h3>The demonstration could not be prepared</h3><p>${esc(workspace.error || "Seeding stopped.")}</p>
           ${workspace.hosted ? "<p>Wait half a minute, then reload the page to start a fresh demonstration.</p>"
             : `<p>Restart it with <span class="mono">tools/serve.py --demo --reset</span>.</p>`}</div>`
       : `<p class="demo__wait"><span class="demo__pulse" aria-hidden="true"></span>Preparing the synthetic cases through the API… This usually takes a few seconds.</p>`;
-    if (workspace.status !== "failed") again(1500);
+    setDemoStatus(html, failed ? "failed" : "preparing");
+    if (!failed) schedule(1500, destination, true);
     return;
   }
 
+  const lede = document.getElementById("demo-lede");
+  clearTimer();
+  statusMode = "ready";
+  document.body.classList.remove("demo-status-only");
+  document.body.classList.add("has-demo");
   status.innerHTML = "";
+  if (lede) lede.hidden = false;
   document.getElementById("demo-org").textContent = workspace.organization || "";
   list.innerHTML = workspace.personas.map((persona, index) => {
     const stage = caseFor(workspace, persona);
@@ -110,8 +275,12 @@ export async function mountDemoPersonas({ destination, waiting = false }) {
         list.querySelectorAll("button").forEach((other) => { other.disabled = false; });
         button.classList.remove("is-busy");
         button.querySelector(".persona__go").textContent = "Enter →";
-        status.innerHTML = `<div class="notice notice--danger"><h3>${esc(persona.display_name)} could not sign in</h3>
-          <p>${esc(error.status === 429 ? "Too many sign-ins at once. Wait a minute, then retry." : error.message || "The server refused the sign-in.")}</p></div>`;
+        statusMode = "persona-error";
+        status.innerHTML = error.status === 404
+          ? `<div class="notice notice--danger"><h3>${esc(persona.display_name)} could not sign in</h3>
+              <p>Allow cookies for this site, then reload. ${AGENT_LINK}.</p></div>`
+          : `<div class="notice notice--danger"><h3>${esc(persona.display_name)} could not sign in</h3>
+              <p>${esc(error.status === 429 ? "Too many sign-ins at once. Wait a minute, then retry." : error.message || "The server refused the sign-in.")}</p></div>`;
       }
     });
   });
