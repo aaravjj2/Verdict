@@ -20,11 +20,11 @@ existing environment values win over the file.
 | `PUBLIC_ORIGIN` | The one origin a browser write is accepted from | derived from `--host/--port` |
 | `TITLE_ORIGIN`, `INSURANCE_ORIGIN` | The two counterparty sites, when they are hosted separately | empty |
 | `TRUSTED_HOSTS` | `Host` header allowlist | loopback names |
-| `CORS_ORIGINS`, `PARTNER_ORIGINS` | Extra `connect-src` / frame sources | empty |
+| `CORS_ORIGINS`, `PARTNER_ORIGINS` | Extra origins for API CORS and for CSP `connect-src` / `frame-src`, respectively | empty |
 | `MODEL_ROUTER_ORIGINS` | The only AI providers the browser and the relay may contact, comma-separated. Setting it replaces the default list. For a model on the same computer, include for example `http://localhost:11434` (local use only; a production server takes HTTPS alone) | Otari (3), OpenRouter, OpenAI, Anthropic, Google, Groq, Free-Pi, Kilo |
 | `VIEW_URL_SECRET` | HMAC key for short-lived artifact view links (≥32 chars in production) | empty locally |
-| `CSP_MODE`, `HSTS` | Browser policy (`enforce` / `report` / `off`) | `enforce`, `false` |
-| `SERVE_FRONTEND`, `FRONTEND_OVERLAY_DIR` | Whether the app serves `frontend/`, and an overlay directory in front of it | `false`, empty |
+| `CSP_MODE`, `HSTS` | Browser policy (`enforce` / `report-only` / `off`). Off is local only. | `enforce`, `false` |
+| `SERVE_FRONTEND`, `FRONTEND_OVERLAY_DIR` | Whether the API mounts `frontend/` in demo or showcase mode, and an overlay directory in front of it. The launcher mounts the frontend itself. | `false`, empty |
 | `EMBED_WORKER` | Run the worker inside the API process (SQLite single-process deployments, and Vercel) | `false` |
 | `ARTIFACT_STORE` | Where uploaded files go: empty for `ARTIFACT_DIR`, `database`, or `s3://bucket/prefix` | empty |
 | `RATE_LIMIT_PER_MINUTE`, `WORKER_POLL_SECONDS` | Throughput knobs | `600`, `1.0` |
@@ -46,7 +46,7 @@ existing environment values win over the file.
 
 ## 3 · Origin, cookies and the API
 
-* The session cookie is `HttpOnly; SameSite=Strict; Path=/`, `Secure` whenever the request arrived over
+* The session cookie is `HttpOnly; SameSite=Strict; Path=/`, `Secure` when the browser-facing origin uses
   HTTPS. A `SameSite=Strict` cookie does not travel across sites, so an API on another origin needs a
   proxy on the same site or an explicit CORS + cookie-domain decision that this release does not
   include.
@@ -71,12 +71,11 @@ existing environment values win over the file.
 | Time zone | All timestamps are stored and served in UTC (`tzdata` is a dependency); the machine zone is irrelevant. |
 | Ports | One port for HTTP (default `8100`). Nothing else is listened on. |
 
-**Startup order** is: migrations (inside whichever process opens the database first, under a lock) →
-API → worker. The worker tolerates starting first (it waits for the schema) but the documented order is
-launcher-first.
+The launcher starts the API before spawning the worker. Both apply migrations at startup under a lock,
+so a separately started worker can also start first.
 
 **Health checks**: `GET /healthz` (liveness, no database), `GET /readyz` (database reachable,
-migrations at head, rule pack loaded), `GET /healthz/worker` (heartbeat freshness), and
+rule packs load), `GET /healthz/worker` (heartbeat freshness), and
 `python -m mortgage.worker.main --check` for a supervisor that wants the worker to self-report.
 
 **Live updates**: `GET /v1/loans/{id}/events` is SSE with a per-loan monotonic cursor; resume with

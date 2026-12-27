@@ -15,6 +15,7 @@ x-app: &app
   environment:
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-verdict}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verdict}
     APP_ENV: production
+    SERVE_FRONTEND: "true"
     FRONTEND_OVERLAY_DIR: /srv/rendered/current/lender
     TRUSTED_HOSTS: ${LENDER_HOST}
   volumes:

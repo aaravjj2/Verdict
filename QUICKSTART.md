@@ -51,8 +51,8 @@ Expected output (identifiers differ per run):
 Copy the `administrator_invitation` code. Provisioning is the only operator step; everything else
 happens through the product's screens. This command and the server must
 open the same database. Without settings both use `var/mortgage.db`; with a `.env` (copy
-[.env.example](.env.example)) both use the one it names. `--data` changes the server only, so with it, give this
-command the same place: `DATABASE_URL=sqlite:///DIR/verdict.db`.
+[.env.example](.env.example)) both use the one it names. `--data DIR` changes the server's default database
+to `DIR/verdict.db`. If you use that default, give the provisioning command `DATABASE_URL=sqlite:///DIR/verdict.db`.
 
 ## Shortcut · the synthetic demo
 
@@ -92,7 +92,7 @@ The launcher applies the migrations at startup, so there is no separate migrate 
 ## 4 · Sign in
 
 1. Open <http://127.0.0.1:8100/> — the landing page and its introduction film.
-2. **Enter the workspace** → `/signin.html` → **Accept invitation** → paste the administrator code.
+2. **Sign in to the workspace** → `/signin.html` → **Accept invitation** → paste the administrator code.
    An invitation is single use and expires within 24 hours.
 3. You land in the workspace as `org_admin`. Invite a closer and an approver from **People**; each
    invitation appears once and is shown only to the administrator who created it.
@@ -117,7 +117,7 @@ The acceptance driver performs exactly this sequence and writes screenshots to `
 
 ```bash
 curl -s http://127.0.0.1:8100/healthz          # {"status": "alive"}
-curl -s http://127.0.0.1:8100/readyz           # database, migrations, rule pack
+curl -s http://127.0.0.1:8100/readyz           # database and rule packs
 uv run python -m mortgage.worker.main --check  # exit 0 only if a worker heartbeat is fresh
 # with a .env: uv run --env-file .env python -m mortgage.worker.main --check
 ```
@@ -135,7 +135,7 @@ holds state.
 | --- | --- |
 | `Address already in use` | Another instance owns the port; pass `--port`. |
 | Sign-in says the invitation is invalid | It was already accepted, or it expired (24 h). Invite again from **People**. |
-| A browser write returns `403 ORIGIN_MISMATCH` | `PUBLIC_ORIGIN` does not match the address in the address bar. Use one host name per instance: `localhost` and `127.0.0.1` are different sites. |
+| A browser write returns `403 BROWSER_ORIGIN_REQUIRED` | Check that `PUBLIC_ORIGIN` matches the address in the browser and the write includes `X-Verdict-Request: 1`. HTTP is allowed only on loopback. |
 | `provisioning requires DEMO_MODE=false` | `DEMO_MODE=true` is in the environment or `.env`; the workspace products needs `false` (the launcher's default). |
-| `/readyz` reports the worker is stale | The worker process is not running; check `--no-worker` was not used, or start it manually. |
+| `/healthz/worker` reports a stale heartbeat | Check whether the worker is running and responding. If you used `--no-worker`, start it manually. |
 | Uploads never finish | The worker is not running, so the queued job is never leased; check `/healthz/worker`. |
