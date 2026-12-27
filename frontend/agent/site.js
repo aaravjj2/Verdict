@@ -76,11 +76,12 @@ export class AssistantMount {
       limitPartners(booted.engine, location.origin, document.querySelector("#agent-app"));
       watchAnswers(booted.engine);
       watchFigures(booted.engine, location.origin, document.querySelector("#ns-msgs"));
+      document.querySelector("#ns-input").setAttribute("aria-label", "Ask the closing desk");
       // The free chat first: the examples point to it.
       offerFreeChat(() => AssistantMount.needsKey(booted.engine));
       offerExamples(booted.engine, () => AssistantMount.needsKey(booted.engine));
       status.textContent = AssistantMount.needsKey(booted.engine)
-        ? "Choose the free chat, or add your own AI provider key in AI model settings. Your key stays in this browser."
+        ? "Choose the free chat or use AI model settings."
         : "Assistant connected. It reads synthetic cases from this server and cannot change anything.";
       return booted.engine;
     } catch (error) {

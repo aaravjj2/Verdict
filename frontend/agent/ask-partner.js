@@ -109,8 +109,8 @@ export function answerCard(partner, { read, writes, fields }) {
   }
   const site = el("a", "", `Open ${partner.name}'s site`);
   site.href = partner.base;
-  return el("div", "partner-card", el("h3", "", `${partner.name} answered`), list,
-    el("h4", "", "How this page asked"), steps,
+  return el("div", "partner-card", el("h3", "", `${partner.name} · Evidence requirements`), list,
+    el("details", "", el("summary", "", "How this page asked"), steps),
     el("p", "", "It works the other way too: that site can ask Verdict what it is waiting for. ", site, "."));
 }
 
@@ -140,7 +140,7 @@ export async function initAskPartner() {
   const buttons = section.querySelector("#partner-buttons");
   const status = section.querySelector("#partner-status");
   status.tabIndex = -1;
-  const result = section.querySelector("#partner-result");
+  const result = document.querySelector("#partner-result");
   let partners = [];
   try {
     const response = await fetch(new URL("verdict_closing_desk.network.json", import.meta.url), { cache: "no-store" });
@@ -175,7 +175,12 @@ export async function initAskPartner() {
     result.replaceChildren(card);
     card.focus();
   };
-  buttons.replaceChildren(...partners.map((p) => button(`Ask ${p.name}`, () => ask(p))));
+  buttons.replaceChildren(...partners.map((partner) => {
+    const askButton = button(`Ask ${partner.name}`, () => ask(partner));
+    askButton.append(el("small", "", "Simulated"));
+    askButton.setAttribute("aria-controls", "partner-result");
+    return askButton;
+  }));
   section.hidden = false;
   const link = document.querySelector("#partners-link");
   if (link) link.hidden = false;

@@ -50,12 +50,33 @@ test("the free chat is chosen only by a click, and only without another provider
   assert.equal(sessionStorage.getItem("verdict-agent-question"), "my question", "the question waits out the reload");
 });
 
+test("the free option replaces only the initial key prompt and keeps connection errors visible", () => {
+  const setup = "Connect your provider.";
+  for (const error of ["", "Sign-in failed", "LLM ERROR — not verified"]) {
+    const { box } = page();
+    const settings = { open: true };
+    const badge = { textContent: error.startsWith("LLM") ? error : "API key required", title: setup, classList: { remove() {} } };
+    const welcome = { textContent: "Welcome. " + setup };
+    const nodes = {
+      "#free-chat": box, ".assistant-settings": settings, "#agent-app .ns-llmbadge": badge,
+      "#ns-msgs > .ns-msg.bot:first-child": welcome, "#ns-profile-hint": { textContent: error || setup },
+    };
+    document.querySelector = (selector) => nodes[selector];
+    offerFreeChat(() => true);
+    assert.equal(settings.open, Boolean(error));
+    assert.equal(badge.textContent, error.startsWith("LLM") ? error : "Choose how to chat");
+    assert.equal(nodes["#ns-profile-hint"].textContent, error || setup);
+    if (!error) assert.doesNotMatch(welcome.textContent, /Connect your provider/);
+  }
+});
+
 test("the page may contact the free provider and says where messages go", async () => {
   const config = await readFile(new URL("../../src/mortgage/config.py", import.meta.url), "utf8");
   assert.ok(config.includes(`"${new URL(FREE_SETUP.router).origin}"`));
   const html = await readFile(new URL("../../frontend/agent/index.html", import.meta.url), "utf8");
   assert.match(html, /id="free-chat"[\s\S]{0,400}go to Kilo[\s\S]{0,200}nothing private/);
   assert.match(html, /id="free-chat"(?:(?!<\/div>)[\s\S])*id="free-chat-status"[^>]*role="status"/);
+  assert.match(html, /id="examples"[\s\S]*data-ns-slot="chat"[\s\S]*data-ns-slot="settings"/);
 });
 
 test("blocked storage restores the free-chat button and says why instead of staying on Connecting…", async () => {

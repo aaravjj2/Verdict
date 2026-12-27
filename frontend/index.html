@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="agent/favicon.svg">
 <link rel="alternate" type="application/json" title="Agent manifest" href="agent/agent-manifest.json">
-<title>Verdict · The figures either agree, or they are held</title>
+<title>Verdict · The closing bill changed. What does the buyer get back?</title>
 <meta name="description" content="Verdict compares the final bill for a home with the estimate the buyer was promised, holds the file when they differ, and lets agents explain it while people decide.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="landing.css">
@@ -24,10 +24,8 @@
     <nav class="site__nav" aria-label="Product">
       <a href="agent/">Public agent</a>
       <a href="check/">Check your bill</a>
+      <a class="button button--small" href="app.html">Workspace</a>
     </nav>
-    <div class="site__access">
-      <a class="button button--small" href="app.html">Enter the workspace</a>
-    </div>
   </div>
 </header>
 
@@ -48,8 +46,10 @@
     <div class="hero__inner">
       <div class="hero__copy">
         <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span> Home closings · a demonstration</p>
-        <h1 id="hero-title">The figures either agree,<br>or they are <em>held.</em></h1>
-        <p class="hero__lede">Days before a home closing, the final bill can change. Verdict compares it with the estimate the buyer was promised, to the cent. If a fee doesn't agree, the file is held until one person corrects it and another approves.</p>
+        <h1 id="hero-title">The closing bill changed. <em>What does the buyer get back?</em></h1>
+        <p class="hero__lede">Verdict compares the final bill with the buyer’s estimate. The closing is held until one person corrects the file and another approves.</p>
+        <p class="hero__fine" data-session-note>The public agent needs no account · made-up people and loans · no money moves</p>
+        <p><a class="button button--quiet" href="intro3d/">Watch the 3D introduction</a></p>
       </div>
 
       <section class="hero__case" aria-labelledby="sample-case-title">
@@ -59,17 +59,6 @@
         <div id="case-result" class="hero__case-result" role="status" aria-live="polite"></div>
       </section>
 
-      <div class="hero__more">
-        <div class="hero__actions">
-          <a class="button button--quiet" data-enter href="app.html">Enter the workspace <span aria-hidden="true">↗</span></a>
-          <a class="button button--quiet" href="intro3d/">Watch the 3D introduction</a>
-          <a class="button button--quiet" href="agent/">Try the public agent</a>
-          <a class="button button--quiet" href="check/">Check your own bill</a>
-          <button class="text-link hero__film-open" type="button" data-film="open">Watch the film · 9 seconds</button>
-          <a class="button button--quiet" data-local-demo hidden>Try the synthetic demo</a>
-        </div>
-        <p class="hero__fine" data-session-note>The public agent needs no account · made-up people and loans · no money moves</p>
-      </div>
     </div>
 
     <div class="hero__controls" hidden aria-label="Film controls">
@@ -80,6 +69,15 @@
       <button type="button" data-film="skip">Skip film</button>
     </div>
   </section>
+
+  <nav class="explore" aria-label="Explore Verdict">
+    <a class="text-link" href="#instrument">What it checks</a>
+    <a class="text-link" href="#agents">The agents</a>
+    <a class="text-link" href="#method">How it works</a>
+    <button class="text-link hero__film-open" type="button" data-film="open">Watch the film · 9 seconds</button>
+    <a class="text-link" href="signin.html?tab=invite">Accept an invitation</a>
+    <a class="text-link" data-local-demo hidden>Try the synthetic demo</a>
+  </nav>
 
   <section class="band" id="instrument">
     <div class="band__inner">
@@ -138,7 +136,7 @@
         <p class="eyebrow">How it works</p>
         <h2>From estimate to approved file.</h2>
         <p>Follow a sample case through these steps in the workspace, or upload the sample documents and start your own.</p>
-        <a class="text-link" href="signin.html">Open the workspace <span aria-hidden="true">↗</span></a>
+        <a class="text-link" data-enter href="app.html">Open the workspace <span aria-hidden="true">↗</span></a>
       </div>
       <ol class="method__steps" aria-label="The closing workflow">
         <li><span>01</span><div><b>Start with the estimate</b><p>The loan terms and the promised fees are recorded first.</p></div></li>
@@ -166,7 +164,7 @@
 <footer class="site__footer">
   <div class="site__footer-inner">
     <p><b>Verdict</b> · closing integrity, examined.</p>
-    <p><a href="#instrument">What it checks</a> · <a href="#agents">The agents</a> · <a href="#method">How it works</a> · <a href="intro3d/">3D introduction</a> · <a href="agent/">Public agent</a> · <a href="signin.html?tab=invite">Accept an invitation</a></p>
+    <p><a href="agent/">Public agent</a> · <a href="check/">Check your bill</a></p>
     <p class="fine">A demonstration with synthetic data. Not financial or legal advice.</p>
   </div>
 </footer>

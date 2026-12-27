@@ -47,6 +47,16 @@ test("a sample question never replaces other typed text", () => {
   }
 });
 
+test("more questions remain usable after the first two examples", () => {
+  const { input, buttons, send } = page({ needsKey: () => true });
+  offerExamples({ top: { manifest: { networks: [{ sample_queries: [...QUESTIONS, "What's missing?"] }] } } }, () => true);
+  const more = buttons.children[2];
+  assert.equal(more.children[0].textContent, "More questions");
+  more.children[1].click();
+  assert.equal(input.value, "What's missing?");
+  assert.equal(send.clicked, 0);
+});
+
 test("an empty box or another sample still takes the sample; a ready chat still sends it", () => {
   for (const typed of ["", "   ", ...QUESTIONS]) {
     const { note, input, buttons } = page({ needsKey: () => true });

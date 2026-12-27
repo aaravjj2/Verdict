@@ -22,7 +22,7 @@
     <p class="eyebrow">Your own figures · No AI · Nothing saved</p>
     <h1>Check your closing bill.</h1>
     <p class="lede-copy">US lenders must stay within limits on many closing costs. Compare the fees you pay on your Loan Estimate and Closing Disclosure. Upload both forms or enter your figures below. Verdict checks your figures on its server without saving them.</p>
-    <p><button type="button" id="example">Run example check</button></p>
+    <p><button type="button" id="example" class="primary" aria-controls="result" disabled>Run example check</button></p>
 
     <fieldset id="pdfs" aria-describedby="pdf-help">
       <legend>Import fees from PDFs (optional)</legend>
@@ -61,7 +61,7 @@
       <p><button type="submit" class="primary">Check my bill</button></p>
     </form>
 
-    <p id="status" role="status" aria-live="polite"></p>
+    <p id="status" role="status" aria-live="polite" tabindex="-1"></p>
 
     <section id="result" aria-labelledby="answer" hidden>
       <h2 id="answer" tabindex="-1"></h2>

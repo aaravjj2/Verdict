@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildAnswer, formatUsd } from "../../frontend/agent/guided.js";
+import { buildAnswer, buildSummary, formatUsd, initGuidedCheck } from "../../frontend/agent/guided.js";
+import { READ_CAPABILITIES, SiteActions } from "../../frontend/agent/site-actions.js";
 
 function allText(answer) {
   return [
@@ -21,6 +22,115 @@ test("formatUsd formats integer cents cleanly", () => {
   assert.equal(formatUsd(123456), "$1,234.56");
   assert.equal(formatUsd(-505), "-$5.05");
   assert.equal(formatUsd(null), null);
+});
+
+test("the guided summary reports the remaining credit and keeps the finance charge separate", () => {
+  const results = {
+    get_case_status: { readiness: "HELD" },
+    explain_tolerance_findings: {
+      evaluation_id: "e",
+      amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: 25000, finance_charge_understatement_minor: 49500 },
+    },
+    list_outstanding_evidence_requirements: { outstanding: [{ kind: "INSURANCE_BINDER" }, { kind: "TITLE_FEE_REVISION" }] },
+    get_review_authorization_status: { human_authorization_required: true, pending_approval_count: 1 },
+  };
+  const summary = buildSummary("SYN-DEMO-0002", results);
+  assert.match(summary.lead, /SYN-DEMO-0002.*HELD/);
+  assert.equal(summary.metrics[0].value, "$250.00");
+  assert.match(summary.metrics[1].value, /proof of hazard insurance.*title fee revision/i);
+  assert.match(summary.metrics[2].value, /required.*1 proposal pending/i);
+  assert.match(summary.note, /separate.*finance charge.*\$495\.00/i);
+  assert.doesNotMatch(allText(summary), /\$615\.00|\$745\.00/);
+});
+
+test("a paid credit, missing data and no evaluation give different summaries", () => {
+  const results = {
+    get_case_status: { readiness: "REVIEW_READY" },
+    list_outstanding_evidence_requirements: { outstanding: [] },
+    get_review_authorization_status: { human_authorization_required: true, pending_approval_count: 0 },
+    explain_tolerance_findings: { evaluation_id: "e", amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: 0 } },
+  };
+  const summary = buildSummary("SYN-X-0001", results);
+  assert.match(summary.lead, /REVIEW READY/);
+  assert.equal(summary.metrics[0].value, "$0.00");
+  assert.match(summary.metrics[1].value, /none/i);
+  assert.match(summary.metrics[2].value, /required.*no proposals pending/i);
+  assert.equal(summary.note, "");
+  for (const shortfall of [null, undefined, -5, 1.5, "0"]) {
+    results.explain_tolerance_findings.amounts.trid_cure_shortfall_minor = shortfall;
+    assert.doesNotMatch(allText(buildSummary("SYN-X-0001", results)), /\$/);
+  }
+  results.explain_tolerance_findings = { evaluation_id: null, amounts: null };
+  assert.match(buildSummary("SYN-X-0001", results).metrics[0].value, /no evaluation/i);
+  assert.doesNotMatch(allText(buildSummary("SYN-X-0001", {})), /\$|none|no proposals/i);
+});
+
+test("a task and a finding for the same document count once in the summary", () => {
+  const summary = buildSummary("SYN-X-0001", {
+    list_outstanding_evidence_requirements: {
+      outstanding: [{ kind: "INSURANCE_BINDER", source: "task" }, { kind: "INSURANCE_BINDER", source: "finding" }],
+    },
+    get_review_authorization_status: { human_authorization_required: true, pending_approval_count: 2 },
+  });
+  assert.equal(summary.metrics[1].value, "proof of hazard insurance");
+  assert.match(summary.metrics[2].value, /2 proposals pending/);
+});
+
+test("a superseded evaluation cannot supply the current credit or finance charge", () => {
+  const stale = { evaluation_id: "old", evaluation_is_current: false,
+    amounts: { trid_cure_minor: 1000, trid_cure_shortfall_minor: 1000, finance_charge_understatement_minor: 200 } };
+  assert.doesNotMatch(allText(buildSummary("SYN-X-0001", { explain_tolerance_findings: stale })), /\$/);
+  assert.doesNotMatch(allText(buildAnswer("explain_tolerance_findings", stale)), /\$/);
+});
+
+test("guided rows disclose each request only with its answer and clear the summary on change or failure", async (t) => {
+  const node = (tag) => ({
+    tag, children: [], dataset: {},
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    addEventListener(event, fn) { this[event] = fn; },
+    setAttribute() {}, removeAttribute() {},
+    querySelector(selector) {
+      for (const child of this.children) {
+        if (selector === "." + child.className) return child;
+        const nested = child.querySelector(selector);
+        if (nested) return nested;
+      }
+    },
+  });
+  const [select, run, status, list, summary] = ["select", "button", "p", "ol", "div"].map(node);
+  const ui = { "#guided-case": select, "#guided-run": run, "#guided-status": status, "#guided-steps": list, "#guided-summary": summary };
+  const previous = globalThis.document;
+  t.after(() => { globalThis.document = previous; });
+  globalThis.document = { querySelector: (selector) => ui[selector], createElement: node };
+  const case_ref = "SYN-DEMO-0001";
+  const request = t.mock.method(SiteActions, "request", async (path) => {
+    if (path === "/v1/public/cases") return { items: [{ case_ref }] };
+    return { case_ref, capability: path.split("/").at(-1), data: { readiness: "HELD" } };
+  });
+  await initGuidedCheck();
+  assert.equal(list.children.length, 6);
+  assert.ok(!list.querySelector(".guided-call"));
+  await run.click();
+  assert.match(summary.children[0].textContent, /HELD/);
+  for (const [i, cap] of READ_CAPABILITIES.entries()) {
+    const step = list.children[i];
+    assert.equal(step.dataset.state, "done");
+    const details = step.querySelector(".guided-raw");
+    assert.equal(details.tag, "details");
+    assert.equal(details.querySelector(".guided-call").textContent, `GET /v1/public/cases/${case_ref}/${cap}`);
+  }
+  request.mock.mockImplementationOnce(async () => ({ case_ref: "other", capability: READ_CAPABILITIES[0], data: {} }));
+  await run.click();
+  assert.equal(status.dataset.state, "error");
+  assert.equal(summary.children.length, 0);
+  assert.ok(!list.querySelector(".guided-call"));
+  const inFlight = run.click();
+  select.value = "SYN-X-0002";
+  select.change();
+  await inFlight;
+  assert.equal(summary.children.length, 0);
+  assert.ok(list.children.every((step) => step.dataset.state === "pending"));
 });
 
 test("get_case_status reports readiness, version and blocking count without raw summaries", () => {
