@@ -37,16 +37,8 @@ def digest_password(password, salt):
 
 
 def admit_authentication(db, client_address):
-    now = clock.now()
-    window = clock.iso(now.replace(second=0, microsecond=0))
-    host = sessions.token_digest(client_address)[:24]
-    with db.tx() as conn:
-        limit = "workspace-auth:" + host
-        hits = one(conn, """INSERT INTO rate_window (bucket, window_start, hits) VALUES (:b, :w, 1)
-                          ON CONFLICT (bucket, window_start) DO UPDATE SET hits = rate_window.hits + 1
-                          RETURNING hits""", b=limit, w=window)["hits"]
-        if hits > 30:
-            raise RateLimited("too many authentication attempts", details={"retry_after_seconds": 60})
+    sessions.admit_client(db, client_address, scope="workspace-auth", limit=30,
+                          message="too many authentication attempts")
 
 
 def lock_org(conn, db, tenant_id):

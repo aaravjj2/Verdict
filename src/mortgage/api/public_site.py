@@ -6,7 +6,7 @@ the authorized workspace uses, but only for the synthetic demonstration tenant, 
 its seeded SYN- cases, and only for the six capabilities below. No write, approval, peer
 contact or money movement is reachable here.
 
-The bill routes import fees for review and check the visitor's figures. Neither touches a case or table.
+The bill routes import fees for review and check the visitor's figures. Submitted data stays in memory.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from ..db import Database, Settings, all_rows
 from ..demo_workspace import read_manifest
 from ..errors import DomainError, Invalid
 from ..policy.firewall import Principal
-from ..services import audit, bill_check, bill_prefill, queries
+from ..services import audit, bill_check, bill_prefill, queries, sessions
 from ..services.evaluations import get_evaluation
 from ..services.loans import DEMO_DRAFT_RUN, Ctx, get_loan_row, page_rows
 
@@ -37,7 +37,10 @@ DEMO_TENANT = "tenant-demo"  # tools/serve_demo.py and the test suite
 PUBLIC_READER_ID = "public-reader"
 PUBLIC_CORRELATION = "public-read"
 PUBLIC_HEADERS = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "Vary": "Origin"}
-_IMPORT_SLOT = threading.Lock()
+_IMPORT_LOCK = threading.Lock()
+# shortcut: per-process import slots, coordinate across processes if deployment needs a shared concurrency cap.
+_IMPORT_CLIENTS: set[str] = set()
+_IMPORT_MAX_CONCURRENT = 2
 _UPLOAD_SECONDS = 10
 UNITS = "Fields ending in _minor are whole US cents (USD); _pct are percent; _pp are percentage points."
 READINESS_VALUES: dict[str, str] = {
@@ -335,6 +338,9 @@ def _read_bill(body: bytearray, split: int) -> JSONResponse:
 def build_router(db: Database, settings: Settings) -> APIRouter:
     api = APIRouter(prefix="/v1/public", tags=["public-agent"])
 
+    def admit(client: str, scope: str, limit: int) -> None:
+        sessions.admit_client(db, client, scope=scope, limit=limit, message="too many requests")
+
     @api.get("/cases")
     def list_cases() -> JSONResponse:
         with db.read() as conn:
@@ -386,8 +392,17 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
         too_large = {"code": "TOO_LARGE", "message": "Each PDF must be 1 MB or smaller."}
         if split > bill_prefill.MAX_BYTES or length and int(length) > limit:
             return _json(too_large, 413)
-        if not _IMPORT_SLOT.acquire(blocking=False):
-            return _json({"code": "BUSY", "message": "The PDF reader is busy. Try again shortly."}, 429)
+        client = request.client.host if request.client else "unknown"
+        await asyncio.to_thread(admit, client, "public:bill-prefill", 10)
+        with _IMPORT_LOCK:
+            if client in _IMPORT_CLIENTS or len(_IMPORT_CLIENTS) >= _IMPORT_MAX_CONCURRENT:
+                return _json({"code": "BUSY", "message": "The PDF reader is busy. Try again shortly."}, 429)
+            _IMPORT_CLIENTS.add(client)
+
+        def release_slot() -> None:
+            with _IMPORT_LOCK:
+                _IMPORT_CLIENTS.remove(client)
+
         worker = None
         try:
             body = bytearray()
@@ -400,16 +415,17 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
                 return _json({"code": "INVALID", "message": "Send two complete PDFs."}, 422)
             worker = asyncio.get_running_loop().run_in_executor(None, _read_bill, body, split)
             # A disconnected client cannot free the slot while its subprocess is still running.
-            worker.add_done_callback(lambda _: _IMPORT_SLOT.release())
+            worker.add_done_callback(lambda _: release_slot())
             return await asyncio.shield(worker)
         except (TimeoutError, ClientDisconnect):
             return _json({"code": "TIMEOUT", "message": "The upload did not finish. Try again."}, 408)
         finally:
             if worker is None:
-                _IMPORT_SLOT.release()
+                release_slot()
 
     @api.post("/bill-check")
-    def check_own_bill(body: BillRequest) -> JSONResponse:
+    def check_own_bill(body: BillRequest, request: Request) -> JSONResponse:
+        admit(request.client.host if request.client else "unknown", "public:bill-check", 30)
         try:
             closed = date.fromisoformat(body.closing_date) if body.closing_date else None
             if closed and closed.isoformat() != body.closing_date:
@@ -426,11 +442,12 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
         return _json(result)
 
     @api.get("/cases/{case_ref}/{capability}")
-    def read_capability(case_ref: str, capability: str) -> JSONResponse:
+    def read_capability(case_ref: str, capability: str, request: Request) -> JSONResponse:
         reader = BY_NAME.get(capability)
         if reader is None:
             return _json({"code": "UNKNOWN_CAPABILITY",
                           "message": f"Unknown public read capability {capability!r}."}, 404)
+        admit(request.client.host if request.client else "unknown", "public:case-read", 120)
         with db.read() as conn:
             cases = _cases(conn, settings)
         loan = next((c for c in cases if c["external_ref"] == case_ref), None)

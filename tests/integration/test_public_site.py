@@ -13,12 +13,13 @@ from datetime import date, timedelta
 from dataclasses import replace
 from typing import get_args
 
+import pytest
 from fastapi.testclient import TestClient
 
 from mortgage import hosted_agent
 from mortgage.api.app import create_app
 from mortgage.contracts import LoanReadiness
-from mortgage.db import ROOT, one
+from mortgage.db import ROOT, clock, one
 from mortgage.policy.firewall import Principal
 from mortgage.seed import FIXTURES
 from mortgage.services.bill_check import REFUND_DAYS
@@ -322,6 +323,29 @@ def test_anyone_can_have_their_own_fees_checked_and_nothing_is_kept(env, capfd):
     bad = env.client.post("/v1/public/bill-check", json={"lines": [{"kind": "lender", "final": "lots"}]})
     assert bad.status_code == 422 and "dollar amount" in bad.json()["message"]
     assert env.client.post("/v1/public/bill-check", json={"lines": [], "extra": 1}).status_code == 422
+
+
+@pytest.mark.parametrize(("method", "route", "kwargs", "limit"), [
+    ("POST", "/bill-check", {"json": {"lines": [{"kind": "lender", "final": "10"}]}}, 30),
+    ("POST", "/bill-prefill", {"content": b"ab", "headers": {
+        "Content-Type": "application/octet-stream", "X-Estimate-Bytes": "1",
+    }}, 10),
+    ("GET", "/cases/SYN-A-0001/get_audit_summary", {}, 120),
+])
+def test_public_work_has_separate_client_rate_windows(env, monkeypatch, method, route, kwargs, limit):
+    now = clock.now()
+    monkeypatch.setattr(clock, "now", lambda: now)
+    monkeypatch.setattr("mortgage.services.bill_prefill.prefill", lambda *_: [])
+    path = "/v1/public" + route
+    for _ in range(limit):
+        assert env.client.request(method, path, **kwargs).status_code == 200
+    blocked = env.client.request(method, path, **kwargs)
+    assert blocked.status_code == 429 and blocked.json()["code"] == "RATE_LIMITED"
+    assert blocked.headers["access-control-allow-origin"] == "*"
+    with TestClient(env.client.app, client=("192.0.2.2", 50000)) as other:
+        assert other.request(method, path, **kwargs).status_code == 200
+    now += timedelta(minutes=1)
+    assert env.client.request(method, path, **kwargs).status_code == 200
 
 
 def test_bill_check_requires_a_calendar_date_with_a_representable_deadline(env):

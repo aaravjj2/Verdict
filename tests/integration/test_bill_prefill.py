@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
+from fastapi.testclient import TestClient
 
 from mortgage.db import ROOT
 from mortgage.services import artifacts
@@ -37,9 +38,8 @@ def upload(env, le, cd, **headers):
 
 def test_prefill_matches_keys_not_positions_and_never_checks_or_stores(env, monkeypatch, capfd):
     def unexpected(*args, **kwargs):
-        pytest.fail("the importer must not access the database, object store or bill checker")
+        pytest.fail("the importer must not read case data, store PDFs or run the bill checker")
 
-    monkeypatch.setattr(env.db, "tx", unexpected)
     monkeypatch.setattr(env.db, "read", unexpected)
     monkeypatch.setattr(env.client.app.state.cp.store, "put", unexpected)
     monkeypatch.setattr("mortgage.services.bill_check.check_bill", unexpected)
@@ -112,8 +112,11 @@ def test_both_files_are_bounded_and_screened_before_starting_either_parser(env, 
 
 def test_timeout_and_busy_are_safe_and_release_the_parser(env, monkeypatch):
     started, finish = Event(), Event()
+    extract = artifacts._extract_pdf
 
     def slow(data):
+        if started.is_set():
+            return extract(data)
         started.set()
         assert finish.wait(5)
         raise subprocess.TimeoutExpired("PRIVATE", 6)
@@ -124,7 +127,13 @@ def test_timeout_and_busy_are_safe_and_release_the_parser(env, monkeypatch):
         pending = pool.submit(upload, env, le, cd)
         try:
             assert started.wait(5)
-            assert upload(env, le, cd).status_code == 429
+            busy = upload(env, le, cd)
+            assert busy.status_code == 429 and busy.json()["code"] == "BUSY"
+            with TestClient(env.client.app, client=("192.0.2.2", 50000)) as other:
+                response = other.post(URL, content=le + cd, headers={
+                    "Content-Type": "application/octet-stream", "X-Estimate-Bytes": str(len(le)),
+                })
+            assert response.status_code == 200
         finally:
             finish.set()
         response = pending.result()
