@@ -11,12 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
 
-import mcp.types as types
-from mcp.server.lowlevel import Server
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from mcp.server.transport_security import TransportSecuritySettings
+import anyio
 
 from .. import gateway
 from ..db import Database, Settings, clock, loads, new_id, one
@@ -24,6 +22,9 @@ from ..errors import DomainError, Unauthenticated
 from ..policy.firewall import Principal
 from ..services import agents, sessions
 from ..services.loans import Ctx
+
+if TYPE_CHECKING:
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
 
 def _principal(db: Database, request: Any, *, demo_mode: bool | None = None) -> Principal:
@@ -107,12 +108,45 @@ def authenticate_http(db: Database, headers: dict[str, str], *, demo_mode: bool 
     return _principal(db, _Req(headers), demo_mode=demo_mode)
 
 
-def _text(payload: dict[str, Any], is_error: bool) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
-                                structured_content=payload, is_error=is_error)
+@asynccontextmanager
+async def transport(db: Database, settings: Settings, allowed_hosts: list[str]):
+    """One manager per lifespan. Only an authorized MCP request needs the SDK on the showcase."""
+    manager = None
+    lock = asyncio.Lock()
+    stop = asyncio.Event()
+
+    async def serve(*, task_status):
+        instance = await asyncio.to_thread(build, db, settings, allowed_hosts)
+        async with instance.run():
+            task_status.started(instance)
+            await stop.wait()
+
+    async def get_manager():
+        nonlocal manager
+        async with lock:
+            if manager is None:
+                manager = await group.start(serve)
+        return manager
+
+    async with anyio.create_task_group() as group:
+        if not settings.showcase_mode:
+            await get_manager()
+        try:
+            yield get_manager
+        finally:
+            stop.set()
 
 
 def build(db: Database, settings: Settings, allowed_hosts: list[str]) -> StreamableHTTPSessionManager:
+    import mcp.types as types
+    from mcp.server.lowlevel import Server
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    def _text(payload: dict[str, Any], is_error: bool) -> types.CallToolResult:
+        return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(payload, default=str))],
+                                    structured_content=payload, is_error=is_error)
+
     async def list_tools(ctx, params) -> types.ListToolsResult:
         p = _principal(db, ctx.request, demo_mode=settings.demo_mode)
         with db.read() as conn:

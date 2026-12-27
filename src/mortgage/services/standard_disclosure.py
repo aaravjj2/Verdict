@@ -18,8 +18,6 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Any
 
-from pypdf import PdfReader, apply_configuration
-
 PARSER_VERSION = "verdict-standard-disclosure-v3"
 EXTRACTION_METHOD = "pdf_text_extract"
 
@@ -70,6 +68,8 @@ def _safe_contents(page) -> bytes:
 
 
 def _read_pages(data: bytes):
+    from pypdf import PdfReader
+
     reader = PdfReader(
         io.BytesIO(data),
         strict=True,
@@ -757,6 +757,7 @@ def parse(data: bytes) -> dict[str, Any]:
 def main() -> None:
     import sys
     import json
+    from pypdf import apply_configuration
 
     if sys.platform.startswith("linux"):
         import resource

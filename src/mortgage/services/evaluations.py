@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import Connection
 
 from ..arbiter.engine import evaluate
-from ..db import all_rows, clock, dumps, execute, insert, loads, new_id, one
+from ..db import all_rows, clock, dumps, execute, insert, insert_many, loads, new_id, one
 from ..errors import Conflict, NotFound
 from ..policy import rule_pack as packs
 from . import audit, events
@@ -56,14 +56,12 @@ def run_evaluation(conn: Connection, ctx: Ctx, loan_id: str, expected_version: i
         execute(conn, """UPDATE finding SET state = CASE WHEN status IN ('FAIL', 'UNKNOWN') THEN 'OPEN' ELSE 'CLOSED' END,
             updated_at = :n WHERE tenant_id = :t AND evaluation_id = :e""", n=now, t=ctx.tenant_id, e=eval_id)
     else:
-        for f in result["findings"]:
-            actionable = f["status"] in ("FAIL", "UNKNOWN")
-            insert(conn, "finding", {
-                "tenant_id": ctx.tenant_id, "finding_id": new_id("fnd"), "evaluation_id": eval_id, "loan_id": loan_id,
-                "rule_id": f["rule_id"], "rule_version": f["rule_version"], "status": f["status"], "severity": f["severity"],
-                "blocking": 1 if f["blocking"] else 0, "amount_minor": f["amount_minor"], "evidence_refs_json": dumps(f["evidence_refs"]),
-                "state": "OPEN" if actionable else "CLOSED", "updated_at": now,
-            })
+        insert_many(conn, "finding", [{
+            "tenant_id": ctx.tenant_id, "finding_id": new_id("fnd"), "evaluation_id": eval_id, "loan_id": loan_id,
+            "rule_id": f["rule_id"], "rule_version": f["rule_version"], "status": f["status"], "severity": f["severity"],
+            "blocking": 1 if f["blocking"] else 0, "amount_minor": f["amount_minor"], "evidence_refs_json": dumps(f["evidence_refs"]),
+            "state": "OPEN" if f["status"] in ("FAIL", "UNKNOWN") else "CLOSED", "updated_at": now,
+        } for f in result["findings"]])
 
     readiness = result["status"]  # HELD | REVIEW_READY
     reason = result.get("held_reason")

@@ -183,13 +183,13 @@ def _with_secrets(settings: Settings, visit_id: str, manifest: dict[str, Any]) -
     return {**manifest, "personas": people, "seeder": seeder_pass(settings, visit_id)}
 
 
-def _renewal_needed(db: Database, visit: dict[str, Any], manifest: dict[str, Any]) -> bool:
-    """True only when a ready, unexpired visit has a lapsed approval correction on an unchanged case."""
+def _correction_expiry(db: Database, visit: dict[str, Any], manifest: dict[str, Any]) -> str | None:
+    """Only an undecided correction on an unchanged case can be renewed."""
     if visit["status"] != "ready" or clock.iso() >= visit["expires_at"]:
-        return False
+        return None
     loan_id = next((c["loan_id"] for c in manifest.get("cases", []) if c.get("stage") == "approval"), None)
     if loan_id is None:
-        return False
+        return None
     with db.read() as conn:
         latest = one(conn, """SELECT p.status, p.expires_at, p.expected_version, l.current_version
                               FROM proposal p JOIN loan l ON l.tenant_id = p.tenant_id AND l.loan_id = p.loan_id
@@ -197,10 +197,14 @@ def _renewal_needed(db: Database, visit: dict[str, Any], manifest: dict[str, Any
                               ORDER BY p.created_at DESC LIMIT 1""",
                      t=visit["tenant_id"], l=loan_id)
     # The worker marks a lapsed correction EXPIRED within seconds, so most are no longer PENDING_REVIEW here.
-    return (latest is not None
-            and latest["status"] in ("PENDING_REVIEW", "EXPIRED")
-            and latest["expires_at"] < clock.iso()
-            and latest["expected_version"] == latest["current_version"])
+    if latest and latest["status"] in ("PENDING_REVIEW", "EXPIRED") and latest["expected_version"] == latest["current_version"]:
+        return latest["expires_at"]
+    return None
+
+
+def _renewal_needed(db: Database, visit: dict[str, Any], manifest: dict[str, Any]) -> bool:
+    expires = _correction_expiry(db, visit, manifest)
+    return expires is not None and expires < clock.iso()
 
 
 def _renew(settings: Settings, visit_id: str, manifest: dict[str, Any]) -> None:
@@ -292,11 +296,13 @@ def prepare_public_cases(db: Database, settings: Settings) -> str:
     soon = clock.iso(clock.now() + timedelta(seconds=PUBLIC_RETRY_SECONDS))
     visit = one_fresh(db, visit_id)
     if visit is not None and visit["status"] == "ready":
-        base = settings.showcase_seed_base or "http://127.0.0.1:8000"
         manifest = loads(visit["manifest_json"])
         _retire_public_cases(db, settings, visit_id)
-        lapses = demo_workspace.renew_lapsed_correction(base, settings.public_origin or base,
-                                                        _with_secrets(settings, visit_id, manifest), accounts.COOKIE)
+        lapses = _correction_expiry(db, visit, manifest)
+        if lapses and lapses < clock.iso():
+            base = settings.showcase_seed_base or "http://127.0.0.1:8000"
+            lapses = demo_workspace.renew_lapsed_correction(base, settings.public_origin or base,
+                                                            _with_secrets(settings, visit_id, manifest), accounts.COOKIE)
         period_ends = clock.iso(datetime.fromtimestamp((_public_period() + 1) * SPARE_LIFE.total_seconds(), UTC))
         return min(lapses or period_ends, period_ends)
     if visit is not None:
@@ -343,7 +349,8 @@ def keep_public_cases(settings: Settings, stop: threading.Event) -> None:
 def _spares(db: Database) -> list[dict[str, Any]]:
     """Every prepared or preparing organization that no visitor has, oldest first."""
     with db.read() as conn:
-        return all_rows(conn, """SELECT * FROM showcase_visit v WHERE v.visit_id LIKE 'spare%'
+        return all_rows(conn, """SELECT visit_id, tenant_id, status, created_at, expires_at
+                                 FROM showcase_visit v WHERE v.visit_id LIKE 'spare%'
                                  AND NOT EXISTS (SELECT 1 FROM demo_session d WHERE d.session_id = v.visit_id)
                                  ORDER BY v.created_at""")
 

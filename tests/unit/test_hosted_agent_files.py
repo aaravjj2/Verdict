@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,6 +40,44 @@ def test_without_partner_sites_the_agent_offers_none(hosted):
     page = client.get("/agent/").text
     assert "Harborline" not in page and "shared sample cases" in page
     assert client.head("/agent/agent-manifest.json").headers["access-control-allow-origin"] == "*"
+
+
+def test_hosted_mcp_starts_once_after_authorization_per_lifespan(hosted, monkeypatch):
+    from mortgage import showcase
+    from mortgage.api import mcp_server
+    from mortgage.policy.firewall import Principal
+
+    for name in ("keep_public_cases", "keep_spares"):
+        monkeypatch.setattr(showcase, name, lambda *_: None)
+    managers = []
+    build = mcp_server.build
+
+    def count_build(*args):
+        managers.append(build(*args))
+        return managers[-1]
+
+    monkeypatch.setattr(mcp_server, "build", count_build)
+    client = hosted()
+    with client:
+        assert client.get("/agent/").status_code == 200
+        assert client.post("/mcp").status_code == 401
+        assert not managers
+        user = Principal("test", "org", "closer", "org", ("*",), "human")
+        monkeypatch.setattr(mcp_server, "authenticate_http", lambda *a, **kw: user)
+
+        def initialize(_):
+            return client.post("/mcp", headers={"Accept": "application/json, text/event-stream"},
+                               json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                                   "protocolVersion": "2025-03-26", "capabilities": {},
+                                   "clientInfo": {"name": "test", "version": "1"}}})
+
+        with ThreadPoolExecutor(2) as pool:
+            assert all("result" in r.json() for r in pool.map(initialize, range(2)))
+        assert len(managers) == 1
+    assert client.post("/mcp").status_code == 503
+    with client:
+        assert "result" in initialize(0).json()
+        assert len(managers) == 2
 
 
 def test_configured_partner_sites_replace_the_local_ones(hosted):

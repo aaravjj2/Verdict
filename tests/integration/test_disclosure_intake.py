@@ -5,6 +5,7 @@ from hashlib import sha256
 
 import pytest
 from pypdf import PdfWriter
+from sqlalchemy import event
 
 from mortgage.db import execute
 from tests.conftest import AUDITOR, CLOSER, FIX
@@ -67,6 +68,21 @@ def test_new_json_values_are_evaluated(env):
     upload(env, json.dumps(document).encode(), "application/json")
     env.worker.run_until_idle()
     assert current_evaluation(env)["amounts"]["trid_cure_minor"] == 61600
+
+
+def test_intake_batches_evidence_and_findings_without_dropping_rows(env):
+    batches = {}
+
+    @event.listens_for(env.db.engine, "before_cursor_execute")
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        for table in ("field_evidence", "finding"):
+            if statement.startswith(f"INSERT INTO {table} "):
+                batches.setdefault(table, []).append(len(parameters) if executemany else 1)
+
+    artifact = upload(env, (FIXTURE / "closing_disclosure.json").read_bytes(), "application/json")
+    env.worker.run_until_idle()
+    assert batches == {"field_evidence": [len(evidence(env, artifact)["fields"])],
+                       "finding": [len(current_evaluation(env)["findings"])]}
 
 
 def test_pdf_reference_must_match_loan(env):

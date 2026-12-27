@@ -373,6 +373,15 @@ def execute(conn: Connection, sql: str, **params: Any) -> int:
 
 
 def insert(conn: Connection, table: str, row: dict[str, Any]) -> None:
-    cols = ", ".join(row)
-    vals = ", ".join(f":{k}" for k in row)
-    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({vals})"), _storable(row))
+    insert_many(conn, table, [row])
+
+
+def insert_many(conn: Connection, table: str, rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        return
+    keys = rows[0].keys()
+    if any(row.keys() != keys for row in rows[1:]):
+        raise ValueError("insert rows must have the same columns")
+    cols = ", ".join(keys)
+    vals = ", ".join(f":{k}" for k in keys)
+    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({vals})"), [_storable(row) for row in rows])

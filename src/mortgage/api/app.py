@@ -230,12 +230,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     from . import mcp_server
 
     mcp_hosts = [x for h in settings.effective_trusted_hosts for x in (h.lower(), f"{h.lower()}:*")]
-    mcp_state: dict[str, Any] = {"manager": None}
+    get_mcp_manager = None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        # A session manager can run once; build a fresh one per application lifespan.
-        mcp_manager = mcp_state["manager"] = mcp_server.build(db, settings, mcp_hosts)
+        nonlocal get_mcp_manager
         stop = threading.Event()
         thread = None
         if settings.embed_worker:
@@ -248,10 +247,10 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             for target in (keep_public_cases, keep_spares):
                 threading.Thread(target=target, args=(settings, stop), name=f"showcase-{target.__name__}", daemon=True).start()
         try:
-            async with mcp_manager.run():
+            async with mcp_server.transport(db, settings, mcp_hosts) as get_mcp_manager:
                 yield
         finally:
-            mcp_state["manager"] = None
+            get_mcp_manager = None
             stop.set()
             if thread is not None:
                 await asyncio.to_thread(thread.join, 2)
@@ -1097,8 +1096,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             return None
 
         async def __call__(self, scope, receive, send):
-            manager = mcp_state["manager"]
-            if manager is None:
+            get_manager = get_mcp_manager
+            if get_manager is None:
                 await JSONResponse({"code": "MCP_UNAVAILABLE", "message": "MCP transport is not running", "details": {}},
                                    status_code=503)(scope, receive, send)
                 return
@@ -1113,6 +1112,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                 await JSONResponse({"code": err.code, "message": err.message, "details": err.details},
                                    status_code=err.status, headers=extra)(scope, receive, send)
                 return
+            manager = await get_manager()
             await manager.handle_request(scope, receive, send)
 
     from starlette.routing import Route

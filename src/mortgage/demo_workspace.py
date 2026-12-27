@@ -282,10 +282,10 @@ def _upload_disclosure_pdfs(closer: Browser, loan: dict[str, Any]) -> list[tuple
             for kind, state in (("loan_estimate", "EVIDENCE_ONLY"), ("closing_disclosure", "APPLIED"))]
 
 
-def _examine(closer: Browser, loan: dict[str, Any]) -> dict[str, Any]:
-    current = closer.call("GET", f"/v1/loans/{loan['loan_id']}")
-    closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": current["version"]})
-    return closer.call("GET", f"/v1/loans/{loan['loan_id']}")
+def _examine(closer: Browser, loan: dict[str, Any]) -> None:
+    # The intake worker may already have evaluated this version.
+    if not loan["latest_evaluation_id"]:
+        closer.call("POST", f"/v1/loans/{loan['loan_id']}/evaluations", {"expected_version": loan["version"]})
 
 
 def _propose_correction(closer: Browser, loan_id: str) -> dict[str, Any]:
@@ -355,29 +355,33 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
     admin = browser()
     admin.call("POST", "/v1/invitations/accept", {"invitation_code": manifest["admin_invitation"],
                                                    "passphrase": people["admin"]["passphrase"]})
-    signed_in: dict[str, Browser] = {"admin": admin}
-    for key in ("closer", "approver"):
+
+    def enroll(key: str) -> Browser:
         person = people[key]
         code = admin.call("POST", "/v1/organization/invitations", {
             "subject": person["subject"], "display_name": person["display_name"], "role": person["role"]})["invitation_code"]
-        signed_in[key] = browser()
-        signed_in[key].call("POST", "/v1/invitations/accept", {"invitation_code": code, "passphrase": person["passphrase"]})
-    log("demo: people enrolled (administrator, closer, approver)")
+        member = browser()
+        member.call("POST", "/v1/invitations/accept", {"invitation_code": code, "passphrase": person["passphrase"]})
+        return member
 
-    closer, approver = signed_in["closer"], signed_in["approver"]
+    closer = enroll("closer")
     cases: list[dict[str, Any]] = []
     loans: dict[str, dict[str, Any]] = {}
     for case in CASES:
         loans[case["stage"]] = closer.call("POST", "/v1/loans", {
             "external_ref": case["external_ref"], "terms": terms, "loan_estimate": estimate})
-    # Upload everything before waiting: the worker then reads the documents while nobody waits for each in turn.
+    # Let the worker read the documents while the approver enrolls.
     disclosed = ("examine", "evidence", "approval")
     uploads = {stage: (_upload_disclosure_pdfs(closer, loans[stage]) if stage == "examine"
                        else _upload_disclosure(closer, loans[stage], sample)) for stage in disclosed}
+    approver = enroll("approver")
+    log("demo: people enrolled (administrator, closer, approver)")
     for stage in disclosed:
         for artifact_id, state in uploads[stage]:
             _wait_processed(closer, artifact_id, state, min_fields=1)
-        loans[stage] = _examine(closer, loans[stage])
+    current = {loan["loan_id"]: loan for loan in closer.call("GET", "/v1/loans")["items"]}
+    for stage in disclosed:
+        _examine(closer, current[loans[stage]["loan_id"]])
     log("demo: disclosures applied and examined")
 
     # The insurer is invited to one task; the persona's subject is the server-issued task login.
@@ -399,9 +403,8 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
     responder.call("POST", f"/v1/tasks/{answered['task_id']}/submissions", {"fields": BINDER})
     responder.call("POST", "/v1/session/logout", ok=(204,))
     approval_id = loans["approval"]["loan_id"]
-    current = closer.call("GET", f"/v1/loans/{approval_id}")
     # Examine again on the current version, so the correction answers the record that now holds the binder.
-    closer.call("POST", f"/v1/loans/{approval_id}/evaluations", {"expected_version": current["version"]})
+    _examine(closer, closer.call("GET", f"/v1/loans/{approval_id}"))
     proposal = _propose_correction(closer, approval_id)
     log("demo: evidence requested, binder received, correction waiting for approval")
 
