@@ -110,7 +110,7 @@ def _lines(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _fee(line: dict[str, Any], amount: int) -> dict[str, Any]:
     category, choice, *_ = KINDS[line["kind"]]
-    if line["kind"] == "property_tax" and line["estimate"] is None:
+    if line["kind"] == "property_tax" and not line["estimate"]:  # left out, or written as $0
         category = "ZERO"  # Comment 19(e)(3)(iii)-3 applies the general rule to omitted property taxes.
     return {"fee_key": line["key"], "amount_minor": amount, "tolerance_category": category, "payer": "BORROWER",
             "provider_choice": choice, "finance_charge": False}
