@@ -236,25 +236,26 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def lifespan(_app: FastAPI):
         nonlocal get_mcp_manager
         stop = threading.Event()
-        thread = None
+        threads = []
         if settings.embed_worker:
             from ..worker.main import Worker
-            thread = threading.Thread(target=Worker(db, settings).run_forever, kwargs={"poll_seconds": 0.5, "stop": stop},
-                                      name="embedded-worker", daemon=True)
-            thread.start()
+            threads.append(threading.Thread(target=Worker(db, settings).run_forever, kwargs={"poll_seconds": 0.5, "stop": stop},
+                                            name="embedded-worker", daemon=True))
         if settings.showcase_mode:
             from ..showcase import keep_public_cases, keep_spares
             for target in (keep_public_cases, keep_spares):
-                threading.Thread(target=target, args=(settings, stop), name=f"showcase-{target.__name__}", daemon=True).start()
+                threads.append(threading.Thread(target=target, args=(db, settings, stop), name=f"showcase-{target.__name__}", daemon=True))
+        for thread in threads:
+            thread.start()
         try:
             async with mcp_server.transport(db, settings, mcp_hosts) as get_mcp_manager:
                 yield
         finally:
             get_mcp_manager = None
             stop.set()
-            if thread is not None:
+            for thread in threads:
                 await asyncio.to_thread(thread.join, 2)
-            if owns_database and (thread is None or not thread.is_alive()):
+            if owns_database and not any(thread.is_alive() for thread in threads):
                 db.engine.dispose()
 
     app = FastAPI(

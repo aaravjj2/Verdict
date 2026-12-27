@@ -14,7 +14,7 @@ import signal
 import socket
 import sys
 from datetime import UTC, datetime, timedelta
-from threading import Event
+from threading import Event, Thread
 from typing import Any
 
 from .. import automation
@@ -98,6 +98,14 @@ class Worker:
                            l=clock.iso(clock.now() + timedelta(seconds=self.lease_seconds)), j=job_id, w=self.worker_id,
                            now=clock.iso()) == 1
 
+    def _renew_job_lease(self, job_id: str, stop: Event) -> None:
+        while not stop.wait(self.lease_seconds / 3):
+            try:
+                if not self.heartbeat(job_id):
+                    return
+            except Exception:
+                log.exception("job lease renewal failed", extra={"job_id": job_id})
+
     def _finish(self, job: dict[str, Any], state: str, error: str | None = None, retry: bool = False) -> None:
         ingest = job["kind"] == "ingest_artifact"
         with self.db.tx() as conn:
@@ -147,6 +155,9 @@ class Worker:
         raise artifacts.PermanentIngestError(f"unknown job kind {job['kind']}")
 
     def run_job(self, job: dict[str, Any]) -> None:
+        stop_renewal = Event()
+        renewal = Thread(target=self._renew_job_lease, args=(job["job_id"], stop_renewal), daemon=True)
+        renewal.start()
         try:
             result = self.handle(job)
         except (artifacts.PermanentIngestError, DomainError) as exc:
@@ -158,6 +169,9 @@ class Worker:
             self._finish(job, "QUEUED", error=f"{type(exc).__name__}", retry=True)
             log.warning("job retry scheduled", extra={"job_id": job["job_id"], "kind": job["kind"], "correlation_id": job["correlation_id"]})
             return
+        finally:
+            stop_renewal.set()
+            renewal.join()
         with self.db.tx() as conn:
             execute(conn, """UPDATE job SET state = 'SUCCEEDED', checkpoint_json = :c, lease_owner = NULL,
                 lease_expires_at = NULL, updated_at = :n

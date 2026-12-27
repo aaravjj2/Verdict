@@ -90,7 +90,7 @@ def test_the_seeder_waits_when_the_server_is_busy(monkeypatch):
 
 def spare(db, settings, monkeypatch, status="ready"):
     """One prepared organization, without the real seeding."""
-    monkeypatch.setattr(showcase, "_seed", lambda settings, visit_id, manifest: showcase._store(
+    monkeypatch.setattr(showcase, "_seed", lambda db, settings, visit_id, manifest: showcase._store(
         db, visit_id, status, {"status": status, "personas": [], "cases": []}, None if status == "ready" else "synthetic failure"))
     before = {row["visit_id"] for row in showcase._spares(db)}
     try:

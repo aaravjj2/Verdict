@@ -320,30 +320,26 @@ def prepare_public_cases(db: Database, settings: Settings) -> str:
             _insert_visit(conn, visit_id, manifest["tenant_id"], secrets.token_urlsafe(32), clock.now() + timedelta(days=3650))
     except IntegrityError:  # another process claimed it first
         return soon
-    _seed(settings, visit_id, manifest)
+    _seed(db, settings, visit_id, manifest)
     done = one_fresh(db, visit_id)
     if done["status"] != "ready":
         raise demo_workspace.SeedError(done["error"] or "seeding did not finish")
     return clock.iso()
 
 
-def keep_public_cases(settings: Settings, stop: threading.Event) -> None:
+def keep_public_cases(db: Database, settings: Settings, stop: threading.Event) -> None:
     """Runs beside the server for as long as it is up."""
-    database = Database(settings.database_url)
     failures = 0
-    try:
-        while not stop.is_set():
-            try:
-                until = prepare_public_cases(database, settings)
-                failures = 0
-            except Exception as error:  # the visitors' own workspaces do not depend on this
-                failures += 1
-                log.warning("the public agent cases are not ready (attempt %d): %s", failures, error)
-                until = clock.iso(clock.now() + timedelta(seconds=min(PUBLIC_RETRY_SECONDS * failures, 600)))
-            while clock.iso() <= until and not stop.wait(15 + secrets.randbelow(15)):
-                pass  # uneven waits, so two processes seldom renew the same correction
-    finally:
-        database.engine.dispose()
+    while not stop.is_set():
+        try:
+            until = prepare_public_cases(db, settings)
+            failures = 0
+        except Exception as error:  # the visitors' own workspaces do not depend on this
+            failures += 1
+            log.warning("the public agent cases are not ready (attempt %d): %s", failures, error)
+            until = clock.iso(clock.now() + timedelta(seconds=min(PUBLIC_RETRY_SECONDS * failures, 600)))
+        while clock.iso() <= until and not stop.wait(15 + secrets.randbelow(15)):
+            pass  # uneven waits, so two processes seldom renew the same correction
 
 
 def _spares(db: Database) -> list[dict[str, Any]]:
@@ -389,30 +385,26 @@ def top_up_spares(db: Database, settings: Settings) -> bool:
     with db.tx() as conn:
         # The token is thrown away; the visitor who claims this organization gets a new one.
         _insert_visit(conn, visit_id, manifest["tenant_id"], secrets.token_urlsafe(32), clock.now() + SPARE_LIFE)
-    _seed(settings, visit_id, manifest)
+    _seed(db, settings, visit_id, manifest)
     done = one_fresh(db, visit_id)
     if done["status"] != "ready":
         raise demo_workspace.SeedError(done["error"] or "seeding did not finish")
     return True
 
 
-def keep_spares(settings: Settings, stop: threading.Event) -> None:
+def keep_spares(db: Database, settings: Settings, stop: threading.Event) -> None:
     """Runs beside the server for as long as it is up. Without it every visitor simply waits for the seeding."""
-    database = Database(settings.database_url)
     failures = 0
-    try:
-        while not stop.wait(SPARE_CHECK_SECONDS + min(PUBLIC_RETRY_SECONDS * failures, 600)):
-            try:
-                with database.read() as conn:
-                    if not public_manifest(conn, settings):
-                        continue  # the cases the public agent reads come first
-                top_up_spares(database, settings)
-                failures = 0
-            except Exception as error:
-                failures += 1
-                log.warning("no spare workspace was prepared (attempt %d): %s", failures, error)
-    finally:
-        database.engine.dispose()
+    while not stop.wait(SPARE_CHECK_SECONDS + min(PUBLIC_RETRY_SECONDS * failures, 600)):
+        try:
+            with db.read() as conn:
+                if not public_manifest(conn, settings):
+                    continue  # the cases the public agent reads come first
+            top_up_spares(db, settings)
+            failures = 0
+        except Exception as error:
+            failures += 1
+            log.warning("no spare workspace was prepared (attempt %d): %s", failures, error)
 
 
 def set_visit_cookie(response, token: str, settings: Settings) -> None:
@@ -437,25 +429,23 @@ def _start_seed(db: Database, settings: Settings, visit_id: str, manifest: dict[
         if visit_id in _SEEDING:
             return
         _SEEDING.add(visit_id)
-    thread = threading.Thread(target=_seed, args=(settings, visit_id, manifest), name=f"showcase-{visit_id}", daemon=True)
+    thread = threading.Thread(target=_seed, args=(db, settings, visit_id, manifest), name=f"showcase-{visit_id}", daemon=True)
     thread.start()
 
 
-def _seed(settings: Settings, visit_id: str, manifest: dict[str, Any]) -> None:
+def _seed(db: Database, settings: Settings, visit_id: str, manifest: dict[str, Any]) -> None:
     """Seed one visitor's organization over the API, exactly as the local demonstration does."""
     base = settings.showcase_seed_base or "http://127.0.0.1:8000"
     origin = settings.public_origin or base
-    database = Database(settings.database_url)
     try:
         ready = demo_workspace.seed_workspace_http(base, origin, manifest, cookie_name=accounts.COOKIE)
         personas = [{key: value for key, value in persona.items() if key != "passphrase"}
                     for persona in ready.get("personas", [])]
-        _store(database, visit_id, "ready", {"version": demo_workspace.MANIFEST_VERSION, "hosted": True, "status": "ready",
-                                             "organization": ORGANIZATION, "tenant_id": manifest["tenant_id"],
-                                             "personas": personas, "cases": ready.get("cases", [])}, None)
+        _store(db, visit_id, "ready", {"version": demo_workspace.MANIFEST_VERSION, "hosted": True, "status": "ready",
+                                       "organization": ORGANIZATION, "tenant_id": manifest["tenant_id"],
+                                       "personas": personas, "cases": ready.get("cases", [])}, None)
     except Exception as error:  # a broken visit is replaced by the next request, never shared
-        _store(database, visit_id, "failed", None, str(error)[:300])
+        _store(db, visit_id, "failed", None, str(error)[:300])
     finally:
-        database.engine.dispose()
         with _SEEDING_LOCK:
             _SEEDING.discard(visit_id)
