@@ -336,7 +336,16 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     async def unhandled(request: Request, exc: Exception):  # pragma: no cover - defensive
         log.error("unhandled error (%s)", type(exc).__name__,
                   extra={"correlation_id": getattr(request.state, "correlation_id", None)})
-        headers = public_site.PUBLIC_HEADERS if public_site.is_public_path(request.scope["path"]) else None
+        # ServerErrorMiddleware sits outside EdgeHeaders and correlation, so apply edge headers here too.
+        headers = dict(public_site.PUBLIC_HEADERS) if public_site.is_public_path(request.scope["path"]) else {"Cache-Control": "no-store"}
+        headers["X-Content-Type-Options"] = "nosniff"
+        headers["Referrer-Policy"] = "no-referrer"
+        headers["Permissions-Policy"] = PERMISSIONS_POLICY
+        if settings.hsts:
+            headers["Strict-Transport-Security"] = "max-age=31536000"
+        cid = getattr(request.state, "correlation_id", None)
+        if cid:
+            headers["X-Correlation-ID"] = cid
         return JSONResponse(error_body(request, "INTERNAL", "internal error"), status_code=500, headers=headers)
 
     # ------------------------------------------------------------------ auth
@@ -1257,6 +1266,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             """Become one synthetic person of this browser's own visit. Nothing else is addressable."""
             account_routes.guard_browser_write(request)
             account_routes.guard_account_selection(db, request)
+            account_routes.accounts.admit_authentication(db, request.client.host if request.client else "unknown")
             visit = showcase.find(db, request.cookies.get(showcase.VISIT_COOKIE))
             if visit is None:
                 raise NotFound("no demonstration visit for this browser")
