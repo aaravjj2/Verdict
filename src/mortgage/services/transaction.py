@@ -368,6 +368,10 @@ def update_question_status(
 # --------------------------------------------------------------------------- lender explanations
 
 
+def _decode_explanation(row: dict[str, Any]) -> dict[str, Any]:
+    return {**row, "supporting_evidence_ids": loads(row["supporting_evidence_ids"])}
+
+
 def list_explanations(
     conn: Connection,
     tenant_id: str,
@@ -380,11 +384,11 @@ def list_explanations(
         q = get_question(conn, tenant_id, question_id)
         if q is None or q["loan_id"] != loan_id:
             raise NotFound("question not found")
-    return all_rows(conn, """
+    return [_decode_explanation(row) for row in all_rows(conn, """
         SELECT * FROM lender_explanation
         WHERE tenant_id = :t AND question_id = :q
         ORDER BY received_at DESC, explanation_id DESC
-    """, t=tenant_id, q=question_id)
+    """, t=tenant_id, q=question_id)]
 
 
 def create_explanation(
@@ -426,8 +430,8 @@ def create_explanation(
                 loan_version=loan["current_version"], actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"explanation_id": explanation_id})
-    return one(conn, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
-               e=explanation_id)
+    return _decode_explanation(one(conn, "SELECT * FROM lender_explanation WHERE explanation_id = :e",
+                                   e=explanation_id))
 
 
 def assess_explanation(
@@ -462,8 +466,8 @@ def assess_explanation(
                 loan_version=loan["current_version"], actor_ref=ctx.principal.ref(), correlation_id=ctx.correlation_id,
                 causation_id=env["event_id"],
                 payload={"explanation_id": explanation_id})
-    return one(conn, "SELECT * FROM lender_explanation WHERE tenant_id = :t AND explanation_id = :e",
-               t=ctx.tenant_id, e=explanation_id)
+    return _decode_explanation(one(conn, "SELECT * FROM lender_explanation WHERE tenant_id = :t AND explanation_id = :e",
+                                   t=ctx.tenant_id, e=explanation_id))
 
 
 # --------------------------------------------------------------------------- discrepancy links

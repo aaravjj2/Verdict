@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import urllib.error
 from dataclasses import replace
 from datetime import timedelta
@@ -236,3 +237,125 @@ def test_a_waiting_visitor_comes_before_a_spare(hosted, monkeypatch):
     _, db, settings = hosted
     monkeypatch.setattr(showcase, "_SEEDING", {"visit-somebody"})
     assert showcase.top_up_spares(db, settings) is False and showcase._spares(db) == []
+
+
+@pytest.mark.parametrize("with_spares", [False, True], ids=["fresh_org", "spare_claim"])
+def test_concurrent_showcase_visits_respect_max_active_sessions(tmp_path, database_url, monkeypatch, with_spares):
+    settings = Settings(database_url=database_url, artifact_dir=tmp_path / "artifacts", demo_mode=False, showcase_mode=True,
+                        serve_frontend=False, public_origin=ORIGIN, view_url_secret=b"showcase-test-secret-0123456789abcdef",
+                        max_active_sessions=2, session_creation_per_minute=50, sessions_per_hour=50)
+    db = Database(settings.database_url)
+    db.migrate()
+    monkeypatch.setattr(showcase, "_start_seed", lambda *args: None)
+    dbs = [Database(settings.database_url) for _ in range(4)]
+    clients = [TestClient(create_app(settings, dbs[i]), base_url=ORIGIN, client=(f"198.51.100.{i + 1}", 50000))
+               for i in range(4)]
+    try:
+        if with_spares:
+            for _ in range(4):
+                spare(db, settings, monkeypatch)
+        real_spares = showcase._spares
+        snapshot = real_spares(db) if with_spares else []
+        spare_barrier = threading.Barrier(4)
+
+        def sync_spares(_db):
+            spare_barrier.wait(timeout=5)
+            return snapshot
+
+        monkeypatch.setattr(showcase, "_spares", sync_spares)
+        if not with_spares:
+            # Before the fix, _new_organization ran outside any tx after admit_session committed.
+            org_barrier = threading.Barrier(4)
+            real_new_org = showcase._new_organization
+
+            def sync_new_org(*args, **kwargs):
+                org_barrier.wait(timeout=5)
+                return real_new_org(*args, **kwargs)
+
+            monkeypatch.setattr(showcase, "_new_organization", sync_new_org)
+
+        start = threading.Barrier(4)
+        results: list[tuple[int, dict]] = []
+        lock = threading.Lock()
+
+        def visit_one(idx: int):
+            start.wait(timeout=5)
+            r = clients[idx].get("/v1/demo/workspace")
+            with lock:
+                results.append((r.status_code, r.json()))
+
+        threads = [threading.Thread(target=visit_one, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(20)
+
+        assert sorted(code for code, _ in results) == [200, 200, 429, 429], results
+        for code, body in results:
+            if code == 429:
+                assert body["code"] == "SESSION_CAPACITY" and body["details"]["limit"] == 2
+
+        with db.read() as conn:
+            active = one(conn, "SELECT COUNT(*) AS n FROM demo_session WHERE expires_at > :n AND ended_at IS NULL",
+                         n=clock.iso())["n"]
+            hourly = one(conn, "SELECT hits FROM rate_window WHERE bucket = 'session:all'")["hits"]
+            tenants = one(conn, "SELECT COUNT(*) AS n FROM tenant")["n"]
+            visits = one(conn, "SELECT COUNT(*) AS n FROM showcase_visit")["n"]
+        assert active == 2
+        assert hourly == 2  # refused attempts rolled back
+        if with_spares:
+            assert len(real_spares(db)) == 2
+            assert tenants == 4 and visits == 4
+        else:
+            assert tenants == 2 and visits == 2  # refused fresh-org attempts leave no orphaned org rows
+    finally:
+        for d in dbs:
+            d.engine.dispose()
+        db.engine.dispose()
+
+
+def test_spare_contention_fallback_does_not_double_count_rate_limit(tmp_path, database_url, monkeypatch):
+    settings = Settings(database_url=database_url, artifact_dir=tmp_path / "artifacts", demo_mode=False, showcase_mode=True,
+                        serve_frontend=False, public_origin=ORIGIN, view_url_secret=b"showcase-test-secret-0123456789abcdef",
+                        max_active_sessions=2, session_creation_per_minute=2, sessions_per_hour=2)
+    db = Database(settings.database_url)
+    db.migrate()
+    monkeypatch.setattr(showcase, "_start_seed", lambda *args: None)
+    try:
+        prepared = spare(db, settings, monkeypatch)
+        real_spares = showcase._spares
+        monkeypatch.setattr(showcase, "_spares", lambda _db: [prepared])
+
+        first, _ = showcase.create_visit(db, settings, "203.0.113.1")
+        # Second caller still sees the already-claimed spare, hits IntegrityError, and falls back to a fresh org.
+        second, _ = showcase.create_visit(db, settings, "203.0.113.1")
+        assert first["tenant_id"] == prepared["tenant_id"]
+        assert second["tenant_id"] != prepared["tenant_id"]
+        with db.read() as conn:
+            active = one(conn, "SELECT COUNT(*) AS n FROM demo_session WHERE expires_at > :n AND ended_at IS NULL",
+                         n=clock.iso())["n"]
+            hourly = one(conn, "SELECT hits FROM rate_window WHERE bucket = 'session:all'")["hits"]
+        assert active == 2
+        assert hourly == 2  # IntegrityError rollback avoided double-counting the contended spare
+        assert real_spares(db) == []
+    finally:
+        db.engine.dispose()
+
+
+def test_failed_fresh_org_visit_leaves_no_orphans_or_rate_window_hits(tmp_path, database_url, monkeypatch):
+    settings = Settings(database_url=database_url, artifact_dir=tmp_path / "artifacts", demo_mode=False, showcase_mode=True,
+                        serve_frontend=False, public_origin=ORIGIN, view_url_secret=b"showcase-test-secret-0123456789abcdef",
+                        max_active_sessions=2, session_creation_per_minute=2, sessions_per_hour=2)
+    db = Database(settings.database_url)
+    db.migrate()
+    monkeypatch.setattr(showcase, "_start_seed", lambda *args: None)
+    monkeypatch.setattr(showcase, "_take_place", lambda *args: (_ for _ in ()).throw(RuntimeError("boom")))
+    try:
+        with pytest.raises(RuntimeError, match="boom"):
+            showcase.create_visit(db, settings, "203.0.113.5")
+        with db.read() as conn:
+            for table in ("tenant", "principal", "membership", "workspace_invitation", "showcase_visit", "demo_session"):
+                assert one(conn, f"SELECT COUNT(*) AS n FROM {table}")["n"] == 0, table
+            assert one(conn, "SELECT COUNT(*) AS n FROM rate_window WHERE bucket <> 'session:lock'")["n"] == 0
+    finally:
+        db.engine.dispose()

@@ -146,3 +146,53 @@ def test_cash_to_close_uses_accepted_standard_pdfs_and_keeps_exact_source(env):
     assert unavailable["latest_cash_to_close_minor"] is None
     assert unavailable["cash_to_close_change_minor"] is None
     assert unavailable["cash_to_close_sources"]["latest"] is None
+
+
+def test_explanation_supporting_evidence_ids_returned_as_list(env):
+    loan = "/v1/loans/loan-demo-001"
+    question = env.client.post(
+        f"{loan}/questions",
+        headers=CLOSER,
+        json={"explanation": "Fee increased.", "question_text": "Why did this fee increase?"},
+    )
+    assert question.status_code == 201, question.text
+    qid = question.json()["question_id"]
+
+    with_ids = env.client.post(
+        f"{loan}/questions/{qid}/explanations",
+        headers=CLOSER,
+        json={"explanation_text": "See attached.", "supporting_evidence_ids": ["art-1", "art-2"]},
+    )
+    assert with_ids.status_code == 201, with_ids.text
+    assert with_ids.json()["supporting_evidence_ids"] == ["art-1", "art-2"]
+    eid = with_ids.json()["explanation_id"]
+
+    without_ids = env.client.post(
+        f"{loan}/questions/{qid}/explanations",
+        headers=CLOSER,
+        json={"explanation_text": "No attachments."},
+    )
+    assert without_ids.status_code == 201, without_ids.text
+    assert without_ids.json()["supporting_evidence_ids"] == []
+
+    listed = env.client.get(f"{loan}/questions/{qid}/explanations", headers=CLOSER)
+    assert listed.status_code == 200, listed.text
+    by_id = {item["explanation_id"]: item["supporting_evidence_ids"] for item in listed.json()["items"]}
+    assert by_id[eid] == ["art-1", "art-2"]
+    assert by_id[without_ids.json()["explanation_id"]] == []
+
+    assessed = env.client.patch(
+        f"{loan}/explanations/{eid}/assess",
+        headers=CLOSER,
+        json={"assessment": "accepted"},
+    )
+    assert assessed.status_code == 200, assessed.text
+    assert assessed.json()["supporting_evidence_ids"] == ["art-1", "art-2"]
+
+    assessed_empty = env.client.patch(
+        f"{loan}/explanations/{without_ids.json()['explanation_id']}/assess",
+        headers=CLOSER,
+        json={"assessment": "rejected"},
+    )
+    assert assessed_empty.status_code == 200, assessed_empty.text
+    assert assessed_empty.json()["supporting_evidence_ids"] == []
