@@ -40,7 +40,7 @@ SEED_DEADLINE = timedelta(minutes=5)
 FAILED_SHOWN = timedelta(seconds=30)
 ORGANIZATION = demo_workspace.ORGANIZATION
 PUBLIC_RETRY_SECONDS = 60
-SPARES = 3
+SPARES = 8  # a burst of visitors must not all wait for seeding on one processor
 SPARE_LIFE = timedelta(hours=6)  # its dates and history should still look recent to whoever gets it; public cases too
 SPARE_CHECK_SECONDS = 3
 _SEEDING: set[str] = set()
