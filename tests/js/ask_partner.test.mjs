@@ -253,3 +253,10 @@ test("partners-link stays hidden without partners, unhides with partners, and #p
     globalThis.fetch = prevFetch;
   }
 });
+
+test("the ask-first promise is never folded away", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const html = await readFile(new URL("../../frontend/agent/index.html", import.meta.url), "utf8");
+  const open = html.replace(/<details[\s\S]*?<\/details>/g, "");
+  assert.match(open, /It asks you first, every time/);
+});
