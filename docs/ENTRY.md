@@ -73,5 +73,5 @@ of their own.
 
 ## Before submitting
 
-1. Fill in <https://verdict-closing.vercel.app> and the repository link.
+1. Fill in <https://verdict-closing-1096516352309.us-east4.run.app> and the repository link.
 2. Upload [the video](VIDEO-SCRIPT.md) and `docs/images/`.
