@@ -39,7 +39,7 @@ PERSONAS: list[dict[str, str]] = [
      "passphrase": "synthetic-admin-passphrase", "lands_on": "#/overview",
      "purpose": "Manages people and access. Holds no closing decision."},
 ]
-COUNTERPARTY = {"key": "counterparty", "role": "insurance_peer", "display_name": "Harborline Mutual",
+COUNTERPARTY = {"key": "counterparty", "role": "insurance_peer", "display_name": "Harborline Insurance",
                 "passphrase": "synthetic-insurer-passphrase",
                 "purpose": "An outside insurer. Sees only the one binder request it was invited to answer."}
 
@@ -49,7 +49,7 @@ CASES: list[dict[str, str]] = [
      "story": "The Closing Disclosure is applied and examined. Read the findings, then request evidence or prepare a correction."},
     {"external_ref": "SYN-DEMO-0002", "stage": "evidence", "persona": "counterparty",
      "title": "Waiting on the insurer's binder",
-     "story": "Harborline Mutual was asked for the hazard-insurance binder. Sign in as the insurer to answer the scoped form."},
+     "story": "Harborline Insurance was asked for the hazard-insurance binder. Sign in as the insurer to answer the scoped form."},
     {"external_ref": "SYN-DEMO-0003", "stage": "approval", "persona": "approver",
      "title": "Correction waiting for an independent approver",
      "story": "The binder is on file and the closer prepared the cure-credit correction. Sign in as the approver to decide it."},
@@ -395,7 +395,7 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
 
     # On the approval case a second insurer answers, and the closer prepares the correction.
     answered = closer.call("POST", f"/v1/loans/{loans['approval']['loan_id']}/counterparty-invitations",
-                           {"display_name": "Harborline Mutual (binder desk)", "kind": "INSURANCE_BINDER"})
+                           {"display_name": "Harborline Insurance (binder desk)", "kind": "INSURANCE_BINDER"})
     responder = browser()
     responder.call("POST", "/v1/invitations/accept", {"invitation_code": answered["invitation_code"],
                                                        "passphrase": people.get("responder", {}).get("passphrase")
