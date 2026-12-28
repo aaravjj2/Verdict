@@ -361,7 +361,7 @@ class Flow:
             names = sorted(a["name"] for a in replies.get("1", {}).get("value", []))
             seen[caller.split("/")[2]] = {"catalog": names, "execute": replies.get("2", {}).get("error", "ok")}
         probe.close()
-        assert seen["127.0.0.1:8010"]["catalog"] == ["get_binder_requirements", "submit_binder_evidence"], seen
+        assert seen["127.0.0.1:8010"]["catalog"] == ["get_binder_requirements", "get_sample_case_note", "submit_binder_evidence"], seen
         assert "own confirmation window" in seen["127.0.0.1:8010"]["execute"], "a framed bridge never runs a write"
         for other in ("[::1]:8083", "127.0.0.1:8790"):
             assert seen[other]["catalog"] == [] and "not exposed to this caller" in seen[other]["execute"], seen

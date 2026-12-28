@@ -43,11 +43,20 @@
       <section id="partners" class="guided" aria-labelledby="partners-heading" hidden>
         <p class="eyebrow">Across websites · You agree each time</p>
         <h2 id="partners-heading">Ask another company</h2>
-        <p class="guided-copy">Which fields can you send as evidence? No case data is sent.</p>
+        <p class="guided-copy">Ask which fields it can send and read its simulated note for one made-up sample case. Only that sample case reference is sent.</p>
+        <div class="guided-field partner-case-field">
+          <label for="partner-case">Sample case</label>
+          <select id="partner-case">
+            <option value="SYN-DEMO-0001">SYN-DEMO-0001</option>
+            <option value="SYN-DEMO-0002">SYN-DEMO-0002</option>
+            <option value="SYN-DEMO-0003">SYN-DEMO-0003</option>
+            <option value="SYN-DEMO-0004">SYN-DEMO-0004</option>
+          </select>
+        </div>
         <div class="partner-flow" role="group" aria-label="Choose a simulated company to ask">
           <span>Verdict</span><span aria-hidden="true">→</span>
           <div id="partner-buttons" class="partner-actions"></div>
-          <span aria-hidden="true">→</span><span>Evidence requirements</span>
+          <span aria-hidden="true">→</span><span>Fields &amp; note</span>
         </div>
         <p id="partner-status" class="partner-status" role="status"></p>
       </section>

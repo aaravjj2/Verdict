@@ -68,7 +68,7 @@ The warning about unsupported amounts is also a small library on its own: [`pack
 **What makes it an open agentic web site**
 
 * The agent, its tools and its network are published as plain files that other agents can read, and
-  Cognizant's runtime is used unmodified.
+  the runtime from Cognizant's agentify-website skill is used unchanged.
 * **Check your own closing bill** (`/check/`): upload both forms as PDFs, or type or paste the fees from your Loan Estimate and Closing Disclosure and see
   which went up more than Regulation Z allows, what should be refunded, and a letter to the lender. The public agent and
   other sites' agents can ask for the same check (`check_closing_bill`). Nothing entered is stored. Not legal advice.

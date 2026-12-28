@@ -177,7 +177,9 @@ class InteropTest {
       const scope = { base: "http://peer.test", network: site };
       registerActions({ register: (definition) => registry.register(scope, definition, definition.execute) });
       const entries = [...registry.entries.values()];
-      assert.equal(entries.length, 2, site);
+      assert.equal(entries.length, 3, site);
+      assert.deepEqual(entries.filter((e) => e.effect === "read").map((e) => e.name).sort(),
+        [site === "hazard_insurance" ? "get_binder_requirements" : "get_fee_revision_requirements", "get_sample_case_note"].sort(), site);
       for (const entry of entries) {
         const expected = entry.effect === "read" ? ["*"] : [LENDER];
         assert.deepEqual(entry.callerOrigins, expected, `${site}.${entry.name} callerOrigins`);
