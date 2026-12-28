@@ -39,7 +39,7 @@ The first three lines skip the test recordings and the first opening film: about
 
 Then, in about three minutes:
 
-1. **The page and the check.** <http://127.0.0.1:8100/> opens with a 9-second film of a closing bill. Then select
+1. **The page and the check.** <http://127.0.0.1:8100/> opens with a 9-second film of the closing package. Then select
    **Try a sample**: the made-up forms are checked against the federal limits, $615.00 is owed, and a letter to the lender
    is drafted. <http://127.0.0.1:8100/intro3d/> is a 90-second 3D film; you can pause or skip it.
 2. **The public agent, without a key.** At <http://127.0.0.1:8100/agent/>, choose `SYN-DEMO-0003` and select
@@ -137,7 +137,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 
 | Path | Serves |
 | --- | --- |
-| `/` | Main page: opens with a 9-second film of the closing bill (`media/film/`), then a live check of one sample case |
+| `/` | Main page: opens with a 9-second film of the closing package (`media/film/`), then a live check of one sample case |
 | `/intro3d/` | The 90-second 3D introduction |
 | `/signin.html` | Sign in, or accept a single-use invitation |
 | `/app.html` | The closing workspace (Overview, Loans, Tasks, Activity) |
