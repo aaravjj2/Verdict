@@ -1,0 +1,9 @@
+{
+  "name": "figure-check",
+  "version": "0.1.0",
+  "description": "Zero-dependency check for currency amounts and rates in AI answers against tool result records.",
+  "type": "module",
+  "exports": "./index.js",
+  "main": "./index.js",
+  "license": "MIT"
+}
