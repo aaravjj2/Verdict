@@ -69,7 +69,7 @@ On their sites, the question **Ask Verdict what it needs** needs no key; their c
 * **Check your own closing bill** (`/check/`): upload both forms as PDFs, or type or paste the fees from your Loan Estimate and Closing Disclosure and see
   which went up more than Regulation Z allows, what should be refunded, and a letter to the lender. The public agent and
   other sites' agents can ask for the same check (`check_closing_bill`). Nothing entered is stored. Not legal advice.
-* Any agent site can ask Verdict: its action bridge shares the public agent's six reads with every site, and no writes.
+* Any agent site can ask Verdict: its action bridge shares the six synthetic case reads and `check_closing_bill` with every site, and no writes.
 * The visitor agrees to every partner contact, and sees the question first. The page itself removes partner
   actions that write, whatever the model asks for.
 * The public agent can only read. The fee, credit and finance-charge results it quotes are computed by the

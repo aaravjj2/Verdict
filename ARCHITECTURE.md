@@ -21,8 +21,8 @@ browser ──HTTP──►  uvicorn  (tools/serve.py)
   with it, and stopped with it. Leases are in the database, so a hard kill is safe: another worker
   picks the job up when its lease expires. SQLite allows exactly one API process and one worker
   process; there is no horizontal scaling on SQLite.
-* **Migrations** are applied by whichever process opens the database first, under a process lock plus
-  `BEGIN IMMEDIATE`, and recorded in `schema_migrations`. They are idempotent: a second start applies
+* **Migrations** are applied at API and worker startup under a process lock, with `BEGIN IMMEDIATE` on SQLite
+  or a transaction advisory lock on PostgreSQL, and recorded in `schema_migrations`. A second start applies
   nothing. `db/migrations/` holds 0001–0024; seven of them (0002, 0004, 0008, 0013, 0015, 0018, 0019) have
   separate SQLite and PostgreSQL files, 31 files in all.
 
@@ -33,7 +33,7 @@ browser ──HTTP──►  uvicorn  (tools/serve.py)
 | `arbiter/` | Pure functions: tolerances, cure, finance charge, APR. No I/O, no clock, no database. |
 | `policy/` | Default-deny RBAC with loan scope, the proposal firewall (action allowlist, taint→sink, service principals barred from human-only actions), rule-pack selection. |
 | `services/` | The only writers: loans and versions, evaluations, tasks, artifacts, proposals and decisions, audit chain, events, accounts. Every mutation is one transaction with its audit event. |
-| `api/` | Transport: parse, authorize, call one service, map errors to the envelope (`code`, `correlation`). |
+| `api/` | Transport: parse, authorize, call one service, map domain errors to the envelope (`code`, `correlation_id`). |
 | `frontend/` | Renders server state and posts intent. It holds no rule, no tolerance and no authority. |
 
 ## Data model (the parts that matter)
@@ -70,7 +70,7 @@ POST /v1/…  →  session cookie or bearer  →  Ctx (principal, tenant)
             →  JSON response  →  the screen re-reads the read model and repaints
 ```
 
-Errors are a single envelope: `{"error": {"code", "message", "correlation"}}`. A stale write is `409`,
+Domain and request validation errors have top-level `code`, `message`, `correlation_id` and `details` fields. A stale write is `409`,
 a policy refusal `403`, a missing/expired session `401`.
 
 ## Frontend

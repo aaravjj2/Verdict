@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 
 from mortgage.api.app import create_app
 from mortgage.automation.lease import acquire
-from mortgage.config import ConfigError, validate
+from mortgage.config import CSP_MODES, ConfigError, validate
 from mortgage.db import ROOT, Database, Settings, all_rows, clock, one
 from mortgage.errors import RateLimited
 from mortgage.services import events, quotas, sessions
@@ -53,6 +53,17 @@ def session_closer(client: TestClient) -> dict[str, str]:
 
 
 # ------------------------------------------------------------------ configuration
+
+
+def test_production_compose_enables_the_frontend():
+    compose = (ROOT / "deploy" / "compose.prod.yml").read_text(encoding="utf-8")
+    assert re.search(r'^    SERVE_FRONTEND: "true"$', compose, re.MULTILINE)
+
+
+def test_portability_lists_supported_csp_modes():
+    portability = (ROOT / "PORTABILITY.md").read_text(encoding="utf-8")
+    row = next(line for line in portability.splitlines() if line.startswith("| `CSP_MODE`"))
+    assert tuple(row.split("|")[2].split("`")[1::2]) == CSP_MODES
 
 
 def test_production_configuration_is_accepted_only_when_complete(tmp_path):
