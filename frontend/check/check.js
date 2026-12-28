@@ -239,4 +239,4 @@ function start() {
     .catch(() => { $("status").textContent = "The check could not load. Reload the page."; });
 }
 
-if (typeof document !== "undefined") start();
+if (typeof document !== "undefined" && document.getElementById("bill")) start();

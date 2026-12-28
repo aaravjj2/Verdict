@@ -167,7 +167,8 @@ test("landing page plays the film once and loads the sample from the cookie-free
   assert.match(html, /href="intro3d\/"/);
   assert.match(html, /href="agent\/"/);
   assert.match(html, /href="signin\.html\?tab=invite"/);
-  assert.doesNotMatch(html, /\$495\.00|\$120\.00|\$615\.00/);
+  // The one typed-in result is the example card, checked against the sample forms below.
+  assert.doesNotMatch(html.replace(/<div class="hero__example"[\s\S]*?<\/div>/, ""), /\$495\.00|\$120\.00|\$615\.00/);
 
   assert.match(js, /film-seen/); // the film opens a visit once
   assert.match(js, /credentials:\s*"omit"/);
@@ -270,4 +271,17 @@ test("every film states its average bitrate, which WebKit needs to play it", asy
     assert.ok(box > 0, `${file} has no bitrate box`);
     assert.ok(bytes.readUInt32BE(box + 12) > 0, `${file} says its average bitrate is 0`);
   }
+});
+
+test("the example card states what the sample forms give", async () => {
+  const { EXAMPLE } = await import("../../frontend/check/check.js");
+  const card = (await readText("frontend/index.html")).match(/<div class="hero__example"[\s\S]*?<\/div>/)[0];
+  const cents = (text) => Math.round(Number(text.replace(/,/g, "") || 0) * 100);
+  const sum = (kinds, key) => EXAMPLE.lines.filter((l) => kinds.includes(l.kind)).reduce((n, l) => n + cents(l[key]), 0);
+  const [estimate, final] = [sum(["listed", "recording"], "estimate"), sum(["listed", "recording"], "final")];
+  const added = sum(["lender", "no_shop"], "final") - sum(["lender", "no_shop"], "estimate");
+  const limit = estimate * 1.1;
+  const dollars = (n) => `$${(n / 100).toLocaleString("en-US")}`;
+  for (const figure of [dollars(added), dollars(estimate), dollars(final), dollars(limit)]) assert.ok(card.includes(figure), figure);
+  assert.ok(card.includes(`${dollars(added + final - limit)}.00`), "the refund");
 });
