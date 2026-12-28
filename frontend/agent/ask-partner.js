@@ -5,6 +5,13 @@
 const MAX_FIELDS = 12;
 const MAX_TEXT = 200;
 const ACTION_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+const CASE_NOTE_ACTION = "get_sample_case_note";
+
+export const SAMPLE_CASES = Object.freeze(["SYN-DEMO-0001", "SYN-DEMO-0002", "SYN-DEMO-0003", "SYN-DEMO-0004"]);
+
+export function isSampleCase(ref) {
+  return typeof ref === "string" && SAMPLE_CASES.includes(ref);
+}
 
 /** The partner networks this site's own agent may ask, from its published network file. */
 export function partnersFrom(network) {
@@ -22,10 +29,23 @@ export function pickRead(catalog) {
   };
 }
 
+/** The optional read that takes only a sample case reference. */
+export function caseReadFrom(catalog) {
+  const list = Array.isArray(catalog) ? catalog : [];
+  return list.find((a) => a?.effect === "read" && a.name === CASE_NOTE_ACTION
+    && Array.isArray(a.inputSchema?.required) && a.inputSchema.required.length === 1 && a.inputSchema.required[0] === "case_ref");
+}
+
 /** A partner's answer is another site's text: keep it short, and only ever show it as text. */
 export function fieldsFrom(value) {
   return Object.entries(value?.fields && typeof value.fields === "object" ? value.fields : {}).slice(0, MAX_FIELDS)
     .map(([name, about]) => ({ name: clip(name), about: clip(about?.description), required: about?.required === true }));
+}
+
+/** Accept a partner's note only when it answers for the exact sample case that was asked. */
+export function noteFrom(value, ref) {
+  if (!isSampleCase(ref) || !value || value.ok !== true || value.case_ref !== ref || typeof value.statement !== "string") return "";
+  return clip(value.statement);
 }
 
 function clip(text) {
@@ -33,7 +53,8 @@ function clip(text) {
   return s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s;
 }
 
-async function contact(partner) {
+async function contact(partner, caseRef = null) {
+  if (caseRef !== null && !isSampleCase(caseRef)) throw new Error("not a sample case");
   const { ActionBridgeClient, sameOriginAsset } = await import("./runtime/action-transport.js");
   // A redirect could lead to a site the visitor did not agree to.
   const response = await fetch(new URL("agent-manifest.json", partner.base), {
@@ -47,12 +68,24 @@ async function contact(partner) {
   const limit = setTimeout(() => client.dispose(), 30_000);
   try {
     await client.connect();
-    const { read, writes } = pickRead(await client.request("catalog"));
+    const catalog = await client.request("catalog");
+    const { read, writes } = pickRead(catalog);
     if (!read) throw new Error("no shared read");
     const value = await client.request("execute", { name: read.name, args: {}, requestId: crypto.randomUUID(), slyData: {} });
     const fields = fieldsFrom(value);
     if (!fields.length) throw new Error("no fields in the answer");
-    return { read: clip(read.name), writes, fields };
+    if (!isSampleCase(caseRef)) return { read: clip(read.name), writes, fields };
+    const caseRead = caseReadFrom(catalog);
+    let note = "";
+    if (caseRead) {
+      try {
+        const noteValue = await client.request("execute", { name: caseRead.name, args: { case_ref: caseRef }, requestId: crypto.randomUUID(), slyData: {} });
+        note = noteFrom(noteValue, caseRef);
+      } catch (error) {
+        console.warn("Partner case note failed", error);
+      }
+    }
+    return { read: clip(read.name), writes, fields, caseRef, note, caseRead: caseRead ? CASE_NOTE_ACTION : "" };
   } finally {
     clearTimeout(limit);
     client.dispose();
@@ -73,12 +106,15 @@ function button(text, onClick, className = "") {
   return node;
 }
 
-function askCard(partner, answer) {
+function askCard(partner, answer, caseRef = null) {
   const title = el("h3", "", `Contact ${partner.name}?`);
   title.id = "partner-ask";
+  const question = isSampleCase(caseRef)
+    ? el("p", "", "Sent: ", el("code", "", caseRef), " only (a made-up sample case reference; nothing else). Question: which fields can you send as evidence, and what is your simulated note for ", el("code", "", caseRef), "?")
+    : el("p", "", "Question: which fields can you send as evidence? Nothing from any case is sent.");
   const card = el("div", "partner-card", title,
     el("p", "", "This opens another company's site: ", el("code", "", partner.host), " (simulated)."),
-    el("p", "", "Question: which fields can you send as evidence? Nothing from any case is sent."),
+    question,
     el("div", "partner-actions", button("Allow once", () => answer(true)), button("Decline", () => answer(false), "ghost")));
   card.setAttribute("role", "group");
   card.setAttribute("aria-labelledby", title.id);
@@ -86,11 +122,14 @@ function askCard(partner, answer) {
   return card;
 }
 
-export function answerCard(partner, { read, writes, fields }) {
+export function answerCard(partner, { read, writes, fields, caseRef, note, caseRead }) {
   if (typeof read !== "string" || !ACTION_NAME.test(read)) throw new Error("invalid read action name");
   const steps = el("ol", "partner-route",
     el("li", "", "Read ", el("code", "", `${partner.host}/agent-manifest.json`), ", the file it publishes for agents."),
     el("li", "", "Opened its action bridge and called ", el("code", "", read), ", a read it shares with this site."));
+  if (isSampleCase(caseRef) && caseRead === CASE_NOTE_ACTION) {
+    steps.append(el("li", "", "Called ", el("code", "", caseRead), " with ", el("code", "", caseRef), " only."));
+  }
   if (writes.length) {
     const names = writes.filter((w) => typeof w === "string" && ACTION_NAME.test(w));
     const rest = writes.length - Math.min(names.length, 3);
@@ -109,9 +148,18 @@ export function answerCard(partner, { read, writes, fields }) {
   }
   const site = el("a", "", `Open ${partner.name}'s site`);
   site.href = partner.base;
-  return el("div", "partner-card", el("h3", "", `${partner.name} · Evidence requirements`), list,
+  const parts = [el("h3", "", `${partner.name} · Evidence requirements`)];
+  if (isSampleCase(caseRef)) {
+    const text = typeof note === "string" && note ? clip(note) : `${partner.name} did not share a statement for ${caseRef}.`;
+    parts.push(el("section", "partner-note",
+      el("h4", "", `${partner.name}'s simulated statement · `, el("code", "", caseRef)),
+      el("p", "partner-statement", text),
+      el("p", "partner-disclaimer", `Simulated partner statement from ${partner.host}. It changes nothing in Verdict's figures.`)));
+  }
+  parts.push(list,
     el("details", "", el("summary", "", "How this page asked"), steps),
     el("p", "", "It works the other way too: that site can ask Verdict what it is waiting for. ", site, "."));
+  return el("div", "partner-card", ...parts);
 }
 
 function holdPartners(section) {
@@ -139,6 +187,7 @@ export async function initAskPartner() {
   if (!section) return;
   const buttons = section.querySelector("#partner-buttons");
   const status = section.querySelector("#partner-status");
+  const caseSelect = section.querySelector("#partner-case");
   status.tabIndex = -1;
   const result = document.querySelector("#partner-result");
   let partners = [];
@@ -148,8 +197,28 @@ export async function initAskPartner() {
   } catch { /* the rest of the page does not need partners */ }
   if (!partners.length) return;
 
-  const setBusy = (busy) => buttons.querySelectorAll("button").forEach((b) => { b.disabled = busy; });
+  if (caseSelect && !caseSelect.options?.length) {
+    caseSelect.replaceChildren(...SAMPLE_CASES.map((ref) => {
+      const option = el("option", "", ref);
+      option.value = ref;
+      return option;
+    }));
+  }
+
+  const setBusy = (busy) => {
+    buttons.querySelectorAll("button").forEach((b) => { b.disabled = busy; });
+    if (caseSelect) caseSelect.disabled = busy;
+  };
   const ask = (partner) => {
+    let caseRef = null;
+    if (caseSelect) {
+      caseRef = caseSelect.value;
+      if (!isSampleCase(caseRef)) {
+        status.textContent = "Choose one of the four sample cases first.";
+        status.focus();
+        return;
+      }
+    }
     status.textContent = "";
     const card = askCard(partner, async (allowed) => {
       result.replaceChildren();
@@ -162,16 +231,19 @@ export async function initAskPartner() {
       if (!allowed) return;
       setBusy(true);
       try {
-        const answer = await contact(partner);
+        const answer = await contact(partner, caseRef);
         status.textContent = `${partner.name} answered from its own site.`;
         result.replaceChildren(answerCard(partner, answer));
       } catch (error) {
         console.warn("Partner contact failed", error);
-        status.textContent = `${partner.name} did not answer. Its site may not be running. Nothing about any case was sent.`;
+        const sent = isSampleCase(caseRef)
+          ? `Only the reference ${caseRef} may have been sent.`
+          : "Nothing about any case was sent.";
+        status.textContent = `${partner.name} did not answer. Its site may not be running. ${sent}`;
       } finally {
         setBusy(false);
       }
-    });
+    }, caseRef);
     result.replaceChildren(card);
     card.focus();
   };
