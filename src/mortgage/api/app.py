@@ -127,7 +127,7 @@ class ForwardedClient:
             lines = [value for key, value in scope["headers"] if key == b"x-forwarded-for"]
             last = lines[-1].decode("latin-1").rsplit(",", 1)[-1].strip() if lines else ""
             if last:
-                scope = {**scope, "client": (last, 0)}
+                scope["client"] = (last, 0)  # in place: the access log reads this same scope
         await self.app(scope, receive, send)
 
 
