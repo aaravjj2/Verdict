@@ -237,6 +237,24 @@ test("SiteActions.request reports a non-JSON 200 answer as an error instead of d
   }
 });
 
+test("SiteActions.request turns a network failure into a plain message instead of raw fetch jargon", async () => {
+  const { SiteActions } = await import(pathToFileURL(new URL("site-actions.js", SITE).pathname).href);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+  try {
+    await assert.rejects(() => SiteActions.request("/v1/public/cases"),
+      (error) => error.code === "NETWORK_ERROR" && /could not reach the server/i.test(error.message)
+        && !/failed to fetch/i.test(error.message));
+    // Serialization errors are not network failures.
+    const circular = {};
+    circular.self = circular;
+    await assert.rejects(() => SiteActions.request("/v1/public/bill-check", circular),
+      (error) => error instanceof TypeError && error.code === undefined);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("partner sites can only be read, and every contact asks the visitor again", async () => {
   const removed = [];
   const button = { remove: () => removed.push("always") };

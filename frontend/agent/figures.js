@@ -74,6 +74,8 @@ export function figureText(figure) {
   return SYMBOLS[kind] ? `${SYMBOLS[kind]}${formatted}` : `${kind.toUpperCase()} ${formatted}`;
 }
 
+const BILL_MONEY = new Set(["estimate", "final", "over", "estimate_total", "final_total", "limit"]);
+
 /**
  * Note every amount and rate in one tool result.
  *
@@ -82,6 +84,9 @@ export function figureText(figure) {
  * :param result: What one of Verdict's read tools returned.
  */
 export function rememberFigures(ledger, result) {
+  const hasData = result && typeof result === "object" && "data" in result;
+  // check_closing_bill returns its fields at the top level instead of wrapping them in data.
+  const isBill = !hasData && result && typeof result === "object" && Number.isSafeInteger(result.owed_minor);
   const caseRef = result?.case_ref || "Verdict";
   const add = (figure, kind, meaning) => {
     if (!ledger.has(figure)) ledger.set(figure, new Map());
@@ -98,6 +103,8 @@ export function rememberFigures(ledger, result) {
       else if (/_minor$/.test(key) && Number.isSafeInteger(item)) {
         if (check) add(cents(item), "checks", check);
         else add(cents(item), "names", nameOf(key));
+      } else if (isBill && BILL_MONEY.has(key) && typeof item === "string" && /^\$\d[\d,]*\.\d{2}$/.test(item)) {
+        for (const figure of figuresIn(item)) add(figure, "names", nameOf(key));
       } else if (/_(pct|pp)$/.test(key) && item != null && Number.isFinite(Number(item))) add(rate(item), "names", nameOf(key));
       else if (check && /^(summary|message)$/.test(key)) {
         // The engine's own sentences give whole cents without a unit: "actual 298000 vs cap 286000".
@@ -106,7 +113,7 @@ export function rememberFigures(ledger, result) {
       }
     }
   };
-  walk(result?.data);
+  walk(hasData ? result.data : isBill ? result : undefined);
 }
 
 /** The figure in the records that this one is a rounded form of: 7.13% for 7.1288%, $563,181 for $563,181.28. */
