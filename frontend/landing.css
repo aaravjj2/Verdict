@@ -96,7 +96,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .hero__fine { margin: 18px 0 0; line-height: 1.8; text-wrap: balance; font-family: var(--mono); font-size: .69rem; letter-spacing: .07em; text-transform: uppercase; color: #9d978b; }
 
 .method__copy .hero__case { margin-top: 28px; }
-.method__copy .hero__case-link { display: flex; margin-top: 16px; }
+.method__copy .hero__case .hero__case-link { display: flex; margin-top: 16px; }
 .hero__case {
   padding: 26px 28px;
   border: 1px solid var(--line-strong);
