@@ -10,66 +10,80 @@ explain it while people decide.
 
 ## The problem
 
-Three days before a home closing, a buyer gets the final bill. It can differ from the estimate they were promised, and the
-rules say which fees may rise and by how much. Someone has to compare the two documents, work out what the lender owes, ask
-the insurer and the title company for missing papers, and get a second person to sign off, all before closing day.
-
-A general AI chat can read both documents and sound sure about a wrong number. In a closing, a wrong number is money.
+Days before a home closing, a buyer gets the final bill. It can differ from the estimate they were promised. US rules
+(12 CFR 1026.19(e)(3)) limit which closing costs may rise, and by how much, but a buyer has to know the rule, compare two
+dense forms and do the sums. A general AI chat can read both forms and sound sure about a wrong number. Here, a wrong
+number is money.
 
 ## What it does
 
-In the demonstration case, a $495.00 processing fee appears that was never on the estimate, and two title fees rise $120.00
-past their limit. Verdict holds the file and shows a $615.00 credit owed to the buyer. A closing specialist prepares the
-correction; a different person must approve it. Every step goes into an audit record that shows if anyone changes it.
+**For a home buyer.** Upload the two forms, or type the fees. Verdict shows which limits were broken, what should be
+refunded, and drafts a letter to the lender. No account, and nothing is saved. A sample shows it in one click: a $495.00
+fee that was never on the estimate and title fees $120.00 past their limit, so $615.00 is owed.
 
-Visitors can start without an account or a key:
+**Ask an agent about it.** The bill goes to the agent page as private context. The AI model is told which limits were
+broken, by how much and what is owed, never the fee names or the figures typed.
 
-- **A 90-second 3D film** tells the story of that one fee.
-- **The public agent page** has a guided check that runs the agent's six tools on live data, and a button that asks the
-  insurer's own site what it can send. Neither uses an AI model.
-- **One click** enters the workspace as the specialist, the approver, the insurer or the administrator.
+**For a lender.** The same case is held until a closing specialist prepares a correction and a different person approves
+it. The insurer and the title company are asked only for what is missing. Every step goes into an audit record that
+shows if anyone changes it.
 
-## How it uses the open agentic web
+## Against the judging criteria
 
-- **Published, readable agents.** The agent network, its tools and its links are plain files that other agents can read. It
-  runs on Cognizant's own runtime, unmodified, in the visitor's browser, on free models or the visitor's own key.
-- **Useful with your own paperwork.** Anyone, or any agent, can have the fees from their own Loan Estimate and Closing
-  Disclosure checked against the federal limits: what is owed, why, the rule, and a letter. Nothing is stored.
-- **Callable by any agent site.** Verdict shares its six reads, and no writes. The insurer's site uses them to ask which
-  cases wait for it.
-- **Agents that ask other companies' agents.** Verdict's agent can ask the insurer's site, which has its own agent
-  and address, what it needs, and theirs can ask Verdict's. Both companies are simulated.
-- **Consent every time.** The visitor sees the site and the question, and must agree to each contact.
-  There is no "always allow".
-- **Limits in code, not in a prompt.** The public agent has only read tools. Actions on a partner's site that write are
-  removed before the model sees them. No agent can approve a correction.
-- **Amounts checked after the model speaks.** The page compares each one with the server's records and warns about any it
-  cannot find.
+**Use of the open agentic web**
+
+* The agent network, its tools and its links are published as plain files, and run on Cognizant's own runtime,
+  unmodified, in the visitor's browser, on free models or the visitor's own key.
+* The private bill uses the runtime's `sly_data`: the figures reach the bill tool without entering any model request.
+* Verdict's agent asks the insurer's and title company's own sites what they need, after the visitor agrees to each
+  contact, and their sites can ask Verdict. Both companies are simulated and built by this project.
+* Any agent site can call the six case lookups and the bill check. None of them writes.
+* Cognizant's checker passes its Stage 1 criteria on all three live sites (28 December 2026), with its real-model
+  request skipped.
+
+**Design**
+
+One path from the question to the answer: the front page, two ways in, the amount and the letter, then the agent or the
+lender's side. A 9-second film opens the site and a 90-second 3D film tells the story of one fee.
+
+**Potential impact**
+
+Anyone buying a home in the United States with a mortgage gets these two forms. The check covers the federal fee limits
+only, and says so. The rules used have not been reviewed by a lawyer.
+
+**Quality of the idea**
+
+The server does the arithmetic and the agent explains it. The limits are in code, not in a prompt: the public agent has
+only read tools, no agent can approve anything, and each amount the agent writes is compared with the records it read.
+
+## Shared with others
+
+[`packages/figure-check`](../packages/figure-check/) is that last check as a small library with no dependencies, under the
+MIT licence: it records the amounts in your tool results and reports those in an AI's answer that are in none of them.
 
 ## How it is built
 
 A Python (FastAPI) server holds the rules, the arithmetic and the audit chain. The site is plain HTML, CSS and JavaScript
-with a strict content policy, and Three.js for the film. Each visitor to a hosted copy gets a separate workspace. The full
-Python test suite passes on SQLite and PostgreSQL, and Cognizant's own site checker passes with its real-model request
-skipped.
-
-## What we learned
-
-The hard part was not getting an agent to answer. It was deciding what an agent must never be able to do, and putting that
-where no prompt can reach it. Testing the page the way a stranger would use it found more than reading the code.
+with a strict content policy, and Three.js for the film. The full Python test suite passes on SQLite and PostgreSQL.
 
 ## What is not done
 
 - A real AI model has only been tried through a free service, not with paid models.
 - Tested in Chromium, Firefox (without the 3D introduction) and WebKit, not Apple's Safari.
+- The partner companies are simulated. No independent site's agent is connected.
 - The rules are a small fixture that no lawyer has reviewed. It is a demonstration, with synthetic loans.
 
 More: [known limitations](../KNOWN-LIMITATIONS.md).
 
 ## What is next
 
-A reviewed rule set, connections to the systems lenders already use, and real insurers and title companies publishing agents
-of their own.
+A reviewed rule set, connections to the systems lenders already use, and real insurers and title companies publishing
+agents of their own.
+
+## What was built during the submission period
+
+Owner: confirm before pasting. The repository's history starts on 15 December 2026. Say here whether any of it existed
+before 11 November; if it did, list what changed since.
 
 ## Before submitting
 

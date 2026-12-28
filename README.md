@@ -63,6 +63,8 @@ and the sample case data. Or enter your own AI provider key under **AI model set
 only to that provider. Then select one of the questions above the chat. The agent can then ask the same two companies' own agents.
 On their sites, the question **Ask Verdict what it needs** needs no key; their chats need your own AI provider key.
 
+The warning about unsupported amounts is also a small library on its own: [`packages/figure-check`](packages/figure-check/).
+
 **What makes it an open agentic web site**
 
 * The agent, its tools and its network are published as plain files that other agents can read, and
