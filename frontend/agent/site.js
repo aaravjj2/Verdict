@@ -11,6 +11,7 @@ import { watchFigures } from "./figures.js";
 import { offerFreeChat } from "./free-chat.js";
 import { initGuidedCheck } from "./guided.js";
 import { limitPartners } from "./partners.js";
+import { forgetBill, privateBill } from "./private-bill.js";
 
 const siteBase = new URL("./", import.meta.url).href;
 
@@ -55,6 +56,41 @@ export class AssistantMount {
     watch.observe(document.querySelector("main"));
   }
 
+  /** A bill from the check page goes into the chat's private context, which no model request carries. */
+  static offerPrivateBill(engine) {
+    const bill = privateBill();
+    if (!bill) return;
+    const hold = () => { engine.slyData.private_bill = bill; };
+    const reset = engine.resetHistory.bind(engine);
+    engine.resetHistory = () => { reset(); hold(); }; // a new chat keeps the bill
+    hold();
+    const note = document.createElement("div");
+    note.className = "private-bill";
+    const text = document.createElement("p");
+    text.textContent = "Your bill came with you. Your fee names and figures go to Verdict's server to be checked and are "
+      + "not saved there. The AI model is told only which limits were broken, by how much, and what is owed. The bill stays "
+      + "in this tab until you forget it or close the tab.";
+    const ask = document.createElement("button");
+    ask.type = "button";
+    ask.textContent = "Ask about my bill";
+    ask.addEventListener("click", () => {
+      const input = document.querySelector("#ns-input");
+      input.value = "What did the check of my own bill find? My figures are already held on this page.";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (AssistantMount.needsKey(engine)) {
+        document.querySelector("#assistant-status").textContent = "Choose the free chat first, then send your question.";
+        input.focus();
+      } else document.querySelector("#ns-send").click();
+    });
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.className = "quiet";
+    forget.textContent = "Forget my bill";
+    forget.addEventListener("click", () => { forgetBill(); location.reload(); });
+    note.append(text, ask, forget);
+    document.querySelector("#agent-app").before(note);
+  }
+
   static async start() {
     const status = document.querySelector("#assistant-status");
     AssistantMount.holdAssistant();
@@ -80,6 +116,7 @@ export class AssistantMount {
       // The free chat first: the examples point to it.
       offerFreeChat(() => AssistantMount.needsKey(booted.engine));
       offerExamples(booted.engine, () => AssistantMount.needsKey(booted.engine));
+      AssistantMount.offerPrivateBill(booted.engine);
       status.textContent = AssistantMount.needsKey(booted.engine)
         ? "Choose the free chat or use AI model settings."
         : "Assistant connected. It reads synthetic cases from this server and cannot change anything.";

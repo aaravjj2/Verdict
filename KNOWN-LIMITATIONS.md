@@ -7,7 +7,9 @@ Read this before relying on Verdict. Last checked against the code and test runs
 * **The bill check covers fee limits only.** It applies 12 CFR 1026.19(e)(3) to the figures and fee kinds a person
   chooses. The `/check/` page can prefill fees from supported text PDFs. The check cannot tell whether a revised
   estimate was justified, and no lawyer has reviewed it. Figures typed into the agent's chat also go to the AI model;
-  the `/check/` page uses no model.
+  the `/check/` page uses no model. **Ask the agent about this bill** hands the checked figures to the agent page as
+  private context: the model is told only which limits were broken, by how much and what is owed. Anything you type
+  in the chat yourself still goes to the model.
 * **Not for real closings.** Synthetic data only. `release_allowed` is false in every code path: nothing is
   delivered to a borrower, no money moves and no outside system is told to act.
 * **Not legal approval.** The arithmetic is real. The rules it applies (`demo-fixed-v1`: which fees may rise, the

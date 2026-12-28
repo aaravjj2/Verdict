@@ -1,6 +1,8 @@
 // The bill check page. The server works out every amount (POST /v1/public/bill-check); this only
 // collects what was typed and shows the answer. Nothing is kept in the browser or on the server.
 
+import { PRIVATE_BILL } from "../agent/private-bill.js";
+
 /** Rows from pasted text: name, estimate, final and, if any, what the lender paid. Tabs or semicolons separate them
  * (commas appear in amounts). */
 export function parsePasted(text) {
@@ -80,6 +82,7 @@ function start() {
   const list = (id, items) => $(id).replaceChildren(...items.map((item) => el("li", {}, item)));
   // A result describes the figures it was worked out from; once they change it is taken away.
   let revision = 0;
+  let checked = null;
   const stale = () => { revision++; $("result").hidden = true; $("status").textContent = ""; };
 
   const fill = (data) => {
@@ -178,6 +181,7 @@ function start() {
       const out = await response.json();
       if (sent !== revision) return;
       if (!response.ok) throw new Error(out.message || "The bill could not be checked.");
+      checked = body;
       $("answer").textContent = out.answer;
       list("reasons", out.reasons);
       $("deadline").textContent = out.owed_minor && out.refund_deadline
@@ -195,6 +199,10 @@ function start() {
     } finally {
       submit.disabled = example.disabled = false;
     }
+  });
+  // The figures go to the agent page in this tab only, where the visitor can forget them.
+  $("ask").addEventListener("click", () => {
+    try { sessionStorage.setItem(PRIVATE_BILL, JSON.stringify(checked)); } catch { /* the agent then asks for figures */ }
   });
   $("copy").addEventListener("click", async () => {
     try {

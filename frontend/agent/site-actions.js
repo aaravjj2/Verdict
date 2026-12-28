@@ -19,6 +19,8 @@ export const READ_CAPABILITIES = Object.freeze([
 ]);
 
 /** The one capability that takes a person's own figures instead of a demo case. */
+import { findingsOnly, privateBill } from "./private-bill.js";
+
 export const BILL_CHECK = "check_closing_bill";
 
 const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
@@ -85,6 +87,23 @@ export class SiteActions {
     for (const cap of catalog.items || []) {
       // Allowlist and effect check: only the six read capabilities can ever be registered.
       if (cap.effect !== "read" || !ALLOWED.has(cap.name)) continue;
+      // With a bill handed over privately, the check takes no arguments: the figures arrive as sly_data.
+      if (cap.name === BILL_CHECK && privateBill()) {
+        actions.register({
+          name: cap.name,
+          description: "Check the visitor's own closing bill, which this page already holds privately. Takes no "
+            + "arguments: do not ask for figures. Returns only which limits were broken, by how much, and what is owed.",
+          effect: "read",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          slyData: { reads: ["private_bill"] },
+          timeoutMs: 20000,
+          execute: async (_args, { slyData }) => {
+            if (!slyData?.private_bill) throw new Error("The private bill is no longer held. Check it again on the bill check page.");
+            return findingsOnly(await SiteActions.request("/v1/public/bill-check", slyData.private_bill));
+          },
+        });
+        continue;
+      }
       actions.register({
         name: cap.name,
         description: `${cap.description} Read only.`.slice(0, 1000),
