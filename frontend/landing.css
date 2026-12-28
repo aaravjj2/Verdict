@@ -80,18 +80,23 @@ button, a { -webkit-tap-highlight-color: transparent; }
   position: relative; z-index: 2; width: min(100% - 72px, var(--max)); margin: 0 auto;
   padding: clamp(48px, 9svh, 100px) 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 430px);
+  grid-template-columns: minmax(0, 1fr);
   gap: 56px; align-items: center;
 }
 .hero__copy { max-width: 720px; }
 .hero h1 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: clamp(2.85rem, 5.2vw, 5.4rem); line-height: 1; letter-spacing: -.035em; color: #f5f0e6; text-wrap: balance; }
 .hero h1 em { display: block; color: var(--brass-soft); font-style: italic; font-weight: 500; }
 .hero__lede { max-width: 56ch; margin: 22px 0 0; color: var(--body); font-size: .94rem; line-height: 1.7; }
+.hero__ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.hero__ways .button { min-height: 46px; }
+.hero__intro { display: inline-flex; align-items: center; min-height: 44px; }
 .explore { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; width: min(100% - 72px, var(--max)); margin: 0 auto; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .explore a { padding-block: 12px; }
 .hero__film-open { min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; font-family: inherit; text-decoration: underline; }
 .hero__fine { margin: 18px 0 0; line-height: 1.8; text-wrap: balance; font-family: var(--mono); font-size: .69rem; letter-spacing: .07em; text-transform: uppercase; color: #9d978b; }
 
+.method__copy .hero__case { margin-top: 28px; }
+.method__copy .hero__case .hero__case-link { display: flex; margin-top: 16px; }
 .hero__case {
   padding: 26px 28px;
   border: 1px solid var(--line-strong);
@@ -163,6 +168,7 @@ body[data-intro="playing"] .hero__film video { visibility: visible; object-fit: 
 
 .band__inner--split { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 88px; align-items: start; }
 .method__copy { position: sticky; top: 34px; }
+#method .method__copy { position: static; }
 .method__copy h2 { max-width: 11ch; margin: 18px 0 22px; }
 #agents h2 { max-width: none; }
 #agents .method__steps > li > span { padding-top: 0; font-size: 1.1rem; }

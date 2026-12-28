@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="agent/favicon.svg">
 <link rel="alternate" type="application/json" title="Agent manifest" href="agent/agent-manifest.json">
-<title>Verdict · The closing bill changed. What does the buyer get back?</title>
-<meta name="description" content="Verdict compares the final bill for a home with the estimate the buyer was promised, holds the file when they differ, and lets agents explain it while people decide.">
+<title>Verdict · Did your closing costs go up more than allowed?</title>
+<meta name="description" content="Check your Loan Estimate against your Closing Disclosure: which fees rose past US federal limits, what should be refunded, and a letter to your lender. Agents explain; people decide.">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="landing.css">
 </head>
@@ -45,19 +45,16 @@
     <div class="hero__grade" aria-hidden="true"></div>
     <div class="hero__inner">
       <div class="hero__copy">
-        <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span> Home closings · a demonstration</p>
-        <h1 id="hero-title">The closing bill changed. <em>What does the buyer get back?</em></h1>
-        <p class="hero__lede">Verdict compares the final bill with the buyer’s estimate. The closing is held until one person corrects the file and another approves.</p>
-        <p class="hero__fine" data-session-note>The public agent needs no account · made-up people and loans · no money moves</p>
-        <p><a class="button button--quiet" href="intro3d/">Watch the 3D introduction</a></p>
+        <p class="eyebrow"><span class="eyebrow__line" aria-hidden="true"></span> Buying a home in the US</p>
+        <h1 id="hero-title">Did your closing costs go up <em>more than allowed?</em></h1>
+        <p class="hero__lede">Compare your Loan Estimate with your final Closing Disclosure. Verdict finds the fees that rose past the federal limits, works out the refund and drafts the letter to your lender.</p>
+        <div class="hero__ways">
+          <a class="button button--primary" href="check/">Check my own forms</a>
+          <a class="button button--quiet" href="check/?sample=1">Try a sample</a>
+        </div>
+        <p class="hero__fine" data-session-note>No account · nothing you enter is saved · not legal advice</p>
+        <p><a class="text-link hero__intro" href="intro3d/">Watch the 3D introduction</a></p>
       </div>
-
-      <section class="hero__case" aria-labelledby="sample-case-title">
-        <p class="hero__case-k" id="sample-case-title">Sample case · SYN-DEMO-0001</p>
-        <p class="hero__case-desc">The final bill has a fee that was never on the estimate.</p>
-        <button class="button button--primary hero__case-btn" type="button" data-check-case>Check the final bill</button>
-        <div id="case-result" class="hero__case-result" role="status" aria-live="polite"></div>
-      </section>
 
     </div>
 
@@ -133,10 +130,17 @@
   <section class="band band--rule" id="method">
     <div class="band__inner band__inner--split">
       <div class="method__copy">
-        <p class="eyebrow">How it works</p>
+        <p class="eyebrow">The lender’s side</p>
         <h2>From estimate to approved file.</h2>
         <p>Follow a sample case through these steps in the workspace, or upload the sample documents and start your own.</p>
         <a class="text-link" data-enter href="app.html">Open the workspace <span aria-hidden="true">↗</span></a>
+
+        <section class="hero__case" aria-labelledby="sample-case-title">
+          <p class="hero__case-k" id="sample-case-title">Sample case · SYN-DEMO-0001</p>
+          <p class="hero__case-desc">The final bill has a fee that was never on the estimate.</p>
+          <button class="button button--primary hero__case-btn" type="button" data-check-case>Check the final bill</button>
+          <div id="case-result" class="hero__case-result" role="status" aria-live="polite"></div>
+        </section>
       </div>
       <ol class="method__steps" aria-label="The closing workflow">
         <li><span>01</span><div><b>Start with the estimate</b><p>The loan terms and the promised fees are recorded first.</p></div></li>
@@ -150,13 +154,13 @@
 
   <section class="close">
     <div class="close__inner">
-      <p class="eyebrow">The file is waiting</p>
-      <h2>The figures don't agree yet.<br>Come and see why.</h2>
+      <p class="eyebrow">Before you sign</p>
+      <h2>Two forms.<br>See what changed.</h2>
       <div class="close__actions">
-        <a class="button button--primary" href="signin.html">Sign in to the workspace</a>
-        <a class="button button--quiet" href="signin.html?tab=invite">Accept an invitation</a>
+        <a class="button button--primary" href="check/">Check your bill</a>
+        <a class="button button--quiet" href="signin.html">Sign in to the workspace</a>
       </div>
-      <p class="fine">Made-up people and loans · no money moves · nothing is ever released from here</p>
+      <p class="fine">The sample people and loans are made up · no money moves · nothing is ever released from here</p>
     </div>
   </section>
 </main>

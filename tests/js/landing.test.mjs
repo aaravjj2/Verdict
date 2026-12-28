@@ -139,10 +139,12 @@ test("the three product destinations stay in the header and secondary navigation
   const nav = header.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...nav.matchAll(/href="([^"]+)"/g)].map((match) => match[1]), ["agent/", "check/", "app.html"]);
   const [hero, below] = main.split('<nav class="explore"');
-  assert.match(hero.replace(/<\/?em>/g, ""), /The closing bill changed\. What does the buyer get back\?/);
-  assert.match(hero, /id="case-result"/);
+  assert.match(hero.replace(/<\/?em>/g, ""), /Did your closing costs go up more than allowed\?/);
+  assert.match(hero, /href="check\/">Check my own forms</);
+  assert.match(hero, /href="check\/\?sample=1">Try a sample</);
+  assert.match(below, /id="case-result"/);
   assert.match(hero, /href="intro3d\/"/, "the 3D introduction stays on the first screen");
-  assert.doesNotMatch(hero, /href="(signin\.html|app\.html|agent\/|check\/)/);
+  assert.doesNotMatch(hero, /href="(signin\.html|app\.html|agent\/)/);
   for (const href of ["#instrument", "#agents", "#method", "signin.html?tab=invite"]) {
     assert.ok(below.split("</nav>")[0].includes(`href="${href}"`));
   }

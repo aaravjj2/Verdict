@@ -38,8 +38,9 @@ The first three lines skip the test recordings and the first opening film: about
 
 Then, in about three minutes:
 
-1. **The page and the story.** <http://127.0.0.1:8100/> opens with a 9-second film of the closing bill. Then select **Check the final bill** to see a live check of a
-   sample case. <http://127.0.0.1:8100/intro3d/> is a 90-second 3D film; you can pause or skip it.
+1. **The page and the check.** <http://127.0.0.1:8100/> opens with a 9-second film of a closing bill. Then select
+   **Try a sample**: the made-up forms are checked against the federal limits, $615.00 is owed, and a letter to the lender
+   is drafted. <http://127.0.0.1:8100/intro3d/> is a 90-second 3D film; you can pause or skip it.
 2. **The public agent, without a key.** At <http://127.0.0.1:8100/agent/>, choose `SYN-DEMO-0003` and select
    **Run guided check**. It calls the agent's six read-only tools in a fixed order, with no AI model. The
    case is `HELD` and the buyer is owed $615.00.
@@ -76,8 +77,8 @@ On their sites, the question **Ask Verdict what it needs** needs no key; their c
   server's exact arithmetic, not by a model. After each answer the page looks up the amounts
   written in digits in the records the chat has read, and warns the visitor about any that is not there.
 
-**Not done yet:** a real AI model has only been tried through a free service, the 3D introduction has not been seen in Firefox or on a real graphics card, and no licence has been
-chosen. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
+**Not done yet:** a real AI model has only been tried through a free service, and the 3D introduction has not been seen
+in Firefox or on a real graphics card. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
 
 ## Two rules built into the code
 

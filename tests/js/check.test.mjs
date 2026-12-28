@@ -55,7 +55,7 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   assert.equal(options.credentials, "omit");
   assert.deepEqual(JSON.parse(options.body), {
     transaction_type: "closed_end", lines: EXAMPLE.lines.map((line) => ({ ...line, lender_paid: "" })),
-    lender_credit_estimate: "500", lender_credit_final: "300", cure_in_credit: "", already_refunded: "", closing_date: "2026-12-18",
+    lender_credit_estimate: "", lender_credit_final: "", cure_in_credit: "", already_refunded: "", closing_date: "2026-12-18",
   });
   assert.equal(ui.result.hidden, false);
   assert.equal(document.activeElement, ui.answer);
