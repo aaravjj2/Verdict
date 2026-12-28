@@ -1092,7 +1092,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             return queries.directory(conn, c.principal)
 
     app.include_router(agent_routes.router(ctx))
-    # Public read-only synthetic capabilities for the /agent/ closing desk site (GET only).
+    # Public synthetic case reads and bill tools for the closing desk site.
     app.include_router(public_site.build_router(db, settings))
 
     class _MCPEndpoint:

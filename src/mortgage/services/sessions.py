@@ -168,6 +168,17 @@ def revoke_run_tokens(conn: Connection, tenant_id: str, run_id: str) -> None:
     execute(conn, "UPDATE credential SET revoked = 1 WHERE tenant_id = :t AND run_id = :r", t=tenant_id, r=run_id)
 
 
+def admit_client(db: Database, client: str, *, scope: str, limit: int, message: str) -> None:
+    window = clock.iso(clock.now().replace(second=0, microsecond=0))
+    bucket = f"{scope}:{token_digest(client)[:24]}"
+    with db.tx() as conn:
+        hits = one(conn, """INSERT INTO rate_window (bucket, window_start, hits) VALUES (:b, :w, 1)
+                          ON CONFLICT (bucket, window_start) DO UPDATE SET hits = rate_window.hits + 1
+                          RETURNING hits""", b=bucket, w=window)["hits"]
+        if hits > limit:
+            raise RateLimited(message, details={"retry_after_seconds": 60})
+
+
 def _lock_admission(conn: Connection) -> None:
     """Serialize session admission and active-session counting across processes and hour boundaries."""
     execute(conn, """INSERT INTO rate_window (bucket, window_start, hits) VALUES (:b, :w, 0)
