@@ -258,7 +258,7 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
         assert hazard["status"] == "PASS"  # the second insurer's binder covers the principal
 
         other = get(f"/v1/loans/{approval['loan_id']}/tasks")["items"][0]
-        assert other["assignee_name"] == "Harborline Mutual (binder desk)"
+        assert other["assignee_name"] == "Harborline Insurance (binder desk)"
         trail = get(f"/v1/loans/{approval['loan_id']}/audit")
         assert "Casey Closer" in trail["actor_names"].values()
         assert "Avery Administrator" not in trail["actor_names"].values()
