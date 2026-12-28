@@ -38,13 +38,14 @@ export class AssistantMount {
   }
 
   /**
-   * A link to #assistant is followed before the lists above it have loaded, and they push it away.
-   * Hold it in place while the page grows, until the visitor does anything.
+   * A link to #assistant or #guided is followed before the page has grown, and what loads above pushes it away.
+   * Hold the target in place while the page grows, until the visitor does anything.
    */
   static holdAssistant() {
-    if (location.hash !== "#assistant") return;
-    const assistant = document.querySelector("#assistant");
-    const watch = new ResizeObserver(() => assistant.scrollIntoView({ behavior: "instant" }));
+    const hash = location.hash;
+    if (hash !== "#assistant" && hash !== "#guided") return;
+    const target = document.querySelector(hash);
+    const watch = new ResizeObserver(() => target.scrollIntoView({ behavior: "instant" }));
     // shortcut: dragging the scrollbar raises none of these, so the hold also ends after 10 seconds.
     const events = ["wheel", "touchstart", "pointerdown", "keydown", "input"];
     const release = () => {
@@ -94,6 +95,7 @@ export class AssistantMount {
   static async start() {
     const status = document.querySelector("#assistant-status");
     AssistantMount.holdAssistant();
+    document.querySelector("#guided-link a")?.addEventListener("click", () => setTimeout(AssistantMount.holdAssistant));
     void AssistantMount.loadOverview();
     void initGuidedCheck();
     void initAskPartner();
