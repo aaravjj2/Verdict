@@ -32,8 +32,8 @@ shows if anyone changes it.
 
 **Use of the open agentic web**
 
-* The agent network, its tools and its links are published as plain files, and run on Cognizant's own runtime,
-  unmodified, in the visitor's browser, on free models or the visitor's own key.
+* The agent network, its tools and its links are published as plain files, and run in the visitor's browser on the
+  runtime from Cognizant's agentify-website skill (commit b33d11b), unchanged by this project, on free models or the visitor's own key.
 * The private bill uses the runtime's `sly_data`: the figures reach the bill tool without entering any model request.
 * Verdict's agent asks the insurer's and title company's own sites what they need, after the visitor agrees to each
   contact, and their sites can ask Verdict. Both companies are simulated and built by this project.
