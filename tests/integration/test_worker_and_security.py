@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 from datetime import timedelta
+from threading import Event
 
 import pytest
 
@@ -47,6 +48,36 @@ def test_lease_recovery_after_worker_death(env):
     assert job(env, jid)["state"] == "SUCCEEDED"
     # The dead worker can no longer finish the job (fenced by lease owner).
     assert dead.heartbeat(jid) is False
+
+
+def test_running_job_renews_its_lease(env, monkeypatch):
+    worker = Worker(env.db, env.settings, lease_seconds=3)
+    jid = enqueue(env)
+    now = clock.now()
+    monkeypatch.setattr(clock, "now", lambda: now)
+    renewed = Event()
+    heartbeat = worker.heartbeat
+
+    def record_renewal(job_id):
+        ok = heartbeat(job_id)
+        if ok:
+            renewed.set()
+        return ok
+
+    def slow_job(claimed):
+        nonlocal now
+        assert renewed.wait(5)
+        now += timedelta(seconds=2)
+        assert env.worker.claim() is None
+        return {}
+
+    monkeypatch.setattr(worker, "heartbeat", record_renewal)
+    monkeypatch.setattr(worker, "handle", slow_job)
+    claimed = worker.claim()
+    assert claimed is not None
+    now += timedelta(seconds=2)
+    worker.run_job(claimed)
+    assert job(env, jid)["state"] == "SUCCEEDED"
 
 
 def test_retry_budget_then_dead_letter(env, monkeypatch):

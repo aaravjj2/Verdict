@@ -8,6 +8,20 @@
 Prepared, not yet run against a live server. Nothing here is provisioned automatically; every paid resource
 needs the owner's approval first.
 
+## Cloud Run with an embedded worker
+
+With `EMBED_WORKER=true`, run one Uvicorn process per instance. The worker polls PostgreSQL in a thread.
+Request-only CPU can pause it after a response, leaving queued jobs and retries waiting for traffic and
+`/healthz/worker` reporting stale after 30 seconds without a beat. Turn request-only CPU off so the worker
+runs while an instance is up:
+
+```bash
+gcloud run services update "$SERVICE" --region "$REGION" --min=0 --max=1 --no-cpu-throttling
+```
+
+This uses instance-based billing. With no minimum instance the service still stops when idle, so work queued
+just before it stops waits for the next request. `--min=1` avoids that and is billed around the clock.
+
 ## Host choice (Vultr, Google Cloud, any VM)
 
 The stack is plain Docker Compose and has no provider dependency, so the host does not change anything below.

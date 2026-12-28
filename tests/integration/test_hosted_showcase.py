@@ -259,7 +259,14 @@ def test_a_failed_set_of_public_cases_leaves_no_organization_behind(tmp_path, mo
     db = Database(settings.database_url)
     try:
         db.migrate()
-        monkeypatch.setattr(showcase, "_seed", lambda _s, visit_id, _m: showcase._store(db, visit_id, "failed", None, "synthetic failure"))
+        def unexpected_database(_url):
+            pytest.fail("showcase seeding opened a second database engine")
+
+        def failed_seed(*args, **kwargs):
+            raise showcase.demo_workspace.SeedError("synthetic failure")
+
+        monkeypatch.setattr(showcase, "Database", unexpected_database)
+        monkeypatch.setattr(showcase.demo_workspace, "seed_workspace_http", failed_seed)
         for _ in range(2):
             with pytest.raises(showcase.demo_workspace.SeedError):
                 showcase.prepare_public_cases(db, settings)
