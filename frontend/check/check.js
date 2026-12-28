@@ -18,14 +18,19 @@ export function guessKind(name) {
   return "";
 }
 
+// The made-up forms used by the film and the sample case (fixtures/synthetic/demonstration).
 export const EXAMPLE = Object.freeze({
   lines: [
-    { name: "Origination charge", kind: "lender", estimate: "1,200", final: "1,200" },
-    { name: "Appraisal fee", kind: "no_shop", estimate: "500", final: "650" },
-    { name: "Title and settlement services", kind: "listed", estimate: "900", final: "1,150" },
-    { name: "Recording fee", kind: "recording", estimate: "100", final: "145" },
+    { name: "Origination fee", kind: "lender", estimate: "3,500", final: "3,500" },
+    { name: "Underwriting fee", kind: "lender", estimate: "1,150.68", final: "1,150.68" },
+    { name: "Processing fee", kind: "lender", estimate: "", final: "495" },
+    { name: "Appraisal fee", kind: "no_shop", estimate: "650", final: "650" },
+    { name: "Recording fees", kind: "recording", estimate: "200", final: "200" },
+    { name: "Lender's title policy", kind: "listed", estimate: "1,500", final: "1,700" },
+    { name: "Settlement agent fee", kind: "listed", estimate: "900", final: "1,080" },
+    { name: "Homeowner's insurance, 12 months", kind: "prepaid", estimate: "1,500", final: "1,500" },
   ],
-  creditEstimate: "500", creditFinal: "300", closingDate: "2026-12-18",
+  creditEstimate: "", creditFinal: "", closingDate: "2026-12-18",
 });
 
 const AMOUNTS = ["name", "estimate", "final", "lender_paid"];
@@ -217,6 +222,11 @@ function start() {
       builders.forEach((b) => { b.disabled = false; });
       ready = true;
       canPrefill();
+      // "Try a sample" on the front page lands here: run it, unless figures are already on the page.
+      if (new URLSearchParams(location.search).get("sample") === "1" && !typed()) {
+        fill(EXAMPLE);
+        $("bill").requestSubmit();
+      }
     })
     .catch(() => { $("status").textContent = "The check could not load. Reload the page."; });
 }
