@@ -176,6 +176,7 @@ body[data-intro="playing"] .hero__film video { visibility: visible; object-fit: 
 .band__head h2, .method__copy h2, .close h2 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: clamp(2.15rem, 3.2vw, 3.6rem); line-height: .94; letter-spacing: -.035em; color: var(--ink); }
 .band__head > p { margin: 4px 0 0; color: var(--muted); font-size: .83rem; line-height: 1.75; }
 
+main header p a[rel="noopener"] { text-decoration: underline; text-underline-offset: 3px; }
 .triptych { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line); }
 .triptych article { padding: 24px 28px 28px 0; border-right: 1px solid var(--line); }
 .triptych article + article { padding-left: 28px; }

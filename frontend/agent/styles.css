@@ -128,7 +128,8 @@ h1 {
 .desk { padding-top: clamp(18px, 3vw, 36px); gap: clamp(16px, 2vw, 24px); }
 .lede h1 { font-size: clamp(40px, 6vw, 68px); margin-bottom: 10px; }
 .lede .lede-copy { margin: 0; font-size: clamp(15px, 1.4vw, 16.5px); }
-#partners-link { margin-top: 6px; font-size: 14px; }
+#guided-link, #partners-link { margin-top: 6px; font-size: 14px; }
+#assistant, #guided, #partners { scroll-margin-top: 16px; }
 .overview { border-block: 1px solid var(--hair-2); }
 .overview summary { padding: 12px 0; cursor: pointer; color: var(--brass-2); }
 .overview[open] { padding-bottom: 16px; }
@@ -531,6 +532,7 @@ h1 {
   background: var(--surface);
   border: 1px solid var(--hair-2);
   padding: clamp(18px, 3vw, 30px);
+  min-width: 0;
 }
 
 .assistant > h2 {

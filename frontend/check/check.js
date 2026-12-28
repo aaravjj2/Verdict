@@ -20,6 +20,14 @@ export function guessKind(name) {
   return "";
 }
 
+/** Short warning when a fee name settles the kind and the chosen kind disagrees. Never changes the choice. */
+export function kindWarning(name, kind) {
+  const guessed = guessKind(name);
+  if (!guessed || !kind || guessed === kind) return "";
+  const label = guessed === "transfer_tax" ? "transfer tax" : "recording fee";
+  return `This name sounds like a ${label}, which differs from the kind chosen. Check your forms; nothing is changed for you.`;
+}
+
 // The made-up forms used by the film and the sample case (fixtures/synthetic/demonstration).
 export const EXAMPLE = Object.freeze({
   lines: [
@@ -43,6 +51,8 @@ function start() {
   const example = $("example");
   const submit = $("bill").querySelector("[type=submit]");
   let kinds = {};
+  let kindDetails = {};
+  let nextRow = 0;
   const extras = ["credit-estimate", "credit-final", "cure", "refunded", "closing-date"];
 
   const el = (tag, props = {}, ...children) => {
@@ -55,16 +65,29 @@ function start() {
     return el("label", { className: cls }, label, control);
   };
   const addRow = (line = {}) => {
+    const rowId = ++nextRow;
+    const nameInput = el("input", { value: line.name || "", maxLength: 80 });
     const select = el("select", { required: true }, el("option", { value: "", textContent: "Choose what kind of fee this is…" }),
       ...Object.entries(kinds).map(([value, textContent]) => el("option", { value, textContent })));
     select.value = line.kind || "";
+    const detail = el("p", { id: `kind-detail-${rowId}`, className: "kind-detail" });
+    const warning = el("p", { id: `kind-warning-${rowId}`, className: "kind-warning" });
+    // Keep description and warning outside <label> so the select's accessible name stays "Kind".
+    select.setAttribute?.("aria-describedby", `${detail.id} ${warning.id}`);
+    const updateKindNotes = () => {
+      detail.textContent = kindDetails[select.value] || "";
+      warning.textContent = kindWarning(nameInput.value, select.value);
+    };
+    updateKindNotes();
+    select.addEventListener("change", updateKindNotes);
+    nameInput.addEventListener("input", updateKindNotes);
     const remove = el("button", { type: "button", textContent: "Remove" });
     const row = el("div", { className: "fee-row" },
-      field("Fee", "name", el("input", { value: line.name || "", maxLength: 80 })),
+      field("Fee", "name", nameInput),
       field("Estimate $", "estimate", el("input", { value: line.estimate || "", inputMode: "decimal" })),
       field("You paid $", "final", el("input", { value: line.final || "", inputMode: "decimal" })),
       field("Lender paid $", "lender_paid", el("input", { value: line.lender_paid || "", inputMode: "decimal" })),
-      remove, field("Kind", "kind", select));
+      remove, field("Kind", "kind", select), detail, warning);
     // null is an amount the PDF reader saw but could not read. A blank would mean "not charged".
     for (const key of ["estimate", "final"]) {
       if (line[key] !== null) continue;
@@ -225,6 +248,7 @@ function start() {
       $("transaction").replaceChildren(...loans.enum.map((value, i) => el("option", { value, textContent: loans["x-labels"][i] })));
       const help = schema.lines.items.properties.kind;
       kinds = Object.fromEntries(help.enum.map((key, i) => [key, help["x-labels"][i]]));
+      kindDetails = Object.fromEntries(help.enum.map((key, i) => [key, help["x-details"][i]]));
       $("kinds").replaceChildren(...help["x-labels"].flatMap((label, i) => [el("dt", { textContent: label }), el("dd", { textContent: help["x-details"][i] })]));
       addRow();
       builders.forEach((b) => { b.disabled = false; });

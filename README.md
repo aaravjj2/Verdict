@@ -4,7 +4,8 @@ Days before a home closing, the final bill can differ from the estimate the buye
 difference to the cent, holds the file, asks outsiders only for the evidence it needs, and lets a second person
 decide the correction. Agents explain. People decide.
 
-**Try it:** <https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run). The two simulated
+**Try it:** <https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run); the
+agent site is <https://verdict-closing-1096516352309.us-east4.run.app/agent/>. The two simulated
 partner sites run at their own addresses: <https://verdict-insurer-1096516352309.us-east4.run.app> and
 <https://verdict-title-1096516352309.us-east4.run.app>.
 

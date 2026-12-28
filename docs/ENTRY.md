@@ -15,6 +15,10 @@ Days before a home closing, a buyer gets the final bill. It can differ from the 
 dense forms and do the sums. A general AI chat can read both forms and sound sure about a wrong number. Here, a wrong
 number is money.
 
+The mistake is real. The Consumer Financial Protection Bureau's
+[Supervisory Highlights, Issue 16 (Summer 2017)](https://ConsumerFinance.gov/documents/5386/201709_cfpb_Supervisory-Highlights_Issue-16.pdf), pages 18 and 19, reports that its examiners found amounts paid at
+closing above the Loan Estimate beyond the allowed tolerance, with corrective action that included repaying consumers.
+
 ## What it does
 
 **For a home buyer.** Upload the two forms, or type the fees. Verdict shows which limits were broken, what should be
@@ -87,5 +91,6 @@ before 11 November; if it did, list what changed since.
 
 ## Before submitting
 
-1. Fill in <https://verdict-closing-1096516352309.us-east4.run.app> and the repository link.
+1. Fill in <https://verdict-closing-1096516352309.us-east4.run.app/agent/> as the site address, and the repository link. Give the `/agent/` address: Cognizant's page
+   check passes there and fails on the bare address, which is the buyer's front page.
 2. Upload [the video](VIDEO-SCRIPT.md) and `docs/images/`.
