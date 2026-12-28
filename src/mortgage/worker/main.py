@@ -32,7 +32,7 @@ from ..errors import DomainError
 from ..logs import configure_logging, log
 from ..metrics import metrics
 from ..policy.firewall import Principal
-from ..services import artifacts, audit, events
+from ..services import agents, artifacts, audit, events
 from ..services.evaluations import run_evaluation
 from ..services.loans import DISCLOSURE_HOLD, Ctx, lock_loan
 
@@ -286,7 +286,8 @@ class Worker:
 
     def sweep_expired(self, limit: int = 200) -> dict[str, int]:
         now = clock.iso()
-        counts = {"proposals": 0, "tasks": 0}
+        counts = {"proposals": 0, "tasks": 0, "agent_runs": 0}
+        ended = ", ".join(f"'{s}'" for s in sorted(agents.TERMINAL))
         with self.db.read() as conn:
             proposals = all_rows(conn, """SELECT * FROM proposal WHERE status = 'PENDING_REVIEW' AND expires_at < :n
                 AND EXISTS (SELECT 1 FROM tenant t WHERE t.tenant_id = proposal.tenant_id AND t.operation_mode = :mode)
@@ -294,6 +295,9 @@ class Worker:
             tasks = all_rows(conn, """SELECT * FROM task WHERE state IN ('CREATED', 'INVITED') AND expires_at < :n
                 AND EXISTS (SELECT 1 FROM tenant t WHERE t.tenant_id = task.tenant_id AND t.operation_mode = :mode)
                 ORDER BY expires_at LIMIT :l""", n=now, l=limit, mode=self.tenant_mode)
+            runs = all_rows(conn, f"""SELECT tenant_id, run_id FROM agent_run WHERE state NOT IN ({ended}) AND deadline_at <= :n
+                AND EXISTS (SELECT 1 FROM tenant t WHERE t.tenant_id = agent_run.tenant_id AND t.operation_mode = :mode)
+                ORDER BY deadline_at LIMIT :l""", n=now, l=limit, mode=self.tenant_mode)
         for p in proposals:
             with self.db.tx() as conn:
                 tx_now = clock.iso()
@@ -325,6 +329,15 @@ class Worker:
                             loan_version=loan["current_version"], actor_ref="principal:system-worker", correlation_id=corr,
                             causation_id=env["event_id"], payload={"task_id": t["task_id"]})
                 counts["tasks"] += 1
+        for r in runs:
+            with self.db.tx() as conn:
+                run = one(conn, "SELECT * FROM agent_run WHERE tenant_id = :t AND run_id = :r" + self.db.for_update(),
+                          t=r["tenant_id"], r=r["run_id"])
+                if run is None or run["state"] in agents.TERMINAL or clock.iso() < run["deadline_at"]:
+                    continue
+                # Reuse _finish so state, outcome, token revocation, and audit/domain events match invoke().
+                agents._finish(conn, self._ctx(run["tenant_id"], new_id("corr")), run, "FAILED", "DEADLINE_EXCEEDED")
+                counts["agent_runs"] += 1
         return counts
 
     def sweep_sessions(self, limit: int = 100) -> dict[str, int]:
