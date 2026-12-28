@@ -207,3 +207,42 @@ test("hasApprovedDecision detects only exact approved proposals or decisions", (
     assert.equal(hasApprovedDecision(value), false, JSON.stringify(value));
   }
 });
+
+test("flat bill-check results are remembered so computed refunds and 10% limits are not flagged as missing", () => {
+  const bill = {
+    answer: "Possible refund of $150.00.",
+    owed: "$150.00",
+    owed_minor: 15000,
+    over_limits_minor: 15000,
+    reasons: ["Appraisal went from $500.00 to $650.00, $150.00 above the no-increase limit."],
+    no_increase_allowed: [{ name: "Appraisal", estimate: "$500.00", final: "$650.00", over: "$150.00", over_minor: 15000 }],
+    ten_percent_group: {
+      fees: ["Recording fee"],
+      estimate_total: "$1,000.00",
+      final_total: "$1,050.00",
+      limit: "$1,100.00",
+      over: "$0.00",
+      over_minor: 0,
+      left_out_not_charged: [],
+    },
+    lender_credit_shortfall_minor: 0,
+    stored: false,
+    legal_advice: false,
+  };
+  const billLedger = new Map();
+  rememberFigures(billLedger, bill);
+
+  const check = checkFigures(
+    "Possible refund of $150.00. Your 10% group total of $1,050.00 is under the $1,100.00 limit, not $999.00.",
+    billLedger,
+    "My appraisal went from $500 to $650 and my recording fee went from $1,000 to $1,050.",
+  );
+  assert.deepEqual(check.missing, ["usd:99900"]);
+  assert.deepEqual(check.found.map(([figure]) => figure), ["usd:15000", "usd:105000", "usd:110000"]);
+  assert.equal(check.found.find(([figure]) => figure === "usd:110000")[1], "limit in Verdict");
+
+  // Case-wrapped results with explicit data: null must still record nothing.
+  const emptyLedger = new Map();
+  rememberFigures(emptyLedger, { data: null, owed_minor: 15000 });
+  assert.equal(emptyLedger.size, 0);
+});

@@ -37,16 +37,19 @@ export class SiteActions {
    * :return: The decoded JSON body; throws an Error with .code on a non-2xx response.
    */
   static async request(path, input) {
+    const send = input === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) };
     const limit = AbortSignal.timeout(20_000);
     const checkTime = () => {
       if (limit.aborted) throw Object.assign(new Error("The public case read took too long. Try again."), { code: "TIMEOUT" });
     };
     let response;
     try {
-      const send = input === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) };
       response = await fetch(`${apiRoot()}${path}`, { ...send, cache: "no-store", credentials: "omit", signal: limit });
     } catch (error) {
       checkTime();
+      if (error instanceof TypeError) {
+        throw Object.assign(new Error("Could not reach the server. Check your connection and try again."), { code: "NETWORK_ERROR" });
+      }
       throw error;
     }
     let body = null;

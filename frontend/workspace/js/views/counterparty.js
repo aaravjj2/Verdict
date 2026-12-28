@@ -68,7 +68,9 @@ export async function render({ api, me, outlet, params, onCleanup, go }) {
       else if (name.endsWith("_date")) input = h("input", { class: "input", type: "date", required: spec.required || null });
       else input = h("input", { class: "input", maxlength: "200", required: spec.required || null });
       inputs[name] = { input, spec };
-      form.append(field({ label: `${titleCase(name.replace(/_minor$/, ""))}${name.endsWith("_minor") ? " (USD)" : ""}${spec.required ? " *" : ""}`, id: `f-${name}`, input, hint: spec.description }));
+      // The API schema describes *_minor fields in cents, while this form accepts USD dollars and multiplies by 100 on submit.
+      const hint = name.endsWith("_minor") ? spec.description?.replace(/\bin cents\b/gi, "in dollars") : spec.description;
+      form.append(field({ label: `${titleCase(name.replace(/_minor$/, ""))}${name.endsWith("_minor") ? " (USD)" : ""}${spec.required ? " *" : ""}`, id: `f-${name}`, input, hint }));
     }
     const out = h("div", { "aria-live": "polite" });
     const btn = h("button", { class: "btn btn-primary", type: "submit", disabled: !open || null }, "Submit evidence");
