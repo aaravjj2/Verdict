@@ -31,15 +31,19 @@ def _member(conn, tenant_id, subject, display_name, role, *, kind="human", count
     return pid
 
 
-def initialize(db: Database, name: str) -> dict:
+def _initialize_conn(conn, name: str) -> dict:
     if not 1 <= len(name.strip()) <= 100:
         raise Invalid("organization name must contain 1 to 100 characters")
     tenant_id = new_id("org")
-    with db.tx() as conn:
-        insert(conn, "tenant", {"tenant_id": tenant_id, "name": name.strip(),
-                                "operation_mode": "workspace", "created_at": clock.iso()})
-        _member(conn, tenant_id, "closing-coordinator", "Closing coordinator", "agent", kind="service")
+    insert(conn, "tenant", {"tenant_id": tenant_id, "name": name.strip(),
+                            "operation_mode": "workspace", "created_at": clock.iso()})
+    _member(conn, tenant_id, "closing-coordinator", "Closing coordinator", "agent", kind="service")
     return {"tenant_id": tenant_id, "name": name.strip()}
+
+
+def initialize(db: Database, name: str) -> dict:
+    with db.tx() as conn:
+        return _initialize_conn(conn, name)
 
 
 def enroll(db: Database, tenant_id: str, subject: str, display_name: str, role: str, ttl_hours: int,

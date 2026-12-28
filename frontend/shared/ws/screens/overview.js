@@ -269,10 +269,13 @@ export async function viewOverview() {
       ]);
       focusDetail = { loan: loan || focus, evaluation };
     }
+    const loansCut = Boolean(loanPage.has_more_loans || loanPage.next_cursor || dashboard.has_more_loans);
+    const queueCut = Boolean(queue.has_more_loans || queue.next_cursor);
     const data = {
       dashboard, loans, queue: queue.items || [], focus, focusDetail,
       cure: focus,
       findings: focus ? findingsFor(dashboard, focus.loan_id) : [],
+      cutNote: caseCutNote(loansCut, queueCut, (loanPage.items || []).length),
     };
     if (!showing("overview")) return;
     paint(comp === "ledger" ? ledgerOverview(data) : instrumentOverview(data));
@@ -305,7 +308,13 @@ function queueRows(items, { ledger = false } = {}) {
     </a>`).join("")}</div>`;
 }
 
-function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure, findings }) {
+function caseCutNote(loansCut, queueCut, loaded) {
+  if (loansCut) return `<p class="fine">${loaded ? `Only the first ${esc(plural(loaded, "case"))} ${loaded === 1 ? "was" : "were"} read.` : "Only the first page of cases was read."} Open <a href="#/loans">Loans</a> to see all.</p>`;
+  if (queueCut) return `<p class="fine">Only the first page of your queue was read. Open <a href="#/loans">Loans</a> to see all.</p>`;
+  return "";
+}
+
+function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure, findings, cutNote }) {
   const held = dashboard.held_count ?? dashboard.by_readiness?.HELD ?? 0;
   const ready = (dashboard.by_readiness?.READY_FOR_EXTERNAL_REVIEW || 0) + (dashboard.review_ready_count || 0);
   const blocking = dashboard.open_blocking_finding_count || 0;
@@ -398,11 +407,12 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
             <td data-label="Version" class="num">v${esc(loan.version)}</td></tr>`;
         }).join("")}</tbody></table>`
         : `<p class="quiet">No loans returned for this account.</p>`}
+      ${cutNote}
     </section>
   </div>`;
 }
 
-function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, findings }) {
+function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, findings, cutNote }) {
   const held = dashboard.held_count ?? dashboard.by_readiness?.HELD ?? 0;
   const ready = (dashboard.by_readiness?.READY_FOR_EXTERNAL_REVIEW || 0) + (dashboard.review_ready_count || 0);
   const mine = queue.filter((item) => item.actionable_by_me);
@@ -489,6 +499,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
             <td data-label="Version" class="num">v${esc(loan.version)}</td>
             <td class="num"><a href="#/loans/${esc(loan.loan_id)}/examine">Examine</a></td></tr>`;
         }).join("")}</tbody></table>` : `<p class="quiet">No cases yet.</p>`}
+      ${cutNote}
     </section>
 
     <section class="l-sheet l-sheet--events">

@@ -108,16 +108,20 @@ def new_invitation(conn, tenant_id, principal_id, purpose, actor, *, expires_at=
             "purpose": purpose, "expires_at": expires, "invitation_code": token}
 
 
+def _bootstrap_admin_conn(conn, db, tenant_id, subject, display_name):
+    lock_org(conn, db, tenant_id)
+    if one(conn, "SELECT 1 FROM membership WHERE tenant_id = :t AND role = 'org_admin'", t=tenant_id):
+        raise Conflict("an administrator has already been enrolled or invited", code="ADMIN_ALREADY_BOOTSTRAPPED")
+    pid = organizations._member(conn, tenant_id, subject, display_name, "org_admin", active=False)
+    invitation = new_invitation(conn, tenant_id, pid, "enroll", "operator")
+    invitation["audit_receipt"] = record(conn, db, tenant_id, "operator", "organization.admin_invited",
+                                         {"principal_id": pid, "invitation_id": invitation["invitation_id"]})
+    return invitation
+
+
 def bootstrap_admin(db, tenant_id, subject, display_name):
     with db.tx() as conn:
-        lock_org(conn, db, tenant_id)
-        if one(conn, "SELECT 1 FROM membership WHERE tenant_id = :t AND role = 'org_admin'", t=tenant_id):
-            raise Conflict("an administrator has already been enrolled or invited", code="ADMIN_ALREADY_BOOTSTRAPPED")
-        pid = organizations._member(conn, tenant_id, subject, display_name, "org_admin", active=False)
-        invitation = new_invitation(conn, tenant_id, pid, "enroll", "operator")
-        invitation["audit_receipt"] = record(conn, db, tenant_id, "operator", "organization.admin_invited",
-                                             {"principal_id": pid, "invitation_id": invitation["invitation_id"]})
-        return invitation
+        return _bootstrap_admin_conn(conn, db, tenant_id, subject, display_name)
 
 
 def invite_staff(ctx, subject, display_name, role):

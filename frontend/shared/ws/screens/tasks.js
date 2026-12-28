@@ -51,8 +51,16 @@ export async function viewTasks() {
     const queue = (queuePage.items || []).filter(item => item.actionable_by_me);
     const order = new Map(loans.map((loan, i) => [loan.loan_id, i]));
     queue.sort((a, b) => (order.get(a.loan_id) ?? Infinity) - (order.get(b.loan_id) ?? Infinity));
+    const loansCut = Boolean(loansPage.has_more_loans || loansPage.next_cursor);
+    const queueCut = Boolean(queuePage.has_more_loans || queuePage.next_cursor);
+    const loaded = (loansPage.items || []).length;
+    const cutNote = loansCut
+      ? `<p class="fine">${loaded ? `Only the first ${esc(plural(loaded, "case"))} ${loaded === 1 ? "was" : "were"} read.` : "Only the first page of cases was read."} Open <a href="#/loans">Loans</a> to see all.</p>`
+      : queueCut
+        ? `<p class="fine">Only the first page of your queue was read. Open <a href="#/loans">Loans</a> to see all.</p>`
+        : "";
     if (!showing("tasks")) return;
-    paint(comp === "ledger" ? ledger(requests, queue, withRequests.length) : instrument(requests, queue, withRequests.length));
+    paint(comp === "ledger" ? ledger(requests, queue, withRequests.length, cutNote) : instrument(requests, queue, withRequests.length, cutNote));
   } catch (error) {
     if (!showing("tasks")) return;
     paint(`<div class="page">${errorNotice(error, { retry: "Try again" })}</div>`);
@@ -89,7 +97,7 @@ function queueList(queue) {
     <span class="row__go" aria-hidden="true">→</span></a>`).join("")}</div>`;
 }
 
-function instrument(requests, queue, caseCount) {
+function instrument(requests, queue, caseCount, cutNote = "") {
   const open = requests.filter(t => ["INVITED", "CREATED"].includes(t.state));
   const closed = requests.filter(t => !open.includes(t));
   return `<div class="page tasks tasks--i">
@@ -108,11 +116,12 @@ function instrument(requests, queue, caseCount) {
       <summary>Closed requests · ${closed.length}</summary>
       ${requestTable(closed)}
     </details>` : ""}
+    ${cutNote}
     <p class="fine">Showing requests from ${esc(plural(caseCount, "case"))}. Open a case in <a href="#/loans">Loans</a> for its complete record.</p>
   </div>`;
 }
 
-function ledger(requests, queue, caseCount) {
+function ledger(requests, queue, caseCount, cutNote = "") {
   return `<div class="page tasks tasks--l">
     <header class="l-folio"><p>Verdict · evidence</p><p>${esc(plural(requests.length, "request"))}</p></header>
     <div class="l-lead l-lead--compact">
@@ -131,6 +140,7 @@ function ledger(requests, queue, caseCount) {
       <div class="l-col__head"><h2>On your desk</h2><span>Assigned actions</span></div>
       ${queueList(queue)}
     </section>
+    ${cutNote}
   </div>`;
 }
 

@@ -216,12 +216,14 @@ def _admit_session_conn(conn: Connection, settings: Settings, client: str) -> da
     return now
 
 
-def admit_session(db: Database, settings: Settings, client: str) -> None:
+def admit_session(db: Database, settings: Settings, client: str, conn: Connection | None = None) -> datetime:
     """Public session creation limits, counted in the database so every API process shares them:
     per client per minute and per hour, for everyone per hour, and the number of unexpired sessions. The client
     address is stored only as a truncated digest. A refused attempt is not counted."""
-    with db.tx() as conn:
-        _admit_session_conn(conn, settings, client)
+    if conn is not None:
+        return _admit_session_conn(conn, settings, client)
+    with db.tx() as tx_conn:
+        return _admit_session_conn(tx_conn, settings, client)
 
 
 def create_session(db: Database, settings: Settings, *, client: str | None = None) -> dict[str, Any]:

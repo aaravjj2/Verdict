@@ -87,13 +87,19 @@ def find(db: Database, token: str | None) -> dict[str, Any] | None:
         return one(conn, "SELECT * FROM showcase_visit WHERE token_hash = :h", h=sessions.token_digest(token))
 
 
-def _new_organization(db: Database, settings: Settings, visit_id: str) -> dict[str, Any]:
+def _new_organization_conn(conn: Connection, db: Database, settings: Settings, visit_id: str) -> dict[str, Any]:
     """An empty organization and the manifest the seeder needs to fill it."""
-    tenant_id = organizations.initialize(db, ORGANIZATION)["tenant_id"]
-    admin = accounts.bootstrap_admin(db, tenant_id, "admin", "Avery Administrator")
+    tenant_id = organizations._initialize_conn(conn, ORGANIZATION)["tenant_id"]
+    admin = accounts._bootstrap_admin_conn(conn, db, tenant_id, "admin", "Avery Administrator")
     return {"version": demo_workspace.MANIFEST_VERSION, "status": "preparing", "organization": ORGANIZATION,
             "tenant_id": tenant_id, "admin_invitation": admin["invitation_code"],
             "people": _people(settings, visit_id), "seeder": seeder_pass(settings, visit_id), "personas": [], "cases": []}
+
+
+def _new_organization(db: Database, settings: Settings, visit_id: str) -> dict[str, Any]:
+    """An empty organization and the manifest the seeder needs to fill it."""
+    with db.tx() as conn:
+        return _new_organization_conn(conn, db, settings, visit_id)
 
 
 def _insert_visit(conn: Connection, visit_id: str, tenant_id: str, token: str, expires: datetime) -> None:
@@ -110,16 +116,17 @@ def _take_place(conn: Connection, visit_id: str, tenant_id: str, expires: dateti
 
 def create_visit(db: Database, settings: Settings, client: str) -> tuple[dict[str, Any], str]:
     """Admit a visitor with the sandbox limits and give them their own organization: a spare, or a new one."""
-    sessions.admit_session(db, settings, client)
     token = "visit_" + secrets.token_urlsafe(32)
-    expires = clock.now() + VISIT_TTL
-    claimed = _claim_spare(db, token, expires)
+    claimed = _claim_spare(db, token, clock.now() + VISIT_TTL, settings=settings, client=client)
     if claimed is not None:
         return one_fresh(db, claimed), token
     visit_id = new_id("visit")
-    manifest = _new_organization(db, settings, visit_id)
-    tenant_id = manifest["tenant_id"]
+    # Keep admission, org creation, visit insert, and demo_session insert atomic so caps cannot race and refusals leave no rows.
     with db.tx() as conn:
+        now = sessions.admit_session(db, settings, client, conn)
+        expires = now + VISIT_TTL
+        manifest = _new_organization_conn(conn, db, settings, visit_id)
+        tenant_id = manifest["tenant_id"]
         _insert_visit(conn, visit_id, tenant_id, token, expires)
         _take_place(conn, visit_id, tenant_id, expires)
     _start_seed(db, settings, visit_id, manifest)
@@ -351,17 +358,20 @@ def _spares(db: Database) -> list[dict[str, Any]]:
                                  ORDER BY v.created_at""")
 
 
-def _claim_spare(db: Database, token: str, expires: datetime) -> str | None:
+def _claim_spare(db: Database, token: str, expires: datetime, *,
+                 settings: Settings | None = None, client: str | None = None) -> str | None:
     for spare in _spares(db):
         if spare["status"] != "ready" or clock.iso() >= spare["expires_at"]:
             continue
         try:
             with db.tx() as conn:
-                _take_place(conn, spare["visit_id"], spare["tenant_id"], expires)
+                visit_expires = (sessions.admit_session(db, settings, client, conn) + VISIT_TTL
+                                 if settings is not None and client is not None else expires)
+                _take_place(conn, spare["visit_id"], spare["tenant_id"], visit_expires)
                 execute(conn, "UPDATE showcase_visit SET token_hash = :h, expires_at = :x WHERE visit_id = :v",
-                        h=sessions.token_digest(token), x=clock.iso(expires), v=spare["visit_id"])
+                        h=sessions.token_digest(token), x=clock.iso(visit_expires), v=spare["visit_id"])
             return spare["visit_id"]
-        except IntegrityError:  # another visitor took it first
+        except IntegrityError:  # another visitor took it first; rolls back any admission hit in this tx
             continue
     return None
 
