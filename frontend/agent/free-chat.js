@@ -15,12 +15,26 @@ export const FREE_SETUP = Object.freeze({
 /** Answered in about 10 seconds and got the amounts right on 25 December 2026. Free models come and go. */
 export const FAST_MODEL = "upstage/solar-mini-4-5-free";
 
-/** The fast model while Kilo still lists it, else Kilo's own choice. */
-export async function pickModel() {
+/** Whether the model takes a request now. A listed model can still refuse: its free allowance runs out daily. */
+async function answers(model) {
+  const response = await fetch(`${FREE_SETUP.router}/chat/completions`, {
+    method: "POST", credentials: "omit", signal: AbortSignal.timeout(8000),
+    headers: { "content-type": "application/json", authorization: `Bearer ${FREE_SETUP.key}` },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 }),
+  });
+  return response.ok;
+}
+
+/**
+ * The fast model while Kilo lists it and it takes requests, else Kilo's own choice.
+ *
+ * :param skip: A model that has just failed, so it is not picked again.
+ */
+export async function pickModel(skip = "") {
   try {
     const response = await fetch(`${FREE_SETUP.router}/models`, { credentials: "omit", signal: AbortSignal.timeout(4000) });
     const { data } = await response.json();
-    if (data.some((model) => model.id === FAST_MODEL)) return FAST_MODEL;
+    if (skip !== FAST_MODEL && data.some((model) => model.id === FAST_MODEL) && await answers(FAST_MODEL)) return FAST_MODEL;
   } catch { /* Kilo's own choice still works. */ }
   return FREE_SETUP.model;
 }
@@ -33,10 +47,18 @@ export async function pickModel() {
  */
 export function offerFreeChat(needsKey, reload = () => location.reload()) {
   const box = document.querySelector("#free-chat");
-  if (!box || !needsKey()) return;
-  box.hidden = false;
+  if (!box) return;
+  const button = box.querySelector("button");
+  const status = box.querySelector("#free-chat-status");
+  let failed = "";
+  if (!needsKey()) {
+    offerAnotherModel(box, button, (model) => { failed = model; connect(); });
+  } else {
+    box.hidden = false;
+    button.addEventListener("click", () => connect());
+  }
   const badge = document.querySelector("#agent-app .ns-llmbadge");
-  if (badge?.textContent === "API key required") {
+  if (needsKey() && badge?.textContent === "API key required") {
     // A failed provider sign-in replaces the setup hint and must stay open.
     if (document.querySelector("#ns-profile-hint")?.textContent === badge.title) {
       document.querySelector(".assistant-settings").open = false;
@@ -49,17 +71,15 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
     badge.textContent = "Choose how to chat";
     badge.title = "Choose free chat or connect your provider in AI model settings. Your key is saved in this browser.";
   }
-  const button = box.querySelector("button");
-  const status = box.querySelector("#free-chat-status");
   let connecting = false;
-  button.addEventListener("click", async () => {
+  async function connect() {
     if (connecting) return;
     connecting = true;
     button.textContent = "Connecting…";
     let saved = false;
     try {
       // byok.js swallows storage failures, so confirm the setup actually persisted.
-      const { profile } = upsertByokProfile({ ...FREE_SETUP, model: await pickModel() }, { select: true });
+      const { profile } = upsertByokProfile({ ...FREE_SETUP, model: await pickModel(failed) }, { select: true });
       saveTabByokSetup(profile);
       saved = Boolean(profile) && getSelectedByokProfile()?.id === profile.id
         && loadTabByokSetup().router === profile.router;
@@ -75,5 +95,20 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
     } catch { /* blocked storage: the question is not kept */ }
     location.hash = "assistant";
     reload();
+  }
+}
+
+/** A saved free model can run out later. When the chat reports that, offer to switch. */
+function offerAnotherModel(box, button, choose) {
+  const messages = document.querySelector("#ns-msgs");
+  const profile = getSelectedByokProfile();
+  if (!messages || profile?.id !== FREE_SETUP.id || typeof MutationObserver !== "function") return;
+  const observer = new MutationObserver(() => {
+    if (!/api\.kilo\.ai/.test(messages.textContent)) return;
+    observer.disconnect();
+    button.textContent = "Try another free model";
+    box.hidden = false;
+    button.addEventListener("click", () => choose(profile.model));
   });
+  observer.observe(messages, { childList: true, subtree: true, characterData: true });
 }

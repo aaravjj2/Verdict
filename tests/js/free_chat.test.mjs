@@ -101,3 +101,13 @@ test("when the fast model is gone or Kilo's list fails, Kilo chooses the model",
     assert.equal(await pickModel(), FREE_SETUP.model);
   }
 });
+
+test("a listed model that refuses requests is passed over, and so is one that has just failed", async () => {
+  const provider = (status) => async (url) => (url.endsWith("/models") ? Response.json({ data: [{ id: FAST_MODEL }] })
+    : new Response("{}", { status }));
+  globalThis.fetch = provider(200);
+  assert.equal(await pickModel(), FAST_MODEL);
+  assert.equal(await pickModel(FAST_MODEL), FREE_SETUP.model);
+  globalThis.fetch = provider(422);
+  assert.equal(await pickModel(), FREE_SETUP.model);
+});
