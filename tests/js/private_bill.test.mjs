@@ -28,6 +28,7 @@ test("a bill from the check page reaches the check as sly_data, and only finding
   assert.deepEqual(action.slyData, { reads: ["private_bill"] });
   const told = await action.execute({}, { slyData: { private_bill: bill } });
   assert.deepEqual(posted, [bill]);
+  assert.match(told.note, /already counts every broken limit/);
   assert.deepEqual(told.broken_limits, [{ limit: "fees that may not increase", over: "$1,234.56" }]);
   assert.doesNotMatch(JSON.stringify(told), /Zebra|2026-12-18|2027-02-16|letter":/);
   await assert.rejects(() => action.execute({}, { slyData: {} }), /no longer held/);
