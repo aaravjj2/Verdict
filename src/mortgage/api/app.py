@@ -112,6 +112,25 @@ def request_host(raw: str) -> str:
     return match[1].strip("[]")
 
 
+class ForwardedClient:
+    """Take the visitor's address from the last X-Forwarded-For entry, the one our own proxy added.
+
+    With --forwarded-allow-ips '*' uvicorn takes the first entry, which the visitor writes, so every
+    per-address limit could be stepped around. One proxy in front is assumed (Cloud Run, Vercel, Caddy).
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            lines = [value for key, value in scope["headers"] if key == b"x-forwarded-for"]
+            last = lines[-1].decode("latin-1").rsplit(",", 1)[-1].strip() if lines else ""
+            if last:
+                scope["client"] = (last, 0)  # in place: the access log reads this same scope
+        await self.app(scope, receive, send)
+
+
 class EdgeHeaders:
     """Outermost ASGI layer.
 
@@ -288,6 +307,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)  # leaves event streams, pictures and fonts alone
     app.add_middleware(EdgeHeaders, settings=settings,
                        script_hashes=tuple(sorted({h for d in frontend_dirs for h in inline_script_hashes(d)})))
+    app.add_middleware(ForwardedClient)
     # ------------------------------------------------------------------ middleware / errors
 
     @app.middleware("http")

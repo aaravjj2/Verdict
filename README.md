@@ -4,9 +4,9 @@ Days before a home closing, the final bill can differ from the estimate the buye
 difference to the cent, holds the file, asks outsiders only for the evidence it needs, and lets a second person
 decide the correction. Agents explain. People decide.
 
-**Try it:** <https://verdict-closing.vercel.app> (free hosting). The two simulated
-partner sites run at their own addresses: <https://verdict-demo-insurer.vercel.app> and
-<https://verdict-demo-title.vercel.app>.
+**Try it:** <https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run). The two simulated
+partner sites run at their own addresses: <https://verdict-insurer-1096516352309.us-east4.run.app> and
+<https://verdict-title-1096516352309.us-east4.run.app>.
 
 On the hosted site the public agent reads one shared set of sample cases. An approval you make there shows in your own
 workspace only, not on the public agent page. To see the public agent change, run a local copy (below).

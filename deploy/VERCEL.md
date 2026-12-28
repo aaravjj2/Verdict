@@ -1,7 +1,8 @@
 # The hosted showcase on Vercel
 
 One container (`Dockerfile.vercel`) and one PostgreSQL database. Each visitor gets a separate synthetic organization.
-It runs at <https://verdict-closing.vercel.app> since 25 December 2026.
+It ran on Vercel from 25 December 2026 until Vercel paused the account. The public demonstration is now at
+<https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run).
 
 ## Set up once
 
@@ -46,8 +47,8 @@ cd OUT/insurance && npx vercel link && npx vercel deploy --prod      # the same 
 
 Then set `INSURANCE_ORIGIN` and `TITLE_ORIGIN` in Verdict's project with `vercel env add` and deploy it again. The three
 addresses must be different sites; two `*.vercel.app` names are, although the tool warns about them. Render and deploy
-the partners again whenever `peers/` or an address changes. They run at <https://verdict-demo-insurer.vercel.app> and
-<https://verdict-demo-title.vercel.app>.
+the partners again whenever `peers/` or an address changes. They now run at <https://verdict-insurer-1096516352309.us-east4.run.app> and
+<https://verdict-title-1096516352309.us-east4.run.app>.
 
 ## What was checked
 

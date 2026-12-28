@@ -2,7 +2,7 @@
 
 This tree is a complete, self-contained candidate: backend, product frontend, the production
 introduction, the operational tooling and the acceptance evidence. It is not deployed on Agentplace. A public
-demonstration runs on Vercel at <https://verdict-closing.vercel.app> (see [deploy/VERCEL.md](deploy/VERCEL.md)). No
+demonstration runs on Google Cloud Run at <https://verdict-closing-1096516352309.us-east4.run.app>. No
 part of the tree depends on the machine it was assembled on.
 
 ## What was verified, on what

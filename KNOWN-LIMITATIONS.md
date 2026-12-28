@@ -52,8 +52,11 @@ Read this before relying on Verdict. Last checked against the code and test runs
 | Load and time | 40 visitors starting at once: all were ready within 55 seconds. Four days on a clock moved forward hour by hour: the public cases stayed complete. PostgreSQL, the worker and the API restarted one at a time under a visitor: each came back by itself | More than 40 at once, or days of real use. Nothing is deleted: the database grows by a few MB a day even without visitors |
 | Storage and backup | Files on local disk; backup, restore and going back to an earlier build in containers; `deploy/backup.sh` against a local S3 stand-in | A real S3 provider, uploaded documents kept in S3, backups of the document volume |
 
-This version is at <https://verdict-closing.vercel.app> since 25 December 2026, on free plans. When many visitors
-arrive at once, some wait: of five at the same moment, four waited about 31 seconds.
+This version is at <https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run) since 27 December 2026. Checked there: the insurer's
+answer, correction and two approvals; both partner sites answering after consent; the opening film on a desktop and a
+phone size. Not checked there: the AI coordinator writing through a partner's own window. Eight workspaces are kept
+ready; visitors beyond that wait while theirs is prepared (with none ready, five at once waited up to 57 seconds).
+The service stops when idle, so the first visit after a quiet spell is slower.
 One internet connection can open 30 workspaces an hour (240 for everyone together); after that the page says the
 demonstration is busy and tries again by itself.
 

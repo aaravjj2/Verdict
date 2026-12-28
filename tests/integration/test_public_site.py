@@ -348,6 +348,19 @@ def test_public_work_has_separate_client_rate_windows(env, monkeypatch, method, 
     assert env.client.request(method, path, **kwargs).status_code == 200
 
 
+def test_a_forged_forwarded_address_does_not_reset_the_limit(env, monkeypatch):
+    now = clock.now()
+    monkeypatch.setattr(clock, "now", lambda: now)
+    path = "/v1/public/cases/SYN-A-0001/get_case_status"
+
+    def ask(forged, seen_by_proxy="198.51.100.9"):
+        return env.client.get(path, headers={"X-Forwarded-For": f"{forged}, {seen_by_proxy}"}).status_code
+
+    assert [ask(f"203.0.113.{n}") for n in range(120)] == [200] * 120
+    assert ask("203.0.113.200") == 429
+    assert ask("203.0.113.200", "198.51.100.10") == 200
+
+
 def test_bill_check_requires_a_calendar_date_with_a_representable_deadline(env):
     client = TestClient(env.client.app, raise_server_exceptions=False)
     body = {"lines": [{"kind": "lender", "estimate": "10", "final": "12"}]}
