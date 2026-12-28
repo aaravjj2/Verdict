@@ -23,7 +23,36 @@
       <p class="eyebrow">Public agent · Synthetic · Read-only</p>
       <h1 id="page-title">Ask the closing file.</h1>
       <p class="lede-copy">See why a closing is on hold and what the lender owes. The agent can’t change a file or approve a correction.</p>
+      <p class="lede-copy" id="guided-link"><a href="#guided">Run the guided check</a> — no AI model or key needed.</p>
       <p class="lede-copy" id="partners-link" hidden><a href="#partners">Ask another company</a></p>
+    </section>
+
+    <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+      <h2 id="assistant-heading">Closing desk</h2>
+      <p class="assistant-note">Your messages and this page’s case data go to the AI provider you choose. Your API key stays in this browser. No account needed.</p>
+      <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It asks you first, every time, and sends only the question shown on the card.</p>
+      <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load; the guided check and case overview below still work.</p>
+      <div id="free-chat" class="partner-actions free-chat" hidden>
+        <button type="button" aria-describedby="free-chat-notice">Chat free, no key</button>
+        <p id="free-chat-notice">Your messages and this page's sample case data go to Kilo, which passes them to a free AI model. Free services may keep them, so type nothing private. An answer can take a minute or more.</p>
+        <p id="free-chat-status" role="status"></p>
+      </div>
+      <div id="agent-app">
+        <div data-ns-slot="header"></div>
+        <div id="examples" class="examples" role="group" aria-labelledby="examples-label" hidden>
+          <p id="examples-label">Try a question</p>
+          <div id="example-buttons"></div>
+          <p id="examples-note" role="status"></p>
+        </div>
+        <div data-ns-slot="chat"></div>
+        <div class="assistant-tools">
+          <details class="assistant-settings">
+            <summary>⚙ AI model settings</summary>
+            <div data-ns-slot="settings"></div>
+          </details>
+          <div data-ns-slot="agents"></div>
+        </div>
+      </div>
     </section>
 
     <div class="desk-actions">
@@ -83,34 +112,6 @@
         </div>
       </div>
     </details>
-
-    <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
-      <h2 id="assistant-heading">Closing desk</h2>
-      <p class="assistant-note">Your messages and this page’s case data go to the AI provider you choose. Your API key stays in this browser. No account needed.</p>
-      <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It asks you first, every time, and sends only the question shown on the card.</p>
-      <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load; the case overview above still works.</p>
-      <div id="free-chat" class="partner-actions free-chat" hidden>
-        <button type="button" aria-describedby="free-chat-notice">Chat free, no key</button>
-        <p id="free-chat-notice">Your messages and this page's sample case data go to Kilo, which passes them to a free AI model. Free services may keep them, so type nothing private. An answer can take a minute or more.</p>
-        <p id="free-chat-status" role="status"></p>
-      </div>
-      <div id="agent-app">
-        <div data-ns-slot="header"></div>
-        <div id="examples" class="examples" role="group" aria-labelledby="examples-label" hidden>
-          <p id="examples-label">Try a question</p>
-          <div id="example-buttons"></div>
-          <p id="examples-note" role="status"></p>
-        </div>
-        <div data-ns-slot="chat"></div>
-        <div class="assistant-tools">
-          <details class="assistant-settings">
-            <summary>⚙ AI model settings</summary>
-            <div data-ns-slot="settings"></div>
-          </details>
-          <div data-ns-slot="agents"></div>
-        </div>
-      </div>
-    </section>
   </main>
 
   <footer class="foot">
