@@ -211,6 +211,71 @@ def test_sweeps_expire_tasks_and_proposals(env):
     assert env.worker.sweep_expired()["tasks"] == 0  # already expired by the request path
 
 
+def test_sweep_expired_audits_expired_agent_run_once(env):
+    from tests.integration.test_agents_workspace import call, start_run
+
+    expiring = start_run(env, max_duration_seconds=60)
+    assert call(env, expiring, "get_loan_summary", {"loan_id": "loan-demo-001"})["status"] == "SUCCEEDED"
+    completed = start_run(env, max_duration_seconds=60)
+    assert env.client.post(f"/v1/agent-runs/{completed['run_id']}/transitions", headers=CLOSER,
+                           json={"state": "COMPLETED", "reason": "done"}).status_code == 200
+    active = start_run(env, max_duration_seconds=300)
+    peer = start_run(env, kind="hazard_insurance", loan=None, who=INSURER, max_duration_seconds=60)
+
+    assert env.worker.sweep_expired()["agent_runs"] == 0
+
+    clock.offset = timedelta(seconds=61)
+    # Read-time expiry alone does not persist the audit event; the sweep does, once per run.
+    assert env.client.get(f"/v1/agent-runs/{expiring['run_id']}", headers=CLOSER).json()["state"] == "FAILED"
+    assert env.worker.sweep_expired()["agent_runs"] == 2
+    assert env.worker.sweep_expired()["agent_runs"] == 0
+
+    with env.db.read() as conn:
+        row = one(conn, "SELECT state, state_reason FROM agent_run WHERE run_id = :r", r=expiring["run_id"])
+        cred = one(conn, "SELECT revoked FROM credential WHERE run_id = :r", r=expiring["run_id"])
+        peer_row = one(conn, "SELECT state, state_reason FROM agent_run WHERE run_id = :r", r=peer["run_id"])
+        peer_cred = one(conn, "SELECT revoked FROM credential WHERE run_id = :r", r=peer["run_id"])
+        done_row = one(conn, "SELECT state FROM agent_run WHERE run_id = :r", r=completed["run_id"])
+        active_row = one(conn, "SELECT state FROM agent_run WHERE run_id = :r", r=active["run_id"])
+        dom_events = conn.exec_driver_sql(
+            "SELECT event_type, payload_json FROM domain_event WHERE loan_id = 'loan-demo-001' AND event_type = 'agent.run.failed'"
+        ).mappings().all()
+    assert row == {"state": "FAILED", "state_reason": "DEADLINE_EXCEEDED"} and cred["revoked"] == 1
+    assert peer_row == {"state": "FAILED", "state_reason": "DEADLINE_EXCEEDED"} and peer_cred["revoked"] == 1
+    assert done_row["state"] == "COMPLETED" and active_row["state"] == "AUTHORIZED"
+
+    audit_items = env.client.get("/v1/loans/loan-demo-001/audit", headers=AUDITOR).json()["items"]
+    failed = [e for e in audit_items if e["event_type"] == "agent.run.failed" and e["details"].get("run_id") == expiring["run_id"]]
+    assert len(failed) == 1
+    assert failed[0]["actor_ref"] == "principal:system-worker"
+    assert failed[0]["details"]["state"] == "FAILED"
+    assert failed[0]["details"]["reason"] == "DEADLINE_EXCEEDED"
+    assert failed[0]["details"]["invocations"] == 1
+    assert env.client.get("/v1/loans/loan-demo-001/audit/verify", headers=AUDITOR).json()["valid"] is True
+    assert len([e for e in dom_events if json.loads(e["payload_json"]).get("run_id") == expiring["run_id"]]) == 1
+    assert not any(e["event_type"] == "agent.run.failed" and e["details"].get("run_id") == completed["run_id"] for e in audit_items)
+
+
+def test_sweep_expired_skips_run_already_failed_by_invoke(env):
+    from mortgage.policy.firewall import Principal
+    from mortgage.services import agents
+    from mortgage.services.loans import Ctx
+    from tests.integration.test_agents_workspace import start_run
+
+    run = start_run(env, max_duration_seconds=60)
+    clock.offset = timedelta(seconds=61)
+    # Bypass HTTP token check to simulate a call that raced right past deadline_at.
+    ctx = Ctx(env.db, env.settings, Principal(run["agent_principal_id"], "tenant-demo", "agent", "org-demo-lender",
+                                              ("loan-demo-001",), "agent", kind="service", run_id=run["run_id"]), "corr-race")
+    receipt = agents.invoke(ctx, run["run_id"], {"tool": "get_loan_summary", "arguments": {"loan_id": "loan-demo-001"}}, None)
+    assert receipt["error_code"] == "DEADLINE_EXCEEDED" and receipt["run_state"] == "FAILED"
+    assert env.worker.sweep_expired()["agent_runs"] == 0
+
+    audit_items = env.client.get("/v1/loans/loan-demo-001/audit", headers=AUDITOR).json()["items"]
+    failed = [e for e in audit_items if e["event_type"] == "agent.run.failed" and e["details"].get("run_id") == run["run_id"]]
+    assert len(failed) == 1 and failed[0]["details"]["reason"] == "DEADLINE_EXCEEDED"
+
+
 def test_task_assignee_must_have_matching_role(env):
     r = env.client.post("/v1/loans/loan-demo-002/tasks", headers=CLOSER, json={"kind": "INSURANCE_BINDER", "assignee_principal_id": "title-tom"})
     assert r.status_code == 422 and r.json()["code"] == "INVALID_ASSIGNEE"

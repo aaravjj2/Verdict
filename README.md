@@ -196,3 +196,8 @@ What was not verified, and what the platform hand-off still needs, is in
 
 The rule pack is **not legal approval**: it is the regular equal-period APR subset with fixture
 thresholds. See the limitations document before treating any number here as a compliance result.
+
+## Licence
+
+Verdict is under the [MIT licence](LICENSE). Bundled libraries, fonts and runtimes keep their own licences; see
+[ATTRIBUTION.md](ATTRIBUTION.md).
