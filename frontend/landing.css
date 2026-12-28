@@ -80,7 +80,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   position: relative; z-index: 2; width: min(100% - 72px, var(--max)); margin: 0 auto;
   padding: clamp(48px, 9svh, 100px) 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 440px);
   gap: 56px; align-items: center;
 }
 .hero__copy { max-width: 720px; }
@@ -89,6 +89,25 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .hero__lede { max-width: 56ch; margin: 22px 0 0; color: var(--body); font-size: .94rem; line-height: 1.7; }
 .hero__ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 .hero__ways .button { min-height: 46px; }
+.hero__example { padding: 24px 26px; border: 1px solid var(--line-strong); border-top: 2px solid var(--brass-soft); background: var(--paper-2); }
+.hero__example-k { margin: 0 0 14px; font-family: var(--mono); font-size: .69rem; letter-spacing: .1em; text-transform: uppercase; color: var(--brass-soft); }
+.hero__example table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.hero__example th, .hero__example td { padding: 10px 0; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; }
+.hero__example thead th { font-weight: 400; font-size: .75rem; color: var(--muted); }
+.hero__example th:first-child { text-align: left; font-weight: 500; padding-right: 12px; }
+.hero__example small { display: block; margin-top: 2px; font-weight: 400; font-size: .75rem; color: var(--muted); }
+.hero__example td { font-family: var(--mono); font-variant-numeric: tabular-nums; padding-left: 12px; }
+.hero__example td.up { color: var(--brass-soft); }
+.hero__example-total { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 18px 0 0; }
+.hero__example-total strong { font-family: var(--mono); font-size: 2rem; font-weight: 500; color: var(--brass-soft); }
+.hero__example-next { margin: 8px 0 0; font-size: .82rem; color: var(--body); }
+/* Behind the finished page the film's last frame only competed with the words. */
+body:not([data-intro="playing"]) .hero__film { visibility: hidden; }
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; width: min(100% - 72px, var(--max)); margin: 0 auto; padding: 22px 0; list-style: none; counter-reset: step; border-bottom: 1px solid var(--line); }
+.steps li { counter-increment: step; }
+.steps b { display: block; font-family: var(--serif); font-size: 1.28rem; font-weight: 500; }
+.steps b::before { content: counter(step) ". "; color: var(--brass); }
+.steps span { display: block; margin-top: 4px; font-size: .84rem; color: var(--muted); }
 .hero__intro { display: inline-flex; align-items: center; min-height: 44px; }
 .explore { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; width: min(100% - 72px, var(--max)); margin: 0 auto; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .explore a { padding-block: 12px; }
@@ -206,6 +225,7 @@ body[data-intro="playing"] .hero__film video { visibility: visible; object-fit: 
 
 @media (max-width: 960px) {
   .hero__inner { grid-template-columns: minmax(0, 1fr); row-gap: 22px; }
+  .hero__example { max-width: 520px; }
   .hero__case { max-width: 520px; width: 100%; }
 }
 
@@ -226,6 +246,8 @@ body[data-intro="playing"] .hero__film video { visibility: visible; object-fit: 
   .hero__case-desc { margin-bottom: 10px; font-size: .8125rem; line-height: 1.4; }
   .hero__case-btn { min-height: 44px; }
   .hero__fine { margin-top: 10px; letter-spacing: .03em; line-height: 1.5; }
+  .steps { width: calc(100% - 32px); grid-template-columns: 1fr; gap: 14px; }
+  .hero__example { max-width: none; padding: 16px; }
   .explore { width: calc(100% - 32px); display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
   .hero__film-open { text-align: left; }
 
