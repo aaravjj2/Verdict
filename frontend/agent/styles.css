@@ -730,3 +730,8 @@ h1 {
 #agent-app .ns-graph { overflow-x: auto; }
 #agent-app :is(.ns-settings, .ns-settings-body :is(input, select, button), .ns-in-use) { font-size: 13.5px; }
 #agent-app :is(.ns-hint, .ns-key-providers small, .ns-arole, .ns-aaddr) { font-size: 12.5px; }
+
+.private-bill { display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--brass); padding: 12px 14px; margin: 0 0 12px; }
+.private-bill p { flex-basis: 100%; margin: 0 0 2px; font-size: 14px; }
+.private-bill button { border: 1px solid var(--brass); background: var(--brass-2); color: var(--bg); padding: 10px 16px; font: 13px var(--mono); cursor: pointer; }
+.private-bill button.quiet { background: transparent; color: var(--ink); }
