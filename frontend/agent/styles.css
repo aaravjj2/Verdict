@@ -88,6 +88,7 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--brass-2); outl
   border-bottom: 1px solid transparent;
   padding-bottom: 2px;
 }
+.masthead nav a[aria-current] { color: var(--brass-2); border-bottom-color: var(--brass); }
 .masthead nav a:hover { color: var(--brass-2); border-bottom-color: var(--brass); }
 
 main {

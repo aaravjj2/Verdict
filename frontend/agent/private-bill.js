@@ -32,6 +32,7 @@ export function findingsOnly(out) {
   ].filter(([, minor]) => minor > 0).map(([limit, minor]) => ({ limit, over: money(minor) }));
   return {
     owed: out.owed, owed_minor: out.owed_minor, broken_limits: broken, legal_advice: false,
-    note: "The visitor's fee names, figures and letter are on the bill check page. You do not have them.",
+    note: "What is owed already counts every broken limit listed here, less any refund already made. "
+      + "The visitor's fee names, figures and letter are on the bill check page. You do not have them.",
   };
 }
