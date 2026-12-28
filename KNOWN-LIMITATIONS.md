@@ -55,7 +55,8 @@ Read this before relying on Verdict. Last checked against the code and test runs
 This version is at <https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run) since 27 December 2026. Checked there: the insurer's
 answer, correction and two approvals; both partner sites answering after consent; the opening film on a desktop and a
 phone size. Not checked there: the AI coordinator writing through a partner's own window. Eight workspaces are kept
-ready; visitors beyond that wait while theirs is prepared (with none ready, five at once waited up to 57 seconds).
+ready; visitors beyond that wait while theirs is prepared. One internet connection can also start only six visits a
+minute: of eight from one connection on 28 December, six were in within a second and two after a minute.
 The service stops when idle, so the first visit after a quiet spell is slower.
 One internet connection can open 30 workspaces an hour (240 for everyone together); after that the page says the
 demonstration is busy and tries again by itself.
