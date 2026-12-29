@@ -1,96 +1,91 @@
-# Entry text for the Open Agentic Web Challenge
+# Entry text
 
-Draft for the owner to paste into the entry form and edit. The form itself was not available when this was written, so
-check its questions and length limits first. Every claim is about the product as it is.
+One block per form field. Paste, then edit into your own voice. Check the form's own questions and limits.
 
-**Name:** Verdict
+## Project name
 
-**One line:** The final bill for a home changed. Verdict finds the difference to the cent, holds the file, and lets agents
-explain it while people decide.
+Verdict
+
+## Tagline
+
+Did your closing costs go up more than allowed? Find out, get the letter, and ask agents what happens next.
+
+## Links
+
+* Site URL (give this one first): <https://verdict-closing-1096516352309.us-east4.run.app/agent/>
+* Buyer's front page: <https://verdict-closing-1096516352309.us-east4.run.app/>
+* Code (MIT): <https://github.com/aaravjj2/Verdict>
+* Video: _add your YouTube link_
 
 ## The problem
 
-Days before a home closing, a buyer gets the final bill. It can differ from the estimate they were promised. US rules
-(12 CFR 1026.19(e)(3)) limit which closing costs may rise, and by how much, but a buyer has to know the rule, compare two
-dense forms and do the sums. A general AI chat can read both forms and sound sure about a wrong number. Here, a wrong
-number is money.
-
-The mistake is real. The Consumer Financial Protection Bureau's
-[Supervisory Highlights, Issue 16 (Summer 2017)](https://ConsumerFinance.gov/documents/5386/201709_cfpb_Supervisory-Highlights_Issue-16.pdf), pages 18 and 19, reports that its examiners found amounts paid at
-closing above the Loan Estimate beyond the allowed tolerance, with corrective action that included repaying consumers.
+Days before a home closing, a buyer gets the final bill. US rules (12 CFR 1026.19(e)(3)) limit which closing costs may
+rise from the estimate, and by how much. But a buyer has to know the rule, compare two dense forms and do the sums.
+The Consumer Financial Protection Bureau has [reported](https://ConsumerFinance.gov/documents/5386/201709_cfpb_Supervisory-Highlights_Issue-16.pdf)
+(Supervisory Highlights, Issue 16, pages 18-19) buyers charged above those limits.
 
 ## What it does
 
-**For a home buyer.** Upload the two forms, or type the fees. Verdict shows which limits were broken, what should be
-refunded, and drafts a letter to the lender. No account, and nothing is saved. A sample shows it in one click: a $495.00
-fee that was never on the estimate and title fees $120.00 past their limit, so $615.00 is owed.
+Start at the [front page](https://verdict-closing-1096516352309.us-east4.run.app/). Upload your two forms or type the
+fees, or try the sample. Verdict shows which limits broke, what the lender should refund ($615.00 on the sample) and
+drafts the letter. No account, and nothing is saved.
 
-**Ask an agent about it.** The bill goes to the agent page as private context. The AI model is told which limits were
-broken, by how much and what is owed, never the fee names or the figures typed.
+Then ask the agent about your bill, or see the lender's side: the case is held until one person prepares a correction
+and a different person approves it, with an audit record.
 
-**For a lender.** The same case is held until a closing specialist prepares a correction and a different person approves
-it. The insurer and the title company are asked only for what is missing. Every step goes into an audit record that
-shows if anyone changes it.
+## How it uses the open agentic web
 
-## Against the judging criteria
-
-**Use of the open agentic web**
-
-* The agent network, its tools and its links are published as plain files, and run in the visitor's browser on the
-  runtime from Cognizant's agentify-website skill (commit b33d11b), unchanged by this project, on free models or the visitor's own key.
-* The private bill uses the runtime's `sly_data`: the figures reach the bill tool without entering any model request.
-* Verdict's agent asks the insurer's and title company's own sites what they need, after the visitor agrees to each
-  contact, and their sites can ask Verdict. Both companies are simulated and built by this project.
-* Any agent site can call the six case lookups and the bill check. None of them writes.
-* Cognizant's checker passes its Stage 1 criteria on all three live sites (28 December 2026), with its real-model
-  request skipped.
-
-**Design**
-
-One path from the question to the answer: the front page, two ways in, the amount and the letter, then the agent or the
-lender's side. A 9-second film opens the site and a 90-second 3D film tells the story of one fee.
-
-**Potential impact**
-
-Anyone buying a home in the United States with a mortgage gets these two forms. The check covers the federal fee limits
-only, and says so. The rules used have not been reviewed by a lawyer.
-
-**Quality of the idea**
-
-The server does the arithmetic and the agent explains it. The limits are in code, not in a prompt: the public agent has
-only read tools, no agent can approve anything, and each amount the agent writes is compared with the records it read.
-
-## Shared with others
-
-[`packages/figure-check`](../packages/figure-check/) is that last check as a small library with no dependencies, under the
-MIT licence: it records the amounts in your tool results and reports those in an AI's answer that are in none of them.
+* The agent network, tools and links are plain public files and run in the visitor's browser on Cognizant's
+  agentify-website runtime, unchanged, on a free model or the visitor's own key.
+* Your bill is private context (`sly_data`). The model is told which limits broke and the amounts, not your fee names,
+  forms or letter.
+* The agent asks an insurer's and a title company's own sites what they need, only after you agree to each contact.
+  Their sites can ask Verdict back. Both companies are simulated.
+* Other sites' agents can call Verdict's read-only checks. None of them writes.
 
 ## How it is built
 
-A Python (FastAPI) server holds the rules, the arithmetic and the audit chain. The site is plain HTML, CSS and JavaScript
-with a strict content policy, and Three.js for the film. The full Python test suite passes on SQLite and PostgreSQL.
+Python (FastAPI) holds the rules, arithmetic and audit chain. The site is plain HTML, CSS and JavaScript with a strict
+content policy, Three.js for the films, on Google Cloud Run. The limits are in code, not in a prompt. Each amount the
+agent writes is compared with the records it read; that check is also published as a small MIT library,
+[`figure-check`](../packages/figure-check/). Built with AI coding assistants, with tests and browser checks.
+
+## Challenges
+
+* Free models run out of daily allowance, so the page tries one and falls back to another. Some spare models invented
+  totals and were rejected.
+* A model told a buyer they owed the money the lender owed them. The tool result now says who pays.
+* Keeping the figures you type out of model requests while still letting an agent talk about your bill.
+
+## What we learned
+
+Let code decide and agents explain, and ask before anything leaves the site.
 
 ## What is not done
 
-- A real AI model has only been tried through a free service, not with paid models.
-- Tested in Chromium, Firefox (without the 3D introduction) and WebKit, not Apple's Safari.
-- The partner companies are simulated. No independent site's agent is connected.
-- The rules are a small fixture that no lawyer has reviewed. It is a demonstration, with synthetic loans.
-
-More: [known limitations](../KNOWN-LIMITATIONS.md).
+* Partner companies are simulated; no independent site's agent is connected.
+* The rules cover federal fee limits only and no lawyer has reviewed them. Loans are synthetic.
+* A real AI model has only been tried through a free service.
+* Tested in Chromium, Firefox (without the 3D introduction) and WebKit, not Apple's Safari.
 
 ## What is next
 
-A reviewed rule set, connections to the systems lenders already use, and real insurers and title companies publishing
-agents of their own.
+A reviewed rule set, connections to lenders' systems, and real insurers and title companies publishing their own agents.
+
+## Built with
+
+python, fastapi, javascript, three.js, sqlite, postgresql, docker, google-cloud-run, neuro-san, agentify-website
 
 ## What was built during the submission period
 
-All of Verdict. No part of it existed before 11 November 2026, and the repository's history starts on 15 December 2026.
-The agent runtime is Cognizant's, from the `agentify-website` skill.
+All of Verdict. No part of it existed before 11 November 2026; its repository was created on 2 December 2026.
+The agent runtime is Cognizant's.
 
-## Before submitting
+## Picture captions
 
-1. Fill in <https://verdict-closing-1096516352309.us-east4.run.app/agent/> as the site address, and the repository link. Give the `/agent/` address: Cognizant's page
-   check passes there and fails on the bare address, which is the buyer's front page.
-2. Upload [the video](VIDEO-SCRIPT.md) and `docs/images/`.
+1. The buyer's front page.
+2. A sample bill: $615.00 to be refunded, and why.
+3. The letter to the lender.
+4. Verdict asks before it contacts another company's site.
+5. Read-only checks with live answers.
+6. A second person decides; no agent can.
