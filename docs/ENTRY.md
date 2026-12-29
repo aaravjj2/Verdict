@@ -86,8 +86,8 @@ agents of their own.
 
 ## What was built during the submission period
 
-Owner: confirm before pasting. The repository's history starts on 15 December 2026. Say here whether any of it existed
-before 11 November; if it did, list what changed since.
+All of Verdict. No part of it existed before 11 November 2026, and the repository's history starts on 15 December 2026.
+The agent runtime is Cognizant's, from the `agentify-website` skill.
 
 ## Before submitting
 

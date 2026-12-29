@@ -33,16 +33,25 @@ function paint() {
   toggle.setAttribute("aria-pressed", String(playing));
 }
 
+let leaving = false;
 function closeFilm() {
   if (!isFilmOpen()) return;
   clearTimeout(frozen);
   film.pause();
-  delete document.body.dataset.intro;
-  controls.hidden = true;
-  filmWrap.setAttribute("aria-hidden", "true");
-  paint();
-  if (openedByVisitor) watchBtn.focus();
-  checkOnArrival();
+  if (leaving) return; // a second Skip, or "ended" arriving while the fade is being set up
+  leaving = true;
+  const showPage = () => {
+    leaving = false;
+    delete document.body.dataset.intro;
+    controls.hidden = true;
+    filmWrap.setAttribute("aria-hidden", "true");
+    paint();
+    if (openedByVisitor) watchBtn.focus();
+    checkOnArrival();
+  };
+  // Where the browser can, the film fades to the background and the page fades in from it (landing.css).
+  if (document.startViewTransition) document.startViewTransition(showPage);
+  else showPage();
 }
 
 // The sample case is checked once, after the film, so the request never competes with playback.
