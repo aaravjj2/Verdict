@@ -31,6 +31,8 @@ export function findingsOnly(out) {
     ["lender credit below the estimate", out.lender_credit_shortfall_minor || 0],
   ].filter(([, minor]) => minor > 0).map(([limit, minor]) => ({ limit, over: money(minor) }));
   return {
+    who_pays: out.owed_minor ? "The lender owes this money back to the visitor. The visitor owes nothing."
+      : "The check found no money to refund.",
     owed: out.owed, owed_minor: out.owed_minor, broken_limits: broken, legal_advice: false,
     note: "What is owed already counts every broken limit listed here, less any refund already made. "
       + "The visitor's fee names, figures and letter are on the bill check page. You do not have them.",
