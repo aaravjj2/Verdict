@@ -76,7 +76,11 @@ def _read_pages(data: bytes):
         xref_stream_maximum_entries=10_000,
         xref_rebuild_maximum_entries=10_000,
     )
-    if reader.is_encrypted or ROOT_BLOCKED.intersection(reader.root_object):
+    blocked = ROOT_BLOCKED.intersection(reader.root_object)
+    # Many programs write an empty name table, or one that only names places in the document to jump to.
+    if "/Names" in blocked and set(reader.root_object["/Names"]) <= {"/Dests"}:
+        blocked.discard("/Names")
+    if reader.is_encrypted or blocked:
         raise ValueError(UNSUPPORTED)
     if not 1 <= len(reader.pages) <= MAX_PAGES:
         raise ValueError(UNSUPPORTED)
@@ -98,34 +102,47 @@ def _read_pages(data: bytes):
 
 # Closing Disclosure page 2 has five amount columns, which a text stream runs together. The printed form is fixed
 # (Regulation Z, form H-25), so where an amount starts says who paid: points across a page 612 points wide.
-_FEE_COLUMNS_FROM, _SELLER_FROM, _OTHERS_FROM = 305, 428, 535
+# Each layout: where the first fee column starts, where the seller's does, and where "Paid by Others" does.
+_WITH_SELLER = (305, 428, 535)
+_NO_SELLER = (380, 535, 535)  # the form for a loan with no seller, such as a refinance
 _MONEY_ONLY = re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]{2})?")
 
 
-def _payer_rows(data: bytes) -> dict[int, list[list[tuple[str, str]]]]:
-    """For each page with payer columns, its rows of (payer, amount) from left to right. Keys are page numbers."""
+def _payer_rows(data: bytes, *, by_operator: bool) -> dict[int, list[list[tuple[str, str]]]]:
+    """For each page with payer columns, its rows of (payer, amount) from left to right. Keys are page numbers.
+
+    PDF programs differ: some draw each amount with one instruction, readable only there; others encode the letters,
+    so an amount and its place are known only from the assembled text. The caller tries both.
+    """
     from pypdf import PdfReader
 
     found: dict[int, list[list[tuple[str, str]]]] = {}
     for number, page in enumerate(PdfReader(io.BytesIO(data), strict=True).pages, 1):
-        if "Seller-Paid" not in (page.extract_text() or ""):
+        shown = page.extract_text() or ""
+        if "Borrower-Paid" not in shown or not ("Seller-Paid" in shown or "Paid by" in shown):
             continue
+        first, seller_from, others_from = _WITH_SELLER if "Seller-Paid" in shown else _NO_SELLER
         scale = float(page.mediabox.width) / 612
         rows: dict[int, list[tuple[float, str]]] = {}
 
-        def see(operator, operands, cm, tm):
-            if operator not in (b"Tj", b"TJ"):
-                return
-            text = operands[0] if operator == b"Tj" else "".join(x for x in operands[0] if isinstance(x, str))
+        def place(text, cm, tm):
             text = str(text).strip()
             if _MONEY_ONLY.fullmatch(text):
                 x = (tm[4] * cm[0] + tm[5] * cm[2] + cm[4]) / scale
-                if x >= _FEE_COLUMNS_FROM:
+                if x >= first:
                     rows.setdefault(round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5]), []).append((x, text))
 
-        page.extract_text(visitor_operand_before=see)
+        if by_operator:
+            def see(operator, operands, cm, tm):
+                if operator in (b"Tj", b"TJ"):
+                    text = operands[0] if operator == b"Tj" else "".join(x for x in operands[0] if isinstance(x, str))
+                    place(text, cm, tm)
+
+            page.extract_text(visitor_operand_before=see)
+        else:
+            page.extract_text(visitor_text=lambda text, cm, tm, font, size: place(text, cm, tm))
         found[number] = [
-            [("SELLER" if _SELLER_FROM <= x < _OTHERS_FROM else "OTHER" if x >= _OTHERS_FROM else "BORROWER", text)
+            [("OTHER" if x >= others_from else "SELLER" if x >= seller_from else "BORROWER", text)
              for x, text in sorted(rows[y])]
             for y in sorted(rows, reverse=True)]
     return found
@@ -141,7 +158,7 @@ def _paid(line: str, payer: str, amount: int, text: str, fee: dict[str, Any], co
 
 
 def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
-                   payer_rows: dict[int, list[list[tuple[str, str]]]]) -> None:
+                   payer_rows: dict[int, list[list[tuple[str, str]]]]) -> bool:
     """Say who paid each fee, but only if the borrower's column then adds up to the form's own two totals.
 
     A form laid out differently fails that sum and is left as it was: amounts unclear, payer unknown.
@@ -152,11 +169,15 @@ def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
                       if (m := re.search(rf"{label}\s*\(Borrower-Paid\)\s*(\$[0-9][0-9,.]*)", line))), None)
         totals.append(_money(match[1]) if match else None)
     if None in totals:
-        return
+        return False
     left = {page: list(rows) for page, rows in payer_rows.items()}
     changes, loose = [], []  # loose: a fee with one printed amount that has no position
+    # The escrow adjustment has no column of its own and lowers the borrower's total, so it is counted apart.
+    adjustments = [f for f in fees if re.match(r"Aggregate\s+Adjustment", f["label"], re.IGNORECASE)]
     for fee in fees:
-        line, rows = fee.pop("line", ""), left.get(fee["page"], [])
+        if fee in adjustments:
+            continue
+        line, rows = fee.get("line", ""), left.get(fee["page"], [])
         printed = [m[0] for m in re.finditer(r"\$[0-9][0-9,.]*", line)]
         for i, row in enumerate(rows):
             amounts = [text for _, text in row]
@@ -175,14 +196,16 @@ def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
     changed = {id(fee): new for fee, new in changes}
     paid = [changed.get(id(f), f) for f in fees]
     borrower = sum(new["amount_minor"] for new in paid if new.get("payer") == "BORROWER")
-    # The one row with no column of its own is the escrow adjustment, which lowers the borrower's total.
-    borrower += sum(f["amount_minor"] or 0 for f in fees
-                    if id(f) not in changed and re.match(r"Aggregate\s+Adjustment", f["label"], re.IGNORECASE))
+    borrower += sum(f["amount_minor"] or 0 for f in adjustments)
     if borrower + sum(new["amount_minor"] for _, new in loose) == sum(totals) and borrower != sum(totals):
         changes, borrower = changes + loose, sum(totals)
     if borrower == sum(totals):
         for fee, new in changes:
             fee.update(new)
+        for fee in adjustments:
+            fee["payer"] = "BORROWER"
+        return True
+    return False
 
 
 # --------------------------------------------------------------------------- value helpers
@@ -614,6 +637,10 @@ _UNIT_PRICE_SUFFIX = re.compile(
 )
 
 
+_PRINTED = r"\$[0-9][0-9,]*\.[0-9]{2}"
+_AMOUNTS_FIRST = re.compile(rf"^((?:{_PRINTED}\s*)+)([0-9]{{2}}(?![0-9,.])\s*\S.*)$")
+
+
 def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list[dict[str, Any]]:
     """Extract fee rows from Loan Costs / Other Costs / Closing Cost Details tables.
 
@@ -631,6 +658,9 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
             continue
 
         for line in lines:
+            # Some programs write a row's amounts before its item number: "$25.0001 Title search".
+            if early := _AMOUNTS_FIRST.match(line):
+                line = f"{early[2]} {' '.join(re.findall(_PRINTED, early[1]))}"
             # Section header: "A. Origination Charges"
             sec_m = _SECTION_HEADER.match(line)
             if sec_m:
@@ -726,7 +756,8 @@ def parse(data: bytes) -> dict[str, Any]:
 
     if doc_type == "closing_disclosure":
         try:
-            _assign_payers(extracted.get("fees", []), lines_by_page, _payer_rows(data))
+            fees = extracted.get("fees", [])
+            any(_assign_payers(fees, lines_by_page, _payer_rows(data, by_operator=way)) for way in (True, False))
         except Exception:  # positions are a bonus; without them the amounts stay as cautious as before
             pass
     for fee in extracted.get("fees", []):

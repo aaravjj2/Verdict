@@ -69,8 +69,7 @@ def test_fees_with_the_same_name_are_not_mixed_up():
 
 def test_the_buyer_column_adds_up_to_the_forms_own_totals():
     fees = read("cd_fixed_rate_sample")["document"]["fees"]
-    # The escrow adjustment has no column of its own; it takes the last cent off.
-    assert sum(f["amount_minor"] for f in fees if f["payer"] == "BORROWER") == 469405 + 501805 + 1
+    assert sum(f["amount_minor"] for f in fees if f["payer"] == "BORROWER") == 469405 + 501805
     assert {f["payer"] for f in fees if f["label"].startswith("Real Estate Commission")} == {"SELLER"}
 
 

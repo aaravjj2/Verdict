@@ -26,3 +26,13 @@ def test_pdf_screen_rejects_hex_escaped_active_content(payload):
 
 def test_pdf_screen_allows_benign_hex_sequences():
     screen(b"%PDF-1.4\n1 0 obj << /Type /Catalog /Color (#ff00aa) >> endobj", "application/pdf", 1_000_000)
+
+
+@pytest.mark.parametrize("payload", [b"/AA<< >>", b"/AA 3 0 R", b"/JS(x)", b"/OpenAction[1]", b"/EmbeddedFiles 2 0 R", b"/XFA"])
+def test_pdf_screen_still_rejects_the_names_themselves(payload):
+    with pytest.raises(Invalid):
+        screen(b"%PDF-1.4\n<<" + payload, "application/pdf", 1_000_000)
+
+
+def test_pdf_screen_allows_a_font_whose_name_begins_like_one():
+    screen(b"%PDF-1.4\n<</BaseFont/AAAAAA+Tahoma/JSans 1>>", "application/pdf", 1_000_000)
