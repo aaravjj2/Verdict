@@ -335,7 +335,7 @@ def test_anyone_can_have_their_own_fees_checked_and_nothing_is_kept(env, capfd):
 def test_public_work_has_separate_client_rate_windows(env, monkeypatch, method, route, kwargs, limit):
     now = clock.now()
     monkeypatch.setattr(clock, "now", lambda: now)
-    monkeypatch.setattr("mortgage.services.bill_prefill.prefill", lambda *_: [])
+    monkeypatch.setattr("mortgage.services.bill_prefill.prefill", lambda *_: ([], True))
     path = "/v1/public" + route
     for _ in range(limit):
         assert env.client.request(method, path, **kwargs).status_code == 200

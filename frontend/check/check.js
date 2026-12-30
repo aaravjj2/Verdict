@@ -177,7 +177,9 @@ function start() {
       fill({ lines: out.lines });
       const unread = rows.querySelectorAll("[data-review]").length;
       pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and choose any missing kind. `
-        + "Lender credits, refunds, the closing date and fees paid by the lender or seller were not imported and are blank."
+        + "Lender credits, refunds and the closing date were not imported and are blank. "
+        + (out.payers_known ? "Only fees you paid were added."
+          : "We could not tell who paid every fee: remove any the seller, lender or someone else paid before you check.")
         + (unread ? ` Type the amounts that could not be read (${unread}).` : "");
     } catch (error) {
       pdfStatus.textContent = error.name === "Error" ? error.message : "The forms could not be read. Enter the figures below.";

@@ -48,7 +48,7 @@ def test_prefill_matches_keys_not_positions_and_never_checks_or_stores(env, monk
     assert result.status_code == 200
     assert result.headers["cache-control"] == "no-store"
     assert not "".join(capfd.readouterr())
-    assert set(result.json()) == {"lines", "stored"} and result.json()["stored"] is False
+    assert set(result.json()) == {"lines", "payers_known", "stored"} and result.json()["payers_known"] is True and result.json()["stored"] is False
     assert "PRIVATE" not in result.text and "disclosed" not in result.text
     lines = result.json()["lines"]
     assert len(lines) == 8
@@ -72,6 +72,7 @@ def test_standard_pdfs_pair_unique_section_names_and_abstain_on_unclear_amounts(
     response = upload(env, *( (FORMS / f"{kind}_fixed_rate_sample.pdf").read_bytes() for kind in ("le", "cd")))
     assert response.status_code == 200
     lines = response.json()["lines"]
+    assert response.json()["payers_known"] is True
     assert {"name": "Credit Report Fee", "estimate": "30.00", "final": "29.80", "kind": "no_shop"} in lines
     assert {"name": "Title – Settlement Agent Fee", "estimate": "502.00", "final": "500.00", "kind": ""} in lines
     # Only the buyer's column: what the seller or anyone else paid is not the buyer's to claim back.

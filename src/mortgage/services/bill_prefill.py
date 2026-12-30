@@ -75,7 +75,8 @@ def _line(le, cd):
             "final": _amount(cd), "kind": _kind(le, cd)}
 
 
-def prefill(estimate: bytes, final: bytes) -> list[dict]:
+def prefill(estimate: bytes, final: bytes) -> tuple[list[dict], bool]:
+    """The fee rows, and whether the reader could tell who paid every fee on the Closing Disclosure."""
     for data in (estimate, final):
         artifacts.screen(data, "application/pdf", MAX_BYTES)
     first, le = _fees(estimate, "loan_estimate")
@@ -90,4 +91,4 @@ def prefill(estimate: bytes, final: bytes) -> list[dict]:
     lines.extend(_line(None, fee) for key, fee in cd if key not in matches)
     if not 1 <= len(lines) <= bill_check.MAX_LINES:
         raise ValueError
-    return lines
+    return lines, all(fee["payer"] is not None for _, fee in cd)
