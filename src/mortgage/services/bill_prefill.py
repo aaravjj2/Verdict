@@ -23,9 +23,19 @@ def _fees(data: bytes, kind: str):
             continue
         if not label or len(label) > 512 or len(rows) >= bill_check.MAX_LINES:
             raise ValueError
-        key = fee.get("fee_key") or artifacts.fee_name(fee["section"], label)
+        key = fee.get("fee_key") or _same_fee(artifacts.fee_name(fee["section"], label))
         rows.append((key, fee))
     return (doc["synthetic"], doc["loan_external_ref"]), rows
+
+
+def _same_fee(name):
+    """The two forms' own words for one thing: title insurance is the title policy, and recording fees are
+    printed with or without "and other taxes"."""
+    if not name:
+        return name
+    if "title" in name:
+        name = name.replace("insurance", "policy")
+    return name.replace("recording fees and other taxes", "recording fees")
 
 
 def _amount(fee):
@@ -41,6 +51,11 @@ def _kind(le, cd):
     section = (le or cd)["section"]
     if cd and cd["section"] != section:
         return ""
+    if section == "A":  # origination charges are the lender's own
+        return "lender"
+    # Section H can hold a fee the lender did require, so only the form's own "(optional)" says it is not.
+    if section == "H" and "(optional)" in (le or cd)["label"].lower():
+        return "optional"
     # CD section B says "did not shop". Only the estimate says "could not shop".
     if section == "B" and le:
         return "no_shop"

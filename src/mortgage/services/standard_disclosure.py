@@ -96,6 +96,95 @@ def _read_pages(data: bytes):
         yield [line.strip() for line in text.splitlines() if line.strip()]
 
 
+# Closing Disclosure page 2 has five amount columns, which a text stream runs together. The printed form is fixed
+# (Regulation Z, form H-25), so where an amount starts says who paid: points across a page 612 points wide.
+_FEE_COLUMNS_FROM, _SELLER_FROM, _OTHERS_FROM = 305, 428, 535
+_MONEY_ONLY = re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]{2})?")
+
+
+def _payer_rows(data: bytes) -> dict[int, list[list[tuple[str, str]]]]:
+    """For each page with payer columns, its rows of (payer, amount) from left to right. Keys are page numbers."""
+    from pypdf import PdfReader
+
+    found: dict[int, list[list[tuple[str, str]]]] = {}
+    for number, page in enumerate(PdfReader(io.BytesIO(data), strict=True).pages, 1):
+        if "Seller-Paid" not in (page.extract_text() or ""):
+            continue
+        scale = float(page.mediabox.width) / 612
+        rows: dict[int, list[tuple[float, str]]] = {}
+
+        def see(operator, operands, cm, tm):
+            if operator not in (b"Tj", b"TJ"):
+                return
+            text = operands[0] if operator == b"Tj" else "".join(x for x in operands[0] if isinstance(x, str))
+            text = str(text).strip()
+            if _MONEY_ONLY.fullmatch(text):
+                x = (tm[4] * cm[0] + tm[5] * cm[2] + cm[4]) / scale
+                if x >= _FEE_COLUMNS_FROM:
+                    rows.setdefault(round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5]), []).append((x, text))
+
+        page.extract_text(visitor_operand_before=see)
+        found[number] = [
+            [("SELLER" if _SELLER_FROM <= x < _OTHERS_FROM else "OTHER" if x >= _OTHERS_FROM else "BORROWER", text)
+             for x, text in sorted(rows[y])]
+            for y in sorted(rows, reverse=True)]
+    return found
+
+
+def _paid(line: str, payer: str, amount: int, text: str, fee: dict[str, Any], columns: int = 1) -> dict[str, Any]:
+    """``columns``: how many of the amounts at the end of the line are in the payer columns. The rest name the fee."""
+    first = list(re.finditer(r"\$[0-9]", line))[-columns]
+    label = re.sub(r"^\d{1,2}\s+|\s+Deed:$", "", line[:first.start()].strip()).strip()
+    label = re.sub(r"\s+Deed:.*", "", label)
+    return {"payer": payer, "amount_minor": amount, "amount_text": text, "label": label or fee["label"],
+            "extraction_status": ExtractionStatus.EXTRACTED.value}
+
+
+def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
+                   payer_rows: dict[int, list[list[tuple[str, str]]]]) -> None:
+    """Say who paid each fee, but only if the borrower's column then adds up to the form's own two totals.
+
+    A form laid out differently fails that sum and is left as it was: amounts unclear, payer unknown.
+    """
+    totals = []
+    for label in ("TOTAL LOAN COSTS", "TOTAL OTHER COSTS"):
+        match = next((m for page in lines_by_page for line in page
+                      if (m := re.search(rf"{label}\s*\(Borrower-Paid\)\s*(\$[0-9][0-9,.]*)", line))), None)
+        totals.append(_money(match[1]) if match else None)
+    if None in totals:
+        return
+    left = {page: list(rows) for page, rows in payer_rows.items()}
+    changes, loose = [], []  # loose: a fee with one printed amount that has no position
+    for fee in fees:
+        line, rows = fee.pop("line", ""), left.get(fee["page"], [])
+        printed = [m[0] for m in re.finditer(r"\$[0-9][0-9,.]*", line)]
+        for i, row in enumerate(rows):
+            amounts = [text for _, text in row]
+            if printed[-len(amounts):] != amounts:
+                continue
+            rows.pop(i)
+            payer = next(p for p in ("BORROWER", "SELLER", "OTHER") if any(p == who for who, _ in row))
+            values = [_money(text) for who, text in row if who == payer]
+            if None not in values:
+                changes.append((fee, _paid(line, payer, sum(values),
+                                           " + ".join(text for who, text in row if who == payer), fee, len(row))))
+            break
+        else:
+            if printed and fee["page"] in left and (value := _money(printed[-1])) is not None:
+                loose.append((fee, _paid(line, "BORROWER", value, printed[-1], fee)))
+    changed = {id(fee): new for fee, new in changes}
+    paid = [changed.get(id(f), f) for f in fees]
+    borrower = sum(new["amount_minor"] for new in paid if new.get("payer") == "BORROWER")
+    # The one row with no column of its own is the escrow adjustment, which lowers the borrower's total.
+    borrower += sum(f["amount_minor"] or 0 for f in fees
+                    if id(f) not in changed and re.match(r"Aggregate\s+Adjustment", f["label"], re.IGNORECASE))
+    if borrower + sum(new["amount_minor"] for _, new in loose) == sum(totals) and borrower != sum(totals):
+        changes, borrower = changes + loose, sum(totals)
+    if borrower == sum(totals):
+        for fee, new in changes:
+            fee.update(new)
+
+
 # --------------------------------------------------------------------------- value helpers
 
 
@@ -587,6 +676,7 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
                 "amount_minor": amount,
                 "amount_text": amount_text,
                 "page": page_index,
+                "line": line,
                 "payer": None,
                 "provider_choice": None,
                 "finance_charge": None,
@@ -633,6 +723,14 @@ def parse(data: bytes) -> dict[str, Any]:
     loan_id_val = loan_id_val[0] if isinstance(loan_id_val, tuple) else loan_id_val
     if not loan_id_val:
         return {"reason": UNSUPPORTED, "rejected": False}
+
+    if doc_type == "closing_disclosure":
+        try:
+            _assign_payers(extracted.get("fees", []), lines_by_page, _payer_rows(data))
+        except Exception:  # positions are a bonus; without them the amounts stay as cautious as before
+            pass
+    for fee in extracted.get("fees", []):
+        fee.pop("line", None)
 
     # Build provenance records and flat value map
     fields: list[dict[str, Any]] = []
