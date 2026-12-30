@@ -325,8 +325,8 @@ def _bill_schema() -> dict[str, Any]:
 
 def _read_bill(body: bytearray, split: int) -> JSONResponse:
     try:
-        lines = bill_prefill.prefill(bytes(body[:split]), bytes(body[split:]))
-        return _json({"lines": lines, "stored": False})
+        lines, payers_known = bill_prefill.prefill(bytes(body[:split]), bytes(body[split:]))
+        return _json({"lines": lines, "payers_known": payers_known, "stored": False})
     except subprocess.TimeoutExpired:
         return _json({"code": "TIMEOUT", "message": "Reading the PDFs took too long. Enter the fees manually."}, 504)
     except (ValueError, Invalid):
