@@ -137,8 +137,9 @@ function start() {
     const line = $("need-count");
     if (!line.hidden) {
       const n = feeRows().filter((row) => !blank(row) && needsAnswer(row)).length;
-      line.textContent = n ? `${n} fee${n === 1 ? " needs" : "s need"} your answer.`
+      const text = n ? `${n} fee${n === 1 ? " needs" : "s need"} your answer.`
         : "Nothing is left to answer. Check the amounts against your forms too.";
+      if (line.textContent !== text) line.textContent = text; // written again, it would be read out at every key
     }
     const fold = rows.querySelector(".folded");
     if (!fold) return;
