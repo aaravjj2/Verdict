@@ -260,3 +260,42 @@ test("the ask-first promise is never folded away", async () => {
   const open = html.replace(/<details[\s\S]*?<\/details>/g, "");
   assert.match(open, /It asks you first, every time/);
 });
+
+test("answerCard leads with readable labels and keeps raw field names and hostile text inside details as plain text", () => {
+  const mkEl = (tag) => ({
+    tagName: tag, children: [], className: "", href: "",
+    append(...kids) { this.children.push(...kids); },
+  });
+  const textOf = (n) => (typeof n === "string" ? n : n.children.map(textOf).join(""));
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElement: mkEl };
+  const partner = { name: "Harborline Insurance", host: "localhost:8082", base: "http://localhost:8082/" };
+  const hostile = `<img src=x onerror=alert(1)>_${"a".repeat(250)}`;
+  const fields = [
+    { name: "annual_premium_minor", about: "Annual premium in cents. Required when BOUND.", required: true },
+    { name: "open_exception", about: "Any open issue.", required: false },
+    { name: hostile, about: "<script>alert(2)</script>", required: false },
+  ];
+  try {
+    const card = answerCard(partner, { read: "get_req", writes: [], fields });
+    const labels = card.children.find((c) => c.tagName === "ul" && c.className === "partner-labels");
+    assert.ok(labels);
+    assert.deepEqual(labels.children.map(textOf), [
+      "Annual premium (always needed)",
+      "Open exception",
+      `${`<img src=x onerror=alert(1)> ${"a".repeat(250)}`.slice(0, 200)}…`,
+    ]);
+    // Hostile strings are appended as plain text nodes, never elements.
+    assert.ok(labels.children[2].children.every((k) => typeof k === "string"));
+
+    const details = card.children.find((c) => c.tagName === "details" && textOf(c.children[0]) === "Field names the company publishes");
+    assert.ok(details);
+    const dl = details.children[1];
+    assert.equal(dl.tagName, "dl");
+    assert.equal(textOf(dl.children[0]), "annual_premium_minor (always needed)Annual premium in cents. Required when BOUND.");
+    assert.equal(dl.children[2].children[0].children[0].children[0], `${hostile.slice(0, 200)}…`);
+    assert.equal(dl.children[2].children[1].children[0], "<script>alert(2)</script>");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

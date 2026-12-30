@@ -157,7 +157,8 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     owed = max(total - cure - refunded, 0)
     if closing_date and (date.max - closing_date).days < REFUND_DAYS:
         raise Invalid("closing date is too late to calculate a refund deadline")
-    deadline = (closing_date + timedelta(days=REFUND_DAYS)).isoformat() if closing_date and owed else None
+    due = closing_date + timedelta(days=REFUND_DAYS) if closing_date and owed else None
+    deadline = due.isoformat() if due else None
 
     reasons = [f"{x['name']} went from {x['estimate']} to {x['final']}, {x['over']} above the no-increase limit."
                for x in over]
@@ -182,8 +183,10 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
 
     letter = None
     if owed:
-        when = f" (by {deadline})" if deadline else ""
+        when = f" (by {due:%B} {due.day}, {due.year})" if due else ""  # a person reads this; the field stays ISO
+        # The bracketed blanks are for the sender to fill. The page fills them in the browser; never add inputs here.
         letter = "\n".join([
+            "To: [Lender]", "Loan number: [Loan number]", "Property address: [Property address]", "",
             "Hello,", "",
             "I compared my Closing Disclosure with my Loan Estimate. Please check these figures against "
             "the limits in Regulation Z, 12 CFR 1026.19(e)(3).", "",
@@ -192,7 +195,7 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
             "and explain what changed and when.", "",
             f"If confirmed, please refund the remaining {dollars(owed)} and deliver or mail a corrected Closing Disclosure "
             f"showing the refund. Under 12 CFR 1026.19(f)(2)(v), both steps should happen within {REFUND_DAYS} calendar "
-            f"days after consummation{when}.", "", "Thank you,",
+            f"days after consummation{when}.", "", "Thank you,", "[Your name]",
         ])
     return {
         "answer": answer, "owed": dollars(owed), "owed_minor": owed, "over_limits_minor": total,

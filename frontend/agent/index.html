@@ -29,12 +29,16 @@
 
     <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
       <h2 id="assistant-heading">Closing desk</h2>
-      <p class="assistant-note">Your messages and this page’s case data go to the AI provider you choose. Your API key stays in this browser. No account needed.</p>
-      <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It asks you first, every time, and sends only the question shown on the card.</p>
+      <p class="assistant-note">Your messages and this page’s case data go to the AI provider you choose. The agent can also ask other companies’ sites. It asks you first, every time.</p>
+      <details class="assistant-more">
+        <summary>Privacy and partner details</summary>
+        <p class="assistant-note">Your API key stays in this browser. No account needed.</p>
+        <p class="lede-copy">Ask what the insurer or the title company must send, and the agent can ask their own sites: Harborline Insurance and Keystone Title &amp; Escrow, both simulated. It sends only the question shown on the card.</p>
+      </details>
       <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load; the guided check and case overview below still work.</p>
       <div id="free-chat" class="partner-actions free-chat" hidden>
         <button type="button" aria-describedby="free-chat-notice">Chat free, no key</button>
-        <p id="free-chat-notice">Your messages and this page's sample case data go to Kilo, which passes them to a free AI model. Free services may keep them, so type nothing private. An answer can take a minute or more.</p>
+        <p id="free-chat-notice">Your messages and this page's sample case data go to Kilo, which passes them to a free AI model. Free services may keep them, so type nothing private. An answer usually takes 5 to 30 seconds, or over a minute at busy times.</p>
         <p id="free-chat-status" role="status"></p>
       </div>
       <div id="agent-app">
@@ -67,6 +71,10 @@
           <button id="guided-run" type="button" aria-controls="guided-summary guided-steps" disabled>Run guided check</button>
         </div>
         <p id="guided-status" role="status" aria-live="polite">Loading synthetic cases…</p>
+        <section aria-label="Guided check results">
+          <div id="guided-summary" class="guided-answer" role="status" aria-atomic="true"></div>
+          <ol id="guided-steps" aria-label="Six guided checks"></ol>
+        </section>
       </section>
 
       <section id="partners" class="guided" aria-labelledby="partners-heading" hidden>
@@ -88,14 +96,9 @@
           <span aria-hidden="true">→</span><span>Fields &amp; note</span>
         </div>
         <p id="partner-status" class="partner-status" role="status"></p>
+        <div id="partner-result"></div>
       </section>
-      <div id="partner-result"></div>
     </div>
-
-    <section aria-label="Guided check results">
-      <div id="guided-summary" class="guided-answer" role="status" aria-atomic="true"></div>
-      <ol id="guided-steps" aria-label="Six guided checks"></ol>
-    </section>
 
     <details class="overview">
       <summary>About the agent, sample cases and lookups</summary>

@@ -53,6 +53,11 @@ function clip(text) {
   return s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s;
 }
 
+function fieldLabel(name) {
+  const words = clip(name).replace(/_minor$/i, "").replace(/_/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : clip(name);
+}
+
 async function contact(partner, caseRef = null) {
   if (caseRef !== null && !isSampleCase(caseRef)) throw new Error("not a sample case");
   const { ActionBridgeClient, sameOriginAsset } = await import("./runtime/action-transport.js");
@@ -142,9 +147,12 @@ export function answerCard(partner, { read, writes, fields, caseRef, note, caseR
       steps.append(el("li", "", `Left ${writes.length} other ${noun[0]} alone: this page never calls ${noun[1]}, and never gives ${noun[1]} to the agent.`));
     }
   }
+  const labels = el("ul", "partner-labels");
   const list = el("dl", "partner-fields");
   for (const field of fields) {
-    list.append(el("div", "", el("dt", "", el("code", "", field.name), field.required ? " (always needed)" : ""), el("dd", "", field.about)));
+    const rawName = clip(field.name);
+    labels.append(el("li", "", fieldLabel(rawName), field.required ? " (always needed)" : ""));
+    list.append(el("div", "", el("dt", "", el("code", "", rawName), field.required ? " (always needed)" : ""), el("dd", "", clip(field.about))));
   }
   const site = el("a", "", `Open ${partner.name}'s site`);
   site.href = partner.base;
@@ -156,7 +164,8 @@ export function answerCard(partner, { read, writes, fields, caseRef, note, caseR
       el("p", "partner-statement", text),
       el("p", "partner-disclaimer", `Simulated partner statement from ${partner.host}. It changes nothing in Verdict's figures.`)));
   }
-  parts.push(list,
+  parts.push(el("p", "", "What it can send as evidence:"), labels,
+    el("details", "", el("summary", "", "Field names the company publishes"), list),
     el("details", "", el("summary", "", "How this page asked"), steps),
     el("p", "", "It works the other way too: that site can ask Verdict what it is waiting for. ", site, "."));
   return el("div", "partner-card", ...parts);

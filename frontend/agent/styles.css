@@ -187,8 +187,11 @@ h1 {
 .desk-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  align-items: start;
   gap: 16px;
 }
+
+#guided > section { margin-top: 14px; min-width: 0; }
 
 .guided {
   background: var(--surface);
@@ -550,6 +553,10 @@ h1 {
   font-size: 14px;
 }
 
+.assistant-more { margin: 0 0 12px; }
+.assistant-more > summary { cursor: pointer; color: var(--brass-2); font-size: 13.5px; }
+.assistant-more[open] > summary { margin-bottom: 6px; }
+
 #assistant-status {
   margin: 0 0 16px;
   padding: 9px 12px;
@@ -643,7 +650,7 @@ h1 {
 #partner-buttons button:hover:not(:disabled) { background: #2b2518; }
 #partner-buttons button:disabled { color: var(--muted); border-color: var(--hair-2); }
 #partner-buttons small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-2); }
-#partner-result { grid-column: 1 / -1; min-width: 0; }
+#partner-result { margin-top: 14px; min-width: 0; }
 #partner-result:empty { display: none; }
 .partner-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .partner-actions button { min-height: 42px; padding: 9px 18px; border: 1px solid var(--brass-2); background: var(--brass-2); color: #17130d; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
@@ -666,12 +673,14 @@ h1 {
 .partner-card code { color: var(--brass-2); font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 .partner-card .partner-actions { margin-top: 16px; }
 .partner-card a { color: var(--brass-2); }
+.partner-card details + details { margin-top: 10px; }
 .partner-card details + p { margin: 14px 0 0; }
 .partner-note { margin: 0 0 14px; padding: 12px; border: 1px solid var(--hair-2); border-left: 3px solid var(--brass); background: var(--bg); }
 .partner-note h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--brass-2); }
 .partner-note .partner-statement { margin: 0 0 6px; color: var(--ink); overflow-wrap: anywhere; }
 .partner-note .partner-disclaimer { margin: 0; color: var(--muted); font-size: 12.5px; }
-.partner-fields { display: grid; gap: 0; margin: 0 0 14px; }
+.partner-labels { margin: 0 0 14px; padding-left: 20px; display: grid; gap: 4px; color: var(--ink); overflow-wrap: anywhere; }
+.partner-fields { display: grid; gap: 0; margin: 10px 0 0; }
 .partner-fields > div { display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 4px 20px; padding: 9px 0; border-top: 1px solid var(--hair); }
 .partner-fields dt { color: var(--muted); font-size: 13px; }
 .partner-fields dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }

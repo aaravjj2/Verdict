@@ -23,6 +23,18 @@
       <p id="lender-status" role="status"></p>
       <div id="lender-result"></div>
     </section>
+    <section id="fees" class="panel hello" aria-labelledby="fees-h">
+      <h2 id="fees-h">Check a fee sheet before it goes out</h2>
+      <p>Verdict can check fees against federal limits. Change a final amount, then ask it: no account, AI model or key.</p>
+      <table class="fees">
+        <caption>Made-up fee sheet, in dollars. Not a real loan or person.</caption>
+        <thead><tr><th scope="col">Fee</th><th scope="col">Estimate</th><th scope="col">Final</th></tr></thead>
+        <tbody id="fees-rows"></tbody>
+      </table>
+      <button id="fees-check-button" type="button">Check it with Verdict</button>
+      <p id="fees-status" role="status"></p>
+      <div id="fees-result"></div>
+    </section>
     <div id="staff" hidden>
       <section class="panel" aria-labelledby="tasks-h">
         <h2 id="tasks-h">Fee revision requests assigned to us</h2>

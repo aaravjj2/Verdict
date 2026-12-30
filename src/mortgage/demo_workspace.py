@@ -49,7 +49,7 @@ CASES: list[dict[str, str]] = [
      "story": "The Closing Disclosure is applied and examined. Read the findings, then request evidence or prepare a correction."},
     {"external_ref": "SYN-DEMO-0002", "stage": "evidence", "persona": "counterparty",
      "title": "Waiting on the insurer's binder",
-     "story": "Harborline Insurance was asked for the hazard-insurance binder. Sign in as the insurer to answer the scoped form."},
+     "story": "The bill matches the estimate; only proof of insurance is missing. Harborline Insurance was asked for the hazard-insurance binder. Sign in as the insurer to answer the scoped form."},
     {"external_ref": "SYN-DEMO-0003", "stage": "approval", "persona": "approver",
      "title": "Correction waiting for an independent approver",
      "story": "The binder is on file and the closer prepared the cure-credit correction. Sign in as the approver to decide it."},
@@ -244,6 +244,12 @@ def _fixtures() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     return terms, baseline["disclosures"]["le"], sample
 
 
+def _matching(sample: dict[str, Any], estimate: dict[str, Any]) -> dict[str, Any]:
+    """The sample disclosure charging what was estimated: nothing is owed, so only the insurance is missing."""
+    return {**sample, "closing_disclosure": {**sample["closing_disclosure"],
+                                             "fees": estimate["fees"], "disclosed": estimate["disclosed"]}}
+
+
 def _upload(closer: Browser, loan: dict[str, Any], *, kind: str, mime: str, filename: str, data: bytes) -> dict[str, Any]:
     return closer.call("POST", f"/v1/loans/{loan['loan_id']}/artifacts", {
         "kind": kind, "mime": mime, "filename": filename,
@@ -372,8 +378,9 @@ def seed_workspace_http(base: str, origin: str, manifest: dict[str, Any], *,
             "external_ref": case["external_ref"], "terms": terms, "loan_estimate": estimate})
     # Let the worker read the documents while the approver enrolls.
     disclosed = ("examine", "evidence", "approval")
-    uploads = {stage: (_upload_disclosure_pdfs(closer, loans[stage]) if stage == "examine"
-                       else _upload_disclosure(closer, loans[stage], sample)) for stage in disclosed}
+    uploads = {"examine": _upload_disclosure_pdfs(closer, loans["examine"]),
+               "evidence": _upload_disclosure(closer, loans["evidence"], _matching(sample, estimate)),
+               "approval": _upload_disclosure(closer, loans["approval"], sample)}
     approver = enroll("approver")
     log("demo: people enrolled (administrator, closer, approver)")
     for stage in disclosed:

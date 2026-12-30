@@ -21,6 +21,10 @@ def test_zero_group_shared_group_and_credit_add_up():
     assert out["ten_percent_group"]["limit"] == "$1,100.00"
     assert out["refund_deadline"] == "2027-02-16"
     assert "$545.00" in out["letter"] and out["stored"] is False
+    assert "(by February 16, 2027)" in out["letter"] and "2027-02-16" not in out["letter"]
+    for blank in ("[Lender]", "[Loan number]", "[Property address]", "[Your name]"):
+        assert out["letter"].count(blank) == 1
+    assert out["letter"].endswith("Thank you,\n[Your name]")
 
 
 def test_within_the_limits_owes_nothing_and_writes_no_letter():

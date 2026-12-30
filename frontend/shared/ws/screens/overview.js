@@ -115,7 +115,7 @@ function emptyLedger() {
         <span class="stamp">No files</span>
         <p>Portfolio<br><strong>0</strong></p>
         <p>Held<br><strong>0</strong></p>
-        <p>Awaiting review<br><strong>0</strong></p>
+        <p>Ready for outside review<br><strong>0</strong></p>
         <p class="fine">An empty workspace has no zero-value performance cards. It has a first file to open.</p>
       </aside>
     </div>
@@ -333,7 +333,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
       <div>
         <p class="kicker">${esc(new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }))} · ${esc(orgName())}</p>
         <h1>${greeting()}, ${esc(firstName())}.</h1>
-        <p class="lede">${closingFiles(dashboard) ? `${plural(closingFiles(dashboard), "closing file")} in view. ${held ? `${held} held.` : "No file is held."}` : "No closing files yet."} ${ready ? `${ready} awaiting external review.` : ""}</p>
+        <p class="lede">${closingFiles(dashboard) ? `${plural(closingFiles(dashboard), "closing file")} in view. ${held ? `${held} held.` : "No file is held."}` : "No closing files yet."} ${ready ? `${ready} ready for outside review.` : ""} ${dashboard.pending_approvals?.length ? `${plural(dashboard.pending_approvals.length, "correction")} waiting for an approver.` : ""}</p>
       </div>
       <div class="i-head__act">
         ${canCreateLoan() ? `<a class="btn btn--primary" href="#/loans/new">New loan</a>` : ""}
@@ -343,7 +343,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
 
     <div class="i-vitals">
       <div class="i-vital${held ? " i-vital--signal" : ""}"><span>Held</span><strong>${held}</strong><small>${blocking} blocking finding${blocking === 1 ? "" : "s"}</small></div>
-      <div class="i-vital"><span>Awaiting review</span><strong>${ready}</strong><small>External closing review</small></div>
+      <div class="i-vital"><span>Ready for outside review</span><strong>${ready}</strong><small>Files with nothing blocking</small></div>
       <div class="i-vital"><span>Cure shortfall</span><strong class="num">${esc(money(dashboard.total_cure_shortfall_minor || 0))}</strong><small>Across the portfolio</small></div>
       <div class="i-vital"><span>Assigned to you</span><strong>${mine.length}</strong><small>${mine.length ? "Open the queue below" : "Nothing waiting"}</small></div>
     </div>

@@ -37,7 +37,8 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   let load;
   const catalog = new Promise((resolve) => { load = resolve; });
   const out = { answer: "Possible refund of $545.00.", owed: "$545.00", owed_minor: 54500, reasons: ["Appraisal"],
-    refund_deadline: "2027-02-16", letter: "Please refund $545.00.", caveats: [], sources: [] };
+    refund_deadline: "2027-02-16",
+    letter: "To: [Lender]\nLoan number: [Loan number]\n[Property address]\nPlease refund $545.00.\n[Your name]", caveats: [], sources: [] };
   const fetch = t.mock.method(globalThis, "fetch", async (url) => url.pathname.endsWith("/capabilities") ? catalog : Response.json(out));
   const { EXAMPLE } = await import("../../frontend/check/check.js");
   assert.equal(ui.example.disabled, true);
@@ -60,14 +61,37 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   assert.equal(ui.result.hidden, false);
   assert.equal(document.activeElement, ui.answer);
   assert.equal(ui.letter.value, out.letter);
-  assert.match(ui.deadline.textContent, /2027-02-16/);
+  assert.match(ui.deadline.textContent, /by February 16, 2027,/);
+
+  // The four details fill the letter here and nowhere else.
+  const type = (id, value) => { ui[id].value = value; ui[id].input({ target: ui[id] }); };
+  type("your-name", "Zed $& Quill");
+  type("your-lender", "Zed Bank");
+  assert.equal(ui.letter.value, "To: Zed Bank\nLoan number: [Loan number]\n[Property address]\nPlease refund $545.00.\nZed $& Quill");
+  type("your-lender", "  ");
+  assert.match(ui.letter.value, /^To: \[Lender\]/);
+  type("letter", "My own words.");
+  type("loan-number", "ZED-123");
+  type("property-address", "9 Zed Lane");
+  assert.equal(ui.letter.value, "My own words.", "a hand edit is never overwritten by the boxes");
+  assert.match(ui["yours-status"].textContent, /no longer change.*replaces your edits/);
+  ui.bill.requestSubmit();
+  await ui.bill.pending;
+  assert.equal(ui.letter.value, "To: [Lender]\nLoan number: ZED-123\n9 Zed Lane\nPlease refund $545.00.\nZed $& Quill");
+  assert.equal(ui["yours-status"].textContent, "");
+  assert.doesNotMatch(JSON.stringify(fetch.mock.calls.map((call) => call.arguments)), /Zed/i);
+  let stored;
+  globalThis.sessionStorage = { setItem: (key, value) => { stored = value; } };
+  t.after(() => { delete globalThis.sessionStorage; });
+  ui.ask.click();
+  assert.ok(stored.includes("Appraisal fee") && !/Zed/i.test(stored));
 
   const fee = ui.rows.querySelector('[data-field="final"]');
   fee.value = "123.45";
   ui.bill.input({ target: fee });
   ui.example.click();
   assert.equal(confirm.mock.callCount(), 1);
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 3);
   assert.equal(ui.rows.querySelector('[data-field="final"]').value, "123.45");
   ui.bill.requestSubmit();
   fee.value = "222";

@@ -3,7 +3,7 @@ const SECOND_VISIT_NOTE = "Simulated note: the settlement fee was billed at $1,0
 
 const SAMPLE_NOTES = Object.freeze({
   "SYN-DEMO-0001": SECOND_VISIT_NOTE,
-  "SYN-DEMO-0002": SECOND_VISIT_NOTE,
+  "SYN-DEMO-0002": "Simulated note: the settlement fee was billed at $900, as estimated.",
   "SYN-DEMO-0003": SECOND_VISIT_NOTE,
   "SYN-DEMO-0004": "No final invoice has been issued for this sample case yet, so there is nothing to explain.",
 });

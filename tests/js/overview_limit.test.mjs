@@ -123,3 +123,13 @@ test("ledger shows cut note when truncated and omits it when complete", () => {
   `;
   execFileSync(process.execPath, ["--input-type=module", "-e", script], { stdio: "pipe" });
 });
+
+test("files ready for outside review and corrections waiting for an approver are told apart", async () => {
+  serve({ dashboard: { pending_approvals: [{}] } });
+  await viewOverview();
+  assert.match(view.innerHTML, /<span>Ready for outside review<\/span><strong>0<\/strong>/);
+  assert.match(view.innerHTML, /1 correction waiting for an approver\./);
+  serve();
+  await viewOverview();
+  assert.doesNotMatch(view.innerHTML, /waiting for an approver/);
+});
