@@ -35,3 +35,12 @@
   .fee-row .name, .fee-row .lender_paid { grid-column: 1 / -1; }
   .check fieldset { grid-template-columns: 1fr; }
 }
+.keep { display: flex; flex-wrap: wrap; gap: 8px; }
+#letter-print { display: none; }
+/* On paper: the result, the letter and the advice, in black on white. */
+@media print {
+  .masthead, .check > :not(#result), #result button, .next, #ask-note, #result textarea { display: none !important; }
+  :root { color-scheme: light; }
+  body, .check, #result, #result * { background: #fff !important; color: #000 !important; }
+  #letter-print { display: block; white-space: pre-wrap; border: 1px solid #999; padding: 12px; font: 12px/1.5 var(--mono); }
+}
