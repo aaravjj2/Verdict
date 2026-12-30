@@ -279,7 +279,7 @@ def test_pdf_sources_match_the_actual_page_and_value(monkeypatch):
          "Finance Charge. The dollar amount the loan will cost you.", "$203,234.56", "Amount Financed."],
         ["$199,999.99", "Total of Payments. $403,241.56"],
     ]
-    monkeypatch.setattr(parser, "_read_pages", lambda data: pages)
+    monkeypatch.setattr(parser, "_read_pages", lambda data, **kw: pages)
     result = parser.parse(b"sample")
     by_key = {row["json_pointer"]: row for row in result["fields"]}
     for key, page, raw in [

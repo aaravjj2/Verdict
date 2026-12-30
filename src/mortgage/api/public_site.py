@@ -323,12 +323,20 @@ def _bill_schema() -> dict[str, Any]:
     return schema
 
 
+_FORM_PROBLEMS = {
+    "password": "One form needs a password to open. Save a copy without the password, or type the figures.",
+    "scan": "One form is a scan or a photo, with no text to read. Ask your lender for the original PDF, or type the figures.",
+}
+
+
 def _read_bill(body: bytearray, split: int) -> JSONResponse:
     try:
         lines, payers_known = bill_prefill.prefill(bytes(body[:split]), bytes(body[split:]))
         return _json({"lines": lines, "payers_known": payers_known, "stored": False})
     except subprocess.TimeoutExpired:
         return _json({"code": "TIMEOUT", "message": "Reading the PDFs took too long. Enter the fees manually."}, 504)
+    except bill_prefill.Problem as exc:
+        return _json({"code": "INVALID", "message": _FORM_PROBLEMS[str(exc)]}, 422)
     except (ValueError, Invalid):
         return _json({"code": "INVALID", "message": "Use a readable Loan Estimate and Closing Disclosure for the same loan."}, 422)
     except OSError:
@@ -375,7 +383,7 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
     async def prefill_bill(request: Request, estimate_bytes: str = Header(
         alias="X-Estimate-Bytes", pattern=r"^[1-9][0-9]{0,9}$", description="Byte length of the first PDF."
     )) -> JSONResponse:
-        """Read a Loan Estimate followed by a Closing Disclosure (up to 1 MB each) for review.
+        """Read a Loan Estimate followed by a Closing Disclosure (up to 4 MB each) for review.
 
         An empty amount means the fee was absent on that form. A null amount needs review.
         """
@@ -389,7 +397,7 @@ def build_router(db: Database, settings: Settings) -> APIRouter:
                 or length is not None and not re.fullmatch("[0-9]{1,10}", length)):
             return _json({"code": "INVALID", "message": "Invalid PDF lengths."}, 422)
         limit = split + bill_prefill.MAX_BYTES
-        too_large = {"code": "TOO_LARGE", "message": "Each PDF must be 1 MB or smaller."}
+        too_large = {"code": "TOO_LARGE", "message": "Each PDF must be 4 MB or smaller."}
         if split > bill_prefill.MAX_BYTES or length and int(length) > limit:
             return _json(too_large, 413)
         client = request.client.host if request.client else "unknown"

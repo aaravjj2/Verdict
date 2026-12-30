@@ -4,11 +4,18 @@ from collections import Counter
 
 from ..arbiter.types import normalize_disclosure
 from . import artifacts, bill_check
-from .disclosure_pdf import MAX_BYTES
+from .standard_disclosure import MAX_READ_ONLY_BYTES as MAX_BYTES
+
+
+class Problem(ValueError):
+    """Why a form could not be read, when the person can fix it: ``password`` or ``scan``."""
 
 
 def _fees(data: bytes, kind: str):
-    doc = artifacts._extract_pdf(data).get("document")
+    read = artifacts._extract_pdf(data, read_only=True)
+    if read.get("problem"):
+        raise Problem(read["problem"])
+    doc = read.get("document")
     if not doc or doc["artifact_kind"] != kind or not doc.get("loan_external_ref"):
         raise ValueError
     fees = normalize_disclosure(doc[kind])["fees"] if doc["synthetic"] else doc["fees"]
@@ -78,7 +85,7 @@ def _line(le, cd):
 def prefill(estimate: bytes, final: bytes) -> tuple[list[dict], bool]:
     """The fee rows, and whether the reader could tell who paid every fee on the Closing Disclosure."""
     for data in (estimate, final):
-        artifacts.screen(data, "application/pdf", MAX_BYTES)
+        artifacts.screen(data, "application/pdf", MAX_BYTES, read_only=True)
     first, le = _fees(estimate, "loan_estimate")
     second, cd = _fees(final, "closing_disclosure")
     if first != second:
