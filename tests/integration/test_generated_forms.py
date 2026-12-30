@@ -25,3 +25,13 @@ def test_the_answer_is_the_one_the_forms_were_made_to_give(name, fees, owed_mino
     # Only the person knows whether they used the lender's list, so the kinds the form cannot say are chosen here.
     chosen = [dict(line, kind=line["kind"] or "listed") for line in lines]
     assert bill_check.check_bill(chosen)["owed_minor"] == owed_minor
+
+
+def test_only_services_that_could_be_shopped_for_are_asked_about():
+    lines, _ = bill_prefill.prefill(*((FORMS / f"{kind}_overcharged.pdf").read_bytes() for kind in ("le", "cd")))
+    asked = [line for line in lines if line.get("ask_provider")]
+    assert asked and all(line["kind"] == "" for line in asked)
+    # Answering "I used the list" for those, the only choice left to the person, gives the known answer.
+    chosen = [dict(line, kind="listed") if line.get("ask_provider") else line for line in lines]
+    assert all(line["kind"] for line in chosen)
+    assert bill_check.check_bill(chosen)["owed_minor"] == 49500 + 8000

@@ -121,10 +121,33 @@ function start() {
   let refundBy = null;
   const stale = () => { revision++; $("result").hidden = true; $("status").textContent = ""; };
 
+  // The forms cannot say who picked a company, so the person is asked once and nothing is set until they answer.
+  let asked = [];
+  const ask = (pairs) => {
+    asked = pairs.map(([line, row]) => ({ row, tick: el("input", { type: "checkbox" }), name: line.name }));
+    $("shop-list").replaceChildren(...asked.map(({ tick, name }) => el("label", {}, tick, ` ${name}`)));
+    $("shop").hidden = !asked.length;
+  };
+  $("shop-set").addEventListener("click", () => {
+    stale();
+    let set = 0;
+    for (const { row, tick } of asked) {
+      const select = row.querySelector("select");
+      if (!row.isConnected || select.value) continue; // removed, or already chosen by hand
+      select.value = tick.checked ? "own_choice" : "listed";
+      select.dispatchEvent(new Event("change"));
+      set++;
+    }
+    ask([]);
+    $("status").textContent = `Set the kind of ${set} fee${set === 1 ? "" : "s"}. You can change any of them. `
+      + "If a company is tied to your lender or broker, choose that kind instead.";
+    $("status").focus();
+  });
+
   const fill = (data) => {
     stale();
     rows.replaceChildren();
-    data.lines.forEach(addRow);
+    ask(data.lines.map((line) => [line, addRow(line)]).filter(([line]) => line.ask_provider));
     const values = [data.creditEstimate, data.creditFinal, "", "", data.closingDate];
     extras.forEach((id, i) => { $(id).value = values[i] || ""; });
   };
