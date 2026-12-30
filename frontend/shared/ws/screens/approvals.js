@@ -5,7 +5,7 @@
  * decision endpoint; "Reject" is a real REJECT, not a dialog dismissal.
  */
 import {
-  api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, dateTime, titleCase, readinessLabel,
+  api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
   plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, actorName, showing,
 } from "../core.js";
@@ -31,6 +31,22 @@ function valuesTable(proposal, loan) {
   </table>
   <p class="fine">${drift ? "A current value differs from the value the proposal was written against; the server will refuse the decision as stale." : "Every current value still matches the value the proposal was written against."}
     Proposed values are the server's own preview of the typed operations. Nothing is applied until the decision succeeds.</p>`;
+}
+
+/* The engine takes the finance charge and amount financed from the payments and the disclosure's fees; the cure
+ * credit is not an input (arbiter/rules.py computed_terms), so the two can move by different amounts. */
+function creditNote(proposal, findings, required) {
+  const credit = proposal.intent?.ops?.find((op) => op.op === "set_cure_credit")?.amount_minor;
+  const cure = findings.find((finding) => finding.rule_id === "TRID_CURE")?.intermediates || {};
+  const { zero_tolerance_minor: zero, ten_percent_excess_minor: ten } = cure;
+  const move = (key) => {
+    const change = proposal.preview?.changes?.find((entry) => entry.path === `disclosures.cd.disclosed.${key}`);
+    return change?.before == null ? 0 : Math.abs(change.after - change.before);
+  };
+  const terms = move("finance_charge_minor");
+  if (!credit || credit !== required || zero + ten !== required || !terms || terms !== move("amount_financed_minor") || terms === credit) return "";
+  const parts = [zero && `${plainMoney(zero)} of increases in fees that may not rise`, ten && `${plainMoney(ten)} over the ten-percent limit`];
+  return `<p class="fine" data-credit-note>${esc(`The ${plainMoney(credit)} credit covers ${parts.filter(Boolean).join(" and ")}. It is separate from the finance charge and amount financed, which the disclosure had wrong by ${plainMoney(terms)}.`)}</p>`;
 }
 
 const state = { selected: null, items: [], flash: null };
@@ -226,6 +242,9 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
   // A fee change in the same proposal can move the required credit, so only a credit on its own is compared.
   const excess = stale || amounts.trid_cure_minor == null || ops.some((op) => op.op === "set_fee_amount")
     ? 0 : credit - amounts.trid_cure_minor;
+  const cd = loan.snapshot?.disclosures?.cd;
+  const proposedBy = proposal.intent?.proposed_by;
+  const expires = proposal.intent?.expires_at;
   const submitted = tasks.flatMap((task) => (task.submissions || []).map((submission) => ({ task, submission })));
 
   const evidence = `
@@ -243,13 +262,11 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
           <dl class="dec__facts">${Object.entries(submission.fields || {}).map(([key, value]) => `<div><dt>${esc(titleCase(key.replaceAll("_", " ")))}</dt><dd>${esc(value == null ? "—" : String(value))}</dd></div>`).join("") || "<div><dt>Fields</dt><dd>None recorded</dd></div>"}</dl>
         </div>`).join("")}</details>` : ""}
       <div data-dec-review><p class="fine">Checking the evidence review…</p></div>
-      ${evaluation ? `<p class="fine">Evaluation ${esc(evaluation.evaluation_id)} · ${esc(evaluation.status)} · calculation receipt ${esc(evaluation.calc_receipt_id || "—")}</p>` : ""}
       <dl class="dec__facts dec__facts--prov">
-        <div><dt>Closing Disclosure</dt><dd>rev ${esc(loan.snapshot?.disclosures?.cd?.revision ?? "—")} · <span class="mono">${esc(loan.snapshot?.disclosures?.cd?.source_artifact_id || "no upload recorded")}</span>
-          ${loan.snapshot?.disclosures?.cd?.source_sha256 ? `<span class="mono fine">sha256 ${esc(loan.snapshot.disclosures.cd.source_sha256.slice(0, 16))}…</span>` : ""}</dd></div>
+        <div><dt>Closing Disclosure</dt><dd>rev ${esc(cd?.revision ?? "—")}${cd?.source_artifact_id ? "" : " · no upload recorded"}</dd></div>
         <div><dt>Loan Estimate</dt><dd>rev ${esc(loan.snapshot?.disclosures?.le?.revision ?? "—")} · case baseline</dd></div>
-        <div><dt>Proposal evaluation</dt><dd class="mono">${esc(proposal.evaluation_id || "—")}${proposal.evaluation_id && evaluation && proposal.evaluation_id !== evaluation.evaluation_id ? ` <span class="chg-mark chg-mark--changed">not the latest</span>` : ""}</dd></div>
       </dl>
+      ${proposal.evaluation_id && evaluation && proposal.evaluation_id !== evaluation.evaluation_id ? `<p class="fine"><span class="chg-mark chg-mark--changed">The proposal's evaluation is not the latest</span></p>` : ""}
       <p><a class="linkish" href="#/loans/${esc(loan.loan_id)}">Open the full case examination →</a></p>
     </section>`;
 
@@ -259,8 +276,8 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
       <dl class="dec__facts">
         <div><dt>Proposal version</dt><dd>v${esc(proposal.expected_version)}</dd></div>
         <div><dt>Case version now</dt><dd${stale ? ' class="num--bad"' : ""}>v${esc(loan.version)}</dd></div>
-        <div><dt>Intent expires</dt><dd>${esc(proposal.intent?.expires_at ? dateTime(proposal.intent.expires_at) : "—")}</dd></div>
-        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposal.intent?.proposed_by, "Another account", actorNames))} <span class="mono fine">${esc(String(proposal.intent?.proposed_by || "—").replace("principal:", "").slice(0, 20))}</span></dd></div>
+        <div><dt>Decide by</dt><dd>${esc(expires ? new Date(expires).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }) : "—")}</dd></div>
+        <div><dt>Proposed by</dt><dd>${esc(mine ? "You" : actorName(proposedBy, "Another account", actorNames))}</dd></div>
       </dl>
       ${eligible ? notice("Eligible for your decision", "<p>The server lists this proposal as eligible for your decision.</p>", "ok")
         : notice("Decision unavailable", `<p>${esc(blockerMessage)}</p>`, "warn")}
@@ -281,9 +298,8 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
   </section>`;
 
   const controls = `<div class="dec__controls">
-    <button class="btn btn--primary" type="button" data-approve ${eligible ? "" : "disabled"}>${ready ? "Confirm readiness" : "Approve correction"}</button>
+    <button class="btn btn--primary" type="button" data-approve ${eligible ? "" : "disabled"}>${ready ? "Confirm readiness" : "Approve proposal"}</button>
     <button class="btn btn--danger" type="button" data-reject ${eligible ? "" : "disabled"}>Reject proposal</button>
-    <span class="fine">Both call the server's decision endpoint with this proposal's intent hash and expected version.</span>
   </div>`;
 
   return `<article class="dec${ledger ? " dec--l" : ""}">
@@ -302,7 +318,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
       <div><span>Finance-charge understatement</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor))}</strong></div>
       <div><span>APR disclosed / computed</span><strong class="num">${esc(percent(apr.original_pct))} / ${esc(percent(apr.computed_pct))}</strong></div>
     </div>
-    <p class="dec__brief-note">The proposal is reviewed against evaluation ${esc(evaluation?.evaluation_id || "—")} and version v${esc(loan.version)}. Only the server's figures are shown.</p>
+    <p class="dec__brief-note">The proposal is reviewed against version v${esc(loan.version)}. Only the server's figures are shown.</p>
 
     <div class="dec__body">
       <section class="dec__block dec__block--wide">
@@ -312,6 +328,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
             <td data-label="Current" class="num">${esc(change.before)}</td>
             <td data-label="Proposed" class="num dec__after">${esc(change.after)}</td></tr>`).join("")}</tbody></table>`
           : `<p class="quiet">This proposal contains no financial operation. It asks for readiness confirmation only.</p>`)}
+        ${stale || ops.some((op) => op.op === "set_fee_amount") ? "" : creditNote(proposal, findings, amounts.trid_cure_minor)}
         ${excess > 0 ? notice("Check the credit", `<p>This credit is ${esc(plainMoney(excess))} more than the ${esc(plainMoney(amounts.trid_cure_minor))} required.</p>`, "warn") : ""}
       </section>
       ${evidence}
@@ -324,8 +341,14 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
     <details class="tech"><summary>Technical receipt</summary>
       <dl><dt>Intent hash</dt><dd class="mono">${esc(proposal.intent_hash || "—")}</dd>
         <dt>Expected state digest</dt><dd class="mono">${esc(proposal.expected_state_digest || "—")}</dd>
-        <dt>Evaluation</dt><dd class="mono">${esc(proposal.evaluation_id || "—")}</dd>
+        <dt>Proposal evaluation</dt><dd class="mono">${esc(proposal.evaluation_id || "—")}</dd>
+        ${evaluation ? `<dt>Current evaluation</dt><dd class="mono">${esc(evaluation.evaluation_id)} · ${esc(evaluation.status)}</dd>
+        <dt>Calculation receipt</dt><dd class="mono">${esc(evaluation.calc_receipt_id || "—")}</dd>` : ""}
+        <dt>Closing Disclosure upload</dt><dd class="mono">${esc(cd?.source_artifact_id || "no upload recorded")}</dd>
+        ${cd?.source_sha256 ? `<dt>Upload sha256</dt><dd class="mono">${esc(cd.source_sha256)}</dd>` : ""}
+        <dt>Proposed by</dt><dd class="mono">${esc(proposedBy || "—")}</dd>
         <dt>Operations</dt><dd><pre>${esc(JSON.stringify(proposal.intent?.ops || [], null, 2))}</pre></dd></dl>
+      <p class="fine">Approve and reject both call the server's decision endpoint with this proposal's intent hash and expected version (v${esc(proposal.expected_version)}).</p>
     </details>
   </article>`;
 }
@@ -384,7 +407,7 @@ function wireDecision(proposal, { loan }) {
 
   document.querySelector("[data-approve]")?.addEventListener("click", () => {
     sheet({
-      title: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness?" : "Approve this correction?",
+      title: proposal.action_type === "READY_FOR_EXTERNAL_REVIEW" ? "Confirm readiness?" : "Approve this proposal?",
       body: `<p>${proposal.action_type === "READY_FOR_EXTERNAL_REVIEW"
         ? "This confirms the file may move to external review. It does not release funds."
         : "The server will apply the proposal's operations and advance the case version. This cannot be undone; a further correction would need its own proposal."}</p>

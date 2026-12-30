@@ -115,8 +115,8 @@ function askCard(partner, answer, caseRef = null) {
   const title = el("h3", "", `Contact ${partner.name}?`);
   title.id = "partner-ask";
   const question = isSampleCase(caseRef)
-    ? el("p", "", "Sent: ", el("code", "", caseRef), " only (a made-up sample case reference; nothing else). Question: which fields can you send as evidence, and what is your simulated note for ", el("code", "", caseRef), "?")
-    : el("p", "", "Question: which fields can you send as evidence? Nothing from any case is sent.");
+    ? el("p", "", "Sent: ", el("code", "", caseRef), " only (a made-up sample case reference; nothing else). Asking which documents ", partner.name, " can send, and what its made-up file says about ", el("code", "", caseRef), ".")
+    : el("p", "", "Asking which documents ", partner.name, " can send. Nothing from any case is sent.");
   const card = el("div", "partner-card", title,
     el("p", "", "This opens another company's site: ", el("code", "", partner.host), " (simulated)."),
     question,

@@ -6,11 +6,13 @@ import test from "node:test";
 
 import {
   checkFigures,
+  claimsBuyerOwes,
   claimsDecision,
   figuresIn,
   figureText,
   hasApprovedDecision,
   rememberFigures,
+  watchFigures,
 } from "../../frontend/agent/figures.js";
 
 const READ = {
@@ -245,4 +247,115 @@ test("flat bill-check results are remembered so computed refunds and 10% limits 
   const emptyLedger = new Map();
   rememberFigures(emptyLedger, { data: null, owed_minor: 15000 });
   assert.equal(emptyLedger.size, 0);
+});
+
+// $615 and $495 are both owed here, so only the wording can keep a sentence quiet.
+const OWED = new Map();
+rememberFigures(OWED, { case_ref: "A", data: { trid_cure_minor: 61500, fees: { processing_minor: 49500 } } });
+rememberFigures(OWED, { owed_minor: 49500 });
+
+test("claimsBuyerOwes flags an answer that makes the buyer the payer", () => {
+  for (const sentence of [
+    "You owe the lender $615.00",
+    "You owe the lender $615.00.",
+    "The buyer owes $615",
+    "the borrower must pay the lender $615.00",
+    "you need to pay an extra $615 to the lender",
+    "$615.00 is owed by the buyer to the lender",
+    "You still owe **$615.00**.",
+    "You owe the lender a $615.00 tolerance cure.",
+    "The borrower must pay the lender $615 before closing.",
+    "You owe $495.",
+    "You owe the lender $615 because the fees rose above the limit.",
+    "The buyer owes the lender $615.00 due to a new processing fee.",
+    "You owe the lender $615 for the tolerance cure.",
+  ]) {
+    assert.equal(claimsBuyerOwes(sentence, OWED), true, sentence);
+  }
+});
+
+test("claimsBuyerOwes stays silent on the right direction, doubt, questions and ordinary costs", () => {
+  for (const sentence of [
+    "The lender owes the buyer $615.",
+    "$615 is owed to you.",
+    "You are owed $615.",
+    "You do not owe $615.",
+    "You don't owe the lender $615.",
+    "The buyer does not owe the lender $615.",
+    "Do you owe the lender $615?",
+    "You were charged $615 more than allowed.",
+    "You paid $615 too much.",
+    "If the fee stands, you owe the lender $615.",
+    "You owe the lender $615 if the fee stands.",
+    "The buyer pays a processing fee of $495.",
+    "You must pay the lender $495 for the appraisal.",
+    "You owe $495 in closing costs.",
+    "You need to pay $495 to the title company.",
+    "This is how much the lender must pay you: $615.",
+    "The lender that overcharged the buyer owes $615.",
+    "It is wrong to say you owe the lender $615.",
+    "It is a myth that you owe the lender $615.",
+    "It cannot be that you owe the lender $615.",
+    "I said earlier that you owe the lender $615, which was a mistake.",
+    "My earlier answer incorrectly said you owe the lender $615.",
+    "You must pay the lender $495 (processing fee).",
+    "You must pay the lender $495, the appraisal fee.",
+    "For the processing fee, you owe the lender $495.",
+    "Processing fee: you must pay the lender $495.",
+    "Some people think you owe the lender $615.",
+    "You owe $0 and the lender owes you $615.",
+    "You owe the lender $2,000 after the $615 credit.",
+    "$615 is owed by the lender to the buyer.",
+  ]) {
+    assert.equal(claimsBuyerOwes(sentence, OWED), false, sentence);
+  }
+});
+
+test("claimsBuyerOwes needs an amount the records say the lender owes", () => {
+  const records = (data) => {
+    const map = new Map();
+    rememberFigures(map, { case_ref: "A", data });
+    return map;
+  };
+  assert.equal(claimsBuyerOwes("You owe the lender $615.", new Map()), false);
+  assert.equal(claimsBuyerOwes("You owe the lender $615.", records({ processing_minor: 61500 })), false);
+  assert.equal(claimsBuyerOwes("You owe the lender $0.", records({ owed_minor: 0 })), false);
+  assert.equal(claimsBuyerOwes("You owe the lender $615.", records({ required_cure_minor: 61540 })), true);
+  assert.equal(claimsBuyerOwes("You owe the lender $615.", records({ trid_cure_shortfall_minor: 61540, fee_minor: 61500 })), false);
+  assert.equal(claimsBuyerOwes("You owe the lender $615.", records({ trid_cure_shortfall_minor: 61540, fee_minor: 61510 })), false);
+});
+
+test("the payer warning shows under an answer, only after this page's own record and not after a reset", async () => {
+  const made = [];
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+
+  let origin = "https://page.test";
+  const engine = {
+    actions: { execute: async () => [{ status: "succeeded", result: { owed_minor: 61500 } }] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  watchFigures(engine, "https://page.test", { querySelectorAll: () => [] });
+  const answer = async () => {
+    await engine.runTurn();
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: "You owe the lender $615.00" }],
+      after: (line) => made.push(line),
+    }] }]);
+    return made.at(-1).children.map((child) => child.textContent).join(" ");
+  };
+  const read = () => engine.actions.execute([{ entry: { base: origin } }]);
+
+  await read();
+  assert.match(await answer(), /payer the wrong way round/);
+  assert.equal(made.at(-1).className, "figure-check figure-check--warn");
+  engine.resetHistory();
+  assert.doesNotMatch(await answer(), /payer/);
+  origin = "https://partner.test";
+  await read();
+  assert.doesNotMatch(await answer(), /payer/);
 });
