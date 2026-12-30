@@ -52,9 +52,9 @@ def test_prefill_matches_keys_not_positions_and_never_checks_or_stores(env, monk
     assert "PRIVATE" not in result.text and "disclosed" not in result.text
     lines = result.json()["lines"]
     assert len(lines) == 8
-    assert {"name": "Processing fee (new on CD)", "estimate": "", "final": "495.00", "kind": ""} in lines
+    assert {"name": "Processing fee (new on CD)", "estimate": "", "final": "495.00", "kind": "lender"} in lines
     assert {"name": "Title – settlement agent fee", "estimate": "900.00", "final": "1080.00", "kind": ""} in lines
-    assert {"name": "Underwriting fee", "estimate": "1150.68", "final": "1150.68", "kind": ""} in lines
+    assert {"name": "Underwriting fee", "estimate": "1150.68", "final": "1150.68", "kind": "lender"} in lines
 
 
 def test_one_sided_fees_zero_cents_and_known_payers(env):
@@ -63,7 +63,7 @@ def test_one_sided_fees_zero_cents_and_known_payers(env):
     cd = pdf("closing_disclosure", fees=[dict(fee_key="new", label="New fee", amount_minor=1, section="C"),
                                          dict(fee_key="other", label="Other", payer="LENDER")])
     assert upload(env, le, cd).json()["lines"] == [
-        {"name": "Old fee", "estimate": "0.00", "final": "", "kind": ""},
+        {"name": "Old fee", "estimate": "0.00", "final": "", "kind": "lender"},
         {"name": "New fee", "estimate": "", "final": "0.01", "kind": ""},
     ]
 
@@ -74,8 +74,13 @@ def test_standard_pdfs_pair_unique_section_names_and_abstain_on_unclear_amounts(
     lines = response.json()["lines"]
     assert {"name": "Credit Report Fee", "estimate": "30.00", "final": "29.80", "kind": "no_shop"} in lines
     assert {"name": "Title – Settlement Agent Fee", "estimate": "502.00", "final": "500.00", "kind": ""} in lines
-    assert any(row["name"].startswith("Home Inspection Fee") and row["final"] is None for row in lines)
-    assert len([row for row in lines if row["name"].startswith("Real Estate Commission")]) == 2
+    # Only the buyer's column: what the seller or anyone else paid is not the buyer's to claim back.
+    assert any(row["name"].startswith("Home Inspection Fee") and row["final"] == "750.00" for row in lines)
+    assert not any(row["name"].startswith(("Real Estate Commission", "Transfer Tax", "Home Warranty")) for row in lines)
+    assert {"name": "Appraisal Fee", "estimate": "405.00", "final": "", "kind": "no_shop"} in lines  # paid by others
+    # One fee under the two forms' own words for it, and the amount from the column, not the two it is made of.
+    assert {"name": "Title – Lender’s Title Policy", "estimate": "535.00", "final": "500.00", "kind": ""} in lines
+    assert {"name": "Recording Fees and Other Taxes", "estimate": "85.00", "final": "85.00", "kind": ""} in lines
     assert not any(row["name"] == "Aggregate Adjustment" for row in lines)
     assert "123456789" not in response.text and "borrower" not in response.text
 

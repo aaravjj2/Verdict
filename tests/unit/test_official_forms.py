@@ -67,6 +67,20 @@ def test_fees_with_the_same_name_are_not_mixed_up():
     assert amounts(doc(("Copy", 100), ("Copy", 100)), doc(("Copy", 100))) == [[], [("Copy · Amount", 100)], []]
 
 
+def test_the_buyer_column_adds_up_to_the_forms_own_totals():
+    fees = read("cd_fixed_rate_sample")["document"]["fees"]
+    # The escrow adjustment has no column of its own; it takes the last cent off.
+    assert sum(f["amount_minor"] for f in fees if f["payer"] == "BORROWER") == 469405 + 501805 + 1
+    assert {f["payer"] for f in fees if f["label"].startswith("Real Estate Commission")} == {"SELLER"}
+
+
+def test_a_form_whose_totals_do_not_add_up_is_left_cautious():
+    fees = [{"section": "A", "label": "Fee", "amount_minor": 100, "page": 1, "line": "Fee $1.00", "payer": None}]
+    pages = [["D. TOTAL LOAN COSTS (Borrower-Paid) $9.00", "I. TOTAL OTHER COSTS (Borrower-Paid) $0.00"]]
+    reader._assign_payers(fees, pages, {1: [[("SELLER", "$1.00")]]})
+    assert fees[0]["payer"] is None and fees[0]["amount_minor"] == 100
+
+
 def test_cash_paid_to_the_borrower_is_negative():
     assert read("le_refinance_sample")["flat"]["/estimated_cash_to_close_minor"] == -2490100
     assert read("cd_refinance_sample")["flat"]["/cash_to_close_minor"] == -2967743
