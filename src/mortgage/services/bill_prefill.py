@@ -53,7 +53,8 @@ def _kind(le, cd):
         return ""
     if section == "A":  # origination charges are the lender's own
         return "lender"
-    if section == "H":  # by definition not required by the lender
+    # Section H can hold a fee the lender did require, so only the form's own "(optional)" says it is not.
+    if section == "H" and "(optional)" in (le or cd)["label"].lower():
         return "optional"
     # CD section B says "did not shop". Only the estimate says "could not shop".
     if section == "B" and le:
