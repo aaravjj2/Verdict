@@ -62,7 +62,7 @@ function consentCard(args, answer) {
   const title = el("h3", "", "Send these fees to Verdict?");
   title.id = "fees-ask";
   const sent = el("ul", "sent", ...args.lines.map((line, i) => el("li", "",
-    `${line.name} (${FEES[i].label}, sent as "${line.kind}"): estimate ${line.estimate}, final ${line.final}`)));
+    `${line.name} (${FEES[i].label}, sent as "${line.kind}"): estimate $${line.estimate}, final $${line.final}`)));
   const node = card(title,
     el("p", "", "This opens another company's site: ", el("code", "", LENDER.host), "."),
     el("p", "", "Exactly this is sent. The fees and amounts are made up; nothing about you is sent."),

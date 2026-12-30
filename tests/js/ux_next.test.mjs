@@ -23,7 +23,7 @@ test("the hand-over to the chat says what stays, what is read and what the model
   assert.match(note, /Forget my bill/);
   assert.match(note, /server/i);
   assert.match(note, /AI (model|provider)/i);
-  assert.match(note, /not your fee names/i);
+  assert.match(note, /fee names and letter are not sent/i);
   assert.doesNotMatch(html, /Nothing saved<\/p>/, "say where nothing is saved");
 });
 

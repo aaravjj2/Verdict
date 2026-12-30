@@ -64,7 +64,7 @@ test("declining contacts nobody; allowing sends what the card showed, once", asy
   const card = p.result.text;
   await p.press("Allow once");
   assert.deepEqual(calls, [["check_closing_bill", billArguments(finals()).args]]);
-  for (const line of calls[0][1].lines) assert.ok(card.includes(`estimate ${line.estimate}, final ${line.final}`), line.name);
+  for (const line of calls[0][1].lines) assert.ok(card.includes(`estimate $${line.estimate}, final $${line.final}`), line.name);
   assert.match(p.result.text, /From Verdict\..*One reason\..*only sent the fees/);
 });
 

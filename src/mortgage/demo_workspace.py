@@ -113,7 +113,7 @@ def current_cases(db: Database, workspace: dict[str, Any]) -> dict[str, Any]:
         tasks = page_rows(conn, """SELECT task_id, loan_id, state, expires_at FROM task
             WHERE tenant_id = :t AND task_id IN :ids""", tenant, [c["task_id"] for c in workspace["cases"] if c.get("task_id")])
     now = clock.iso()
-    labels = {"HELD": "Needs correction", "COLLECTING": "Collecting documents", "EVALUATING": "Under review",
+    labels = {"HELD": "On hold", "COLLECTING": "Collecting documents", "EVALUATING": "Under review",
               "REVIEW_READY": "Ready for independent confirmation", "READY_FOR_EXTERNAL_REVIEW": "Ready for external review"}
     for case in workspace["cases"]:
         case.pop("story", None)
@@ -301,7 +301,7 @@ def _propose_correction(closer: Browser, loan_id: str) -> dict[str, Any]:
     return closer.call("POST", f"/v1/loans/{loan_id}/proposals", {
         "action_type": "CORRECTION", "expected_version": preview["expected_version"],
         "evaluation_id": preview["evaluation_id"], "ops": preview["suggested_ops"],
-        "reason": "Zero-tolerance cure credit per reconciliation"})
+        "reason": "Credit the buyer for the fees above the federal limits"})
 
 
 def renew_lapsed_correction(base: str, origin: str, manifest: dict[str, Any],

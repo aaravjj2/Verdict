@@ -235,7 +235,7 @@ def test_one_command_demo_seeds_four_blocked_cases_through_the_api(tmp_path):
         assert workspace.get("status") == "ready", (workspace.get("error"), log_path.read_text(errors="replace")[-3000:])
         assert [c["stage"] for c in workspace["cases"]] == ["examine", "evidence", "approval", "intake"]
         assert [c["title"] for c in workspace["cases"]] == [
-            "Needs correction · v2", "Binder requested · v2", "Awaiting independent approval · v3", "Collecting documents · v1"]
+            "On hold · v2", "Binder requested · v2", "Awaiting independent approval · v3", "Collecting documents · v1"]
 
         jar = http.cookiejar.CookieJar()
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))

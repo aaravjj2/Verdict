@@ -86,8 +86,8 @@ The warning about unsupported amounts is also a small library on its own: [`pack
   server's exact arithmetic, not by a model. After each answer the page looks up the amounts
   written in digits in the records the chat has read, and warns the visitor about any that is not there.
 
-**Not done yet:** a real AI model has only been tried through a free service, and the 3D introduction has not been seen
-in Firefox or on a real graphics card. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
+**Not done yet:** three real AI models have answered in the chat, but none through Cognizant's hosted service (Otari). The
+3D introduction has not been seen in Firefox or on a real graphics card. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
 
 ## Two rules built into the code
 
@@ -144,6 +144,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | Path | Serves |
 | --- | --- |
 | `/` | Main page: opens with a 9-second film of the closing package (`media/film/`), then a live check of one sample case |
+| `/check/` | A buyer's own closing bill checked against the estimate; no account, no AI model, nothing saved |
 | `/intro3d/` | The 90-second 3D introduction |
 | `/signin.html` | Sign in, or accept a single-use invitation |
 | `/app.html` | The closing workspace (Overview, Loans, Tasks, Activity) |
@@ -163,7 +164,7 @@ Details, expected output and troubleshooting: [QUICKSTART.md](QUICKSTART.md).
 | `src/mortgage/worker/` | Leased durable jobs, outbox delivery, expiry and session sweeps, heartbeat, graceful shutdown. |
 | `src/mortgage/config.py` | Deployment configuration validation and the browser security policy. |
 | `db/migrations/` | 0001–0024, portable schema with dialect-specific immutability triggers. |
-| `frontend/` | The product: landing, dossier, sign-in, workspace, `lib/`, `shared/ws/`, fonts, film. |
+| `frontend/` | The product: landing, bill check, sign-in, workspace, `lib/`, `shared/ws/`, fonts, film. |
 | `frontend/agent/` | Public read-only synthetic agent site (`/agent/`): manifest, resolved network, read-only site actions, unchanged pinned Cognizant runtime copy. |
 | `fixtures/` | Rule pack `demo-fixed-v1`, identities, scenario loans and artifacts, expected values. |
 | `tools/` | Launcher, provisioning, OpenAPI export and the acceptance drivers. |
@@ -176,17 +177,7 @@ Latest full run, 2026-12-26 (Linux, SQLite and PostgreSQL 16): the full Python s
 tests that need PostgreSQL are skipped on SQLite. On 2026-12-25, from a clean copy,
 the setup steps in QUICKSTART and the three browser drivers below passed too. Cognizant's site checker passed on
 `/agent/` and both partner sites, with its real-model request skipped because there was no key.
-The table below is the earlier release run, kept with its recorded evidence.
-
-| Gate | Result |
-| --- | --- |
-| Acceptance driver (`tools/verify_release.py`) | 16/16 steps, including restart recovery — `evidence/release/release-acceptance.json` |
-| Test suite (`uv run pytest`) | 389 passed, 1 skipped (creating a directory symlink needs a Windows privilege this account does not hold) |
-| OpenAPI (`tools/export_openapi.py --check`) | exports match the application in both modes |
-| Migrations (`tools/migration_check.py`) | 0015 and 0016 apply once to a 0014 database, re-open is a no-op, rows preserved |
-| Workspace journey driver (`tools/verify_workspace_integration.py`) | passed: disclosure applied, findings and cure, scoped counterparty, proposed and independently approved correction, audit verified, refused-upload recovery, four viewports, restart persistence — `evidence/integration/` |
-| Edge-case driver (`tools/verify_edge_cases.py`) | passed: evidence-only artifact then refusal, stale proposal invalidated and refused, receipt in a fresh browser, revoked code replay, live delivery, disconnect and recovery — `evidence/edge-cases/` |
-| Clean install (`uv sync --locked` in an extracted copy of the release archive) | unit tests green; the launcher answered `/healthz`, `/readyz`, `/healthz/worker`, `/`, `/signin.html` and `/dossier/` with `200` |
+An earlier release run is kept, with its recorded evidence, in [evidence/release](evidence/release/).
 
 What was not verified, and what the platform hand-off still needs, is in
 [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
@@ -196,7 +187,7 @@ What was not verified, and what the platform hand-off still needs, is in
 * [QUICKSTART.md](QUICKSTART.md) — provision, run, sign in, reset, hosted coding environments
 * [ARCHITECTURE.md](ARCHITECTURE.md) — process model, data model, authority, audit chain
 * [PORTABILITY.md](PORTABILITY.md) — configuration, origins, storage, deployment options
-* [AGENTPLACE-HANDOFF.md](AGENTPLACE-HANDOFF.md) — what the receiving platform needs to know
+* [AGENTPLACE-HANDOFF.md](AGENTPLACE-HANDOFF.md) — notes for whoever hosts Verdict: settings, processes and what is left to set up
 * [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) — verified vs. unverified, in plain terms
 * [docs/ENTRY.md](docs/ENTRY.md) — draft text for the competition entry
 * [ATTRIBUTION.md](ATTRIBUTION.md) — provenance of every part of this tree

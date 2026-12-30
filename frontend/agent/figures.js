@@ -177,6 +177,52 @@ export function claimsDecision(answer, approved = false) {
     }));
 }
 
+// In Verdict's results these are always owed by the lender to the buyer, never the other way.
+const OWED_NAMES = ["trid_cure_minor", "required_cure_minor", "trid_cure_shortfall_minor", "owed_minor"].map(nameOf);
+
+// Only whole phrases in which the buyer is plainly the payer, ending there: a longer sentence may be about a fee.
+const BUYER = "(?:you|(?:the\\s+)?(?:buyer|borrower))";
+const LENDER = "(?:the|your)\\s+lender";
+const AMOUNT = "(?:(?:an?|the|this|that)\\s+)?(?:(?:extra|additional|another|total)\\s+(?:of\\s+)?)?"
+  + "(?:(?:tolerance\\s+)?(?:cure|refund|credit)\\s+of\\s+)?(?:US)?\\$\\s?\\d[\\d,]*(?:\\.\\d+)?(?:\\s+(?:tolerance\\s+)?(?:cure|refund|credit))?";
+const REASON = "(?:because|since|due\\s+to|as\\s+a\\s+result)\\b";
+const END = `(?=(?:\\s+(?:at|before)\\s+closing)?(?:\\s+(?:for|as|in)\\s+(?:the\\s+|an?\\s+)?(?:tolerance\\s+)?(?:cure|refund|credit))?\\s*(?:$|[;:(—]|[.,!](?!\\d)|${REASON}))`;
+const MUST_PAY = "(?:must|needs?\\s+to|has\\s+to|have\\s+to|(?:is|are)\\s+required\\s+to)\\s+(?:(?:still|now|also)\\s+)?(?:pay|repay)(?:\\s+back)?";
+const BUYER_OWES = [
+  `\\b${BUYER}\\s+(?:(?:will|do|does|still|now|also)\\s+)*owes?\\s+(?:${LENDER}\\s+)?${AMOUNT}(?:\\s+to\\s+${LENDER})?${END}`,
+  `\\b${BUYER}\\s+${MUST_PAY}\\s+(?:${LENDER}\\s+${AMOUNT}|${AMOUNT}\\s+to\\s+${LENDER})${END}`,
+  `${AMOUNT}\\s+(?:is|are)\\s+(?:(?:still|now)\\s+)?owed\\s+by\\s+${BUYER}(?:\\s+to\\s+${LENDER})?${END}`,
+].map((source) => new RegExp(source, "i"));
+const DOUBT = /\b(?:no|not|never|nothing|nobody|neither|nor|cannot|without|if|when|once|until|unless|whether|would|could|should|may|might|how much|what|\w+n['’]t)\b/i;
+const CORRECTED = /\b(?:wrong|false|incorrect|incorrectly|myth|mistake|mistaken|mistakenly|error|thinks?|said|says|saying|claims?|claimed|believes?|suggests?|earlier|sorry|instead|rather than|owed to|you are owed|lender owes)\b/i;
+
+// The same sum can also be a real cost, such as a lender fee that is being refunded.
+const COST = /\b(?:fees?|charges?|costs?|tax(?:es)?|premium|insurance|appraisal|payments?|principal|interest|escrow|title|county|seller)\b/i;
+
+/** Whether an answer says the buyer owes the lender an amount that the records say the lender owes the buyer. */
+export function claimsBuyerOwes(answer, ledger) {
+  const owed = new Map();
+  const others = new Map();
+  for (const [figure, cases] of ledger) {
+    const isOwed = figure !== "usd:0" && [...cases.values()].some(({ names }) => OWED_NAMES.some((name) => names.has(name)));
+    (isOwed ? owed : others).set(figure, cases);
+  }
+  const isOwedAmount = (figure) => owed.has(figure)
+    || (!others.has(figure) && Boolean(roundedFrom(figure, owed)) && !roundedFrom(figure, others));
+  return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !/\?["'”’)]*$/.test(sentence.trim())
+    && !CORRECTED.test(sentence)
+    && BUYER_OWES.some((claim) => {
+      const match = claim.exec(sentence);
+      if (!match) return false;
+      const before = sentence.slice(0, match.index);
+      // "The lender that overcharged the buyer owes $615" is the right way round.
+      const after = sentence.slice(match.index + match[0].length);
+      return !/\blender\b/i.test(before) && !DOUBT.test(before + match[0]) && !/\b(?:if|unless|when|only)\b/i.test(after)
+        && !COST.test(before) && !COST.test(after.split(new RegExp(`\\b${REASON}`, "i"))[0])
+        && figuresIn(match[0]).some(isOwedAmount);
+    }));
+}
+
 /** Whether a tool result records a human-approved proposal or decision. */
 export function hasApprovedDecision(result) {
   let approved = false;
@@ -218,11 +264,11 @@ function element(name, className, text) {
   return node;
 }
 
-/** The line under an answer, or null when the answer has no figures and no unbacked decision claim. */
-function note({ found, asked, missing }, decision = false) {
+/** The line under an answer, or null when the answer has no figures and no unbacked claim. */
+function note({ found, asked, missing }, decision = false, wrongPayer = false) {
   const total = found.length + asked.length + missing.length;
   if (!total && !decision) return null;
-  const warn = missing.length > 0 || decision;
+  const warn = missing.length > 0 || decision || wrongPayer;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -233,6 +279,10 @@ function note({ found, asked, missing }, decision = false) {
   }
   if (decision) {
     box.append(element("p", "", "Verdict's agent cannot approve or release anything. Only a person decides that, in the workspace."));
+  }
+  if (wrongPayer) {
+    box.append(element("p", "", "This answer may have the payer the wrong way round. "
+      + "In Verdict's records the lender owes the buyer this money, not the other way."));
   }
   const heading = missing.length ? "Where the other figures come from"
     : !found.length ? "The figures here come from your question, not from a record"
@@ -290,7 +340,7 @@ export function watchFigures(engine, pageOrigin, messages) {
       const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
-      const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved));
+      const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved), claimsBuyerOwes(answer, ledger));
       if (line) {
         bubble.after(line);
         messages.scrollTop = messages.scrollHeight;

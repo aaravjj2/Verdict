@@ -143,7 +143,7 @@ test("Allow once and Decline move keyboard focus to the status line after settin
       const card = result.children[0];
       assert.equal(document.activeElement, card);
       assert.equal(card.children[1].children[0].textContent, "localhost:8082");
-      assert.match(card.children[2].textContent, /which fields.*Nothing from any case is sent/);
+      assert.match(card.children[2].textContent, /which documents.*Nothing from any case is sent/);
       const actions = card.children.find((c) => c.className === "partner-actions");
       assert.deepEqual(actions.children.map((button) => button.textContent), ["Allow once", "Decline"]);
       events.length = 0;

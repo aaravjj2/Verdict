@@ -636,7 +636,8 @@ h1 {
 }
 @media (max-width: 480px) {
   .partner-flow { grid-template-columns: minmax(0, 1fr); }
-  .partner-flow [aria-hidden] { display: none; }
+  .partner-flow > :not(#partner-buttons) { display: none; }
+  #partner-buttons button { min-height: 44px; }
 }
 .partner-flow [aria-hidden] { color: var(--brass); font-size: 18px; }
 #partner-buttons { display: grid; gap: 6px; min-width: 0; }
