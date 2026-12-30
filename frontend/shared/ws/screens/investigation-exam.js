@@ -3,22 +3,12 @@
  * examination composition. The screen owns state, routing and event wiring. */
 import {
   badge, canDecide, comp, esc, feeRows, findingHeadline, understated, percent, plainMoney,
-  plural, relatedTask, roleName, signedMoney, shortDate, titleCase, toneFor,
+  plural, relatedTask, roleName, ruleTitle, signedMoney, shortDate, titleCase, toneFor,
 } from "../core.js";
 import { actionLabel, taskName } from "../presentation.js";
 import { headerRequestControl, nextActionView } from "../guidance.js";
 
-const RULE_TITLE = {
-  TRID_ZERO: "Zero-tolerance fees",
-  TRID_TEN: "Ten-percent cumulative tolerance",
-  TRID_CURE: "Total tolerance cure",
-  APR_REGULAR: "APR accuracy",
-  FINANCE_CHARGE: "Finance charge",
-  HAZARD_INSURANCE: "Hazard insurance",
-  DTI_SENSITIVITY: "Debt-to-income sensitivity",
-};
-
-export const ruleTitle = (rule) => RULE_TITLE[rule] || titleCase(String(rule || "Finding").replace(/_/g, " "));
+export { ruleTitle };
 
 /* Which comparison the center pane shows: the selected finding's own lines, or every fee on both
  * documents. The reader's choice survives live repaints and finding changes. */

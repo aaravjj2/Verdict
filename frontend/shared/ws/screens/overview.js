@@ -10,7 +10,7 @@ import {
   api, store, comp, esc, me, role, isAdmin, canCreateLoan, canDecide, can, canLoans,
   money, plainMoney, signedMoney, shortDate, dateTime, ago, titleCase, readinessLabel,
   badge, statusBadge, toneFor, paint, skeleton, errorNotice, wireRetry, plural,
-  findingHeadline, optional, roleName, actorName, showing,
+  findingHeadline, optional, roleName, ruleTitle, actorName, showing,
 } from "../core.js";
 
 import { comparePriority } from "./portfolio.js";
@@ -377,7 +377,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
           ${!evaluation?.evaluation_id ? `<p class="i-focus__clear">No reconciliation exists yet. Upload the Closing Disclosure to evaluate this version.</p>` : blockingFindings.length ? `<div class="i-focus__findings">
             <p class="panel__k">What is holding it</p>
             ${blockingFindings.map((finding) => `<a href="#/loans/${esc(focusLoan.loan_id)}/examine/${esc(finding.finding_id)}" class="i-mini">
-              <span class="mono">${esc(finding.rule_id)}</span>
+              <span class="fine">${esc(ruleTitle(finding.rule_id))}</span>
               <span>${esc(findingHeadline(finding, focusLoan))}</span>
               ${finding.amount_minor != null ? `<b class="num">${esc(signedMoney(finding.amount_minor))}</b>` : ""}</a>`).join("")}
           </div>` : `<p class="i-focus__clear">${esc(focusLoan.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "All blocking findings are cleared. The case awaits external review, not funding." : "No blocking finding remains on this version.")}</p>`}
@@ -465,7 +465,7 @@ function ledgerOverview({ dashboard, loans, queue, focus, focusDetail, cure, fin
         ${focusLoan && focusFindings.length ? `<div class="l-brief">
           <p class="panel__k">What the lead case shows</p>
           ${focusFindings.slice(0, 2).map((finding) => `<a class="l-brief__row" href="#/loans/${esc(focusLoan.loan_id)}/examine">
-            <span class="mono">${esc(finding.rule_id)}</span>
+            <span class="fine">${esc(ruleTitle(finding.rule_id))}</span>
             <span>${esc(findingHeadline(finding, focusLoan))}</span>
             <b class="num">${esc(signedMoney(finding.amount_minor))}</b></a>`).join("")}
           <p class="fine">Required cure ${esc(plainMoney(required))}; ${shortfall ? `shortfall ${esc(plainMoney(shortfall))}` : "the recorded credit covers it"}. External review is not funding.</p>

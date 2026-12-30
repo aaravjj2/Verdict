@@ -265,7 +265,7 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-function note({ found, asked, missing }, decision = false, wrongPayer = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false) {
   const total = found.length + asked.length + missing.length;
   if (!total && !decision) return null;
   const warn = missing.length > 0 || decision || wrongPayer;

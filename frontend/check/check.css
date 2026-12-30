@@ -11,6 +11,8 @@
 #pdfs button { justify-self: start; }
 .check details { margin: 12px 0; }
 .check details textarea { margin: 8px 0; }
+#need-count { margin: 0 0 4px; font-weight: 600; }
+.folded summary { min-height: 44px; padding: 12px 0; cursor: pointer; color: var(--brass-2); }
 .fee-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 8px 10px; align-items: end; border-top: 1px solid var(--hair); padding: 10px 0; }
 .fee-row input, .fee-row select { padding: 8px 10px; }
 .fee-row button { padding: 8px 12px; }
