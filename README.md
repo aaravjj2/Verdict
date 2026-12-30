@@ -1,8 +1,12 @@
 # Verdict
 
-Days before a home closing, the final bill can differ from the estimate the buyer was promised. Verdict finds the
-difference to the cent, holds the file, asks outsiders only for the evidence it needs, and lets a second person
-decide the correction. Agents explain. People decide.
+Days before a home closing, the final bill can cost more than the estimate the buyer was given. US federal rules limit
+how much many of those fees may rise. Verdict reads both forms, shows which limits were broken and what the lender
+should refund, and drafts the letter. On the lender's side it holds the file until a second person approves the
+correction. Code does the arithmetic, agents explain and people decide.
+
+**Have a minute?** [Check a bill](https://verdict-closing-1096516352309.us-east4.run.app/check/?sample=1) runs the
+sample at once: no account, key or AI model.
 
 **Try it:** <https://verdict-closing-1096516352309.us-east4.run.app> (Google Cloud Run); the
 agent site is <https://verdict-closing-1096516352309.us-east4.run.app/agent/>. The two simulated
@@ -18,7 +22,7 @@ workspace only, not on the public agent page. To see the public agent change, ru
 
 | The public agent's tools answer with live figures | A second person decides; no agent can |
 | --- | --- |
-| ![Guided check on the public agent page: a $615.00 credit, made up of $495.00 and $120.00](docs/images/public-agent.jpg) | ![The approver's screen with one correction waiting for an independent decision](docs/images/approval.jpg) |
+| ![Guided check on the public agent page: $615.00 still owed to the buyer and one correction waiting for a person](docs/images/public-agent.jpg) | ![The approver's screen with one correction waiting for an independent decision](docs/images/approval.jpg) |
 
 Verdict's public agent explains a case and can ask partner companies' own agents what they need, but it cannot
 change or approve anything.
@@ -48,7 +52,9 @@ Then, in about three minutes:
 3. **Another company.** On the same page, select **Ask Harborline Insurance** and allow it. The page reads what the
    insurer's own site publishes for agents and asks what it can send, again with no AI model. The insurer and the title
    company are simulated; the demo starts their sites for you, each at its own address. Open the insurer's site from the
-   answer and select **Ask Verdict what it needs**: now the insurer asks Verdict, and learns which cases wait for it.
+   answer and select **Ask Verdict what it needs**: now the insurer asks Verdict, and learns which cases wait for it. On the title
+   company's site, **Check it with Verdict** sends a made-up fee sheet to Verdict's own bill check and shows the answer.
+   Any other site can call the same check.
 4. **The human decision.** At <http://127.0.0.1:8100/signin.html>, enter as **Robin Approver** with one click
    and approve the waiting correction.
 5. **The proof.** Run the guided check on `SYN-DEMO-0003` again: the case is now `REVIEW_READY`, and the
