@@ -381,6 +381,18 @@ const UNCHECKED = { TRID_ZERO: "Fees that may not rise", TRID_TEN: "The ten-perc
 /** The finance-charge check can fail on either figure; only one of them is an understatement. */
 export const understated = (finding) => finding?.amount_minor > (finding?.inputs?.threshold_minor ?? 0);
 
+const RULE_TITLE = {
+  TRID_ZERO: "Zero-tolerance fees",
+  TRID_TEN: "Ten-percent cumulative tolerance",
+  TRID_CURE: "Total tolerance cure",
+  APR_REGULAR: "APR accuracy",
+  FINANCE_CHARGE: "Finance charge",
+  HAZARD_INSURANCE: "Hazard insurance",
+  DTI_SENSITIVITY: "Debt-to-income sensitivity",
+};
+
+export const ruleTitle = (rule) => RULE_TITLE[rule] || titleCase(String(rule || "Finding").replace(/_/g, " "));
+
 /** A plain-language line for a finding, built only from the server's own
  * per-fee lines. It never replaces the server summary, which stays available. */
 export function findingHeadline(finding, loan) {

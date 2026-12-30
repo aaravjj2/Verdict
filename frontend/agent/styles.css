@@ -129,7 +129,7 @@ h1 {
 .lede h1 { font-size: clamp(40px, 6vw, 68px); margin-bottom: 10px; }
 .lede .lede-copy { margin: 0; font-size: clamp(15px, 1.4vw, 16.5px); }
 #guided-link, #partners-link { margin-top: 6px; font-size: 14px; }
-#assistant, #guided, #partners { scroll-margin-top: 16px; }
+#assistant, #guided, #partners, #try-check { scroll-margin-top: 16px; }
 .overview { border-block: 1px solid var(--hair-2); }
 .overview summary { padding: 12px 0; cursor: pointer; color: var(--brass-2); }
 .overview[open] { padding-bottom: 16px; }
@@ -760,3 +760,12 @@ h1 {
 .private-bill p { flex-basis: 100%; margin: 0 0 2px; font-size: 14px; }
 .private-bill button { border: 1px solid var(--brass); background: var(--brass-2); color: var(--bg); padding: 10px 16px; font: 13px var(--mono); cursor: pointer; }
 .private-bill button.quiet { background: transparent; color: var(--ink); }
+
+/* Sample answers to try the figure check on (try-check.js). */
+#try-check .partner-actions button { min-height: 44px; }
+.try-check-field { margin: 12px 0; }
+#try-check-text { width: 100%; padding: 10px 12px; border: 1px solid var(--hair-2); background: var(--bg); color: var(--ink); font: inherit; resize: vertical; }
+#try-check button:focus-visible, #try-check-text:focus-visible { outline: 2px solid var(--brass-2); outline-offset: 2px; }
+#try-check-result { margin-top: 10px; min-width: 0; }
+#try-check-result .figure-check { max-width: 100%; margin: 0; }
+@media (max-width: 480px) { #try-check .partner-actions button { width: 100%; } }

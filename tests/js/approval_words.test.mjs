@@ -24,7 +24,7 @@ const answer = (path) => {
   if (path === "/v1/loans/l1") return { loan_id: "l1", version, latest_evaluation_id: "eval-new", allowed_actions: ["DECIDE_PROPOSAL"],
     snapshot: { disclosures: { cd: { revision: 2, source_artifact_id: "art-9", source_sha256: "ab".repeat(32) } } } };
   if (path.endsWith("/evaluations/eval-new") || path === "/v1/evaluations/eval-new") return { evaluation_id: "eval-new", status: "HELD", calc_receipt_id: "calc_5",
-    amounts: { trid_cure_minor: 70000 }, findings: [{ rule_id: "TRID_CURE", status: "FAIL", intermediates: { zero_tolerance_minor: 45000, ten_percent_excess_minor: 25000 } }] };
+    amounts: { trid_cure_minor: 70000 }, findings: [{ rule_id: "TRID_CURE", status: "FAIL", blocking: true, intermediates: { zero_tolerance_minor: 45000, ten_percent_excess_minor: 25000 } }] };
   return { items: [] };
 };
 globalThis.fetch = async (url) => {
@@ -58,6 +58,8 @@ test("internal ids sit in the technical receipt and the controls read plainly", 
     assert.ok(!main.includes(id), `${id} in the reading flow`);
     assert.ok(receipt.includes(id), `${id} missing from the receipt`);
   }
+  assert.match(main, />Total tolerance cure</);
+  assert.doesNotMatch(main, /TRID_CURE/);
   assert.match(main, /evaluation is not the latest/);
   assert.match(main, /<dt>Decide by<\/dt><dd>May \d+, .*[AP]M (?:[A-Z]{2,5}|GMT[+-][\d:]+)<\/dd>/);
   assert.match(main, />Approve proposal<\/button>/);

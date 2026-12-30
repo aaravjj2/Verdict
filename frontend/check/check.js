@@ -20,7 +20,6 @@ export function guessKind(name) {
   return "";
 }
 
-/** Short warning when a fee name settles the kind and the chosen kind disagrees. Never changes the choice. */
 /** A one-day calendar entry for the date a refund is due. ``deadline`` is YYYY-MM-DD. */
 export function refundReminder(deadline) {
   const day = (date) => date.toISOString().slice(0, 10).replaceAll("-", "");
@@ -33,6 +32,7 @@ export function refundReminder(deadline) {
     "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
 }
 
+/** Short warning when a fee name settles the kind and the chosen kind disagrees. Never changes the choice. */
 export function kindWarning(name, kind) {
   const guessed = guessKind(name);
   if (!guessed || !kind || guessed === kind) return "";
@@ -124,13 +124,48 @@ function start() {
       input.dataset.review = "";
       input.placeholder = "Type it";
     }
-    remove.addEventListener("click", () => { row.remove(); $("add").focus(); });
+    remove.addEventListener("click", () => { row.remove(); recount(); $("add").focus(); });
     rows.append(row);
     return row;
   };
   const blank = (row) => AMOUNTS.every((f) => !row.querySelector(`[data-field="${f}"]`).value.trim())
     && !row.querySelector("[data-review]");
-  const dropBlankRows = () => [...rows.children].filter(blank).forEach((row) => row.remove());
+  // Rows can sit inside the fold, so they are never read as the direct children of #rows.
+  const feeRows = () => [...rows.querySelectorAll(".fee-row")];
+  const needsAnswer = (row) => !row.querySelector("select").value || !!row.querySelector("[data-review]");
+  const recount = () => {
+    const line = $("need-count");
+    if (!line.hidden) {
+      const n = feeRows().filter((row) => !blank(row) && needsAnswer(row)).length;
+      line.textContent = n ? `${n} fee${n === 1 ? " needs" : "s need"} your answer.`
+        : "Nothing is left to answer. Check the amounts against your forms too.";
+    }
+    const fold = rows.querySelector(".folded");
+    if (!fold) return;
+    const n = fold.querySelectorAll(".fee-row").length;
+    if (!n) { fold.remove(); return; }
+    fold.querySelector("summary").textContent = `${n} fee${n === 1 ? "" : "s"} read from your forms. `
+      + `Open to compare ${n === 1 ? "it" : "them"} with your forms.`;
+  };
+  // Done once, after a prefill. An answered row stays where it is, never moving from under the buyer's hands.
+  const foldSettled = () => {
+    const all = feeRows();
+    // A row whose name and kind disagree stays in view: folded, its warning would go unseen.
+    const settled = all.filter((row) => !needsAnswer(row) && !row.querySelector(".kind-warning").textContent);
+    const needy = all.filter((row) => !settled.includes(row));
+    if (settled.length) {
+      rows.replaceChildren(...needy, el("details", { className: "folded" }, el("summary"), ...settled));
+    }
+    $("need-count").hidden = !needy.some(needsAnswer);
+    recount();
+  };
+  // A closed fold cannot take focus.
+  const reveal = (control) => {
+    const fold = control.closest("details");
+    if (fold) fold.open = true;
+    control.focus();
+  };
+  const dropBlankRows = () => { feeRows().filter(blank).forEach((row) => row.remove()); recount(); };
   const list = (id, items) => $(id).replaceChildren(...items.map((item) => el("li", {}, item)));
   // A result describes the figures it was worked out from; once they change it is taken away.
   let revision = 0;
@@ -181,6 +216,7 @@ function start() {
       set++;
     }
     ask([]);
+    recount();
     $("status").textContent = `Set the kind of ${set} fee${set === 1 ? "" : "s"}. You can change any of them. `
       + "If a company is tied to your lender or broker, choose that kind instead.";
     $("status").focus();
@@ -189,11 +225,12 @@ function start() {
   const fill = (data) => {
     stale();
     rows.replaceChildren();
+    $("need-count").hidden = true;
     ask(data.lines.map((line) => [line, addRow(line)]).filter(([line]) => line.ask_provider));
     const values = [data.creditEstimate, data.creditFinal, "", "", data.closingDate];
     extras.forEach((id, i) => { $(id).value = values[i] || ""; });
   };
-  const typed = () => ![...rows.children].every(blank) || [...rows.querySelectorAll("select")].some((s) => s.value)
+  const typed = () => !feeRows().every(blank) || [...rows.querySelectorAll("select")].some((s) => s.value)
     || extras.some((id) => $(id).value.trim()) || $("paste").value.trim();
   // The example is filled in and checked in one go, but never over figures already typed.
   example.addEventListener("click", () => {
@@ -210,6 +247,7 @@ function start() {
     stale();
     dropBlankRows();
     found.forEach(addRow);
+    recount();
     $("paste").value = "";
   });
   $("bill").addEventListener("input", (event) => {
@@ -217,6 +255,7 @@ function start() {
     if (event.target.value.trim()) delete event.target.dataset.review;
     else if (event.target.placeholder === "Type it") event.target.dataset.review = "";
     if (event.target.id !== "paste") stale();
+    recount();
   });
 
   const estimatePdf = $("estimate-pdf"), finalPdf = $("final-pdf"), prefill = $("prefill"), pdfStatus = $("pdf-status");
@@ -229,18 +268,28 @@ function start() {
     prefill.disabled = true;
     pdfStatus.textContent = "Reading both forms…";
     try {
-      const response = await fetch(new URL("../v1/public/bill-prefill", location.href), {
-        method: "POST", body: new Blob([first, second]),
-        headers: { "Content-Type": "application/octet-stream", "X-Estimate-Bytes": String(first.size) },
-        cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(45_000),
-      });
-      const out = await response.json();
+      const send = async () => {
+        const reply = await fetch(new URL("../v1/public/bill-prefill", location.href), {
+          method: "POST", body: new Blob([first, second]),
+          headers: { "Content-Type": "application/octet-stream", "X-Estimate-Bytes": String(first.size) },
+          cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(45_000),
+        });
+        return [reply, await reply.json()];
+      };
+      let [response, out] = await send();
+      // The reader takes one upload at a time from an address, and an office or a home shares one.
+      for (let wait = 0; out.code === "BUSY" && wait < 3; wait++) {
+        pdfStatus.textContent = "The PDF reader is busy. Trying again…";
+        await new Promise((done) => setTimeout(done, 3000));
+        [response, out] = await send();
+      }
       if (!response.ok) throw new Error(out.message || "The forms could not be read.");
       if (typed() && !confirm("Replace the figures you have typed with the ones from these forms? Credits, refunds and the closing date will be left blank.")) {
         pdfStatus.textContent = "Your figures were kept.";
         return;
       }
       fill({ lines: out.lines });
+      foldSettled();
       const unread = rows.querySelectorAll("[data-review]").length;
       pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and choose any missing kind. `
         + "Lender credits, refunds and the closing date were not imported and are blank. "
@@ -260,14 +309,14 @@ function start() {
     if (!ready || submit.disabled) return;
     stale();
     dropBlankRows();
-    if (!rows.children.length) { addRow(); $("status").textContent = "Add at least one fee."; return; }
+    if (!feeRows().length) { addRow(); $("status").textContent = "Add at least one fee."; return; }
     const unsure = [...rows.querySelectorAll("select")].find((select) => !select.value);
-    if (unsure) { $("status").textContent = "Choose what kind each fee is."; unsure.focus(); return; }
+    if (unsure) { $("status").textContent = "Choose what kind each fee is."; reveal(unsure); return; }
     const unread = rows.querySelector("[data-review]");
-    if (unread) { $("status").textContent = "Type the amounts the PDF reader could not read."; unread.focus(); return; }
+    if (unread) { $("status").textContent = "Type the amounts the PDF reader could not read."; reveal(unread); return; }
     const body = {
       transaction_type: $("transaction").value,
-      lines: [...rows.children].map((row) => Object.fromEntries(
+      lines: feeRows().map((row) => Object.fromEntries(
         [...row.querySelectorAll("[data-field]")].map((c) => [c.dataset.field, c.value]))),
       lender_credit_estimate: $("credit-estimate").value,
       lender_credit_final: $("credit-final").value,
@@ -284,6 +333,9 @@ function start() {
       });
       const out = await response.json();
       if (sent !== revision) return;
+      // The server names a fee by its name or number, so every row has to be in view to find it.
+      const fold = rows.querySelector(".folded");
+      if (!response.ok && fold) fold.open = true;
       if (!response.ok) throw new Error(out.message || "The bill could not be checked.");
       checked = body;
       $("answer").textContent = out.answer;

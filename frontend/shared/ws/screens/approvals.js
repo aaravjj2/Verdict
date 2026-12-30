@@ -7,7 +7,7 @@
 import {
   api, comp, esc, me, canDecide, money, percent, plainMoney, shortDate, titleCase, readinessLabel,
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
-  plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, actorName, showing,
+  plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, ruleTitle, actorName, showing,
 } from "../core.js";
 import { changeLabel, changeValue, changesTable, snapshotValue } from "../presentation.js";
 
@@ -251,7 +251,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
     <section class="dec__block">
       <h3>Evidence on the case</h3>
       ${blocking.length ? `<ul class="dec__findings">${blocking.map((finding) => `<li>
-        <span class="mono">${esc(finding.rule_id)}</span>
+        <span class="fine">${esc(ruleTitle(finding.rule_id))}</span>
         <span>${esc(findingHeadline(finding, loan))}</span>
         <b class="num">${esc(finding.amount_minor ? plainMoney(finding.amount_minor) : "—")}</b></li>`).join("")}</ul>`
         : `<p class="quiet">${evaluation ? "No fee finding remains open on this version." : "A current evaluation is unavailable for this version."}</p>`}
