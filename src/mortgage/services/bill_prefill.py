@@ -78,8 +78,12 @@ def _kind(le, cd):
 
 
 def _line(le, cd):
-    return {"name": " ".join((le or cd)["label"].split())[:80], "estimate": _amount(le),
+    line = {"name": " ".join((le or cd)["label"].split())[:80], "estimate": _amount(le),
             "final": _amount(cd), "kind": _kind(le, cd)}
+    # Section C is "services you can shop for": only the person knows whether they used the lender's list.
+    if not line["kind"] and (cd or le)["section"] == "C":
+        line["ask_provider"] = True
+    return line
 
 
 def prefill(estimate: bytes, final: bytes) -> tuple[list[dict], bool]:
