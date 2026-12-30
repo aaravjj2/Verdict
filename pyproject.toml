@@ -9,7 +9,7 @@ dependencies = [
   "pydantic>=2.9",
   "sqlalchemy>=2.0.36",
   "mcp>=1.20",
-  "pypdf>=7.2,<8",
+  "pypdf[crypto]>=7.2,<8",  # crypto: forms locked against editing are AES-encrypted
   "tzdata>=2025.2",
 ]
 

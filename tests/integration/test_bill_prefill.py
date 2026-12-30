@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mortgage.db import ROOT
-from mortgage.services import artifacts
+from mortgage.services import artifacts, bill_prefill
 from tests.conftest import FIX
 from tools.make_disclosure_pdf import build
 
@@ -100,11 +100,11 @@ def test_rejects_wrong_forms_different_loans_invalid_and_unreadable_pdfs(env, ca
 
 
 def test_both_files_are_bounded_and_screened_before_starting_either_parser(env, monkeypatch):
-    monkeypatch.setattr(artifacts, "_extract_pdf", lambda data: pytest.fail("started a parser"))
+    monkeypatch.setattr(artifacts, "_extract_pdf", lambda data, **kw: pytest.fail("started a parser"))
     good = b"%PDF-1.4"
-    for bad in [b"", b"not PDF", b"%PDF-/Java#53cript", b"%PDF-/OpenAction", b"PK\x03\x04"]:
+    for bad in [b"", b"not PDF", b"%PDF-/Java#53cript", b"%PDF-/Launch", b"PK\x03\x04"]:
         assert upload(env, good, bad).status_code == 422
-    huge = good + bytes(1_000_001 - len(good))
+    huge = good + bytes(bill_prefill.MAX_BYTES + 1 - len(good))
     assert upload(env, huge, good).status_code == 413
     assert upload(env, good, huge).status_code == 413
     assert upload(env, good, good, **{"Content-Type": "application/json"}).status_code == 415
@@ -120,9 +120,9 @@ def test_timeout_and_busy_are_safe_and_release_the_parser(env, monkeypatch):
     started, finish = Event(), Event()
     extract = artifacts._extract_pdf
 
-    def slow(data):
+    def slow(data, **kw):
         if started.is_set():
-            return extract(data)
+            return extract(data, **kw)
         started.set()
         assert finish.wait(5)
         raise subprocess.TimeoutExpired("PRIVATE", 6)

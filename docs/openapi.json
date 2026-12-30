@@ -3751,6 +3751,51 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/health": {
+      "get": {
+        "operationId": "healthz_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Healthz Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request rejected by schema or domain validation"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured application error"
+          }
+        },
+        "summary": "Healthz",
+        "tags": [
+          "ops"
+        ]
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "healthz_healthz_get",
@@ -9004,7 +9049,7 @@
     },
     "/v1/public/bill-prefill": {
       "post": {
-        "description": "Read a Loan Estimate followed by a Closing Disclosure (up to 1 MB each) for review.\n\nAn empty amount means the fee was absent on that form. A null amount needs review.",
+        "description": "Read a Loan Estimate followed by a Closing Disclosure (up to 4 MB each) for review.\n\nAn empty amount means the fee was absent on that form. A null amount needs review.",
         "operationId": "prefill_bill_v1_public_bill_prefill_post",
         "parameters": [
           {

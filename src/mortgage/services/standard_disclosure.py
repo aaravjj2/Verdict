@@ -22,6 +22,7 @@ PARSER_VERSION = "verdict-standard-disclosure-v3"
 EXTRACTION_METHOD = "pdf_text_extract"
 
 MAX_BYTES = 1_000_000
+MAX_READ_ONLY_BYTES = 4_000_000  # a signed form with logos is larger; it is read and thrown away
 MAX_PAGES = 15
 MAX_TEXT = 64_000
 MAX_STREAM = 512_000
@@ -67,7 +68,11 @@ def _safe_contents(page) -> bytes:
         return b""
 
 
-def _read_pages(data: bytes):
+class Unreadable(ValueError):
+    """A problem the person can do something about: ``password`` or ``scan``."""
+
+
+def _open(data: bytes, *, read_only: bool):
     from pypdf import PdfReader
 
     reader = PdfReader(
@@ -76,11 +81,63 @@ def _read_pages(data: bytes):
         xref_stream_maximum_entries=10_000,
         xref_rebuild_maximum_entries=10_000,
     )
+    # Lenders often lock a form against editing with no password needed to open it.
+    if reader.is_encrypted and read_only:
+        if not reader.decrypt(""):
+            raise Unreadable("password")
+    elif reader.is_encrypted:
+        raise ValueError(UNSUPPORTED)
+    return reader
+
+
+def _listed(node, key: str) -> list:
+    """The entries of an array that may be held by reference; ``get`` alone would hand back the reference."""
+    return list(node[key]) if key in node else []
+
+
+def _inert_form(reader) -> bool:
+    """Form and signature fields that run nothing when opened, clicked or changed."""
+    form = reader.root_object["/AcroForm"]
+    if "/XFA" in form:
+        return False
+    waiting = _listed(form, "/Fields")
+    for page in reader.pages:
+        for annotation in _listed(page, "/Annots"):
+            item = annotation.get_object()
+            if "/Subtype" in item and item["/Subtype"] == "/Widget":
+                waiting.append(item)
+    for _ in range(5_000):
+        if not waiting:
+            return True
+        field = waiting.pop().get_object()
+        if "/A" in field or "/AA" in field:
+            return False
+        waiting += _listed(field, "/Kids")
+    return False
+
+
+def _only_shows_a_page(action) -> bool:
+    """An open action that names a page to show first, written as a destination or as a lone go-to."""
+    from pypdf.generic import ArrayObject, DictionaryObject
+
+    if isinstance(action, ArrayObject):
+        return True
+    return (isinstance(action, DictionaryObject) and "/S" in action and action["/S"] == "/GoTo"
+            and "/D" in action and "/Next" not in action)
+
+
+def _read_pages(data: bytes, *, read_only: bool = False):
+    reader = _open(data, read_only=read_only)
     blocked = ROOT_BLOCKED.intersection(reader.root_object)
     # Many programs write an empty name table, or one that only names places in the document to jump to.
     if "/Names" in blocked and set(reader.root_object["/Names"]) <= {"/Dests"}:
         blocked.discard("/Names")
-    if reader.is_encrypted or blocked:
+    if read_only:
+        if "/OpenAction" in blocked and _only_shows_a_page(reader.root_object["/OpenAction"]):
+            blocked.discard("/OpenAction")
+        if "/AcroForm" in blocked and _inert_form(reader):
+            blocked.discard("/AcroForm")
+    if blocked:
         raise ValueError(UNSUPPORTED)
     if not 1 <= len(reader.pages) <= MAX_PAGES:
         raise ValueError(UNSUPPORTED)
@@ -108,16 +165,14 @@ _NO_SELLER = (380, 535, 535)  # the form for a loan with no seller, such as a re
 _MONEY_ONLY = re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]{2})?")
 
 
-def _payer_rows(data: bytes, *, by_operator: bool) -> dict[int, list[list[tuple[str, str]]]]:
+def _payer_rows(data: bytes, *, by_operator: bool, read_only: bool) -> dict[int, list[list[tuple[str, str]]]]:
     """For each page with payer columns, its rows of (payer, amount) from left to right. Keys are page numbers.
 
     PDF programs differ: some draw each amount with one instruction, readable only there; others encode the letters,
     so an amount and its place are known only from the assembled text. The caller tries both.
     """
-    from pypdf import PdfReader
-
     found: dict[int, list[list[tuple[str, str]]]] = {}
-    for number, page in enumerate(PdfReader(io.BytesIO(data), strict=True).pages, 1):
+    for number, page in enumerate(_open(data, read_only=read_only).pages, 1):
         shown = page.extract_text() or ""
         if "Borrower-Paid" not in shown or not ("Seller-Paid" in shown or "Paid by" in shown):
             continue
@@ -725,7 +780,7 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
 # --------------------------------------------------------------------------- public API
 
 
-def parse(data: bytes) -> dict[str, Any]:
+def parse(data: bytes, *, read_only: bool = False) -> dict[str, Any]:
     """Parse a standard LE or CD PDF.
 
     Returns ``{"document": {...}, "regions": {...}, "fields": [...]}`` on
@@ -736,12 +791,17 @@ def parse(data: bytes) -> dict[str, Any]:
     full provenance for every extracted value.
     """
     try:
-        pages = list(_read_pages(data))
-    except Exception as exc:
+        pages = list(_read_pages(data, read_only=read_only))
+    except Unreadable as exc:
+        return {"reason": UNSUPPORTED, "rejected": False, "problem": str(exc)}
+    except Exception:
         return {"reason": UNSUPPORTED, "rejected": False}
 
     if not pages:
         return {"reason": UNSUPPORTED, "rejected": False}
+
+    if read_only and sum(len(line) for page in pages for line in page) < 50:  # pictures of pages carry no text to read
+        return {"reason": UNSUPPORTED, "rejected": False, "problem": "scan"}
 
     doc_type = _detect_document_type(pages)
     if doc_type is None:
@@ -763,7 +823,7 @@ def parse(data: bytes) -> dict[str, Any]:
     if doc_type == "closing_disclosure":
         try:
             fees = extracted.get("fees", [])
-            any(_assign_payers(fees, lines_by_page, _payer_rows(data, by_operator=way)) for way in (True, False))
+            any(_assign_payers(fees, lines_by_page, _payer_rows(data, by_operator=way, read_only=read_only)) for way in (True, False))
         except Exception:  # positions are a bonus; without them the amounts stay as cautious as before
             pass
     for fee in extracted.get("fees", []):
@@ -900,14 +960,16 @@ def main() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024,) * 2)
         resource.setrlimit(resource.RLIMIT_CPU, (5, 6))
     try:
-        data = sys.stdin.buffer.read(MAX_BYTES + 1)
-        if not 0 < len(data) <= MAX_BYTES:
+        read_only = "--read-only" in sys.argv[1:]
+        limit = MAX_READ_ONLY_BYTES if read_only else MAX_BYTES
+        data = sys.stdin.buffer.read(limit + 1)
+        if not 0 < len(data) <= limit:
             result = {"reason": UNSUPPORTED, "rejected": False}
         else:
-            with apply_configuration(maximum_declared_stream_length=MAX_BYTES, array_based_stream_maximum_output_length=MAX_DECODED,
+            with apply_configuration(maximum_declared_stream_length=limit, array_based_stream_maximum_output_length=MAX_DECODED,
                                      zlib_maximum_output_length=MAX_DECODED, lzw_maximum_output_length=MAX_DECODED,
                                      run_length_maximum_output_length=MAX_DECODED, brotli_maximum_output_length=MAX_DECODED):
-                result = parse(data)
+                result = parse(data, read_only=read_only)
     except Exception:
         result = {"reason": UNSUPPORTED, "rejected": False}
     sys.stdout.write(json.dumps(result))

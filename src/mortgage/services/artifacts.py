@@ -49,7 +49,10 @@ ALLOWED_MIME = {"application/json", "application/pdf"}
 KINDS = {"closing_disclosure", "loan_estimate", "title_notice"}
 EXECUTABLE_MAGIC = [b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"#!", b"PK\x03\x04"]
 # A PDF name ends at white space or a delimiter, so "/AA" must not match the font "/AAAAAA+Tahoma".
-PDF_ACTIVE = re.compile(rb"/(?:JavaScript|JS|Launch|EmbeddedFiles?|OpenAction|AA|XFA)(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])")
+_ACTIVE_NAMES = rb"JavaScript|JS|Launch|EmbeddedFiles?|AA|XFA"
+_NAME_END = rb"(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])"
+PDF_ACTIVE = re.compile(rb"/(?:" + _ACTIVE_NAMES + rb"|OpenAction)" + _NAME_END)
+PDF_ACTIVE_READ_ONLY = re.compile(rb"/(?:" + _ACTIVE_NAMES + rb")" + _NAME_END)
 PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
 VIEW_TTL_SECONDS = 300
 MAX_JSON_DEPTH = 50
@@ -224,7 +227,9 @@ def _json_object(data: bytes) -> dict[str, Any]:
     return obj
 
 
-def screen(data: bytes, mime: str, max_bytes: int) -> None:
+def screen(data: bytes, mime: str, max_bytes: int, *, read_only: bool = False) -> None:
+    """``read_only``: the file is read in memory and thrown away. An open action is then left to the parser, which
+    allows only one that names a page; stored files may not have one at all."""
     if len(data) == 0 or len(data) > max_bytes:
         raise Invalid(f"artifact size must be 1..{max_bytes} bytes", code="ARTIFACT_SIZE")
     if mime not in ALLOWED_MIME:
@@ -236,7 +241,7 @@ def screen(data: bytes, mime: str, max_bytes: int) -> None:
             raise Invalid("declared PDF does not have a PDF header", code="ARTIFACT_MIME_MISMATCH")
         # Decode ISO 32000 PDF name #xx escapes once before screening active-content tokens.
         normalized = PDF_HEX_ESCAPE.sub(lambda m: bytes([int(m.group(1), 16)]), data)
-        if PDF_ACTIVE.search(normalized):
+        if (PDF_ACTIVE_READ_ONLY if read_only else PDF_ACTIVE).search(normalized):
             raise Invalid("PDF active content rejected", code="ARTIFACT_ACTIVE_CONTENT")
     if mime == "application/json":
         _json_object(data)
@@ -421,12 +426,12 @@ def _std_field(ctx_tenant: str, artifact_id: str, sf: dict[str, Any], *, source_
     }
 
 
-def _run_parser(parser_name: str, data: bytes) -> dict[str, Any]:
+def _run_parser(parser_name: str, data: bytes, *args: str) -> dict[str, Any]:
     """Run a disclosure parser script in an isolated subprocess."""
     parser = Path(__file__).with_name(parser_name)
     env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR") if name in os.environ}
     try:
-        result = subprocess.run([sys.executable, "-I", str(parser)], input=data,
+        result = subprocess.run([sys.executable, "-I", str(parser), *args], input=data,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True, env=env)
         return json.loads(result.stdout)
     # A timeout or a failure to start says nothing about the file, so it reaches the worker and is retried.
@@ -434,7 +439,7 @@ def _run_parser(parser_name: str, data: bytes) -> dict[str, Any]:
         return {}
 
 
-def _extract_pdf(data: bytes) -> dict[str, Any]:
+def _extract_pdf(data: bytes, *, read_only: bool = False) -> dict[str, Any]:
     """Try the synthetic Verdict parser first, then the standard LE/CD parser.
 
     Returns the first parser's document result, or a combined unsupported reason.
@@ -446,13 +451,14 @@ def _extract_pdf(data: bytes) -> dict[str, Any]:
         # A recognized synthetic header with invalid fields is a malformed structured document.
         # Falling back to the standard parser would turn a refused document into silent evidence.
         return synthetic
-    standard = _run_parser("standard_disclosure.py", data)
+    standard = _run_parser("standard_disclosure.py", data, *(["--read-only"] if read_only else []))
     if standard.get("document"):
         return standard
     # Neither parser accepted the document. Propagate a synthetic rejection so intake marks it REJECTED
     # rather than EVIDENCE_ONLY.
     reason = synthetic.get("reason") or standard.get("reason") or "PDF extraction is unavailable."
-    return {"reason": reason, "rejected": bool(synthetic.get("rejected"))}
+    problem = {"problem": standard["problem"]} if standard.get("problem") else {}
+    return {"reason": reason, "rejected": bool(synthetic.get("rejected")), **problem}
 
 
 def _cannot_govern(cd: dict[str, Any], current: dict[str, Any]) -> str | None:
