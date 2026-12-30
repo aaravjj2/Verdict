@@ -15,6 +15,7 @@ from .db import ROOT, Settings
 INSURANCE, TITLE = "http://localhost:8082", "http://[::1]:8083"
 FILES = ("agent-manifest.json", "verdict_closing_desk.network.json", "verdict_closing_desk.hocon")
 PARTNER_COPY = re.compile(r'<p class="lede-copy">Ask what the insurer.*?</p>', re.DOTALL)
+ASK_FIRST = " The agent can also ask other companies’ sites. It asks you first, every time."
 SHARED_CASES = ('<p class="lede-copy">These are shared sample cases, the same for every visitor. '
                 'What you change in your own workspace stays there and does not appear here.</p>')
 # Wording that only makes sense with partner sites, and what replaces it. The HOCON source and the
@@ -50,5 +51,7 @@ def write_hosted_files(settings: Settings) -> tuple[TemporaryDirectory, Path]:
         (target / name).write_text(text, encoding="utf-8", newline="\n")
     page = (source / "index.html").read_text(encoding="utf-8")
     page = PARTNER_COPY.sub(lambda m: (m.group() + "\n      " if partners else "") + SHARED_CASES, page)
+    if not partners:
+        page = page.replace(ASK_FIRST, "")
     (target / "index.html").write_text(page, encoding="utf-8", newline="\n")
     return holder, Path(holder.name)

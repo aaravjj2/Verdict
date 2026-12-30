@@ -39,6 +39,7 @@ def test_without_partner_sites_the_agent_offers_none(hosted):
     assert "no partner site is connected" in desk["instructions"]
     page = client.get("/agent/").text
     assert "Harborline" not in page and "shared sample cases" in page
+    assert "other companies" not in page
     assert client.head("/agent/agent-manifest.json").headers["access-control-allow-origin"] == "*"
 
 
