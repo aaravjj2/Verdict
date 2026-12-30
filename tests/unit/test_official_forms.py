@@ -69,8 +69,7 @@ def test_fees_with_the_same_name_are_not_mixed_up():
 
 def test_the_buyer_column_adds_up_to_the_forms_own_totals():
     fees = read("cd_fixed_rate_sample")["document"]["fees"]
-    # The escrow adjustment has no column of its own; it takes the last cent off.
-    assert sum(f["amount_minor"] for f in fees if f["payer"] == "BORROWER") == 469405 + 501805 + 1
+    assert sum(f["amount_minor"] for f in fees if f["payer"] == "BORROWER") == 469405 + 501805
     assert {f["payer"] for f in fees if f["label"].startswith("Real Estate Commission")} == {"SELLER"}
 
 
@@ -79,6 +78,14 @@ def test_a_form_whose_totals_do_not_add_up_is_left_cautious():
     pages = [["D. TOTAL LOAN COSTS (Borrower-Paid) $9.00", "I. TOTAL OTHER COSTS (Borrower-Paid) $0.00"]]
     reader._assign_payers(fees, pages, {1: [[("SELLER", "$1.00")]]})
     assert fees[0]["payer"] is None and fees[0]["amount_minor"] == 100
+
+
+def test_text_that_does_not_run_down_the_page_assigns_nobody():
+    fees = [{"section": "A", "label": label, "amount_minor": cents, "page": 1, "line": f"{label} ${cents / 100:.2f}", "payer": None}
+            for label, cents in (("Lower", 200), ("Upper", 100))]
+    pages = [["D. TOTAL LOAN COSTS (Borrower-Paid) $3.00", "I. TOTAL OTHER COSTS (Borrower-Paid) $0.00"]]
+    assert reader._assign_payers(fees, pages, {1: [[("BORROWER", "$1.00")], [("BORROWER", "$2.00")]]}) is False
+    assert [f["payer"] for f in fees] == [None, None]
 
 
 def test_cash_paid_to_the_borrower_is_negative():

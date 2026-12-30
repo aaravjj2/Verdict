@@ -48,7 +48,8 @@ from .loans import (
 ALLOWED_MIME = {"application/json", "application/pdf"}
 KINDS = {"closing_disclosure", "loan_estimate", "title_notice"}
 EXECUTABLE_MAGIC = [b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"#!", b"PK\x03\x04"]
-PDF_ACTIVE = [b"/JavaScript", b"/JS", b"/Launch", b"/EmbeddedFile", b"/OpenAction", b"/AA", b"/XFA"]
+# A PDF name ends at white space or a delimiter, so "/AA" must not match the font "/AAAAAA+Tahoma".
+PDF_ACTIVE = re.compile(rb"/(?:JavaScript|JS|Launch|EmbeddedFiles?|OpenAction|AA|XFA)(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])")
 PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
 VIEW_TTL_SECONDS = 300
 MAX_JSON_DEPTH = 50
@@ -235,7 +236,7 @@ def screen(data: bytes, mime: str, max_bytes: int) -> None:
             raise Invalid("declared PDF does not have a PDF header", code="ARTIFACT_MIME_MISMATCH")
         # Decode ISO 32000 PDF name #xx escapes once before screening active-content tokens.
         normalized = PDF_HEX_ESCAPE.sub(lambda m: bytes([int(m.group(1), 16)]), data)
-        if any(tok in normalized for tok in PDF_ACTIVE):
+        if PDF_ACTIVE.search(normalized):
             raise Invalid("PDF active content rejected", code="ARTIFACT_ACTIVE_CONTENT")
     if mime == "application/json":
         _json_object(data)
