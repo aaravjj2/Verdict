@@ -80,6 +80,14 @@ def test_a_form_whose_totals_do_not_add_up_is_left_cautious():
     assert fees[0]["payer"] is None and fees[0]["amount_minor"] == 100
 
 
+def test_text_that_does_not_run_down_the_page_assigns_nobody():
+    fees = [{"section": "A", "label": label, "amount_minor": cents, "page": 1, "line": f"{label} ${cents / 100:.2f}", "payer": None}
+            for label, cents in (("Lower", 200), ("Upper", 100))]
+    pages = [["D. TOTAL LOAN COSTS (Borrower-Paid) $3.00", "I. TOTAL OTHER COSTS (Borrower-Paid) $0.00"]]
+    assert reader._assign_payers(fees, pages, {1: [[("BORROWER", "$1.00")], [("BORROWER", "$2.00")]]}) is False
+    assert [f["payer"] for f in fees] == [None, None]
+
+
 def test_cash_paid_to_the_borrower_is_negative():
     assert read("le_refinance_sample")["flat"]["/estimated_cash_to_close_minor"] == -2490100
     assert read("cd_refinance_sample")["flat"]["/cash_to_close_minor"] == -2967743

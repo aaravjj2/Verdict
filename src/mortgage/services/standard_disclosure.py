@@ -170,7 +170,8 @@ def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
         totals.append(_money(match[1]) if match else None)
     if None in totals:
         return False
-    left = {page: list(rows) for page, rows in payer_rows.items()}
+    left = {page: list(enumerate(rows)) for page, rows in payer_rows.items()}
+    reached: dict[int, int] = {}  # page -> the lowest row matched so far
     changes, loose = [], []  # loose: a fee with one printed amount that has no position
     # The escrow adjustment has no column of its own and lowers the borrower's total, so it is counted apart.
     adjustments = [f for f in fees if re.match(r"Aggregate\s+Adjustment", f["label"], re.IGNORECASE)]
@@ -179,11 +180,16 @@ def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
             continue
         line, rows = fee.get("line", ""), left.get(fee["page"], [])
         printed = [m[0] for m in re.finditer(r"\$[0-9][0-9,.]*", line)]
-        for i, row in enumerate(rows):
+        for i, (height, row) in enumerate(rows):
             amounts = [text for _, text in row]
             if printed[-len(amounts):] != amounts:
                 continue
             rows.pop(i)
+            # Rows are matched by their amounts, so two equal ones are only told apart by order. A file whose text
+            # does not run down the page could swap who paid them, so nothing is assigned from it.
+            if height < reached.get(fee["page"], 0):
+                return False
+            reached[fee["page"]] = height
             payer = next(p for p in ("BORROWER", "SELLER", "OTHER") if any(p == who for who, _ in row))
             values = [_money(text) for who, text in row if who == payer]
             if None not in values:
