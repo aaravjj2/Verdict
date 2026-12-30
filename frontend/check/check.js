@@ -21,6 +21,18 @@ export function guessKind(name) {
 }
 
 /** Short warning when a fee name settles the kind and the chosen kind disagrees. Never changes the choice. */
+/** A one-day calendar entry for the date a refund is due. ``deadline`` is YYYY-MM-DD. */
+export function refundReminder(deadline) {
+  const day = (date) => date.toISOString().slice(0, 10).replaceAll("-", "");
+  const due = new Date(`${deadline}T00:00:00Z`);
+  const next = new Date(due.getTime() + 86_400_000);
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Verdict//Closing bill check//EN", "BEGIN:VEVENT",
+    `UID:refund-${day(due)}@verdict`, `DTSTAMP:${day(due)}T000000Z`, `DTSTART;VALUE=DATE:${day(due)}`,
+    `DTEND;VALUE=DATE:${day(next)}`, "SUMMARY:Closing-cost refund due from my lender",
+    "DESCRIPTION:Check that the refund and a corrected Closing Disclosure have arrived.",
+    "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+}
+
 export function kindWarning(name, kind) {
   const guessed = guessKind(name);
   if (!guessed || !kind || guessed === kind) return "";
@@ -106,6 +118,7 @@ function start() {
   // A result describes the figures it was worked out from; once they change it is taken away.
   let revision = 0;
   let checked = null;
+  let refundBy = null;
   const stale = () => { revision++; $("result").hidden = true; $("status").textContent = ""; };
 
   const fill = (data) => {
@@ -211,6 +224,8 @@ function start() {
         ? `A refund is due by ${out.refund_deadline}, 60 days after closing.` : "";
       $("letter-box").hidden = !out.letter;
       $("letter").value = out.letter || "";
+      refundBy = out.owed_minor ? out.refund_deadline : null;
+      $("remind").hidden = !refundBy;
       list("caveats", out.caveats);
       list("sources", out.sources.map((s) => el("a", { href: s.url, textContent: s.title, rel: "noopener", target: "_blank" })));
       $("result").hidden = false;
@@ -236,6 +251,18 @@ function start() {
       $("copy").textContent = "Press Ctrl+C or ⌘C to copy";
     }
   });
+
+  // Everything below is made in the browser: nothing more is sent anywhere.
+  const save = (name, type, text) => {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    el("a", { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  $("download").addEventListener("click", () => save("letter-to-lender.txt", "text/plain;charset=utf-8", $("letter").value));
+  $("remind").addEventListener("click", () => save("refund-date.ics", "text/calendar;charset=utf-8", refundReminder(refundBy)));
+  // A text box prints only what it shows, so paper gets the letter as ordinary text.
+  globalThis.addEventListener?.("beforeprint", () => { $("letter-print").textContent = $("letter").value; });
+  $("print").addEventListener("click", () => globalThis.print());
 
   // The kinds come from the server, so the page and the agent offer the same ones. Rows cannot be built before them.
   const builders = [example, $("add"), $("use-paste"), submit];

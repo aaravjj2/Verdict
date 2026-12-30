@@ -76,3 +76,11 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   assert.equal(ui.result.hidden, true, "a late response must not describe newer figures");
   assert.equal(submit.disabled, false);
 });
+
+test("the calendar entry is one whole day on the date the refund is due", async () => {
+  const { refundReminder } = await import("../../frontend/check/check.js");
+  const entry = refundReminder("2027-12-31");
+  assert.match(entry, /DTSTART;VALUE=DATE:20271231\r\n/);
+  assert.match(entry, /DTEND;VALUE=DATE:20280101\r\n/);
+  assert.ok(entry.startsWith("BEGIN:VCALENDAR\r\n") && entry.endsWith("END:VCALENDAR\r\n"));
+});
