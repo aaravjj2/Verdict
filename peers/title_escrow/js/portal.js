@@ -1,6 +1,7 @@
 // The title company's own page: who is signed in, the fee revision tasks assigned to this title company,
 // and the evidence it can submit for each. Exports the page object for the assistant.
 import { initAskLender } from "./ask-lender.js";
+import { initCheckFees } from "./check-fees.js";
 import { SITE } from "./config.js";
 import { PortalStore } from "./store.js";
 
@@ -134,4 +135,5 @@ App.page = new App();
 if (document.querySelector("#tasks")) {
   App.page.start();
   initAskLender();
+  initCheckFees();
 }
