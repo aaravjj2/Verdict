@@ -40,6 +40,18 @@ export function kindWarning(name, kind) {
   return `This name sounds like a ${label}, which differs from the kind chosen. Check your forms; nothing is changed for you.`;
 }
 
+/** YYYY-MM-DD as a person reads it: February 16, 2027. */
+export function inWords(date) {
+  return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+    .format(new Date(`${date}T00:00:00Z`));
+}
+
+/** The server's letter with its bracketed blanks filled. A blank left empty stays, so it is seen before sending. */
+export function fillLetter(template, values) {
+  return template.replace(/\[(Your name|Lender|Loan number|Property address)\]/g,
+    (blankText, key) => (values[key] || "").trim() || blankText);
+}
+
 // The made-up forms used by the film and the sample case (fixtures/synthetic/demonstration).
 export const EXAMPLE = Object.freeze({
   lines: [
@@ -56,6 +68,11 @@ export const EXAMPLE = Object.freeze({
 });
 
 const AMOUNTS = ["name", "estimate", "final", "lender_paid"];
+// Blank in the letter -> the box that fills it. These never leave the page: not in a request, not in storage.
+const YOURS = { "Your name": "your-name", Lender: "your-lender", "Loan number": "loan-number",
+  "Property address": "property-address" };
+const EDITED = "You edited the letter, so these boxes no longer change it. Type the detail in the letter. "
+  + "Checking the bill again writes a new letter and replaces your edits.";
 
 function start() {
   const $ = (id) => document.getElementById(id);
@@ -121,6 +138,31 @@ function start() {
   let refundBy = null;
   const stale = () => { revision++; $("result").hidden = true; $("status").textContent = ""; };
 
+  // The boxes rebuild the letter only until it has been edited by hand, so typed changes are never lost to them.
+  let template = "";
+  let edited = false;
+  const writeLetter = () => {
+    $("letter").value = fillLetter(template,
+      Object.fromEntries(Object.entries(YOURS).map(([key, id]) => [key, $(id).value])));
+    $("copy").textContent = "Copy the letter";
+  };
+  for (const id of Object.values(YOURS)) {
+    $(id).addEventListener("input", () => {
+      if (!edited) writeLetter();
+      else $("yours-status").textContent = EDITED;
+    });
+  }
+  $("letter").addEventListener("input", () => {
+    edited = true;
+    $("yours-status").textContent = EDITED;
+    $("copy").textContent = "Copy the letter";
+  });
+  // A narrow select cuts its text off, so the chosen loan type is also written out under it.
+  const showLoan = () => {
+    $("transaction-full").textContent = $("transaction").selectedOptions?.[0]?.textContent || "";
+  };
+  $("transaction").addEventListener("change", showLoan);
+
   // The forms cannot say who picked a company, so the person is asked once and nothing is set until they answer.
   let asked = [];
   const ask = (pairs) => {
@@ -158,6 +200,7 @@ function start() {
     if ((typed() || $("transaction").selectedIndex > 0) && !confirm("Replace your figures and loan type with an example?")) return;
     fill(EXAMPLE);
     $("transaction").selectedIndex = 0;
+    showLoan();
     $("bill").requestSubmit();
   });
   $("add").addEventListener("click", () => { stale(); addRow().querySelector("input").focus(); });
@@ -246,9 +289,12 @@ function start() {
       $("answer").textContent = out.answer;
       list("reasons", out.reasons);
       $("deadline").textContent = out.owed_minor && out.refund_deadline
-        ? `A refund is due by ${out.refund_deadline}, 60 days after closing.` : "";
+        ? `A refund is due by ${inWords(out.refund_deadline)}, 60 days after closing.` : "";
       $("letter-box").hidden = !out.letter;
-      $("letter").value = out.letter || "";
+      template = out.letter || "";
+      edited = false;
+      $("yours-status").textContent = "";
+      writeLetter();
       refundBy = out.owed_minor ? out.refund_deadline : null;
       $("remind").hidden = !refundBy;
       list("caveats", out.caveats);
@@ -298,6 +344,7 @@ function start() {
       const schema = catalog.items.find((c) => c.name === "check_closing_bill").input_schema.properties;
       const loans = schema.transaction_type;
       $("transaction").replaceChildren(...loans.enum.map((value, i) => el("option", { value, textContent: loans["x-labels"][i] })));
+      showLoan();
       const help = schema.lines.items.properties.kind;
       kinds = Object.fromEntries(help.enum.map((key, i) => [key, help["x-labels"][i]]));
       kindDetails = Object.fromEntries(help.enum.map((key, i) => [key, help["x-details"][i]]));

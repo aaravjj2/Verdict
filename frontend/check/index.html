@@ -35,6 +35,7 @@
 
     <form id="bill" novalidate autocomplete="off">
       <label class="loan" for="transaction">Type of loan <select id="transaction"></select></label>
+      <p id="transaction-full" aria-hidden="true"></p>
       <fieldset id="shop" hidden>
         <legend>Did you pick any of these companies yourself, not from your lender’s list?</legend>
         <p>Tick the ones you picked yourself. Leave the rest if you used the list, did not choose, or got no list.</p>
@@ -77,7 +78,16 @@
       <p id="ask-note">Your bill is kept in this browser tab until you press “Forget my bill” on the agent page or close the tab. Verdict’s server reads it to check it and does not save it. The AI model is told only which limits were broken and the amounts, not your fee names, figures or letter. Anything you type in the chat does go to the AI provider.</p>
       <div id="letter-box" hidden>
         <h3>A letter to your lender</h3>
-        <textarea id="letter" rows="14" aria-label="Letter to your lender"></textarea>
+        <fieldset id="yours" aria-describedby="yours-help">
+          <legend>Your details for the letter (optional)</legend>
+          <p id="yours-help">These four stay on this page: they are not sent or saved. A blank one stays in [brackets] in the letter, so fill it in before you send.</p>
+          <label>Your name <input id="your-name" autocomplete="off" spellcheck="false"></label>
+          <label>Lender <input id="your-lender" autocomplete="off" spellcheck="false"></label>
+          <label>Loan number <input id="loan-number" autocomplete="off" spellcheck="false"></label>
+          <label>Property address <input id="property-address" autocomplete="off" spellcheck="false"></label>
+          <p id="yours-status" role="status" aria-live="polite"></p>
+        </fieldset>
+        <textarea id="letter" rows="14" spellcheck="false" aria-label="Letter to your lender"></textarea>
         <p class="keep"><button type="button" id="copy">Copy the letter</button> <button type="button" id="download">Download the letter</button></p>
         <div id="letter-print" aria-hidden="true"></div>
       </div>
