@@ -159,31 +159,66 @@ function start() {
   // Rows can sit inside the fold, so they are never read as the direct children of #rows.
   const feeRows = () => [...rows.querySelectorAll(".fee-row")];
   const needsAnswer = (row) => !row.querySelector("select").value || !!row.querySelector("[data-review]");
+  const fees = (n) => `${n} fee${n === 1 ? "" : "s"}`;
+  // A question still waits on a fee until it is answered, removed or given a kind by hand.
+  const open = (question) => question.asked.filter(({ row }) => row.isConnected && !blank(row)
+    && !row.querySelector("select").value);
+  const covered = () => new Set(questions.flatMap(open).map(({ row }) => row));
+  // Enough of a row to know the fee by, in the question above it.
+  const describe = (row) => {
+    const input = (key) => row.querySelector(`[data-field="${key}"]`);
+    const amount = (key, none) => {
+      const value = input(key).value.trim();
+      return value ? `$${value.replace(/^\$/, "")}` : "review" in input(key).dataset ? "not read" : none;
+    };
+    return `${input("name").value.trim() || "Fee with no name"} · ${amount("estimate", "no estimate")} → `
+      + amount("final", input("lender_paid").value.trim() ? "lender paid" : "nothing paid");
+  };
   const recount = () => {
+    const waiting = covered();
+    for (const question of questions) {
+      for (const { row, label, text } of question.asked) {
+        label.hidden = !waiting.has(row);
+        if (waiting.has(row)) text.textContent = describe(row);
+      }
+      $(question.id).hidden = !open(question).length;
+    }
     const line = $("need-count");
     if (!line.hidden) {
-      const n = feeRows().filter((row) => !blank(row) && needsAnswer(row)).length;
-      const text = n ? `${n} fee${n === 1 ? " needs" : "s need"} your answer.`
-        : "Nothing is left to answer. Check the amounts against your forms too.";
+      const own = feeRows().filter((row) => !blank(row) && needsAnswer(row)
+        && (!waiting.has(row) || row.querySelector("[data-review]"))).length;
+      const needs = `${fees(own)} ${own === 1 ? "needs your answer on its row" : "need your answer on their rows"}.`;
+      const above = questions.filter((question) => open(question).length).length;
+      const text = above ? `Answer the ${above === 1 ? "question" : "questions"} above, which `
+          + `${above === 1 ? "covers" : "cover"} ${fees(waiting.size)}.${own ? ` Also, ${needs}` : ""}`
+        : own ? needs : "Nothing is left to answer. Check the amounts against your forms too.";
       if (line.textContent !== text) line.textContent = text; // written again, it would be read out at every key
     }
     const fold = rows.querySelector(".folded");
     if (!fold) return;
-    const n = fold.querySelectorAll(".fee-row").length;
+    const inside = [...fold.querySelectorAll(".fee-row")];
+    const n = inside.length;
     if (!n) { fold.remove(); return; }
-    fold.querySelector("summary").textContent = `${n} fee${n === 1 ? "" : "s"} read from your forms. `
+    const asked = inside.filter((row) => waiting.has(row)).length;
+    const unset = inside.filter((row) => !waiting.has(row) && needsAnswer(row)).length;
+    fold.querySelector("summary").textContent = `${fees(n)} read from your forms. `
+      + (asked ? `${asked} of them ${asked === 1 ? "waits" : "wait"} for your answer above. ` : "")
+      + (unset ? `${unset} of them ${unset === 1 ? "needs" : "need"} your answer inside. ` : "")
       + `Open to compare ${n === 1 ? "it" : "them"} with your forms.`;
   };
   // Done once, after a prefill. An answered row stays where it is, never moving from under the buyer's hands.
   const foldSettled = () => {
     const all = feeRows();
+    const waiting = covered();
     // A row whose name and kind disagree stays in view: folded, its warning would go unseen.
-    const settled = all.filter((row) => !needsAnswer(row) && !row.querySelector(".kind-warning").textContent);
-    const needy = all.filter((row) => !settled.includes(row));
-    if (settled.length) {
-      rows.replaceChildren(...needy, el("details", { className: "folded" }, el("summary"), ...settled));
+    const folded = all.filter((row) => !row.querySelector("[data-review]")
+      && (waiting.has(row) || (!needsAnswer(row) && !row.querySelector(".kind-warning").textContent)));
+    folded.sort((a, b) => waiting.has(b) - waiting.has(a));
+    if (folded.length) {
+      rows.replaceChildren(...all.filter((row) => !folded.includes(row)),
+        el("details", { className: "folded" }, el("summary"), ...folded));
     }
-    $("need-count").hidden = !needy.some(needsAnswer);
+    $("need-count").hidden = !all.some(needsAnswer);
     recount();
   };
   // A closed fold cannot take focus.
@@ -198,7 +233,11 @@ function start() {
   let revision = 0;
   let checked = null;
   let refundBy = null;
-  const stale = () => { revision++; $("result").hidden = true; $("status").textContent = ""; };
+  const stale = () => {
+    revision++;
+    $("result").hidden = true;
+    for (const id of ["status", "shop-missing", "required-missing"]) $(id).textContent = "";
+  };
 
   // The boxes rebuild the letter only until it has been edited by hand, so typed changes are never lost to them.
   let template = "";
@@ -227,39 +266,50 @@ function start() {
 
   // The forms cannot say who picked a company or what the lender required, so the person is asked once and
   // nothing is set until they answer. An empty kind is left for them to choose on the row.
-  const fees = (n) => `${n} fee${n === 1 ? "" : "s"}`;
   const questions = [
-    { id: "shop", flag: "ask_provider", kind: (ticked) => (ticked ? "own_choice" : "listed"),
-      done: (set) => `Set the kind of ${fees(set)}. You can change any of them. `
+    { id: "shop", asked: [], flag: "ask_provider", kind: (ticked) => (ticked ? "own_choice" : "listed"),
+      done: (set) => `Set the kind of ${fees(set)}. You can change any of them in the fee list below the questions. `
         + "If a company is tied to your lender or broker, choose that kind instead." },
-    { id: "required", flag: "ask_required", kind: (ticked) => (ticked ? "" : "optional"),
-      done: (set, left) => `Set the kind of ${fees(set)}. You can change any of them.`
+    { id: "required", asked: [], flag: "ask_required", kind: (ticked) => (ticked ? "" : "optional"),
+      done: (set, left) => `Set the kind of ${fees(set)}. You can change any of them in the fee list below the questions.`
         + (left ? ` Choose the kind of each fee your lender required (${left}) on its row.` : "") },
   ];
   const ask = (question, pairs) => {
-    question.asked = pairs.filter(([line]) => line[question.flag])
-      .map(([line, row]) => ({ row, tick: el("input", { type: "checkbox" }), name: line.name }));
-    $(`${question.id}-list`).replaceChildren(...question.asked.map(({ tick, name }) => el("label", {}, tick, ` ${name}`)));
+    question.asked = pairs.filter(([line]) => line[question.flag]).map(([, row]) => {
+      const tick = el("input", { type: "checkbox" });
+      const text = el("span", { textContent: describe(row) });
+      return { row, tick, text, label: el("label", {}, tick, text) };
+    });
+    $(`${question.id}-list`).replaceChildren(...question.asked.map(({ label }) => label));
+    $(`${question.id}-missing`).textContent = "";
     $(question.id).hidden = !question.asked.length;
   };
   for (const question of questions) {
     $(`${question.id}-set`).addEventListener("click", () => {
       stale();
       let set = 0;
-      let left = 0;
+      const left = [];
       for (const { row, tick } of question.asked) {
         const select = row.querySelector("select");
         if (!row.isConnected || select.value) continue; // removed, or already chosen by hand
         const kind = question.kind(tick.checked);
-        if (!kind) { left++; continue; }
+        if (!kind) {
+          // Nothing is set for this one, so it comes out of the fold to be seen.
+          const fold = row.closest("details");
+          if (fold) rows.insertBefore(row, fold);
+          left.push(select);
+          continue;
+        }
         select.value = kind;
         select.dispatchEvent(new Event("change"));
         set++;
       }
       ask(question, []);
       recount();
-      $("status").textContent = question.done(set, left);
-      $("status").focus();
+      $("status").textContent = question.done(set, left.length);
+      // To what still needs an answer, if anything does; the status is read out either way.
+      const next = questions.find((other) => open(other).length);
+      (left[0] || (next ? open(next)[0].tick : $("status"))).focus();
     });
   }
 
@@ -345,7 +395,8 @@ function start() {
         cure: out.cure_in_credit });
       foldSettled();
       const unread = rows.querySelectorAll("[data-review]").length;
-      pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and choose any missing kind. `
+      pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and `
+        + (covered().size ? "answer the questions below. " : "choose any missing kind. ")
         + creditNote(out)
         + (out.payers_known ? (out.lines.some((line) => line.lender_paid !== undefined)
           ? "Added what you paid, and what your lender paid for you (marked L)." : "Only fees you paid were added.")
@@ -366,6 +417,14 @@ function start() {
     stale();
     dropBlankRows();
     if (!feeRows().length) { addRow(); $("status").textContent = "Add at least one fee."; return; }
+    const pending = questions.find((question) => open(question).length);
+    if (pending) {
+      // Said inside the question: #status sits below the button, out of sight from up there.
+      $(`${pending.id}-missing`).textContent = "Answer this first: tick any that apply, then press “Set these kinds”.";
+      $(pending.id).scrollIntoView({ block: "start" });
+      open(pending)[0].tick.focus({ preventScroll: true });
+      return;
+    }
     const unsure = [...rows.querySelectorAll("select")].find((select) => !select.value);
     if (unsure) { $("status").textContent = "Choose what kind each fee is."; reveal(unsure); return; }
     const unread = rows.querySelector("[data-review]");

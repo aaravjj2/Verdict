@@ -6,8 +6,11 @@ const node = (tag) => ({
   tag, children: [], dataset: {}, value: "", files: [], isConnected: true,
   append(...nodes) { this.adopt(nodes.filter((n) => typeof n !== "string")); },
   replaceChildren(...nodes) { this.children = []; this.adopt(nodes); },
-  adopt(nodes) { for (const n of nodes) { n.parent = this; this.children.push(n); } },
-  remove() { this.parent.children = this.parent.children.filter((n) => n !== this); this.isConnected = false; },
+  adopt(nodes) { for (const n of nodes) { n.detach(); n.parent = this; this.children.push(n); } },
+  detach() { if (this.parent) this.parent.children = this.parent.children.filter((n) => n !== this); },
+  insertBefore(n, next) { n.detach(); n.parent = this; this.children.splice(this.children.indexOf(next), 0, n); },
+  scrollIntoView() { this.scrolled = true; },
+  remove() { this.detach(); this.isConnected = false; },
   closest(tag) { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; },
   addEventListener(event, handler) { this[event] = handler; },
   dispatchEvent() {},
@@ -47,6 +50,7 @@ test("after a prefill, fees that need nothing are folded and every fee is still 
     { name: "Survey fee", kind: "", estimate: "", final: "90.00", ask_provider: true },
     { name: "Underwriting fee", kind: "lender", estimate: "50.00", final: "50.00" },
     { name: "Appraisal fee", kind: "lender", estimate: null, final: "600.00" },
+    { name: "Title search", kind: "", estimate: "700.00", final: null, ask_provider: true },
   ];
   const sent = [];
   let reads = 0; // the first upload finds the reader busy
@@ -70,24 +74,50 @@ test("after a prefill, fees that need nothing are folded and every fee is still 
   const names = (box) => box.querySelectorAll('[data-field="name"]').map((input) => input.value);
   const outside = () => names({ querySelectorAll: (q) => ui.rows.children.filter((c) => c.className === "fee-row")
     .flatMap((row) => row.querySelectorAll(q)) });
-  assert.deepEqual(outside(), ["Survey fee", "Appraisal fee"]);
-  assert.deepEqual(names(fold()), ["Origination fee", "Underwriting fee"]);
+  assert.deepEqual(outside(), ["Appraisal fee", "Title search"], "an unread amount keeps a fee in view");
+  assert.deepEqual(names(fold()), ["Survey fee", "Origination fee", "Underwriting fee"]);
   assert.ok(!fold().open);
-  assert.equal(fold().querySelector("summary").textContent,
-    "2 fees read from your forms. Open to compare them with your forms.");
-  assert.equal(ui["need-count"].textContent, "2 fees need your answer.");
+  const summary = () => fold().querySelector("summary").textContent;
+  assert.equal(summary(), "3 fees read from your forms. 1 of them waits for your answer above. "
+    + "Open to compare them with your forms.");
+  assert.equal(ui["need-count"].textContent,
+    "Answer the question above, which covers 2 fees. Also, 2 fees need your answer on their rows.");
+  const asked = () => ui["shop-list"].querySelectorAll("span").map((span) => span.textContent);
+  assert.deepEqual(asked(), ["Survey fee · no estimate → $90.00", "Title search · $700.00 → not read"]);
+  const survey = fold().querySelector(".fee-row");
+  const retype = (key, value) => {
+    survey.querySelector(`[data-field="${key}"]`).value = value;
+    ui.bill.input({ target: survey.querySelector(`[data-field="${key}"]`) });
+    return asked()[0];
+  };
+  assert.equal(retype("final", ""), "Survey fee · no estimate → nothing paid");
+  assert.equal(retype("lender_paid", "90"), "Survey fee · no estimate → lender paid");
+  retype("lender_paid", "");
+  retype("final", "90.00");
 
-  // Answering counts down without moving anything.
+  // The check goes to the question, not to a select in the closed fold, and sets nothing.
+  await ui.bill.requestSubmit();
+  assert.equal(sent.length, 0);
+  assert.match(ui["shop-missing"].textContent, /Answer this first.*Set these kinds/);
+  assert.equal(document.activeElement, ui["shop-list"].querySelector("input"));
+  assert.equal(ui.shop.scrolled, true);
+  assert.ok(!fold().open);
+  assert.ok(ui.rows.querySelectorAll("select").slice(0, 2).some((s) => !s.value));
+
   ui["shop-set"].click();
-  assert.equal(ui["need-count"].textContent, "1 fee needs your answer.");
-  const unread = ui.rows.querySelector("[data-review]");
-  unread.value = "500";
-  ui.bill.input({ target: unread });
+  assert.equal(ui.shop.hidden, true);
+  assert.equal(document.activeElement, ui.status);
+  assert.equal(ui["need-count"].textContent, "2 fees need your answer on their rows.");
+  assert.doesNotMatch(summary(), /answer/);
+  for (const [input, value] of ui.rows.querySelectorAll("[data-review]").map((input, i) => [input, ["500", "800"][i]])) {
+    input.value = value;
+    ui.bill.input({ target: input });
+  }
   assert.match(ui["need-count"].textContent, /Nothing is left to answer.*your forms/);
-  assert.deepEqual(outside(), ["Survey fee", "Appraisal fee"]);
+  assert.deepEqual(outside(), ["Appraisal fee", "Title search"], "nothing moves while it is typed in");
 
   // A problem inside the fold opens it before the focus goes there.
-  const [select] = fold().querySelectorAll("select");
+  const [, select] = fold().querySelectorAll("select");
   select.value = "";
   await ui.bill.requestSubmit();
   assert.equal(fold().open, true);
@@ -98,16 +128,17 @@ test("after a prefill, fees that need nothing are folded and every fee is still 
   await ui.bill.requestSubmit();
   assert.equal(fold().open, true, "a server error that names a folded fee can be found");
   assert.deepEqual(sent[0].lines.map((line) => [line.name, line.kind, line.estimate, line.final]), [
-    ["Survey fee", "listed", "", "90.00"], ["Appraisal fee", "lender", "500", "600.00"],
-    ["Origination fee", "lender", "100.00", "100.00"], ["Underwriting fee", "lender", "50.00", "50.00"],
+    ["Appraisal fee", "lender", "500", "600.00"], ["Title search", "listed", "700.00", "800"],
+    ["Survey fee", "listed", "", "90.00"], ["Origination fee", "lender", "100.00", "100.00"], ["Underwriting fee", "lender", "50.00", "50.00"],
   ]);
 
   ui.paste.value = "Courier fee; 10; 20";
   ui["use-paste"].click();
-  assert.equal(ui["need-count"].textContent, "1 fee needs your answer.");
-  assert.deepEqual(outside(), ["Survey fee", "Appraisal fee", "Courier fee"], "a pasted fee is not folded");
+  assert.equal(ui["need-count"].textContent, "1 fee needs your answer on its row.");
+  assert.deepEqual(outside(), ["Appraisal fee", "Title search", "Courier fee"], "a pasted fee is not folded");
 
   const removeFolded = () => fold().querySelectorAll("button")[0].click();
+  removeFolded();
   removeFolded();
   assert.match(fold().querySelector("summary").textContent, /^1 fee read from your forms\. Open to compare it /);
   removeFolded();
@@ -256,7 +287,8 @@ test("credits are filled, and lender-required fees are asked about without guess
   assert.equal(ui.required.hidden, false);
   const ticks = ui["required-list"].querySelectorAll("input");
   assert.equal(ticks.length, 4);
-  assert.equal(ui["need-count"].textContent, "5 fees need your answer.");
+  assert.equal(ui["need-count"].textContent, "Answer the questions above, which cover 5 fees.");
+  assert.equal(ui.rows.querySelector(".folded").querySelectorAll(".fee-row").length, 5);
   const rowsBy = () => Object.fromEntries(ui.rows.querySelectorAll(".fee-row")
     .map((row) => [row.querySelector('[data-field="name"]').value, row]));
   const rows = rowsBy();
@@ -265,12 +297,31 @@ test("credits are filled, and lender-required fees are asked about without guess
   ticks[0].checked = true; // the lender required the HOA fee
   rows["Chosen by hand"].querySelector("select").value = "lender";
   rows.Removed.remove();
+  ui.bill.input({ target: ticks[0] });
+  assert.deepEqual(ui["required-list"].querySelectorAll("label").map((label) => label.hidden),
+    [false, false, true, true]);
   ui["required-set"].click();
   assert.deepEqual(["HOA fee", "Inspection", "Chosen by hand", "Survey fee"].map(kind), ["", "optional", "lender", ""]);
   assert.match(ui.status.textContent, /^Set the kind of 1 fee\..*your lender required \(1\)/);
-  assert.equal(ui["need-count"].textContent, "2 fees need your answer.");
+  assert.equal(rows["HOA fee"].parent, ui.rows, "a required fee comes out of the fold");
+  assert.equal(rows.Inspection.parent.tag, "details");
+  assert.equal(document.activeElement, rows["HOA fee"].querySelector("select"));
+  assert.equal(ui["need-count"].textContent,
+    "Answer the question above, which covers 1 fee. Also, 1 fee needs your answer on its row.");
   assert.equal(ui.required.hidden, true);
   assert.equal(ui.shop.hidden, false, "the other question stays open");
+
+  // Every fee of a question chosen by hand: it no longer holds up the check.
+  rows["Survey fee"].querySelector("select").value = "listed";
+  ui.bill.input({ target: rows["Survey fee"].querySelector("select") });
+  assert.equal(ui.shop.hidden, true);
+  await ui.bill.submit({ preventDefault() {} });
+  assert.equal(document.activeElement, rows["HOA fee"].querySelector("select"));
+  assert.equal(ui["shop-missing"].textContent, "");
+  rows["HOA fee"].querySelector("select").value = "lender";
+  await ui.bill.submit({ preventDefault() {} });
+  assert.equal(checks, 1);
+  checks = 0;
 
   const note = creditNote({ lender_credit_estimate: null, lender_credit_final: "500.00", cure_in_credit: null });
   assert.match(note, /on your Loan Estimate could not be read and is blank/);

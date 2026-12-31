@@ -14,8 +14,8 @@
 #need-count { margin: 0 0 4px; font-weight: 600; }
 .folded summary { min-height: 44px; padding: 12px 0; cursor: pointer; color: var(--brass-2); }
 .fee-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 8px 10px; align-items: end; border-top: 1px solid var(--hair); padding: 10px 0; }
-.fee-row input, .fee-row select { padding: 8px 10px; }
-.fee-row button { padding: 8px 12px; }
+.fee-row input, .fee-row select { padding: 8px 10px; min-height: 44px; }
+.fee-row button { padding: 8px 12px; min-height: 44px; }
 .fee-row .estimate input, .fee-row .final input, .fee-row .lender_paid input, #credit-estimate, #credit-final, #cure, #refunded { text-align: right; font-variant-numeric: tabular-nums; }
 .fee-row .kind { grid-column: 1 / -1; }
 .fee-row .kind-detail, .fee-row .kind-warning { grid-column: 1 / -1; margin: -4px 0 0; font-size: 13px; }
@@ -60,4 +60,8 @@
 .check .ask[hidden] { display: none; }
 .check .ask label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .check .ask input { width: 20px; height: 20px; flex: none; }
-.check .ask button { justify-self: start; }
+.check .ask button { justify-self: start; min-height: 44px; }
+.check .ask label[hidden] { display: none; }
+.check .ask label span { min-width: 0; overflow-wrap: anywhere; }
+.check .ask .ask-missing { margin: 0; color: var(--red); font-weight: 600; }
+.check .ask .ask-missing:empty { position: absolute; }
