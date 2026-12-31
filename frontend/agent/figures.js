@@ -143,6 +143,14 @@ function placesOf(cases) {
     : `part of a check in ${caseRef} (${[...checks].join(", ")})`)).join("; ");
 }
 
+const ASKS = /\b(?:tell me|give me|send me|share|provide|let me know|could you|can you|i need|i'll need)\b/i;
+const EXAMPLE = /\((?:for example|for instance|e\.g\.|such as|like)[^()]*\)/gi;
+
+/** The answer without a bracketed example of how to type amounts: "Tell me both amounts (for example, appraisal $500, now $650)". */
+function withoutExamples(answer) {
+  return String(answer || "").split(/\n+/).map((line) => line.replace(EXAMPLE, (example, at) => (ASKS.test(line.slice(0, at).split(/[.!?]\s/).at(-1)) ? " " : example))).join("\n");
+}
+
 /**
  * Sort the figures of an answer by where they come from.
  *
@@ -154,7 +162,7 @@ function placesOf(cases) {
 export function checkFigures(answer, ledger, question = "") {
   const typed = new Set(figuresIn(question));
   const out = { found: [], asked: [], missing: [] };
-  for (const figure of figuresIn(answer)) {
+  for (const figure of figuresIn(withoutExamples(answer))) {
     if (!/^(?:usd|pct):/.test(figure)) {
       out.missing.push(figure);
       continue;
