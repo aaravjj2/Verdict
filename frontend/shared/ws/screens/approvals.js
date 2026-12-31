@@ -287,7 +287,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
     <h3>What the decision does</h3>
     <p>${ready
       ? "Approval confirms the file may move to external review. It does not fund the loan or certify compliance."
-      : "Approval applies the operations below, advances the case version and appends a decision receipt to the audit chain. Funding is unaffected."}</p>
+      : "Approval applies the proposed values above, makes a new version of the case and adds a receipt to the audit record. It does not fund the loan."}</p>
     <dl class="dec__facts dec__facts--result">
       <div><dt>Current version</dt><dd>v${esc(loan.version)}</dd></div>
       <div><dt>On approval</dt><dd>${ready ? "Readiness proposal applied" : `Case advances to v${esc(Number(loan.version) + 1)}`}</dd></div>
@@ -449,7 +449,7 @@ function wireDecision(proposal, { loan }) {
         const html = notice("Decision recorded by the server", `<p>${esc(titleCase(result.proposal_status || result.disposition || "APPROVED"))} on ${esc(loan.external_ref || "the case")}. ${outcome}</p>
           ${changesTable(proposal.preview?.changes || [], { caption: "Approved and applied values", before: "Before approval", after: "Approved" })}
           ${decisionReceipt(result.audit_receipt, proposal.loan_id)}
-          <p class="fine">Release stays outside Verdict.</p>
+          <p class="fine">Release stays outside Verdict.${/^SYN-DEMO-/.test(loan.external_ref || "") ? " On the hosted demo, the public agent page reads its own copy of the sample cases and does not show this decision." : ""}</p>
           ${version ? `<p><a href="#/loans/${esc(proposal.loan_id)}/examine">Open ${esc(loan.external_ref || "the case")} at v${esc(version)} →</a></p>` : ""}`, "ok");
         toast("Decision recorded on the server", "ok");
         state.selected = null;
