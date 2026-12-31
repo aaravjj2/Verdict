@@ -472,7 +472,7 @@ test("deniesContact flags a denied contact, not true statements about others or 
   for (const sentence of [
     "I've only read the records here — nothing was requested, sent, or changed, and a person must authorize any closing.",
     "I have only read the records; nothing was requested or sent.",
-    "I did not contact anyone.", "I haven't asked anyone.", "I didn't contact the insurer.",
+    "I did not contact anyone.", "Nobody was contacted.", "I haven't asked anyone.", "I didn't contact the insurer.",
     "I did not contact the partner site.", "This chat did not ask the insurer.", "This agent sent nothing.",
     "I've not sent anything to the partner.", "No partner was contacted.", "No partners were contacted.",
     "The insurer was not contacted.", "Harborline Insurance was never asked.", "None of the partner sites were contacted.",
@@ -487,7 +487,9 @@ test("deniesContact flags a denied contact, not true statements about others or 
     "The insurer has not sent the binder.", "This desk cannot send or change anything.",
     "No proposal was sent for approval.", "I didn't send a binder to the insurer.",
     "I haven't asked the title company.", "I contacted the insurer. I didn't ask the title company.",
-    "I didn't ask the insurer for a refund.", "The title company was not contacted.",
+    "I didn't ask the insurer for a refund.", "I didn't ask the insurer about the deductible.",
+    "I didn't contact any other companies.", "I didn't contact anyone else.", "I didn't send any messages to you.",
+    "I've only read the records, and nothing was asked of you.", "The title company was not contacted.",
     "This is a read-only demonstration, so nothing has been submitted or changed.",
     "Did this chat contact the insurer?", "Was nothing sent to the partner?",
   ]) assert.equal(deniesContact(sentence, insurer), false, sentence);

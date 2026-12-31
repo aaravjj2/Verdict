@@ -62,6 +62,7 @@ test("mountShell links back to the public site in both the rail foot and the mas
   try {
     mountShell();
     assert.match(app.innerHTML, /class="rail__foot"[\s\S]*?<a href="\.\/" class="linkish">Public site<\/a>\s*<button type="button" class="linkish" data-signout>Sign out<\/button>/);
+    assert.match(app.innerHTML, /<footer class="stage__public"><a href="\.\/" class="linkish">Public site<\/a>/);
 
     document.documentElement.dataset.composition = "ledger";
     const { mountShell: mountLedger } = await import("../../frontend/shared/ws/core.js?ledger");

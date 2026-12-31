@@ -74,6 +74,7 @@ html[data-composition="instrument"] body { background: var(--paper); }
 .rail__foot .linkish { font-size: 11px; margin-top: 6px; color: var(--muted); }
 
 .stage { min-width: 0; display: flex; flex-direction: column; }
+.stage__public { display: none; } /* small screens only: the rail foot, which has this link, is hidden there */
 .strip {
   position: sticky; top: 0; z-index: 30;
   display: flex; align-items: center; justify-content: space-between; gap: 18px;
@@ -442,6 +443,8 @@ html[data-composition="instrument"] body { background: var(--paper); }
   .strip__role { font-size: 11px; white-space: nowrap; }
   .strip__signout { white-space: nowrap; }
   .strip__user { display: none; }
+  .stage__public { display: block; margin: -100px 0 0; padding: 0 18px 60px; } /* inside the space .view leaves for the bar */
+  .stage__public .linkish { display: inline-flex; align-items: center; min-height: 44px; }
   .view { padding: 20px 18px 110px; }
   .i-head { flex-direction: column; align-items: flex-start; gap: 14px; }
   .i-head h1 { font-size: 31px; }

@@ -147,7 +147,7 @@ export function mountShell() {
       <div class="stage">
         ${comp === "instrument" ? strip : ""}
         <main class="view" id="view" tabindex="-1"></main>
-        ${comp === "ledger" ? colophon : ""}
+        ${comp === "ledger" ? colophon : `<footer class="stage__public"><a href="./" class="linkish">Public site</a></footer>`}
       </div>
       <div class="sr-only" id="ws-said" role="status"></div>
     </div>`;
