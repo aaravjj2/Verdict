@@ -44,39 +44,39 @@ export function namesDate(text, date) {
 }
 
 /** The visitor's own messages in this chat. Empty when there is no document (tests stub fetch). */
-function visitorSaid() {
+function visitorMessages() {
   try {
-    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return "";
-    return [...document.querySelectorAll("#ns-msgs .ns-msg.user")].map((node) => node.textContent || "").join("\n");
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return [];
+    return [...document.querySelectorAll("#ns-msgs .ns-msg.user")].map((node) => node.textContent || "");
   } catch {
-    return "";
+    return [];
   }
 }
 
 /** Drop a closing_date the visitor never gave. */
 export function withoutGuessedDate(args) {
   if (!args || typeof args !== "object" || !args.closing_date) return args;
-  if (namesDate(visitorSaid(), args.closing_date)) return args;
+  if (namesDate(visitorMessages().join("\n"), args.closing_date)) return args;
   const { closing_date: _dropped, ...rest } = args;
   return rest;
 }
 
-// Either guess can be wrong by the whole fee increase: a company the visitor found has no limit, a listed one has.
-const WHO_CHOSE = /\b(?:own|chose|chosen|choose|picked|found|selected|shop|shopped|hired|myself|ourselves|list)\b/i;
-let askedAfter = null;
+// A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
+const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|found (?:them|it|the|a|my|our|this))\b/i;
+const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
+const TITLE_FEE = /title|settlement|escrow/i;
 
 /**
- * Refuse a check in which the model guessed who chose a company, so that it asks.
- * shortcut: any reply after the question is taken as the answer; go per fee if visitors ask about several.
+ * Refuse a check in which the model guessed who chose a company, so that it asks. A message with no amount in it is
+ * taken as the visitor's answer, so nobody is asked twice.
  */
 export function askWhoChose(args) {
-  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed");
-  if (!guessed || typeof document === "undefined") return;
-  const said = visitorSaid();
-  if (WHO_CHOSE.test(said) || (askedAfter !== null && said !== askedAfter)) return;
-  askedAfter = said;
+  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed"
+    || TITLE_FEE.test(line?.name || ""));
+  const latest = visitorMessages().slice(-2);
+  if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
   throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
-    + `did the company for "${guessed.name || "this fee"}" come from the lender's list, or did you find it yourself?`);
+    + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
 }
 
 /** Add why a fee from the visitor's own company is within the rules: a model once put it down to the 10% group. */

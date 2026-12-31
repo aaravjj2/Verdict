@@ -638,3 +638,8 @@ test("an approval claim is backed only by the cases the answer names, or else th
   engine.resetHistory();
   assert.match(await answer("This case is approved."), /cannot approve/);
 });
+
+test("a list of rule numbers is not money, and a dollar sign always is", () => {
+  for (const text of ["12 CFR 1026.19 and 1026.38", "12 CFR 1026.19(e), 1026.38", "Reg Z 1026.19"]) assert.deepEqual([...figuresIn(text)], [], text);
+  assert.deepEqual([...figuresIn("My fee was $1026.19(a)")], ["usd:102619"]);
+});

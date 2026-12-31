@@ -84,6 +84,8 @@ def test_neither_a_fee_nor_a_lender_credit_is_refused():
         check_bill([], credit_estimate="0", credit_final="0")
     with pytest.raises(Invalid, match="or 0 if it shows none"):
         check_bill([], credit_estimate="2000")
+    with pytest.raises(Invalid, match="or 0 if it shows none"):  # once a false refund of $2,150
+        check_bill([line("no_shop", "500", "650")], credit_estimate="2000")
     assert check_bill([], credit_estimate="2000", credit_final="0")["owed_minor"] == 200000
 
 

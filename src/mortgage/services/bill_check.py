@@ -125,7 +125,8 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     credit_le = _credit(credit_estimate, "lender credit on the estimate")
     if not rows and credit_le <= 0:
         raise Invalid("Enter a fee or the lender credit on the Loan Estimate.")
-    if not rows and not str("" if credit_final is None else credit_final).strip():  # a forgotten box must not become a refund of the whole credit
+    # A forgotten box must not become a refund of the whole credit. Fees the lender paid can be how it was given.
+    if credit_le > 0 and not str("" if credit_final is None else credit_final).strip() and not any(r["lender_paid"] for r in rows):
         raise Invalid("Enter the lender credit on the Closing Disclosure too, or 0 if it shows none.")
     section_j = _credit(credit_final, "lender credit on the final bill")
     cure = _credit(cure_in_credit, "refund included in Section J")

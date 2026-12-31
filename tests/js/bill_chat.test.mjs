@@ -55,15 +55,19 @@ test("a closing date is kept only when the visitor named that day and month", ()
 });
 
 test("a guess about who chose the company is refused until the visitor has answered", () => {
-  const line = (kind) => ({ lines: [{ name: "Title fee", kind, estimate: "800", final: "1200" }] });
-  stubMessages(["My title fee was $800 and is now $1,200."]);
-  assert.throws(() => askWhoChose(line("own_choice")), /Title fee.*lender's list/);
-  assert.throws(() => askWhoChose(line("listed")), /Nothing was checked/, "the other guess, same turn");
-  askWhoChose(line("no_shop"));
-  stubMessages(["My title fee was $800 and is now $1,200.", "no"]);
-  askWhoChose(line("own_choice"));
-  stubMessages(["I found the title company myself. It went from $800 to $1,200."]);
-  askWhoChose(line("own_choice"));
+  const line = (kind, name = "Title fee") => ({ lines: [{ name, kind, estimate: "800", final: "1200" }] });
+  const first = "My title fee was $800 and is now $1,200.";
+  for (const said of [[first], ["I found out my title fee jumped from $800 to $1,200."],
+    [first, "From the lender's list.", "Thanks.", "And my settlement fee went from $500 to $900."]]) {
+    stubMessages(said);
+    for (const kind of ["own_choice", "listed", "no_shop", "optional"]) assert.throws(() => askWhoChose(line(kind)), /lender's list/, said.at(-1));
+  }
+  askWhoChose(line("no_shop", "Appraisal"));
+  for (const said of [[first, "no"], [first, "Yes"], [first, "They sent me there. We closed on December 18, 2026."], [first, "The lender's"], ["I found the title company myself. It went from $800 to $1,200."],
+    ["My lender required the title company: $800, now $1,200."], []]) {
+    stubMessages(said);
+    askWhoChose(line("own_choice"));
+  }
 });
 
 test("a fee from the visitor's own company comes with the reason it has no limit", () => {
