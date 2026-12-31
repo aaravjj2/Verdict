@@ -149,6 +149,15 @@ export function askWhichFees(args) {
   }
 }
 
+const LOAN_INSURANCE = /\bmortgage insurance\b|\b(?:uf)?mip\b|\bpmi\b|\b(?:funding|guarantee) fee\b/i;
+
+/** Only property insurance has no limit. A model once filed upfront mortgage insurance with it, and missed a $500 refund. */
+export function notPrepaid(args) {
+  const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => LOAN_INSURANCE.test(line?.name || "")
+    && !/escrow|month/i.test(line.name) && ["prepaid", "optional", "own_choice"].includes(line.kind));
+  if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is a required service the buyer could not shop for. Call the tool again at once with kind no_shop for it.`);
+}
+
 /** Add why a fee from the visitor's own company is within the rules: a model once put it down to the 10% group. */
 export function withNoLimitReason(result, args) {
   const own = (Array.isArray(args?.lines) ? args.lines : []).filter((line) => line?.kind === "own_choice");
@@ -267,6 +276,7 @@ export class SiteActions {
           }
           askWhoChose(args);
           askWhichFees(args);
+          notPrepaid(args);
           return withDollars(withRoomLeftReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args)));
         },
       });

@@ -34,13 +34,13 @@ TRANSACTIONS = {
 KINDS: dict[str, tuple[str, str, str, str]] = {
     "lender": ("ZERO", "NOT_SHOPPABLE", "Lender's own charge", "application, origination, underwriting, points"),
     "affiliate": ("ZERO", "NOT_SHOPPABLE", "Lender's affiliate or broker", "paid to a company the lender owns or is tied to, or to your mortgage broker"),
-    "no_shop": ("ZERO", "NOT_SHOPPABLE", "Required, could not shop", "often the appraisal or credit report"),
+    "no_shop": ("ZERO", "NOT_SHOPPABLE", "Required, could not shop", "often the appraisal, credit report, upfront mortgage insurance or VA or USDA funding fee"),
     "transfer_tax": ("ZERO", "NOT_SHOPPABLE", "Transfer tax", "a tax on the sale or the loan changing hands"),
     "listed": ("TEN_PERCENT", "SHOPPED_FROM_LIST", "Could shop, used the list", "you used an independent company on the list, did not pick one or got no list"),
     "recording": ("TEN_PERCENT", "NOT_SHOPPABLE", "Recording fee", "what the county charges to record the deed or loan"),
     "own_choice": ("UNLIMITED", "BORROWER_SELECTED", "My own company", "you chose a company that was not on the lender's list"),
     "optional": ("UNLIMITED", "BORROWER_SELECTED", "Not required by lender", "such as owner's title insurance"),
-    "prepaid": ("UNLIMITED", "NOT_SHOPPABLE", "Prepaid or escrow", "prepaid interest, homeowner's insurance or an escrow deposit"),
+    "prepaid": ("UNLIMITED", "NOT_SHOPPABLE", "Prepaid or escrow", "prepaid interest, homeowner's insurance or an escrow deposit, not upfront mortgage insurance"),
     "property_tax": ("UNLIMITED", "NOT_SHOPPABLE", "Property tax", "tax on the property itself, outside escrow"),
 }
 # Commas only as thousands separators: "12,50" must not be read as 1250.

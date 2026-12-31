@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, namesDate, SiteActions, withNoLimitReason, withRoomLeftReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -313,4 +313,13 @@ test("the closing day check follows the visitor's words on what was sent and wha
     stubMessages([text]);
     assert.equal(asVisitorSaid({ arrived: "Tuesday" }).arrived, "Tuesday", text);
   }
+});
+
+test("upfront mortgage insurance and funding fees are not filed with homeowner's insurance", () => {
+  const line = (name, kind) => ({ lines: [{ name, kind, estimate: "3000", final: "3500" }] });
+  for (const name of ["Upfront Mortgage Insurance", "UFMIP", "FHA MIP", "VA funding fee", "USDA guarantee fee"]) {
+    assert.throws(() => notPrepaid(line(name, "prepaid")), /again at once with kind no_shop/, name);
+    notPrepaid(line(name, "no_shop"));
+  }
+  for (const name of ["Homeowner's insurance", "Mortgage insurance escrow", "Mortgage insurance premium (2 months)"]) notPrepaid(line(name, "prepaid"));
 });
