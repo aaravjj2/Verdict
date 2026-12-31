@@ -18,6 +18,15 @@ test("the page preloads exactly the files that every visit needs", () => {
   assert.deepEqual(announced, [...closure("shared/ws/app.js")].sort());
 });
 
+test("a screen download that fails after the visitor has left does not paint over the new route", () => {
+  const app = read("shared/ws/app.js");
+  const open = app.slice(app.indexOf("async function open("), app.indexOf("\nasync function route("));
+  const catchStart = open.indexOf("} catch");
+  const catchBody = open.slice(catchStart, open.indexOf("\n  }", catchStart));
+  assert.match(catchBody, /if \(location\.hash !== requestedHash\) return;/);
+  assert.ok(catchBody.indexOf("if (location.hash !== requestedHash) return;") < catchBody.indexOf("paint("));
+});
+
 test("every route names a screen file that exports what the router calls", () => {
   const app = read("shared/ws/app.js");
   const files = Object.fromEntries([...app.match(/const files = \{([\s\S]*?)\}/)[1].matchAll(/(\w+): "(\w+)"/g)].map((m) => [m[1], m[2]]));

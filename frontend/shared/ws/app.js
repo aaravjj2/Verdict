@@ -32,6 +32,7 @@ async function open(current, requestedHash) {
     view = await screen(isPeer() ? "task" : current.name);
   } catch (error) { // the connection dropped; a browser may remember the failure until the page is loaded again
     console.error(error);
+    if (location.hash !== requestedHash) return; // the visitor moved on while it downloaded; the next pass opens that screen
     paint(`<div class="page">${errorNotice({ status: 0 }, { retry: "Reload" })}</div>`);
     wireRetry(() => location.reload());
     return;

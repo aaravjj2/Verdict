@@ -778,6 +778,59 @@ test("entering a person after a 404 replaces the server sentence with the cookie
   }
 });
 
+test("a live stream asks about an ended session on every retry from the second, never overlapping", async () => {
+  const { api } = await import("../../frontend/lib/api.js");
+  const { createLiveStream } = await import("../../frontend/shared/ws/live.js");
+  const timers = timerHarness();
+  const previousStatus = api.sessionStatus;
+  const states = [];
+  let calls = 0;
+  let inflight = 0;
+  let maxInflight = 0;
+  let release;
+  api.sessionStatus = () => {
+    calls += 1;
+    inflight += 1;
+    maxInflight = Math.max(maxInflight, inflight);
+    return new Promise((resolve, reject) => {
+      release = (value, error) => {
+        inflight -= 1;
+        if (error) reject(error);
+        else resolve(value);
+      };
+    });
+  };
+  globalThis.EventSource = class { constructor() { setTimeout(() => this.onerror?.(), 0); } addEventListener() {} close() {} };
+  let stream;
+  try {
+    stream = createLiveStream("a", { cursor: 4, onStatus: ({ state }) => states.push(state) });
+    await timers.advance(0);
+    await timers.advance(700);
+    await timers.advance(0);
+    assert.equal(calls, 1, "attempt 2 asks once");
+    await timers.advance(40000);
+    assert.equal(calls, 1, "later retries wait for the question already in flight");
+    assert.equal(maxInflight, 1);
+    release(null, new Error("offline"));
+    await timers.flush();
+    await timers.advance(40000);
+    assert.ok(calls >= 2, "a failed question is asked again");
+    assert.equal(maxInflight, 1);
+    release({ signed_in: true });
+    await timers.flush();
+    await timers.advance(40000);
+    assert.ok(calls >= 3, "a still-signed-in answer is asked again while the stream stays offline");
+    release({ signed_in: false });
+    await timers.flush();
+    assert.equal(states.at(-1), "stopped");
+  } finally {
+    stream?.stop();
+    api.sessionStatus = previousStatus;
+    delete globalThis.EventSource;
+    timers.restore();
+  }
+});
+
 test("a gateway error after a write never claims that nothing happened, and Verdict's own 503 keeps its words", async () => {
   const core = await import("../../frontend/shared/ws/core.js");
   const before = globalThis.fetch;
