@@ -78,27 +78,6 @@
         </section>
       </section>
 
-      <section id="try-check" class="guided" aria-labelledby="try-check-heading">
-        <p class="eyebrow">Live server data · No AI model · No key needed</p>
-        <h2 id="try-check-heading">See the check catch a mistake</h2>
-        <p class="guided-copy">We wrote these sample sentences, not an AI. The check is the one used under every chat answer. It uses one live record: what is owed on case SYN-DEMO-0001.</p>
-        <p class="guided-copy">Its limit: it shows that an amount is in a record. It cannot show that every sentence is right.</p>
-        <div class="partner-actions" role="group" aria-label="Sample answers">
-          <button type="button" class="ghost" data-sample="correct">Correct answer</button>
-          <button type="button" class="ghost" data-sample="wrong">Wrong amount</button>
-          <button type="button" class="ghost" data-sample="swapped">Payer swapped</button>
-        </div>
-        <div class="guided-field try-check-field">
-          <label for="try-check-text">Sample answer (you can edit it)</label>
-          <textarea id="try-check-text" rows="4" placeholder="Pick a sample above, or type an answer."></textarea>
-        </div>
-        <div class="partner-actions">
-          <button id="try-check-run" type="button">Check this answer</button>
-        </div>
-        <p id="try-check-status" class="partner-status" role="status"></p>
-        <div id="try-check-result"></div>
-      </section>
-
       <section id="partners" class="guided" aria-labelledby="partners-heading" hidden>
         <p class="eyebrow">Across websites · You agree each time</p>
         <h2 id="partners-heading">Ask another company</h2>
@@ -119,6 +98,27 @@
         </div>
         <p id="partner-status" class="partner-status" role="status"></p>
         <div id="partner-result"></div>
+      </section>
+
+      <section id="try-check" class="guided" aria-labelledby="try-check-heading">
+        <p class="eyebrow">Live server data · No AI model · No key needed</p>
+        <h2 id="try-check-heading">See the check catch a mistake</h2>
+        <p class="guided-copy">We wrote these sample sentences, not an AI. The check is the one used under every chat answer. It uses one live record: what is owed on case SYN-DEMO-0001.</p>
+        <p class="guided-copy">Its limit: it shows that an amount is in a record. It cannot show that every sentence is right.</p>
+        <div class="partner-actions" role="group" aria-label="Sample answers">
+          <button type="button" class="ghost" data-sample="correct">Correct answer</button>
+          <button type="button" class="ghost" data-sample="wrong">Wrong amount</button>
+          <button type="button" class="ghost" data-sample="swapped">Payer swapped</button>
+        </div>
+        <div class="guided-field try-check-field">
+          <label for="try-check-text">Sample answer (you can edit it)</label>
+          <textarea id="try-check-text" rows="4" placeholder="Pick a sample above, or type an answer."></textarea>
+        </div>
+        <div class="partner-actions">
+          <button id="try-check-run" type="button">Check this answer</button>
+        </div>
+        <p id="try-check-status" class="partner-status" role="status"></p>
+        <div id="try-check-result"></div>
       </section>
     </div>
 
