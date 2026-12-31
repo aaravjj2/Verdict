@@ -3,7 +3,7 @@
  *
  * Source coordinates are used only when the server recorded them. PDFs open at the
  * recorded page with the browser's own viewer; no coordinate overlay is fabricated. */
-import { api, apiUrl, badge, esc, plainMoney, plural, sheet, titleCase, toast } from "./core.js";
+import { api, apiUrl, badge, esc, optional, plainMoney, plural, sheet, titleCase, toast } from "./core.js";
 
 const sensitive = (field) => ["restricted", "npi"].includes(field?.taint?.sensitivity);
 let inspectorRequest = 0;
@@ -104,7 +104,13 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
       </li>`).join("")}</ul>
       <p class="fine">${esc(plural(preview.length, "financial field"))} among ${esc(plural((evidence.fields || []).length, "extracted field"))}. Choose a field to read its provenance.</p>
     </section>` : "";
-  const related = await api.contradictions(loanId || evidence.loan_id).catch(() => null);
+  let related = null;
+  let conflictsUnread = false;
+  try {
+    related = await api.contradictions(loanId || evidence.loan_id).catch(optional(null));
+  } catch {
+    conflictsUnread = true;
+  }
   if (request !== inspectorRequest || location.hash !== route) return null;
   const conflicts = (related?.items || []).filter((item) =>
     (item.sources || []).some((source) => source.field_id === (fieldId || field?.field_id)));
@@ -127,7 +133,10 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
       ? `This finding does not point to one field in this document.${preview.length ? " Choose one under Financial fields." : ""}`
       : preview.length ? "Choose a field under Financial fields to see where it came from." : "No field is selected."}</p>`;
 
-  const conflictList = conflicts.length ? `<section class="inspector__block">
+  const conflictList = conflictsUnread ? `<section class="inspector__block">
+      <h3>Cross-document conflict</h3>
+      <p class="fine">Conflicts with other documents could not be read. Close this and open it again to retry.</p>
+    </section>` : conflicts.length ? `<section class="inspector__block">
       <h3>Cross-document conflict</h3>
       <ul class="inspector__conflicts">${conflicts.map((item) => `<li>
         <p><strong>${esc(item.label)}</strong> · ${badge(titleCase(item.classification.replaceAll("_", " ")), item.classification === "CONFIRMED_CONFLICT" ? "bad" : "warn")}</p>
@@ -157,7 +166,7 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
         ${previewList}
         ${conflictList}
         <div class="inspector__actions">${findingAction}
-          <a class="btn" href="#/loans/${esc(loanId || evidence.loan_id)}/documents">All documents</a></div>
+          <a class="btn" href="#/loans/${esc(encodeURIComponent(loanId || evidence.loan_id))}/documents">All documents</a></div>
         <p class="fine">Page and pointer come from the server's extraction record. When no coordinates exist, this view stays at page or field level rather than guessing a region.</p>
       </aside>
     </div>`,
@@ -172,6 +181,8 @@ export async function openEvidenceInspector({ artifactId, fieldId = "", loanId =
     close();
     location.hash = `#/loans/${encodeURIComponent(loanId || evidence.loan_id)}/examine/${encodeURIComponent(id)}`;
   });
+  // Same-route hash links do not fire hashchange, so the sheet would otherwise stay open.
+  document.querySelector(".inspector__actions a")?.addEventListener("click", () => close());
   document.querySelectorAll("[data-inspector-field]").forEach((button) => {
     button.addEventListener("click", () => {
       close();

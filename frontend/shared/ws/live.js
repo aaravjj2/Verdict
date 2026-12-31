@@ -38,6 +38,7 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
   let state = "connecting";
   let hasOpened = false;
   let pending = Promise.resolve();
+  let asking = false;
 
   function status(next, note) {
     if (state === next && note === undefined) return;
@@ -76,12 +77,16 @@ export function createLiveStream(loanId, { cursor = null, onStatus, onEvent, onR
     status(attempt === 1 ? "reconnecting" : "offline", attempt > 1 ? `Retry ${attempt} in ${Math.round(delay / 1000)}s` : "Reconnecting");
     clearTimeout(timer);
     timer = setTimeout(connect, delay);
-    // EventSource hides why it failed. An ended session never comes back by retrying, so ask once.
-    if (attempt === 2) api.sessionStatus().then(({ signed_in }) => {
-      if (signed_in || stopped) return;
-      stop();
-      sessionEnded();
-    }).catch(() => {});
+    // EventSource hides why it failed. An ended session never comes back by retrying, so ask from the second attempt on.
+    if (attempt >= 2 && !asking) {
+      asking = true;
+      api.sessionStatus().then(({ signed_in }) => {
+        asking = false;
+        if (signed_in || stopped) return;
+        stop();
+        sessionEnded();
+      }).catch(() => { asking = false; });
+    }
   }
 
   function connect() {

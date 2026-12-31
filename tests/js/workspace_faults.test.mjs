@@ -31,6 +31,7 @@ function createFakeDom() {
       this.parentNode = null;
       this.children = [];
       this.attrs = new Map();
+      this.dataset = {};
       this._disabled = false;
       this._listeners = new Map();
       this.classList = {
@@ -80,6 +81,9 @@ function createFakeDom() {
         dialog.setAttribute("role", "dialog");
         const body = new FakeElement("div");
         body.className = "sheet__body";
+        const bodyHtml = this._html.match(/<div class="sheet__body">([\s\S]*)<\/div>\s*<div class="sheet__foot">/);
+        body.innerHTML = bodyHtml ? bodyHtml[1] : "";
+        body.ingest(body.innerHTML);
         const foot = new FakeElement("div");
         foot.className = "sheet__foot";
         const closeBtn = new FakeElement("button");
@@ -99,10 +103,55 @@ function createFakeDom() {
       }
     }
 
+    ingest(html) {
+      const source = String(html);
+      const openTag = /<([a-zA-Z][\w-]*)([^>]*)>/g;
+      let cursor = 0;
+      while (cursor < source.length) {
+        openTag.lastIndex = cursor;
+        const match = openTag.exec(source);
+        if (!match) break;
+        const tag = match[1];
+        const child = new FakeElement(tag);
+        for (const attr of match[2].matchAll(/([A-Za-z_:][\w:.-]*)(?:="([^"]*)")?/g)) {
+          child.setAttribute(attr[1], attr[2] ?? "");
+          if (attr[1] === "class") child.className = attr[2] ?? "";
+        }
+        const innerStart = match.index + match[0].length;
+        let depth = 1;
+        let scan = innerStart;
+        let closeAt = -1;
+        while (scan < source.length && depth > 0) {
+          const openHere = new RegExp(`<${tag}(?=[\\s>/])`, "g");
+          openHere.lastIndex = scan;
+          const opened = openHere.exec(source);
+          const nextOpen = opened ? opened.index : -1;
+          const nextClose = source.indexOf(`</${tag}>`, scan);
+          if (nextClose < 0) break;
+          if (nextOpen >= 0 && nextOpen < nextClose) {
+            depth += 1;
+            scan = nextOpen + 1;
+          } else {
+            depth -= 1;
+            if (depth === 0) closeAt = nextClose;
+            scan = nextClose + 1;
+          }
+        }
+        const inner = closeAt >= 0 ? source.slice(innerStart, closeAt) : source.slice(innerStart);
+        child.textContent = inner.replace(/<[^>]+>/g, "");
+        this.appendChild(child);
+        if (/<[a-zA-Z]/.test(inner)) child.ingest(inner);
+        cursor = closeAt >= 0 ? closeAt + tag.length + 3 : source.length;
+      }
+    }
+
     setAttribute(name, value) {
       const str = String(value);
       this.attrs.set(name, str);
       if (name === "id") this.id = str;
+      if (name.startsWith("data-")) {
+        this.dataset[name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = str;
+      }
     }
     getAttribute(name) {
       return this.attrs.has(name) ? this.attrs.get(name) : null;
@@ -140,6 +189,11 @@ function createFakeDom() {
       if (selector === ".sheet") return this.classList.contains("sheet");
       if (selector === ".sheet__body") return this.classList.contains("sheet__body");
       if (selector === ".sheet__error") return this.classList.contains("sheet__error");
+      if (selector.startsWith("#")) return this.id === selector.slice(1);
+      if (selector.startsWith(".")) return this.classList.contains(selector.slice(1));
+      const attr = /^\[([\w:.-]+)(?:="([^"]*)")?\]$/.exec(selector);
+      if (attr) return this.attrs.has(attr[1]) && (attr[2] === undefined || this.attrs.get(attr[1]) === attr[2]);
+      if (/^[a-z]+$/i.test(selector)) return this.tagName === selector.toUpperCase();
       return false;
     }
 
@@ -153,6 +207,22 @@ function createFakeDom() {
     }
 
     querySelector(selector) {
+      const parts = selector.trim().split(/\s+/);
+      if (parts.length > 1) {
+        const roots = [];
+        const collect = (node) => {
+          for (const child of node.children) {
+            if (child.matches(parts[0])) roots.push(child);
+            collect(child);
+          }
+        };
+        collect(this);
+        for (const root of roots) {
+          const found = root.querySelector(parts.slice(1).join(" "));
+          if (found) return found;
+        }
+        return null;
+      }
       for (const child of this.children) {
         if (child.matches(selector)) return child;
         const found = child.querySelector(selector);
@@ -220,6 +290,7 @@ function createFakeDom() {
     removeEventListener: (type, fn) => removeListener(winListeners, type, fn),
     hashChange: () => fire(winListeners, "hashchange", {}),
     scrollTo: () => {},
+    matchMedia: () => ({ matches: false }),
   };
 
   const flushRaf = () => {
@@ -250,7 +321,7 @@ globalThis.window = dom.win;
 globalThis.location = { origin: "http://verdict.test", hash: "#/loans/a/examine" };
 globalThis.requestAnimationFrame = dom.raf;
 
-const { sheet, findingHeadline } = await import("../../frontend/shared/ws/core.js");
+const { sheet, findingHeadline, api } = await import("../../frontend/shared/ws/core.js");
 const evidenceInspector = await import("../../frontend/shared/ws/evidence-inspector.js");
 
 function resetDom() {
@@ -530,4 +601,60 @@ test("a sheet showing a one-time code closes only by its buttons", () => {
   dom.click(wrapper, wrapper.querySelector("[data-close]"));
   assert.equal(wrapper.isConnected, false);
   assert.equal(cancelled, 1);
+});
+
+const evidenceRecord = (loanId = "loan 1") => ({
+  artifact_id: "art-1", loan_id: loanId, mime: "application/json", kind: "closing_disclosure",
+  sha256: "abc", fields: [],
+});
+
+async function openInspector(loanId = "loan 1") {
+  resetDom();
+  location.hash = `#/loans/${loanId}/documents`;
+  return evidenceInspector.openEvidenceInspector({ artifactId: "art-1", loanId });
+}
+
+test("All documents encodes the loan id and closes the inspector on the documents route", async () => {
+  const previousEvidence = api.evidence;
+  const previousConflicts = api.contradictions;
+  api.evidence = async () => evidenceRecord("a/b c");
+  api.contradictions = async () => ({ items: [] });
+  try {
+    const opened = await openInspector("a/b c");
+    assert.ok(opened, "inspector opens");
+    const link = dom.doc.querySelector(".inspector__actions a");
+    assert.ok(link, "All documents remains a link");
+    assert.equal(link.getAttribute("href"), `#/loans/${encodeURIComponent("a/b c")}/documents`);
+    let prevented = false;
+    link.dispatchEvent({ type: "click", target: link, preventDefault() { prevented = true; } });
+    assert.equal(prevented, false, "open-in-new-tab must keep the default");
+    assert.equal(dom.backdrop(), null, "clicking All documents on the current route closes the dialog");
+  } finally {
+    api.evidence = previousEvidence;
+    api.contradictions = previousConflicts;
+  }
+});
+
+test("a conflicts read that is not 403/404 still opens the inspector and says they could not be read", async () => {
+  const previousEvidence = api.evidence;
+  const previousConflicts = api.contradictions;
+  api.evidence = async () => evidenceRecord("loan-1");
+  try {
+    api.contradictions = async () => { throw Object.assign(new Error("no"), { status: 403 }); };
+    await openInspector("loan-1");
+    let body = dom.backdrop()?.querySelector(".sheet__body")?.innerHTML || "";
+    assert.doesNotMatch(body, /Conflicts with other documents could not be read/);
+    assert.doesNotMatch(body, /Cross-document conflict/);
+    resetDom();
+
+    api.contradictions = async () => { throw Object.assign(new Error("down"), { status: 500 }); };
+    const opened = await openInspector("loan-1");
+    assert.ok(opened, "inspector still opens after a 500");
+    body = dom.backdrop()?.querySelector(".sheet__body")?.innerHTML || "";
+    assert.match(body, /<h3>Cross-document conflict<\/h3>/);
+    assert.match(body, /Conflicts with other documents could not be read\. Close this and open it again to retry\./);
+  } finally {
+    api.evidence = previousEvidence;
+    api.contradictions = previousConflicts;
+  }
 });
