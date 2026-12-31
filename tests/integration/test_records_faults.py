@@ -146,10 +146,12 @@ def test_a_case_is_made_ready_once(env):
     with env.db.tx() as conn:  # as if a second closer had sent the first one
         execute(conn, "UPDATE proposal SET created_by = 'another-closer' WHERE proposal_id = :p", p=first["proposal_id"])
     second = env.propose("loan-demo-001", [], "READY_FOR_EXTERNAL_REVIEW")
+    correction = env.propose("loan-demo-001", [{"op": "set_cure_credit", "amount_minor": env.loan("loan-demo-001")["snapshot"]["cure_credit_minor"] + 100}])
     env.decide(first, key="ready")
+    assert env.client.get(f"/v1/proposals/{correction['proposal_id']}", headers=APPROVER).json()["status"] == "PENDING_REVIEW"
     assert env.decide(second, key="again", expect=409)["code"] == "PROPOSAL_NOT_PENDING"
     waiting = env.client.get("/v1/approvals", headers=APPROVER).json()["items"]
-    assert not [item for item in waiting if item["loan_id"] == "loan-demo-001" and item["status"] == "PENDING_REVIEW"]
+    assert not [item for item in waiting if item["proposal_id"] == second["proposal_id"] and item["status"] == "PENDING_REVIEW"]
     assert env.propose("loan-demo-001", [], "READY_FOR_EXTERNAL_REVIEW", expect=409)["code"] == "ALREADY_READY"
 
 

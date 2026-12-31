@@ -560,7 +560,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                 except (TypeError, ValueError) as error:
                     raise Invalid("Invalid extraction status") from error
             if not updates:
-                raise Invalid("Send a review_status or a normalized_value")
+                raise Invalid("Send a review_status, a normalized_value or an extraction_status")
             if "review_status" not in updates and "normalized_value_json" in updates \
                     and dumps(loads(row["normalized_value_json"])) != updates["normalized_value_json"]:
                 updates["review_status"] = "corrected"  # an earlier confirmation was of the old value
