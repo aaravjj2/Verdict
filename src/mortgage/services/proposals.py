@@ -27,7 +27,7 @@ from ..policy.firewall import authorize, authorize_loan, check_proposal, prohibi
 from . import audit, events, idempotency
 from .evaluations import get_evaluation
 from .loans import (Ctx, DISCLOSURE_HOLD, digest_of, get_version, lock_loan, new_version, page_rows, require_closing, snapshot_hash, state_digest,
-                    unresolved_disclosure)
+                    stale_pending_proposals, unresolved_disclosure)
 
 DECISION_REASON_CODES = {"VERIFIED_CORRECTION", "EVIDENCE_INSUFFICIENT", "POLICY_CONCERN", "READY_CONFIRMED", "OTHER"}
 
@@ -107,6 +107,8 @@ def create_proposal(ctx: Ctx, loan_id: str, body: dict[str, Any], idem_key: str 
         if loan["current_version"] != expected_version:
             raise Conflict("expected_version is stale", code="STALE_VERSION",
                            details={"expected_version": expected_version, "current_version": loan["current_version"]})
+        if action_type == loan["readiness"] == "READY_FOR_EXTERNAL_REVIEW":
+            raise Conflict("This case is already ready for external review.", code="ALREADY_READY")
         ver = get_version(conn, ctx.tenant_id, loan_id, expected_version)
         eval_id = body.get("evaluation_id") or loan["latest_evaluation_id"]
         if not eval_id:
@@ -371,6 +373,8 @@ def _apply_decision(conn: Connection, ctx: Ctx, loan: dict[str, Any], prop: dict
         elif prop["action_type"] == "READY_FOR_EXTERNAL_REVIEW":
             execute(conn, "UPDATE loan SET readiness = 'READY_FOR_EXTERNAL_REVIEW', readiness_reason = NULL, updated_at = :n WHERE tenant_id = :t AND loan_id = :l",
                     n=now, t=ctx.tenant_id, l=loan_id)
+            stale_pending_proposals(conn, ctx, loan_id, resulting_version, "the case was approved for external review",
+                                    action_type="READY_FOR_EXTERNAL_REVIEW")  # a waiting correction is still worth deciding
         execute(conn, "UPDATE commit_record SET state = 'APPLIED', to_version = :v, updated_at = :n WHERE tenant_id = :t AND commit_id = :c",
                 v=resulting_version, n=now, t=ctx.tenant_id, c=commit_id)
         commit = {"commit_id": commit_id, "state": "APPLIED", "from_version": loan["current_version"], "to_version": resulting_version,

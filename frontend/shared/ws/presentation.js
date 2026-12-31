@@ -83,7 +83,7 @@ const EVENT_TITLE = {
   "artifact.requeued": "Document sent for reading again",
   "artifact.set_aside": "Upload set aside",
   "artifact.intake_failed": "Document could not be read",
-  "artifact.field_confirmed": "Document field confirmed",
+  "artifact.field_confirmed": "Document field reviewed",
   "evidence.received": "Evidence received",
   "evidence.requeued": "Evidence sent for reading again",
   "evidence.claim_reviewed": "Investigation note reviewed",
