@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mortgage.api.app import create_app
+from mortgage.api.model_relay import MAX_RELAY_BODY
 from mortgage.db import Database, Settings
 from mortgage.seed import seed_run
 from tests.conftest import CLOSER
@@ -97,3 +100,64 @@ def test_relay_rejects_an_unlisted_provider_origin(relay):
     r = client.get("/v1/model-relay/models", params={"base": "http://127.0.0.1:9/v1"},
                    headers={**CLOSER, "X-Provider-Key": KEY})
     assert r.status_code == 403 and r.json()["code"] == "RELAY_ORIGIN_NOT_ALLOWED"
+
+
+def test_relay_stops_reading_body_once_over_limit(relay):
+    client, base = relay
+    half = MAX_RELAY_BODY // 2 + 1
+    chunks = [b"x" * half, b"x" * half, b"x" * 1024, b"x" * 1024]
+    taken = 0
+    started = False
+    status = None
+    reply = bytearray()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/model-relay/chat/completions",
+        "raw_path": b"/v1/model-relay/chat/completions",
+        "query_string": urlencode({"base": base + "/v1"}).encode(),
+        "headers": [
+            (b"host", b"testserver"),
+            (b"content-type", b"application/json"),
+            (b"x-provider-key", KEY.encode()),
+            *((k.lower().encode(), v.encode()) for k, v in CLOSER.items()),
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+    }
+
+    async def receive():
+        nonlocal taken
+        if started or taken >= len(chunks):
+            return {"type": "http.disconnect"}
+        chunk = chunks[taken]
+        taken += 1
+        return {"type": "http.request", "body": chunk, "more_body": taken < len(chunks)}
+
+    async def send(message):
+        nonlocal started, status
+        if message["type"] == "http.response.start":
+            started = True
+            status = message["status"]
+        elif message["type"] == "http.response.body":
+            reply.extend(message.get("body", b""))
+
+    asyncio.run(client.app(scope, receive, send))
+    assert status == 422 and json.loads(reply)["code"] == "RELAY_BODY_TOO_LARGE"
+    assert taken == 2 and Stub.seen == []
+
+
+def test_relay_accepts_a_body_of_exact_limit(relay):
+    client, base = relay
+    prefix = b'{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"'
+    suffix = b'"}]}'
+    pad = b"a" * (MAX_RELAY_BODY - len(prefix) - len(suffix))
+    payload = prefix + pad + suffix
+    assert len(payload) == MAX_RELAY_BODY
+    r = client.post("/v1/model-relay/chat/completions", params={"base": base + "/v1"},
+                    headers={**CLOSER, "X-Provider-Key": KEY, "Content-Type": "application/json"}, content=payload)
+    assert r.status_code == 200
+    assert Stub.seen[-1]["body"]["messages"][0]["content"] == pad.decode()

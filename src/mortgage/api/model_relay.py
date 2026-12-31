@@ -169,12 +169,14 @@ def router(ctx):
                          provider_key: str | None = Header(default=None, alias="X-Provider-Key")) -> JSONResponse:
         """Forward one OpenAI-compatible chat request. The key is forwarded, not stored or logged."""
         authorize(c.principal, "agent.run")
-        body = await request.body()
-        if len(body) > MAX_RELAY_BODY:
-            raise Invalid("relay request too large", code="RELAY_BODY_TOO_LARGE")
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_RELAY_BODY:
+                raise Invalid("relay request too large", code="RELAY_BODY_TOO_LARGE")
+            body.extend(chunk)
         target = _target(base, c.settings.model_router_origins, SUFFIX["chat/completions"])
         key = _key(provider_key)
-        return await asyncio.to_thread(_forward, "POST", target, key, body)
+        return await asyncio.to_thread(_forward, "POST", target, key, bytes(body))
 
     return routes
 
