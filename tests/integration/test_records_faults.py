@@ -3,8 +3,13 @@
 import base64
 import copy
 import json
+import shutil
 from datetime import timedelta
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+from mortgage import db as database
 from mortgage.db import ROOT, all_rows, clock, execute
 from tests.conftest import APPROVER, CLOSER, FIX, INSURER, TITLE
 from tests.integration.test_comparison_case import create, workspace  # noqa: F401
@@ -171,3 +176,58 @@ def test_a_later_day_check_keeps_readiness_and_a_held_one_says_it_withdrew_it(en
     assert r.status_code == 200 and r.json()["status"] == "HELD", r.text
     assert env.loan("loan-demo-001")["readiness"] == "HELD"
     assert last_check_audit(env)["withdrew_readiness"] is True
+
+
+def test_a_file_refused_under_the_wrong_type_can_be_sent_again_under_the_right_one(env):
+    data = base64.b64encode(json.dumps(CD).encode()).decode()
+
+    def upload(kind):
+        r = env.client.post(L + "/artifacts", headers=CLOSER,
+                            json={"kind": kind, "mime": "application/json", "filename": "cd", "content_base64": data})
+        assert r.status_code == 202, r.text
+        env.worker.run_until_idle()
+        return r.json()
+
+    wrong = upload("loan_estimate")
+    refused = item(env, wrong["artifact_id"])
+    assert refused["state"] == "REJECTED" and "not a loan estimate" in refused["reason"]
+    right = upload("closing_disclosure")
+    assert right["duplicate"] is False and right["artifact_id"] != wrong["artifact_id"]
+    assert item(env, right["artifact_id"])["state"] == "APPLIED"
+    assert item(env, wrong["artifact_id"])["state"] == "REJECTED"  # the refusal stays on record
+    again = upload("closing_disclosure")
+    assert again["duplicate"] is True and again["artifact_id"] == right["artifact_id"]
+
+
+def test_the_upload_rule_upgrade_keeps_every_record_and_stays_immutable(tmp_path, monkeypatch):
+    """SQLite rebuilds the artifact table while other tables point at it."""
+    old = tmp_path / "old"
+    shutil.copytree(database.MIGRATIONS, old, ignore=shutil.ignore_patterns("0025*"))
+    db = database.Database(f"sqlite:///{tmp_path / 'upgrade.db'}")
+    row = "INSERT INTO artifact VALUES ('t', :a, 'l', 'hash', 'key', 'application/pdf', 1, :k, 'upload:x', 'p', '2026-01-01', 'synthetic')"
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(database, "MIGRATIONS", old)
+            db.migrate()
+        with db.tx() as conn:
+            execute(conn, "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('t', 'x', '2026-01-01')")
+            execute(conn, """INSERT INTO loan (tenant_id, loan_id, external_ref, product_type, currency, closing_date, current_version,
+                                               readiness, run_id, created_at, updated_at)
+                             VALUES ('t', 'l', 'x', 'x', 'USD', '2026-01-02', 1, 'COLLECTING', 'x', '2026-01-01', '2026-01-01')""")
+            execute(conn, row, a="one", k="loan_estimate")
+            execute(conn, "INSERT INTO artifact_processing VALUES ('t', 'one', 'REJECTED', 'r', NULL, '2026-01-01')")
+            before = all_rows(conn, "SELECT * FROM artifact")
+        assert db.migrate() == ["0025_artifact_kind_identity.sqlite.sql"]
+        with db.tx() as conn:
+            assert all_rows(conn, "SELECT * FROM artifact") == before
+            assert all_rows(conn, "PRAGMA foreign_key_check") == []
+            assert all_rows(conn, "SELECT name FROM sqlite_master WHERE name LIKE 'artifact_v25%'") == []
+            execute(conn, row, a="two", k="closing_disclosure")
+        for refused in ("UPDATE artifact SET kind = 'x'", "DELETE FROM artifact",
+                        "INSERT INTO artifact_processing VALUES ('t', 'missing', 'REJECTED', 'r', NULL, '2026-01-01')"):
+            with pytest.raises(IntegrityError), db.tx() as conn:
+                execute(conn, refused)
+        with pytest.raises(IntegrityError), db.tx() as conn:
+            execute(conn, row, a="three", k="closing_disclosure")
+    finally:
+        db.engine.dispose()

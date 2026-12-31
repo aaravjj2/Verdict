@@ -23,7 +23,7 @@ browser ──HTTP──►  uvicorn  (tools/serve.py)
   process; there is no horizontal scaling on SQLite.
 * **Migrations** are applied at API and worker startup under a process lock, with `BEGIN IMMEDIATE` on SQLite
   or a transaction advisory lock on PostgreSQL, and recorded in `schema_migrations`. A second start applies
-  nothing. `db/migrations/` holds 0001–0024; seven of them (0002, 0004, 0008, 0013, 0015, 0018, 0019) have
+  nothing. `db/migrations/` holds 0001–0025; eight of them (0002, 0004, 0008, 0013, 0015, 0018, 0019, 0025) have
   separate SQLite and PostgreSQL files, 31 files in all.
 
 ## Authority model

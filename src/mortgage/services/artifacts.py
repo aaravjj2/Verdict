@@ -275,8 +275,8 @@ def upload(ctx: Ctx, store: ObjectStore, loan_id: str, body: dict[str, Any]) -> 
     with ctx.db.tx() as conn:
         quotas.lock_tenant(conn, ctx.tenant_id)
         loan = lock_loan(conn, ctx.db, ctx.tenant_id, loan_id)
-        existing = one(conn, "SELECT a.artifact_id, p.state, p.job_id FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id WHERE a.tenant_id = :t AND a.loan_id = :l AND a.sha256 = :s",
-                       t=ctx.tenant_id, l=loan_id, s=digest)
+        existing = one(conn, "SELECT a.artifact_id, p.state, p.job_id FROM artifact a JOIN artifact_processing p ON p.tenant_id = a.tenant_id AND p.artifact_id = a.artifact_id WHERE a.tenant_id = :t AND a.loan_id = :l AND a.sha256 = :s AND a.kind = :k",
+                       t=ctx.tenant_id, l=loan_id, s=digest, k=kind)
         if not existing:
             quotas.check(conn, ctx.settings, ctx.tenant_id, "artifact")
         # Stored only once nothing can refuse the upload; a duplicate restores bytes that went missing.
@@ -513,7 +513,7 @@ def ingest(ctx: Ctx, store: ObjectStore, artifact_id: str) -> dict[str, Any]:
             if pdf.get("rejected"):
                 state = "REJECTED"
         elif obj.get("artifact_kind") != art["kind"]:
-            reasons.append("declared kind does not match artifact content")
+            reasons.append(f"this file is not a {art['kind'].replace('_', ' ')}; send it again as the document it is")
             state = "REJECTED"
         elif (art["mime"] != "application/pdf" or not std_fields) and obj.get("loan_external_ref") != ver["snapshot"]["loan"]["external_ref"]:
             # Structured documents must belong to this loan. Standard LE/CD PDFs are
