@@ -343,6 +343,20 @@ export function deniesContact(answer, asked) {
       || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
 }
 
+const SIGN = "sign(?:ing)?\\b(?!\\s+(?:in|up|for)\\b)";
+const SIGN_ADVICE = new RegExp(`\\b(?:hold(?:ing)? off(?: on)?|avoid|refrain from|postpone|wait (?:to|before|(?:until|for) [^.,;]{1,40}? (?:to|before))) ${SIGN}`
+  + `|\\b(?:do not|don['’]t|never|(?:should|would)(?: not|n['’]t)?|you can|can (?:safely|now|go ahead and)|(?:safe|okay|ok|fine|free|good|ready|best|better)(?: not)? to`
+  + `|go ahead and|(?:recommend|advise|suggest)(?: you)?(?: not)?(?: to)?|feel free to) (?:safely |now )?${SIGN}`, "i");
+const NOT_ADVICE = /\b(?:whether|if|when|once|cannot|can['’]t|won['’]t|does(?: not|n['’]t)|unable|not able|(?:do not|don['’]t) (?:say|tell|advise|recommend))\b/i;
+
+/** Whether an answer tells the visitor to sign or not to sign, which this chat must leave to them. */
+export function advisesSigning(answer) {
+  return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const match = SIGN_ADVICE.exec(sentence);
+    return match && !/\?["'”’)]*$/.test(sentence.trim()) && !NOT_ADVICE.test(sentence.slice(0, match.index).split(/[,;:]/).at(-1)); // only the clause with the advice
+  });
+}
+
 const CASE_REF = /\bSYN-[A-Z0-9]+-\d{4,}\b/g; // as in public_site.py
 
 /** Whether a tool result records a human-approved proposal or decision. */
@@ -387,10 +401,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total && !decision && !deniedContact) return null;
-  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact;
+  if (!total && !decision && !deniedContact && !signing) return null;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -409,6 +423,9 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   if (wrongUse) {
     box.append(element("p", "", "This answer may mix up two amounts. "
       + "In Verdict's records the finance charge gap is separate from the credit the lender owes the buyer."));
+  }
+  if (signing) {
+    box.append(element("p", "", "This chat cannot tell you whether to sign. That is your decision: ask your lender about the figures, or a lawyer, before you do."));
   }
   if (deniedContact) {
     box.append(element("p", "", "This chat did ask a partner site, after you allowed it. Do not rely on a sentence here that says it did not."));
@@ -525,7 +542,7 @@ export function watchFigures(engine, pageOrigin, messages) {
         .every((ref) => approvedCases.get(ref));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
-        deniesContact(answer, contacted));
+        deniesContact(answer, contacted), advisesSigning(answer));
       const fees = sorted;
       sorted = null;
       let placed = bubble;
