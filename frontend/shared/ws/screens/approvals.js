@@ -9,7 +9,7 @@ import {
   badge, toneFor, paint, skeleton, errorNotice, wireRetry, sheet, toast, notice,
   plural, proposalChanges, loanBundle, busy, showTop, statusBadge, findingHeadline, ruleTitle, actorName, showing,
 } from "../core.js";
-import { changeLabel, changeValue, changesTable, snapshotValue } from "../presentation.js";
+import { changeLabel, changeValue, changesTable, fieldLabel, snapshotValue } from "../presentation.js";
 
 /* Values at three moments, all server-reported: when the proposal was written, on the case now,
  * and what the proposal would set. Applied values exist only after approval and are shown then. */
@@ -259,7 +259,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
       ${submitted.length ? `<details class="dec__subs"><summary>Counterparty submission values · ${esc(plural(submitted.length, "submission"))}</summary>
         ${submitted.map(({ task, submission }) => `<div class="dec__sub">
           <p class="fine">${esc(titleCase(String(task.kind).replaceAll("_", " ")))} · ${esc(submission.state)} · <span class="mono">${esc(submission.submission_id || "—")}</span></p>
-          <dl class="dec__facts">${Object.entries(submission.fields || {}).map(([key, value]) => `<div><dt>${esc(titleCase(key.replaceAll("_", " ")))}</dt><dd>${esc(value == null ? "—" : String(value))}</dd></div>`).join("") || "<div><dt>Fields</dt><dd>None recorded</dd></div>"}</dl>
+          <dl class="dec__facts">${Object.entries(submission.fields || {}).map(([key, value]) => `<div><dt>${esc(fieldLabel(key))}</dt><dd>${esc(changeValue(key, value))}</dd></div>`).join("") || "<div><dt>Fields</dt><dd>None recorded</dd></div>"}</dl>
         </div>`).join("")}</details>` : ""}
       <div data-dec-review><p class="fine">Checking the evidence review…</p></div>
       <dl class="dec__facts dec__facts--prov">
