@@ -18,7 +18,7 @@ part of the tree depends on the machine it was assembled on.
 
 Environment used: Windows 11, Python 3.13 (uv-managed), Chrome, loopback HTTP, disposable SQLite
 databases. Update, 24 December 2026: the three browser drivers, the full test suite and the OpenAPI check also pass on
-Linux with Chromium. macOS was not exercised. The table records the release run. Migrations now run to 0024.
+Linux with Chromium. macOS was not exercised. The table records the release run. Migrations now run to 0025.
 
 ## What the acceptance run proves
 

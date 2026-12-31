@@ -325,11 +325,13 @@ export function correction(data, actions) {
   const blocking = data.findings.filter((finding) => finding.blocking);
   // A failed fee check stops blocking once the recorded credit covers it.
   const feeFailure = blocking.some((finding) => finding.status === "FAIL" && /^(TRID_|FINANCE_CHARGE|APR_|FEE_|PREPAID_|ESCROW_)/.test(finding.rule_id));
+  // The server leaves an amount out when its check could not run: that is unknown, not zero.
+  const checked = evaluation?.amounts?.trid_cure_shortfall_minor != null;
+  const financeChecked = evaluation?.amounts?.finance_charge_understatement_minor != null;
   const shortfall = Number(evaluation?.amounts?.trid_cure_shortfall_minor || 0);
-  const noCure = !pending.length && Boolean(evaluation?.evaluation_id) && shortfall === 0 && !feeFailure;
+  const noCure = !pending.length && checked && shortfall === 0 && !feeFailure;
   const evidenceOnly = noCure && blocking.length > 0;
   const amounts = evaluation?.amounts || {};
-  const checked = evaluation?.amounts?.trid_cure_shortfall_minor != null;
   const apr = evaluation?.apr || {};
   const evidenceCount = (tasks || []).reduce((total, task) => total + (task.submissions || []).length, 0);
   return `<div class="corr">
@@ -348,7 +350,7 @@ export function correction(data, actions) {
         <div><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong><small>Server calculation</small></div>
         <div><span>Credit recorded</span><strong class="num">${esc(plainMoney(loan.snapshot?.cure_credit_minor))}</strong><small>On version v${esc(loan.version)}</small></div>
         <div class="${checked ? (shortfall ? "is-bad" : "is-ok") : ""}"><span>Outstanding shortfall</span><strong class="num">${esc(checked ? plainMoney(shortfall) : "—")}</strong><small>${checked ? (shortfall ? "Still requires a remedy" : "Covered by the record") : "Not checked on this version"}</small></div>
-        <div class="${checked && amounts.finance_charge_understatement_minor ? "is-bad" : ""}"><span>Finance-charge understatement</span><strong class="num">${esc(checked ? plainMoney(amounts.finance_charge_understatement_minor ?? 0) : "—")}</strong><small>Separate from the fee cure</small></div>
+        <div class="${amounts.finance_charge_understatement_minor ? "is-bad" : ""}"><span>Finance-charge understatement</span><strong class="num">${esc(financeChecked ? plainMoney(amounts.finance_charge_understatement_minor) : "—")}</strong><small>${financeChecked ? "Separate from the fee cure" : "Not checked on this version"}</small></div>
       </div>
       <p class="fine">APR disclosed / computed: ${esc(percent(apr.original_pct))} / ${esc(percent(apr.computed_pct))} · Δ ${esc(String(apr.delta_pp ?? "—"))} pp · ${esc(plural(evidenceCount, "counterparty submission"))} on the record. Only the server's current evaluation is used for the figures above.</p>
       <div id="corr-status" role="status" aria-live="polite"></div>
