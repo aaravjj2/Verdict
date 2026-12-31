@@ -53,6 +53,9 @@ const newVerification = () => ({
   revisedComparison: null,
   questions: null,
   discrepancies: [],
+  correctionDrafts: {},
+  discrepancyDraft: "",
+  discrepancyField: "",
 });
 
 let state = newVerification();
@@ -496,6 +499,7 @@ async function renderStep1() {
     await uploadDisclosure(event.currentTarget, input, "loan_estimate", art => {
       // Everything after this step was about the earlier document. Written questions are kept.
       state = { ...newVerification(), loanId: state.loanId, questions: state.questions, doc1ArtifactId: art.artifact_id, step: "2" };
+      rememberComparison(null);
       return render();
     });
   });
@@ -605,13 +609,13 @@ async function renderStep3() {
           ${needsAttention.map((f) => `
               <div class="panel verify__panel--small">
                 <div class="panel__body">
-                  <p class="verify__field-label" title="${esc(pointerOf(f))}">${esc(fieldLabel(pointerOf(f)))}</p>
+                  <p class="verify__field-label" title="${esc(pointerOf(f))}">${esc(namedLabel(f, state.doc1Fields))}</p>
                   <p class="quiet quiet--small">Raw text: ${f.display_text_escaped || "&mdash;"}</p>
                   <p class="quiet quiet--small">Current value: <strong>${displayValue(f.normalized_value, pointerOf(f))}</strong></p>
                   <p class="quiet quiet--small">Extraction: ${esc(titleCase(f.extraction_status))} · Review: ${esc(titleCase(f.review_status))}</p>
                   <label class="field">
                     <span>${pointerOf(f).endsWith("_minor") ? "Corrected amount in dollars" : "Corrected value"}</span>
-                    <input type="text" id="verify-field-${esc(f.field_id)}">
+                    <input type="text" id="verify-field-${esc(f.field_id)}" value="${esc(state.correctionDrafts[f.field_id] || "")}">
                   </label>
                   <p data-field-error role="alert"></p>
                   <div class="form-actions" style="margin-top:0.5rem;">
@@ -646,6 +650,12 @@ async function renderStep3() {
     </div>
   `);
 
+  needsAttention.forEach((f) => {
+    document.getElementById(`verify-field-${f.field_id}`)?.addEventListener("input", (event) => {
+      state.correctionDrafts[f.field_id] = event.target.value;
+    });
+  });
+
   document.querySelectorAll("#verify-resolve-form [data-field-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (btn.getAttribute("aria-disabled") === "true") return;
@@ -664,6 +674,7 @@ async function renderStep3() {
         await api.confirmField(verification.doc1ArtifactId, fid, { review_status: reviewStatus, normalized_value: value });
         field.review_status = reviewStatus;
         field.normalized_value = value;
+        delete verification.correctionDrafts[fid];
         verification.comparison = verification.revisedComparison = null; // made from the value before this change
         if (btn.isConnected && verification === state) {
           toast(correcting ? "Correction saved" : "Field confirmed", "ok");
@@ -938,8 +949,9 @@ async function renderStep6() {
   const monetary = financial.filter((item) => item.json_pointer.endsWith("_minor")
     && Number.isSafeInteger(item.before) && Number.isSafeInteger(item.after)
     && Number.isSafeInteger(item.after - item.before));
-  const largest = [...monetary].sort((left, right) =>
-    Math.abs(right.after - right.before) - Math.abs(left.after - left.before))[0];
+  const amountChange = (item) => item.after - (item.before ?? 0);
+  const largest = [...monetary, ...financial.filter(isNewFee)].sort((left, right) =>
+    Math.abs(amountChange(right)) - Math.abs(amountChange(left)))[0];
   const meaning = (raw) => {
     const pointer = fieldPath(raw);
     if (pointer === "/cash_to_close_minor") return "This changes what you bring to closing or receive.";
@@ -959,7 +971,7 @@ async function renderStep6() {
         ${changed.length ? `
         <div class="panel verify__panel--small"><div class="panel__body">
           <p class="quiet"><strong>${esc(financial.length)} financial ${financial.length === 1 ? "field differs" : "fields differ"}.</strong>
-          ${largest ? `The largest individual amount change is ${esc(rowLabel(largest))} (${esc(signedMoney(largest.after - largest.before))}).` : ""}</p>
+          ${largest ? `The largest individual amount change is ${isNewFee(largest) ? `a new fee, ${esc(rowLabel(largest))}` : esc(rowLabel(largest))} (${esc(signedMoney(amountChange(largest)))}).` : ""}</p>
           <p class="fine">Amounts can overlap. For example, a fee may already be included in a total.</p>
           ${uncertain.length ? `<p>Check the originals for ${esc(uncertain.map(rowLabel).join(", "))}. At least one value is missing or uncertain.</p>` : ""}
           ${metadata.length ? `<details class="ea__trail"><summary>${esc(metadata.length)} document ${metadata.length === 1 ? "detail" : "details"} also changed</summary><ul>${metadata.map((item) => `<li>${esc(rowLabel(item))}: ${displayValue(item.before, item.json_pointer)} → ${displayValue(item.after, item.json_pointer)}</li>`).join("")}</ul></details>` : ""}
@@ -1076,13 +1088,15 @@ async function renderStep7() {
 
 /* ── Step 8: Save discrepancies ─────────────────────────────────────────── */
 
-async function renderStep8(draft = "", message = "") {
+async function renderStep8(message = "") {
   if (!state.comparison) {
     state.step = "5";
     render();
     return;
   }
   const changed = questionable(state.comparison);
+  const selected = changed.some((change) => change.json_pointer === state.discrepancyField) ? state.discrepancyField : "";
+  const selectedChange = changed.find((change) => change.json_pointer === selected);
   paintPage(`
     <section class="panel verify__panel">
       <div class="panel__head"><h2>Save unresolved discrepancies</h2><span>Link each question to the field you reviewed in the comparison document.</span></div>
@@ -1092,11 +1106,11 @@ async function renderStep8(draft = "", message = "") {
             <span>Changed field</span>
             <select id="verify-discrepancy-field" aria-describedby="verify-discrepancy-values">
               <option value="">Choose a field</option>
-              ${changed.map((change) => `<option value="${esc(change.json_pointer)}">${esc(rowLabel(change))}</option>`).join("")}
+              ${changed.map((change) => `<option value="${esc(change.json_pointer)}"${change.json_pointer === selected ? " selected" : ""}>${esc(rowLabel(change))}</option>`).join("")}
             </select>
           </label>
-          <p id="verify-discrepancy-values" aria-live="polite"></p>
-          ${fieldRow("verify-discrepancy", "Describe the discrepancy", draft, "Describe what differs between the documents and why it matters.", "textarea")}
+          <p id="verify-discrepancy-values" aria-live="polite">${selectedChange ? `Original ${displayValue(selectedChange.before, selectedChange.json_pointer)} · Comparison ${displayValue(selectedChange.after, selectedChange.json_pointer)}` : ""}</p>
+          ${fieldRow("verify-discrepancy", "Describe the discrepancy", state.discrepancyDraft, "Describe what differs between the documents and why it matters.", "textarea")}
           <div class="form-actions">
             <button class="btn btn--primary" id="verify-save-discrepancy" type="submit">Save discrepancy</button>
           </div>
@@ -1127,10 +1141,14 @@ async function renderStep8(draft = "", message = "") {
   const select = document.getElementById("verify-discrepancy-field");
   const currentChange = () => changed.find((change) => change.json_pointer === select.value);
   select?.addEventListener("change", () => {
+    state.discrepancyField = select.value;
     const change = currentChange();
     document.getElementById("verify-discrepancy-values").innerHTML = change
       ? `Original ${displayValue(change.before, change.json_pointer)} · Comparison ${displayValue(change.after, change.json_pointer)}`
       : "";
+  });
+  document.getElementById("verify-discrepancy")?.addEventListener("input", (event) => {
+    state.discrepancyDraft = event.target.value;
   });
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1160,8 +1178,10 @@ async function renderStep8(draft = "", message = "") {
           || JSON.stringify(field.normalized_value) !== JSON.stringify(change.after)
           || field.extraction_status !== change.after_status) {
         verification.comparison = latest;
+        verification.discrepancyDraft = text;
+        verification.discrepancyField = "";
         if (form.isConnected && state === verification) {
-          await renderStep8(text, "The compared evidence changed. Review the current values and choose the field again before saving.");
+          await renderStep8("The compared evidence changed. Review the current values and choose the field again before saving.");
         }
         return;
       }
@@ -1186,6 +1206,8 @@ async function renderStep8(draft = "", message = "") {
         throw new Error("The server did not confirm the evidence link.");
       }
       verification.discrepancies.push({ question, change });
+      verification.discrepancyDraft = "";
+      verification.discrepancyField = "";
       if (form.isConnected && state === verification) {
         toast("Discrepancy saved", "ok");
         render();

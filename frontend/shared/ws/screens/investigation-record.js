@@ -223,9 +223,10 @@ function unresolvedEvidence(data) {
   for (const key of workflow.missing_information || []) items.push([MISSING[key] || titleCase(String(key).replace(/[._]/g, " ")), "Missing", "Reported missing by the server's workflow."]);
   for (const finding of data.findings || []) {
     if (finding.status !== "UNKNOWN") continue;
-    const task = (data.tasks || []).find((item) => item.finding_id === finding.finding_id || (item.kind === "INSURANCE_BINDER" && finding.rule_id === "HAZARD_INSURANCE"));
+    const matching = (data.tasks || []).filter((item) => item.finding_id === finding.finding_id || (item.kind === "INSURANCE_BINDER" && finding.rule_id === "HAZARD_INSURANCE"));
+    const task = matching.reduce((newest, item) => !newest || String(item.created_at) > String(newest.created_at) ? item : newest, null);
     items.push([finding.rule_id === "HAZARD_INSURANCE" ? "Hazard-insurance binder" : titleCase(finding.rule_id.replace(/_/g, " ")),
-      task?.state === "REJECTED" ? "Rejected · request again" : task ? (task.submissions || []).length ? "Received · re-run reconciliation" : "Requested" : "Not requested",
+      task?.state === "REJECTED" ? "Rejected · request again" : task?.state === "EXPIRED" && !(task.submissions || []).length ? "Expired · request again" : task ? (task.submissions || []).length ? "Received · re-run reconciliation" : "Requested" : "Not requested",
       task ? `${taskName(task)} · ${titleCase(task.state)} · expires ${shortDate(task.expires_at)}` : `${finding.blocking ? "Blocking" : "Open"}: the server cannot decide this check without it.`]);
   }
   const OPEN_TASK_STATES = new Set(["CREATED", "INVITED"]);
@@ -328,6 +329,7 @@ export function correction(data, actions) {
   const noCure = !pending.length && Boolean(evaluation?.evaluation_id) && shortfall === 0 && !feeFailure;
   const evidenceOnly = noCure && blocking.length > 0;
   const amounts = evaluation?.amounts || {};
+  const checked = evaluation?.amounts?.trid_cure_shortfall_minor != null;
   const apr = evaluation?.apr || {};
   const evidenceCount = (tasks || []).reduce((total, task) => total + (task.submissions || []).length, 0);
   return `<div class="corr">
@@ -345,8 +347,8 @@ export function correction(data, actions) {
       <div class="corr__brief" aria-label="Current financial picture">
         <div><span>Required cure</span><strong class="num">${esc(plainMoney(amounts.trid_cure_minor))}</strong><small>Server calculation</small></div>
         <div><span>Credit recorded</span><strong class="num">${esc(plainMoney(loan.snapshot?.cure_credit_minor))}</strong><small>On version v${esc(loan.version)}</small></div>
-        <div class="${shortfall ? "is-bad" : "is-ok"}"><span>Outstanding shortfall</span><strong class="num">${esc(plainMoney(shortfall))}</strong><small>${shortfall ? "Still requires a remedy" : "Covered by the record"}</small></div>
-        <div class="${amounts.finance_charge_understatement_minor ? "is-bad" : ""}"><span>Finance-charge understatement</span><strong class="num">${esc(plainMoney(amounts.finance_charge_understatement_minor ?? 0))}</strong><small>Separate from the fee cure</small></div>
+        <div class="${checked ? (shortfall ? "is-bad" : "is-ok") : ""}"><span>Outstanding shortfall</span><strong class="num">${esc(checked ? plainMoney(shortfall) : "—")}</strong><small>${checked ? (shortfall ? "Still requires a remedy" : "Covered by the record") : "Not checked on this version"}</small></div>
+        <div class="${checked && amounts.finance_charge_understatement_minor ? "is-bad" : ""}"><span>Finance-charge understatement</span><strong class="num">${esc(checked ? plainMoney(amounts.finance_charge_understatement_minor ?? 0) : "—")}</strong><small>Separate from the fee cure</small></div>
       </div>
       <p class="fine">APR disclosed / computed: ${esc(percent(apr.original_pct))} / ${esc(percent(apr.computed_pct))} · Δ ${esc(String(apr.delta_pp ?? "—"))} pp · ${esc(plural(evidenceCount, "counterparty submission"))} on the record. Only the server's current evaluation is used for the figures above.</p>
       <div id="corr-status" role="status" aria-live="polite"></div>
@@ -399,7 +401,7 @@ export function correction(data, actions) {
         <dl class="corr__figs">
           <div><dt>Version</dt><dd>v${esc(loan.version)}</dd></div>
           <div><dt>Required cure</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_minor))}</dd></div>
-          <div><dt>Shortfall</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_shortfall_minor ?? 0))}</dd></div>
+          <div><dt>Shortfall</dt><dd class="num">${esc(checked ? plainMoney(evaluation.amounts.trid_cure_shortfall_minor) : "—")}</dd></div>
           <div><dt>Cure credit</dt><dd class="num">${esc(plainMoney(loan.snapshot?.cure_credit_minor))}</dd></div>
         </dl>
       </section>
@@ -729,8 +731,8 @@ export async function fillEvaluations(data) {
   if (!host) return;
   try {
     const list = (await api.evaluations(data.loan.loan_id)).items || [];
-    const full = await Promise.all(list.slice(0, 6).map((item) => api.evaluation(item.evaluation_id).catch(() => null)));
-    const rows = full.filter(Boolean).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    const full = await Promise.all(list.slice(0, 6).map((item) => api.evaluation(item.evaluation_id)));
+    const rows = full.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     if (!document.body.contains(host)) return;
     if (!rows.length) { host.innerHTML = `<p class="panel__k">Reconciliations</p><p class="fine">No reconciliation has been recorded on this case.</p>`; return; }
     const cell = (value, previous, render) => `<td class="num${previous !== undefined && String(previous) !== String(value) ? " is-diff" : ""}">${esc(render(value))}</td>`;
