@@ -386,3 +386,16 @@ test("pasted fees keep a zero payment, a skipped service and a lender payment di
     { name: "Title", estimate: "500", final: "200", lender_paid: "300", kind: "" },
   ]);
 });
+
+test("the model gets each amount in dollars beside the cents, and the figure check still reads it once", async () => {
+  const { withDollars } = await import("../../frontend/agent/site-actions.js");
+  const { checkFigures, rememberFigures } = await import("../../frontend/agent/figures.js");
+  const result = withDollars({ case_ref: "SYN-DEMO-0001", data: { amounts: { trid_cure_minor: 61500, credit_minor: null },
+    findings: [{ rule_id: "TRID_TEN", amount_minor: 12000 }], version: 2 } });
+  assert.deepEqual(result.data, { amounts: { trid_cure_minor: 61500, trid_cure_usd: "$615.00", credit_minor: null },
+    findings: [{ rule_id: "TRID_TEN", amount_minor: 12000, amount_usd: "$120.00" }], version: 2 });
+  const ledger = new Map();
+  rememberFigures(ledger, result);
+  assert.equal(ledger.size, 2);
+  assert.deepEqual(checkFigures("$120.00, not $12.00", ledger).missing, ["usd:1200"]);
+});

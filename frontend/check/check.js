@@ -69,8 +69,13 @@ export const EXAMPLE = Object.freeze({
 });
 
 /** What the forms gave for lender credits, and what is still the buyer's to type. */
-export function creditNote({ lender_credit_estimate: estimate, lender_credit_final: final, cure_in_credit: cure }) {
+export function creditNote({ lender_credit_estimate: estimate, lender_credit_final: final, cure_in_credit: cure,
+  lines = [], payers_known: known, paid_by_others: others, lender_paid_left_out: leftOut }) {
   const unread = [estimate == null && "Loan Estimate", final == null && "Closing Disclosure"].filter(Boolean);
+  // What the lender paid on single fees is part of its credit.
+  const byFee = lines.reduce((sum, line) => sum + Number(line.lender_paid || 0), 0);
+  const lower = final != null && Math.round((Number(final) + byFee - Number(cure || 0)) * 100)
+    < Math.round(Number(estimate) * 100);
   return (unread.length
     ? `The lender credit on your ${unread.join(" and ")} could not be read and is blank: type it under `
       + `Credits and dates, or ${unread.length === 1 ? "0" : "leave it blank only"} if that form shows none. `
@@ -78,9 +83,13 @@ export function creditNote({ lender_credit_estimate: estimate, lender_credit_fin
     + (cure ? "So was the part of the credit marked as a refund. " : "")
     + (cure === null ? "Your Closing Disclosure says part of the lender credit is a refund for going over a limit, "
       + "but that amount could not be read: type it under Credits and dates. " : "")
-    // Only the buyer's own column is imported, so a credit given fee by fee would otherwise look withdrawn.
-    + (Number(final) < Number(estimate) && final != null
-      ? "The final credit is lower: if your lender paid a fee for you, add it under “Lender paid” before you check. " : "")
+    // An amount paid by others without "(L)" may still be the lender's, so only the person can say.
+    + (lower && others ? `The final credit is lower. Look at what others paid for: ${others.join(", ")}. `
+      + "If your lender paid any of it, add that under “Lender paid” before you check. "
+      : lower && known === false ? "The final credit is lower: if your lender paid a fee for you, "
+        + "add it under “Lender paid” before you check. " : "")
+    + (leftOut ? `Not added as lender credit: ${leftOut.join(", ")}. A lender also pays its own broker, which is `
+      + "not money for you. If your lender paid a fee you owed, add it under “Lender paid”. " : "")
     + `${cure ? "Other refunds" : "Refunds"} and the closing date were not imported and are blank. `;
 }
 
@@ -135,7 +144,7 @@ function start() {
       field("Lender paid $", "lender_paid", el("input", { value: line.lender_paid || "", inputMode: "decimal" })),
       remove, field("Kind", "kind", select), detail, warning);
     // null is an amount the PDF reader saw but could not read. A blank would mean "not charged".
-    for (const key of ["estimate", "final"]) {
+    for (const key of ["estimate", "final", "lender_paid"]) {
       if (line[key] !== null) continue;
       const input = row.querySelector(`[data-field="${key}"]`);
       input.dataset.review = "";
@@ -338,8 +347,10 @@ function start() {
       const unread = rows.querySelectorAll("[data-review]").length;
       pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and choose any missing kind. `
         + creditNote(out)
-        + (out.payers_known ? "Only fees you paid were added."
-          : "We could not tell who paid every fee: remove any the seller, lender or someone else paid before you check.")
+        + (out.payers_known ? (out.lines.some((line) => line.lender_paid !== undefined)
+          ? "Added what you paid, and what your lender paid for you (marked L)." : "Only fees you paid were added.")
+          : "We could not tell who paid every fee: remove any the seller or someone else paid, and put any your "
+            + "lender paid under “Lender paid”, before you check.")
         + (unread ? ` Type the amounts that could not be read (${unread}).` : "");
     } catch (error) {
       pdfStatus.textContent = error.name === "Error" ? error.message : "The forms could not be read. Enter the figures below.";

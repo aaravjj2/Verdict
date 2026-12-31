@@ -163,6 +163,10 @@ def _read_pages(data: bytes, *, read_only: bool = False):
 _WITH_SELLER = (305, 428, 535)
 _NO_SELLER = (380, 535, 535)  # the form for a loan with no seller, such as a refinance
 _MONEY_ONLY = re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]{2})?")
+# Comment 38(f)-1: "(L)" may be printed left of a Paid by Others amount to mark what the lender paid.
+# A marked amount without a dollar sign must show cents, so that it is not taken for a row number.
+_CENTS = re.compile(r"[0-9][0-9,]*\.[0-9]{2}")
+_LENDER_MARK = re.compile(r"\(L\)\s*\$?\s*(?=[0-9][0-9,]*\.[0-9]{2}(?![0-9]))")
 
 
 def _payer_rows(data: bytes, *, by_operator: bool, read_only: bool) -> dict[int, list[list[tuple[str, str]]]]:
@@ -170,6 +174,8 @@ def _payer_rows(data: bytes, *, by_operator: bool, read_only: bool) -> dict[int,
 
     PDF programs differ: some draw each amount with one instruction, readable only there; others encode the letters,
     so an amount and its place are known only from the assembled text. The caller tries both.
+
+    Only when ``read_only``, an amount marked "(L)" is returned as paid by "LENDER" instead of "OTHER".
     """
     found: dict[int, list[list[tuple[str, str]]]] = {}
     for number, page in enumerate(_open(data, read_only=read_only).pages, 1):
@@ -182,7 +188,10 @@ def _payer_rows(data: bytes, *, by_operator: bool, read_only: bool) -> dict[int,
 
         def place(text, cm, tm):
             text = str(text).strip()
-            if _MONEY_ONLY.fullmatch(text):
+            if read_only:
+                text = _LENDER_MARK.sub("(L)$", text)
+            amount = text.removeprefix("(L)") if read_only else text
+            if _MONEY_ONLY.fullmatch(amount) or (read_only and (text == "(L)" or _CENTS.fullmatch(amount))):
                 x = (tm[4] * cm[0] + tm[5] * cm[2] + cm[4]) / scale
                 if x >= first:
                     rows.setdefault(round(tm[4] * cm[1] + tm[5] * cm[3] + cm[5]), []).append((x, text))
@@ -196,10 +205,25 @@ def _payer_rows(data: bytes, *, by_operator: bool, read_only: bool) -> dict[int,
             page.extract_text(visitor_operand_before=see)
         else:
             page.extract_text(visitor_text=lambda text, cm, tm, font, size: place(text, cm, tm))
-        found[number] = [
-            [("OTHER" if x >= others_from else "SELLER" if x >= seller_from else "BORROWER", text)
-             for x, text in sorted(rows[y])]
-            for y in sorted(rows, reverse=True)]
+        found[number] = []
+        for y in sorted(rows, reverse=True):
+            row, marked = [], False
+            for x, text in sorted(rows[y]):
+                if text == "(L)":  # drawn apart from its amount
+                    marked = True
+                    continue
+                marked, amount = marked or text.startswith("(L)"), text.removeprefix("(L)")
+                if marked:
+                    amount = "$" + amount.removeprefix("$")
+                elif not amount.startswith("$"):
+                    continue
+                # The mark takes room, so a marked amount can start a little left of its column.
+                who = ("LENDER" if marked and x >= others_from - 40 else
+                       "OTHER" if x >= others_from else "SELLER" if x >= seller_from else "BORROWER")
+                row.append((who, amount))
+                marked = False
+            if row:
+                found[number].append(row)
     return found
 
 
@@ -208,6 +232,8 @@ def _paid(line: str, payer: str, amount: int, text: str, fee: dict[str, Any], co
     first = list(re.finditer(r"\$[0-9]", line))[-columns]
     label = re.sub(r"^\d{1,2}\s+|\s+Deed:$", "", line[:first.start()].strip()).strip()
     label = re.sub(r"\s+Deed:.*", "", label)
+    if "lender_paid_minor" in fee:
+        label = label.replace("(L)", "").strip()
     return {"payer": payer, "amount_minor": amount, "amount_text": text, "label": label or fee["label"],
             "extraction_status": ExtractionStatus.EXTRACTED.value}
 
@@ -245,14 +271,24 @@ def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
             if height < reached.get(fee["page"], 0):
                 return False
             reached[fee["page"]] = height
-            payer = next(p for p in ("BORROWER", "SELLER", "OTHER") if any(p == who for who, _ in row))
-            values = [_money(text) for who, text in row if who == payer]
-            if None not in values:
-                changes.append((fee, _paid(line, payer, sum(values),
-                                           " + ".join(text for who, text in row if who == payer), fee, len(row))))
+            # The lender's part is in the Paid by Others column; payer stays one of the three stored values.
+            columns = [("OTHER" if who == "LENDER" else who, text) for who, text in row]
+            payer = next(p for p in ("BORROWER", "SELLER", "OTHER") if any(p == who for who, _ in columns))
+            values = [_money(text) for who, text in columns if who == payer]
+            lender = [_money(text) for who, text in row if who == "LENDER"]
+            if None not in values + lender:
+                new = _paid(line, payer, sum(values),
+                            " + ".join(text for who, text in columns if who == payer), fee, len(row))
+                if lender:
+                    new["lender_paid_minor"] = sum(lender)
+                if any(who == "OTHER" for who, _ in row):
+                    new["others_paid"] = True
+                changes.append((fee, new))
             break
         else:
             if printed and fee["page"] in left and (value := _money(printed[-1])) is not None:
+                if "lender_paid_minor" in fee:  # never the borrower's: this way of reading did not place it
+                    return False
                 loose.append((fee, _paid(line, "BORROWER", value, printed[-1], fee)))
     changed = {id(fee): new for fee, new in changes}
     paid = [changed.get(id(f), f) for f in fees]
@@ -814,6 +850,10 @@ def parse(data: bytes, *, read_only: bool = False) -> dict[str, Any]:
         return {"reason": NOT_A_DISCLOSURE, "rejected": False}
 
     lines_by_page = pages
+    # Only the fee importer reads the "(L)" mark; case intake stores what it always did.
+    marks = read_only and doc_type == "closing_disclosure"
+    if marks:
+        lines_by_page = [[_LENDER_MARK.sub("(L) $", line) for line in page] for page in pages]
 
     if doc_type == "loan_estimate":
         extracted = _extract_loan_estimate(lines_by_page)
@@ -826,6 +866,12 @@ def parse(data: bytes, *, read_only: bool = False) -> dict[str, Any]:
     if not loan_id_val:
         return {"reason": UNSUPPORTED, "rejected": False}
 
+    if marks:
+        for fee in extracted.get("fees", []):
+            if "(L)" in fee["line"]:  # unknown until its column is found, and never taken as the buyer's
+                fee.update(lender_paid_minor=None, amount_minor=None, label=fee["label"].replace("(L)", "").strip(),
+                           extraction_status=ExtractionStatus.AMBIGUOUS.value)
+
     if doc_type == "closing_disclosure":
         try:
             fees = extracted.get("fees", [])
@@ -834,6 +880,8 @@ def parse(data: bytes, *, read_only: bool = False) -> dict[str, Any]:
             pass
     for fee in extracted.get("fees", []):
         fee.pop("line", None)
+        if not read_only:
+            fee.pop("others_paid", None)
 
     # Build provenance records and flat value map
     fields: list[dict[str, Any]] = []
