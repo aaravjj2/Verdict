@@ -19,6 +19,7 @@ export const READ_CAPABILITIES = Object.freeze([
 ]);
 
 /** The one capability that takes a person's own figures instead of a demo case. */
+import { money } from "../lib/format.js";
 import { findingsOnly, privateBill } from "./private-bill.js";
 
 export const BILL_CHECK = "check_closing_bill";
@@ -28,6 +29,15 @@ const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
 function apiRoot() {
   return typeof location !== "undefined" && /^https?:$/.test(location.protocol || "") ? location.origin : "";
+}
+
+/** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
+export function withDollars(value) {
+  if (Array.isArray(value)) return value.map(withDollars);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => /_minor$/.test(key) && Number.isSafeInteger(item)
+    ? [[key, item], [key.replace(/_minor$/, "_usd"), money(item)]]
+    : [[key, withDollars(item)]]));
 }
 
 export class SiteActions {
@@ -110,9 +120,9 @@ export class SiteActions {
         effect: "read",
         inputSchema: cap.input_schema,
         timeoutMs: 20000,
-        execute: (args) => cap.method === "POST"
-          ? SiteActions.request("/v1/public/bill-check", args)
-          : SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`),
+        execute: async (args) => withDollars(cap.method === "POST"
+          ? await SiteActions.request("/v1/public/bill-check", args)
+          : await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)),
       });
     }
   }
