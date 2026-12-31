@@ -122,16 +122,16 @@ function setError(fieldId, message) {
 function busy(form, label) {
   const button = form.querySelector('button[type="submit"]');
   form.setAttribute("aria-busy", "true");
+  const words = button.textContent;
   button.disabled = true;
   button.textContent = label;
   return () => {
     form.removeAttribute("aria-busy");
     button.disabled = false;
-    button.textContent = button.dataset.label || "Sign in";
+    button.textContent = words;
   };
 }
 
-document.getElementById("signin-form").dataset.label = "Sign in";
 document.getElementById("signin-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
@@ -179,7 +179,6 @@ document.getElementById("signin-form").addEventListener("submit", async (event) 
   }
 });
 
-document.getElementById("invite-form").dataset.label = "Accept and enter workspace";
 document.getElementById("invite-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
@@ -211,6 +210,7 @@ document.getElementById("invite-form").addEventListener("submit", async (event) 
     } else {
       box.innerHTML = `<div class="notice notice--danger"><h3>Invitation not accepted</h3><p>${escapeText(error.message)}</p></div>`;
     }
+    document.getElementById("invitation_code").focus();
   }
 });
 

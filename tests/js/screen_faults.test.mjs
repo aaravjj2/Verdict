@@ -119,6 +119,30 @@ test("a mistyped user ID or invitation code gets plain words", async () => {
   assert.doesNotMatch(byId("invite-error").innerHTML, /schema|pattern/);
 });
 
+test("a rejected invitation puts focus back on the code and the button keeps its words", async () => {
+  await import("../../frontend/auth.js");
+  const invite = byId("invite-form");
+  const button = element();
+  button.textContent = "Accept and enter the workspace";
+  invite.querySelector = (selector) => (selector.startsWith("button") ? button : null);
+  byId("invitation_code").value = "invite_short";
+  byId("new_passphrase").value = "synthetic passphrase ok";
+  const branches = [
+    () => [410, { code: "INVITATION_EXPIRED", message: "expired" }],
+    () => [401, { code: "INVITATION_INVALID", message: "no" }],
+    () => [422, { code: "INVALID_REQUEST", message: "invitation_code: String should match pattern '^invite_'" }],
+    () => { throw new Error("offline"); },
+    () => [500, { code: "OTHER", message: "nope" }],
+  ];
+  for (const branch of branches) {
+    answer = branch;
+    byId("invitation_code").focused = false;
+    await invite.listeners.submit({ preventDefault() {}, target: invite });
+    assert.equal(byId("invitation_code").focused, true);
+    assert.equal(button.textContent, "Accept and enter the workspace"); // it once came back as "Sign in"
+  }
+});
+
 test("each field of the counterparty form has its own place for an error", async () => {
   const { viewTask } = await import("../../frontend/shared/ws/screens/tasks.js");
   core.store.me = { principal_id: "usr-peer", role: "insurance_peer", actions: ["task.read_assigned"], peer: true };

@@ -204,7 +204,7 @@ test("the sample waits for the opening film to end, times out after 20 seconds a
   const checkBtn = el();
   const caseResult = el();
   const bySelector = {
-    ".hero__film": el(), ".hero__controls": el(), '[data-film="open"]': el(),
+    ".hero__film": el(), ".hero__controls": el({ contains: () => false }), '[data-film="open"]': el(),
     '[data-film="toggle"]': el(), '[data-film="replay"]': el(), '[data-film="skip"]': el(),
     "[data-check-case]": checkBtn,
   };
@@ -271,6 +271,33 @@ test("every film states its average bitrate, which WebKit needs to play it", asy
     assert.ok(box > 0, `${file} has no bitrate box`);
     assert.ok(bytes.readUInt32BE(box + 12) > 0, `${file} says its average bitrate is 0`);
   }
+});
+
+test("while the film plays, the skip link is hidden with the rest of the page", async () => {
+  const css = await readText("frontend/landing.css");
+  const rule = css.split("\n").find((line) => line.includes('body[data-intro="playing"] :is(') && line.includes("visibility: hidden"));
+  assert.ok(rule, "the playing film hides the rest of the page");
+  assert.match(rule, /\.skip/);
+});
+
+test("when the opening film ends, focus returns to Watch only if a film control had it", async () => {
+  const js = await readText("frontend/landing.js");
+  const showPage = js.match(/const showPage = \(\) => \{[\s\S]*?\n  \};/)[0];
+  const activeAt = showPage.indexOf("document.activeElement");
+  const hideAt = showPage.indexOf("controls.hidden = true");
+  assert.ok(activeAt >= 0 && hideAt > activeAt, "read focus before the controls are hidden");
+  assert.match(showPage, /if \(openedByVisitor \|\| onControls\) watchBtn\.focus\(\)/);
+});
+
+test("the film Pause button changes its name and does not carry aria-pressed", async () => {
+  const [html, js] = await Promise.all([
+    readText("frontend/index.html"),
+    readText("frontend/landing.js"),
+  ]);
+  assert.match(html, /<button type="button" data-film="toggle">Pause<\/button>/);
+  assert.doesNotMatch(html, /aria-pressed/);
+  assert.doesNotMatch(js, /aria-pressed/);
+  assert.match(js, /toggle\.textContent = playing \? "Pause" : "Play"/);
 });
 
 test("the example card states what the sample forms give", async () => {
