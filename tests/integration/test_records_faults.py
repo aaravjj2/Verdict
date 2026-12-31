@@ -216,10 +216,10 @@ def test_the_upload_rule_upgrade_keeps_every_record_and_stays_immutable(tmp_path
                              VALUES ('t', 'l', 'x', 'x', 'USD', '2026-01-02', 1, 'COLLECTING', 'x', '2026-01-01', '2026-01-01')""")
             execute(conn, row, a="one", k="loan_estimate")
             execute(conn, "INSERT INTO artifact_processing VALUES ('t', 'one', 'REJECTED', 'r', NULL, '2026-01-01')")
-            before = all_rows(conn, "SELECT * FROM artifact")
+            before = all_rows(conn, "SELECT * FROM artifact"), all_rows(conn, "SELECT * FROM artifact_processing")
         assert db.migrate() == ["0025_artifact_kind_identity.sqlite.sql"]
         with db.tx() as conn:
-            assert all_rows(conn, "SELECT * FROM artifact") == before
+            assert (all_rows(conn, "SELECT * FROM artifact"), all_rows(conn, "SELECT * FROM artifact_processing")) == before
             assert all_rows(conn, "PRAGMA foreign_key_check") == []
             assert all_rows(conn, "SELECT name FROM sqlite_master WHERE name LIKE 'artifact_v25%'") == []
             execute(conn, row, a="two", k="closing_disclosure")
