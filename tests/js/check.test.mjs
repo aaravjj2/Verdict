@@ -144,6 +144,7 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
     letter: "To: [Lender]\nLoan number: [Loan number]\n[Property address]\nPlease refund $545.00.\n[Your name]", caveats: [], sources: [] };
   const fetch = t.mock.method(globalThis, "fetch", async (url) => url.pathname.endsWith("/capabilities") ? catalog : Response.json(out));
   const { EXAMPLE } = await import("../../frontend/check/check.js");
+  assert.ok(Date.now() - Date.parse(EXAMPLE.closingDate) < 20 * 86_400_000, "its refund date is still ahead");
   assert.equal(ui.example.disabled, true);
   load(Response.json({ items: [{ name: "check_closing_bill", input_schema: { properties } }] }));
   await new Promise(setImmediate);
@@ -159,12 +160,25 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   assert.equal(options.credentials, "omit");
   assert.deepEqual(JSON.parse(options.body), {
     transaction_type: "closed_end", lines: EXAMPLE.lines.map((line) => ({ ...line, lender_paid: "" })),
-    lender_credit_estimate: "", lender_credit_final: "", cure_in_credit: "", already_refunded: "", closing_date: "2026-12-18",
+    lender_credit_estimate: "", lender_credit_final: "", cure_in_credit: "", already_refunded: "", closing_date: EXAMPLE.closingDate,
   });
   assert.equal(ui.result.hidden, false);
   assert.equal(document.activeElement, ui.answer);
   assert.equal(ui.letter.value, out.letter);
   assert.match(ui.deadline.textContent, /by February 16, 2027,/);
+  assert.equal(ui.remind.hidden, false);
+  out.refund_deadline_passed = true;
+  ui.bill.requestSubmit();
+  await ui.bill.pending;
+  assert.equal(ui.deadline.textContent, "The 60 days for a refund ended on February 16, 2027.");
+  assert.equal(ui.remind.hidden, true);
+  delete out.refund_deadline_passed;
+  out.could_be_rounding = true; // no date to hold a lender to while the figures may only be rounded
+  ui.bill.requestSubmit();
+  await ui.bill.pending;
+  assert.equal(ui.deadline.textContent, "");
+  assert.equal(ui.remind.hidden, true);
+  delete out.could_be_rounding;
 
   // The four details fill the letter here and nowhere else.
   const type = (id, value) => { ui[id].value = value; ui[id].input({ target: ui[id] }); };
@@ -194,7 +208,7 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   ui.bill.input({ target: fee });
   ui.example.click();
   assert.equal(confirm.mock.callCount(), 1);
-  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(fetch.mock.callCount(), 5);
   assert.equal(ui.rows.querySelector('[data-field="final"]').value, "123.45");
   ui.bill.requestSubmit();
   fee.value = "222";

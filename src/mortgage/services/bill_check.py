@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 from ..arbiter.rules import reconcile_trid
+from ..db import clock
 from ..errors import Invalid
 
 _ECFR = "https://www.ecfr.gov/current/title-12/chapter-X/part-1026"
@@ -118,7 +119,7 @@ def _fee(line: dict[str, Any], amount: int) -> dict[str, Any]:
 
 def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, credit_final: Any = None,
                cure_in_credit: Any = None, already_refunded: Any = None, closing_date: date | None = None,
-               transaction_type: str = "closed_end") -> dict[str, Any]:
+               transaction_type: str = "closed_end", today: date | None = None) -> dict[str, Any]:
     if transaction_type != "closed_end":
         raise Invalid("This check covers only closed-end US consumer loans secured by real property or a co-op unit, "
                       "excluding reverse mortgages.")
@@ -159,6 +160,17 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
         raise Invalid("closing date is too late to calculate a refund deadline")
     due = closing_date + timedelta(days=REFUND_DAYS) if closing_date and owed else None
     deadline = due.isoformat() if due else None
+    # The last time zone on Earth, so a deadline is never called past while it is still that day where the buyer is.
+    passed = bool(due) and due < (today or (clock.now() - timedelta(hours=12)).date())
+    # A Loan Estimate shows whole dollars, so a whole-dollar figure may stand for up to 50 cents more (a credit: less).
+    # That can hide 50 cents on each no-increase line over its limit, 55 cents (110% of 50) for each such estimate
+    # in the 10% group and 50 cents of the one credit total, never more than each is actually over. A blank, zero
+    # or an estimate with nonzero cents gets no allowance; "30.00" does, because the PDF prefill writes $30 that way.
+    rounded = {r["key"] for r in rows if r["estimate"] and r["estimate"] % 100 == 0}
+    hidden = sum(min(x["excess_minor"], 50) for x in zero.intermediates["lines"] if x["fee_key"] in rounded)
+    hidden += min(t["excess_minor"], 55 * sum(r["key"] in rounded for r in group))
+    hidden += min(credit_short, 50) if credit_le % 100 == 0 else 0
+    maybe_rounding = 0 < owed <= hidden
 
     reasons = [f"{x['name']} went from {x['estimate']} to {x['final']}, {x['over']} above the no-increase limit."
                for x in over]
@@ -176,6 +188,8 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
         reasons.append(f"I have already received {dollars(refunded)} separately and deducted it here.")
     if owed:
         answer = f"Possible refund of {dollars(owed)}."
+        if maybe_rounding:
+            answer += " That is small enough to be rounding on the Loan Estimate: ask for the unrounded figures first."
     elif total:
         answer = f"Refunds already received cover the possible excess of {dollars(total)}."
     else:
@@ -183,7 +197,20 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
 
     letter = None
     if owed:
-        when = f" (by {due:%B} {due.day}, {due.year})" if due else ""  # a person reads this; the field stays ISO
+        day = f"{due:%B} {due.day}, {due.year}" if due else ""  # a person reads this; the field stays ISO
+        when = f" (by {day})" if due and not passed else ""
+        ended = f" Those {REFUND_DAYS} days ended on {day}. Please tell me what happened." if passed else ""
+        revised = "If a revised estimate applies, please send a copy and explain what changed and when."
+        timing = f"within {REFUND_DAYS} calendar days after consummation{when}.{ended}"
+        if maybe_rounding:
+            ask = [f"The difference of {dollars(owed)} is small enough to be rounding on the Loan Estimate, so please "
+                   f"send me the unrounded figures first. {revised}", "",
+                   "If they confirm an amount above the limit, please refund it and deliver or mail a corrected Closing "
+                   f"Disclosure. Under 12 CFR 1026.19(f)(2)(v), both steps should happen {timing}"]
+        else:
+            ask = [f"Please show me the unrounded amounts you used. {revised}", "",
+                   f"If confirmed, please refund the remaining {dollars(owed)} and deliver or mail a corrected Closing "
+                   f"Disclosure showing the refund. Under 12 CFR 1026.19(f)(2)(v), both steps should happen {timing}"]
         # The bracketed blanks are for the sender to fill. The page fills them in the browser; never add inputs here.
         letter = "\n".join([
             "To: [Lender]", "Loan number: [Loan number]", "Property address: [Property address]", "",
@@ -191,13 +218,9 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
             "I compared my Closing Disclosure with my Loan Estimate. Please check these figures against "
             "the limits in Regulation Z, 12 CFR 1026.19(e)(3).", "",
             *[f"- {r}" for r in reasons], "",
-            "Please show me the unrounded amounts you used. If a revised estimate applies, please send a copy "
-            "and explain what changed and when.", "",
-            f"If confirmed, please refund the remaining {dollars(owed)} and deliver or mail a corrected Closing Disclosure "
-            f"showing the refund. Under 12 CFR 1026.19(f)(2)(v), both steps should happen within {REFUND_DAYS} calendar "
-            f"days after consummation{when}.", "", "Thank you,", "[Your name]",
+            *ask, "", "Thank you,", "[Your name]",
         ])
-    return {
+    result = {
         "answer": answer, "owed": dollars(owed), "owed_minor": owed, "over_limits_minor": total,
         "reasons": reasons, "no_increase_allowed": over, "ten_percent_group": ten_percent,
         "lender_credit_shortfall_minor": credit_short, "refund_deadline": deadline, "letter": letter,
@@ -206,3 +229,9 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
                     {"title": "Official comments 19(e)(3)(i)-5 through 7 and 38(h)(3) on credits and rounding", "url": CREDIT_URL}],
         "caveats": list(CAVEATS), "stored": False, "legal_advice": False,
     }
+    # These two appear only when true, so every other answer keeps its shape.
+    if passed:
+        result["refund_deadline_passed"] = True
+    if maybe_rounding:
+        result["could_be_rounding"] = True
+    return result

@@ -1,6 +1,6 @@
 """The check of a person's own closing fees."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -15,7 +15,8 @@ def line(kind, estimate, final, name="Fee"):
 def test_zero_group_shared_group_and_credit_add_up():
     out = check_bill([line("no_shop", "500", "$650.00", "Appraisal"), line("listed", "900", "1,150", "Title"),
                       line("recording", "100", "145", "Recording")],
-                     credit_estimate="500", credit_final="300", closing_date=date(2026, 12, 18))
+                     credit_estimate="500", credit_final="300", closing_date=date(2026, 12, 18),
+                     today=date(2026, 12, 30))
     # 150 (appraisal) + (1295 - 1100 = 195) + 200 (credit)
     assert out["owed_minor"] == 54500
     assert out["ten_percent_group"]["limit"] == "$1,100.00"
@@ -181,3 +182,45 @@ def test_bad_credits_and_unrepresentable_deadlines_are_refused():
 def test_a_property_tax_estimated_at_nothing_counts_as_left_out():
     blank, zero = (check_bill([line("property_tax", e, "1200", "Property taxes")]) for e in ("", "0"))
     assert zero["owed_minor"] == blank["owed_minor"] == 120_000
+
+
+ROUNDING = "That is small enough to be rounding on the Loan Estimate: ask for the unrounded figures first."
+
+
+@pytest.mark.parametrize("lines,credit,owed,rounding", [
+    ([line("lender", "30", "30.50")], {}, 50, True),
+    ([line("lender", "30.00", "30.40")], {}, 40, True),  # how the PDF prefill writes a whole-dollar estimate
+    ([line("lender", "30", "30.51")], {}, 51, False),
+    ([line("lender", "30", "30.50"), line("no_shop", "40", "40.50")], {}, 100, True),  # 50 cents on each line over
+    ([line("lender", "30", "30.51"), line("no_shop", "40", "40.49")], {}, 100, False),  # one line cannot use another's unused allowance
+    ([line("lender", "30", "31"), line("no_shop", "40", "39")], {}, 100, False),  # a line under its limit hides nothing
+    ([line("listed", "100", "110.55")], {}, 55, True),
+    ([line("listed", "100", "110.56")], {}, 56, False),
+    ([line("listed", "100", "220.00"), line("recording", "100", "1.10")], {}, 110, True),  # two estimates in the group
+    ([line("listed", "100", "220.00"), line("recording", "100", "1.11")], {}, 111, False),
+    ([line("lender", "1", "1")], {"credit_estimate": "500", "credit_final": "499.50"}, 50, True),
+    ([line("lender", "1", "1")], {"credit_estimate": "500", "credit_final": "499.49"}, 51, False),
+    ([line("lender", "30.10", "30.40")], {}, 30, False),  # typed with cents: not rounded
+    ([line("listed", "100.10", "110.40")], {}, 29, False),
+    ([line("lender", "1", "1")], {"credit_estimate": "500.10", "credit_final": "500"}, 10, False),
+    ([line("lender", "", "0.40")], {}, 40, False),
+])
+def test_an_amount_that_estimate_rounding_could_explain_asks_for_figures_not_money(lines, credit, owed, rounding):
+    out = check_bill(lines, **credit)
+    assert out["owed_minor"] == owed
+    assert out["answer"] == f"Possible refund of ${owed / 100:,.2f}." + (f" {ROUNDING}" if rounding else "")
+    assert ("please send me the unrounded figures first" in out["letter"]) is rounding
+    assert ("please refund the remaining" in out["letter"]) is not rounding
+    assert "1026.19(f)(2)(v)" in out["letter"]
+
+
+@pytest.mark.parametrize("after,passed", [(-1, False), (0, False), (1, True)])
+@pytest.mark.parametrize("final", ["30.40", "90"])
+def test_a_deadline_is_past_only_the_day_after_it(after, passed, final):
+    due = date(2024, 3, 1)
+    out = check_bill([line("lender", "30", final)], closing_date=date(2024, 1, 1), today=due + timedelta(days=after))
+    assert out["refund_deadline"] == "2024-03-01"
+    assert out.get("refund_deadline_passed", False) is passed
+    assert ("Those 60 days ended on March 1, 2024. Please tell me what happened." in out["letter"]) is passed
+    assert ("(by March 1, 2024)" in out["letter"]) is not passed
+    assert out.get("could_be_rounding", False) is (final == "30.40")

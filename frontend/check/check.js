@@ -64,7 +64,8 @@ export const EXAMPLE = Object.freeze({
     { name: "Settlement agent fee", kind: "listed", estimate: "900", final: "1,080" },
     { name: "Homeowner's insurance, 12 months", kind: "prepaid", estimate: "1,500", final: "1,500" },
   ],
-  creditEstimate: "", creditFinal: "", closingDate: "2026-12-18",
+  // Two weeks ago, so the example's refund date is always still ahead.
+  creditEstimate: "", creditFinal: "", closingDate: new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10),
 });
 
 const AMOUNTS = ["name", "estimate", "final", "lender_paid"];
@@ -341,14 +342,16 @@ function start() {
       checked = body;
       $("answer").textContent = out.answer;
       list("reasons", out.reasons);
-      $("deadline").textContent = out.owed_minor && out.refund_deadline
-        ? `A refund is due by ${inWords(out.refund_deadline)}, 60 days after closing.` : "";
+      const due = out.owed_minor && !out.could_be_rounding && out.refund_deadline;
+      $("deadline").textContent = !due ? "" : out.refund_deadline_passed
+        ? `The 60 days for a refund ended on ${inWords(due)}.`
+        : `A refund is due by ${inWords(due)}, 60 days after closing.`;
       $("letter-box").hidden = !out.letter;
       template = out.letter || "";
       edited = false;
       $("yours-status").textContent = "";
       writeLetter();
-      refundBy = out.owed_minor ? out.refund_deadline : null;
+      refundBy = due && !out.refund_deadline_passed ? due : null;
       $("remind").hidden = !refundBy;
       list("caveats", out.caveats);
       list("sources", out.sources.map((s) => el("a", { href: s.url, textContent: s.title, rel: "noopener", target: "_blank" })));
