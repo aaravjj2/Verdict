@@ -168,7 +168,7 @@ body:not([data-intro="playing"]) .hero__film { visibility: hidden; }
 /* The page-wide reduced-motion rule does not reach these, so they are turned off here. */
 @media (prefers-reduced-motion: reduce) { ::view-transition-old(root), ::view-transition-new(root) { animation: none; } }
 body[data-intro="playing"] { overflow: hidden; }
-body[data-intro="playing"] :is(.site, .hero__grade, .hero__inner, main > :not(.hero), .site__footer) { visibility: hidden; }
+body[data-intro="playing"] :is(.skip, .site, .hero__grade, .hero__inner, main > :not(.hero), .site__footer) { visibility: hidden; }
 body[data-intro="playing"] .hero { position: fixed; inset: 0; z-index: 40; min-height: 100svh; display: flex; flex-direction: column; align-items: stretch; border-bottom: 0; background: var(--paper); }
 body[data-intro="playing"] .hero__inner { display: none; }
 body[data-intro="playing"] .hero__still { display: none; }

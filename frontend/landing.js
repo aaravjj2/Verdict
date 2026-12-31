@@ -30,7 +30,6 @@ const isFilmOpen = () => document.body.dataset.intro === "playing";
 function paint() {
   const playing = !film.paused && !film.ended;
   toggle.textContent = playing ? "Pause" : "Play";
-  toggle.setAttribute("aria-pressed", String(playing));
 }
 
 let leaving = false;
@@ -42,11 +41,12 @@ function closeFilm() {
   leaving = true;
   const showPage = () => {
     leaving = false;
+    const onControls = controls.contains(document.activeElement); // hiding them would drop the keyboard's place
     delete document.body.dataset.intro;
     controls.hidden = true;
     filmWrap.setAttribute("aria-hidden", "true");
     paint();
-    if (openedByVisitor) watchBtn.focus();
+    if (openedByVisitor || onControls) watchBtn.focus();
     checkOnArrival();
   };
   // Where the browser can, the film fades to the background and the page fades in from it (landing.css).
