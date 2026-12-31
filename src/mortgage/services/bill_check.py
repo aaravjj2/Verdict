@@ -208,8 +208,9 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
                    "If they confirm an amount above the limit, please refund it and deliver or mail a corrected Closing "
                    f"Disclosure. Under 12 CFR 1026.19(f)(2)(v), both steps should happen {timing}"]
         else:
+            rest = "the remaining " if cure or refunded else ""
             ask = [f"Please show me the unrounded amounts you used. {revised}", "",
-                   f"If confirmed, please refund the remaining {dollars(owed)} and deliver or mail a corrected Closing "
+                   f"If confirmed, please refund {rest}{dollars(owed)} and deliver or mail a corrected Closing "
                    f"Disclosure showing the refund. Under 12 CFR 1026.19(f)(2)(v), both steps should happen {timing}"]
         # The bracketed blanks are for the sender to fill. The page fills them in the browser; never add inputs here.
         letter = "\n".join([
