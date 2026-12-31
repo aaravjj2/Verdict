@@ -210,8 +210,14 @@ def test_an_amount_that_estimate_rounding_could_explain_asks_for_figures_not_mon
     assert out["owed_minor"] == owed
     assert out["answer"] == f"Possible refund of ${owed / 100:,.2f}." + (f" {ROUNDING}" if rounding else "")
     assert ("please send me the unrounded figures first" in out["letter"]) is rounding
-    assert ("please refund the remaining" in out["letter"]) is not rounding
+    assert ("If confirmed, please refund $" in out["letter"]) is not rounding
     assert "1026.19(f)(2)(v)" in out["letter"]
+
+
+def test_the_letter_says_remaining_only_after_a_refund():
+    lines = [line("lender", "100.10", "200.10")]
+    assert "please refund $100.00 and" in check_bill(lines)["letter"]
+    assert "please refund the remaining $60.00 and" in check_bill(lines, already_refunded="40")["letter"]
 
 
 @pytest.mark.parametrize("after,passed", [(-1, False), (0, False), (1, True)])

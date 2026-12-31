@@ -40,7 +40,8 @@ and a different person approves it, with an audit record.
 * Your bill is private context (`sly_data`). The model is told which limits broke and the amounts, not your fee names,
   forms or letter.
 * The agent asks an insurer's and a title company's own sites what they need, only after you agree to each contact.
-  Their sites can ask Verdict back. Both companies are simulated.
+  Their sites can ask Verdict back. Both companies are simulated. To see it, open the agent page, choose the free chat
+  and ask: "What is still missing on SYN-DEMO-0002, and what does the insurance company have to send?"
 * Other sites' agents can call Verdict's read-only checks. None of them writes.
 
 ## How it is built
@@ -54,6 +55,8 @@ agent writes is compared with the records it read; that check is also published 
 
 * Free models run out of daily allowance, so the page tries one and falls back to another. Some spare models invented
   totals and were rejected.
+* In a test, a free model wrote $12.00 where the record says $120.00. The page flagged it. Models now get each amount
+  in dollars, so they need not convert cents.
 * A model told a buyer they owed the money the lender owed them. The tool result now says who pays, and
   the page warns when an answer plainly gets it the wrong way round.
 * Keeping the figures you type out of model requests while still letting an agent talk about your bill.
