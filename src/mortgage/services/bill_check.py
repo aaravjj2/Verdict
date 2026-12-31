@@ -179,7 +179,8 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     # buyer still pays the rise. Comment 6 counts that payment as credit given, so this is a question, not a refund.
     covered = sum(x.amount_minor for x in limits(with_lender_part=True)[:2]) - zero.amount_minor - ten.amount_minor
     spent_twice = max(credit_le - credit_before_refund + covered, 0) - credit_short
-    if spent_twice <= 55 * (len(rounded) + 1):  # no more than rounding on the estimates could explain
+    spent_twice -= max(cure + refunded - total, 0)  # a refund beyond the stated excess already answers this
+    if spent_twice <= 55 * len(rounded) + (50 if credit_le % 100 == 0 else 0):  # rounding could explain it
         spent_twice = 0
 
     reasons = [f"{x['name']} went from {x['estimate']} to {x['final']}, {x['over']} above the no-increase limit."
