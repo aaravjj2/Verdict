@@ -179,7 +179,7 @@ function start() {
       return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${frac === undefined ? "" : `.${frac}`}`;
     };
     const paid = input("lender_paid");
-    const none = paid.value.trim() ? "lender paid" : "review" in paid.dataset ? "not read" : "nothing paid";
+    const none = /[1-9]/.test(paid.value) ? "lender paid" : "review" in paid.dataset ? "not read" : "nothing paid";
     return `${input("name").value.trim() || "Fee with no name"} · ${amount("estimate", "no estimate")} → `
       + amount("final", none);
   };
@@ -299,6 +299,7 @@ function start() {
       stale();
       let set = 0;
       const left = [];
+      let warned = 0;
       for (const { row, tick } of question.asked) {
         const select = row.querySelector("select");
         if (!row.isConnected || select.value) continue; // removed, or already chosen by hand
@@ -315,13 +316,15 @@ function start() {
         set++;
         // A warning inside the closed fold would go unseen, so the row comes out. Focus stays where it goes today.
         if (row.querySelector(".kind-warning").textContent) {
+          warned++;
           const fold = row.closest("details");
           if (fold) rows.insertBefore(row, fold);
         }
       }
       ask(question, []);
       recount();
-      $("status").textContent = question.done(set, left.length);
+      $("status").textContent = question.done(set, left.length)
+        + (warned ? ` ${fees(warned)} ${warned === 1 ? "has a name that does" : "have names that do"} not fit the kind: read the note on the row.` : "");
       // To what still needs an answer, if anything does; the status is read out either way.
       const next = questions.find((other) => open(other).length);
       (left[0] || (next ? open(next)[0].tick : $("status"))).focus();

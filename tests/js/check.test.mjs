@@ -430,6 +430,7 @@ test("a kind warning set from a question comes out of the closed fold", async (t
   assert.ok(ui.rows.children.indexOf(recording) < ui.rows.children.indexOf(fold));
   assert.equal(document.activeElement, ui["required-list"].querySelector("input"),
     "moving a warning must not take the focus");
+  assert.match(ui.status.textContent, /1 fee has a name that does not fit the kind: read the note on the row\.$/);
 });
 
 test("an unread lender payment is not described as nothing paid", async (t) => {
@@ -437,11 +438,13 @@ test("an unread lender payment is not described as nothing paid", async (t) => {
     { name: "Courier", kind: "", estimate: "10.00", final: "", lender_paid: null, ask_provider: true },
     { name: "Gift fee", kind: "", estimate: "10.00", final: "", ask_provider: true },
     { name: "Credit report", kind: "", estimate: "10.00", final: "", lender_paid: "25.00", ask_provider: true },
+    { name: "Notary", kind: "", estimate: "10.00", final: "", lender_paid: "0.00", ask_provider: true },
   ]);
   assert.deepEqual(labels(ui, "shop-list"), [
     "Courier · $10.00 → not read",
     "Gift fee · $10.00 → nothing paid",
     "Credit report · $10.00 → lender paid",
+    "Notary · $10.00 → nothing paid",
   ]);
 });
 
