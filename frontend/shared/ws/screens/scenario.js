@@ -131,7 +131,9 @@ export function wireScenario({ loan, evaluation, selected }, canPrepare, prepare
       scenario.inputRows = inputRows(fields, inputs);
       result.innerHTML = consequences(scenario, pinned) + (matchesCorrection(preview, scenario)
         ? '<button class="btn btn--primary" type="button">Review matching correction</button>'
-        : '<p>Exploration only. Only an exact match to an authorized correction can enter review.</p>');
+        : canPrepare && preview == null
+          ? '<p>This scenario could not be compared with the authorized correction. Preview again.</p>'
+          : '<p>Exploration only. Only an exact match to an authorized correction can enter review.</p>');
       const button = result.querySelector("button");
       if (button) button.onclick = () => prepare(button, scenario);
       const save = document.createElement("button");

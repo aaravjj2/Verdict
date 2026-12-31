@@ -188,7 +188,11 @@ function syncControls(host, loanId) {
   }
   if (stop) stop.hidden = !running;
   if (stop && !running) stop.removeAttribute("aria-disabled"); // a finished stop must not leave the next run's button dead
-  if (held && ((held === start && start.disabled) || (held === stop && stop.hidden))) consent?.focus();
+  if (held && ((held === start && start.disabled) || (held === stop && stop.hidden))) {
+    const advanced = host.querySelector(".ea__advanced");
+    if (advanced && !advanced.open) advanced.querySelector("summary")?.focus();
+    else consent?.focus();
+  }
   const note = host.querySelector("[data-ea-run-note]");
   if (note) note.textContent = running ? "Review in progress. Live capability activity appears below."
     : "The selected model drafts the report using Verdict’s server-derived evidence and findings.";
@@ -385,7 +389,15 @@ function wireAgent(host, data) {
       location.hash = "#/loans/" + encodeURIComponent(loanId) + "/requests";
     }
     const rerun = event.target.closest("[data-ea-rerun]");
-    if (rerun) location.hash = "#/loans/" + encodeURIComponent(loanId) + "/agent";
+    if (rerun) {
+      const advanced = host.querySelector(".ea__advanced");
+      const consent = host.querySelector("[data-ea-consent]");
+      if (consent && !consent.disabled) {
+        if (advanced) advanced.open = true;
+        consent.focus();
+        consent.scrollIntoView({ block: "nearest" });
+      } else advanced?.querySelector("summary")?.focus();
+    }
     const download = event.target.closest("[data-ea-export]");
     if (download) busy(download, () => exportReport(download.dataset.eaExport));
   });
@@ -1264,6 +1276,11 @@ async function toggleClaim(host, button, moveFocus = true) {
     sessionStorage.removeItem("verdict-claim-focus");
     return;
   }
+  const form = panel.querySelector("[data-ea-review-form]");
+  const draft = form ? {
+    classification: form.querySelector('input[name="classification"]:checked')?.value || "",
+    note: form.querySelector('textarea[name="note"]')?.value || "",
+  } : null;
   const report = claimReportCache.get(panel.dataset.eaClaimRun);
   const [group, rawIndex] = button.dataset.eaClaim.split(":");
   button.setAttribute("aria-expanded", "true");
@@ -1271,6 +1288,13 @@ async function toggleClaim(host, button, moveFocus = true) {
   sessionStorage.setItem("verdict-claim-focus", `${button.dataset.eaClaim}|${panel.dataset.eaClaimRun}`);
   panel.innerHTML = '<p class="fine">Loading the claim and its references…</p>';
   await buildClaimPanel(host, report, group, Number(rawIndex), moveFocus);
+  if (!draft) return;
+  const next = panel.querySelector("[data-ea-review-form]");
+  if (!next) return;
+  const choice = draft.classification && next.querySelector(`input[name="classification"][value="${draft.classification}"]`);
+  if (choice) choice.checked = true;
+  const note = next.querySelector('textarea[name="note"]');
+  if (note) note.value = draft.note;
 }
 
 function restoreClaimFocus(host, report) {
@@ -1714,5 +1738,5 @@ async function stopReview(host) {
   resetConsent(host);
   paintActive(host, run);
   syncControls(host, run.loanId);
-  await loadLatest(host, { loan: { loan_id: run.loanId } });
+  await loadLatest(host, { loan: { loan_id: run.loanId, version: Number(host.dataset.loanVersion) } });
 }
