@@ -72,7 +72,7 @@ def to_minor(value: Any, name: str) -> int | None:
 
 
 def _credit(value: Any, name: str) -> int:
-    """A lender credit, which the forms print as a negative: -$500 and ($500) are both $500 of credit."""
+    """A credit or refund, which the forms print as a negative: -$500 and ($500) are both $500."""
     if isinstance(value, str) and value.strip():
         value = value.strip()
         if value.startswith("(") and value.endswith(")"):
@@ -126,10 +126,10 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     rows = _lines(lines)
     credit_le = _credit(credit_estimate, "lender credit on the estimate")
     section_j = _credit(credit_final, "lender credit on the final bill")
-    cure = to_minor(cure_in_credit, "refund included in Section J") or 0
+    cure = _credit(cure_in_credit, "refund included in Section J")
     if cure > section_j:
         raise Invalid("The refund included in Section J cannot exceed the lender credits shown there.")
-    refunded = to_minor(already_refunded, "amount already refunded") or 0
+    refunded = _credit(already_refunded, "amount already refunded")
     # Comment 19(e)(3)(ii)-5 turns on performance. A zero borrower payment can still mean the work was done.
     performed = [r for r in rows if r["final"] is not None or r["lender_paid"]]
     zero, ten, _ = reconcile_trid({"disclosures": {
@@ -230,9 +230,12 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
                     {"title": "Official comments 19(e)(3)(i)-5 through 7 and 38(h)(3) on credits and rounding", "url": CREDIT_URL}],
         "caveats": list(CAVEATS), "stored": False, "legal_advice": False,
     }
-    # These two appear only when true, so every other answer keeps its shape.
+    ask_about = [r["name"] for r in rows if r["kind"] == "prepaid" and (r["final"] or 0) > 0 and not r["estimate"]]
+    # These appear only when set, so every other answer keeps its shape.
     if passed:
         result["refund_deadline_passed"] = True
     if maybe_rounding:
         result["could_be_rounding"] = True
+    if ask_about:
+        result["ask_about"] = ask_about
     return result

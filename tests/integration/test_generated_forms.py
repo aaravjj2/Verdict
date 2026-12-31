@@ -251,3 +251,103 @@ def test_the_mark_drawn_beside_the_amount_on_the_regulators_sample_is_read():
     assert known
     assert {"name": "Appraisal Fee", "estimate": "405.00", "final": "", "kind": "no_shop",
             "lender_paid": "405.00"} in lines
+
+
+def test_a_whole_dollar_mark_with_a_space_is_the_lenders():
+    lines, known, _ = pair(row("01 Survey Fee", (OTHERS - 25, "(L) $405")),
+                           row("02 Appraisal Fee", (BUYER, "$405")), buyer_total="$405")
+    assert known
+    assert {"name": "Survey Fee", "estimate": "", "final": "", "kind": "", "lender_paid": "405.00"} in lines
+    assert {"name": "Appraisal Fee", "estimate": "405.00", "final": "405.00", "kind": "no_shop"} in lines
+
+
+def test_a_mark_without_a_dollar_sign_or_cents_is_not_read():
+    data = form("Closing Disclosure", "LOAN ID # 700200300", [(300, "Borrower-Paid"), (430, "Seller-Paid"), (540, "Paid by")],
+                "B. Services Borrower Did Not Shop For", row("01 Appraisal Fee", (OTHERS - 25, "(L) 405")),
+                "D. TOTAL LOAN COSTS (Borrower-Paid) $0.00", "I. TOTAL OTHER COSTS (Borrower-Paid) $0.00")
+    parsed = standard_disclosure.parse(data, read_only=True)
+    assert "document" in parsed
+    assert not any(fee.get("lender_paid_minor") == 40500 for fee in parsed["document"]["fees"])
+
+
+def test_case_intake_does_not_read_a_whole_dollar_mark():
+    data = form("Closing Disclosure", "LOAN ID # 700200300", [(300, "Borrower-Paid"), (540, "Paid by")],
+                "B. Services Borrower Did Not Shop For", row("01 Appraisal Fee", (OTHERS - 25, "(L) $405")),
+                "D. TOTAL LOAN COSTS (Borrower-Paid) $0.00", "I. TOTAL OTHER COSTS (Borrower-Paid) $0.00")
+    fee, = standard_disclosure.parse(data)["document"]["fees"]
+    assert fee["payer"] is None and "lender_paid_minor" not in fee
+
+
+def test_a_quoted_section_a_fee_on_two_rows_keeps_the_lenders_part():
+    lines, _, credits = pair(row("01 Appraisal Fee", (BUYER, "$305.00")),
+                             row("02 Appraisal Fee", (OTHERS - 25, "(L) $100.00")), buyer_total="$305.00",
+                             credit="$400.00", section="A. Origination Charges")
+    assert [(x["estimate"], x["final"], x.get("lender_paid")) for x in lines] == [
+        ("405.00", "305.00", None), ("", "", "100.00")]
+    assert "lender_paid_left_out" not in credits
+    assert [x["estimate"] for x in lines].count("405.00") == 1
+
+
+@pytest.mark.parametrize("name", ["01 Broker Compensation", "01 Loan Originator Fee"])
+def test_a_broker_or_originator_fee_on_two_rows_is_still_left_out(name):
+    lines, _, credits = pair(row(name, (BUYER, "$305.00")),
+                             row("02 " + name[3:], (OTHERS - 25, "(L) $100.00")), buyer_total="$305.00",
+                             section="A. Origination Charges")
+    assert all("lender_paid" not in line for line in lines)
+    assert credits["lender_paid_left_out"] == [name[3:]]
+
+
+def test_an_unquoted_section_a_fee_on_two_rows_is_still_left_out():
+    lines, _, credits = pair(row("01 Appraisal Fee", (BUYER, "$305.00")),
+                             row("02 Appraisal Fee", (OTHERS - 25, "(L) $100.00")), buyer_total="$305.00",
+                             quoted=False, section="A. Origination Charges")
+    assert all("lender_paid" not in line for line in lines)
+    assert credits["lender_paid_left_out"] == ["Appraisal Fee"]
+
+
+def test_an_aggregate_adjustment_in_parentheses_is_negative():
+    lines, known, _ = pair(row("01 Appraisal Fee", (BUYER, "$405.00")),
+                           "02 Aggregate Adjustment ($123.45)", buyer_total="$281.55")
+    assert known
+    assert lines == [{"name": "Appraisal Fee", "estimate": "405.00", "final": "405.00", "kind": "no_shop"}]
+    cd = form("Closing Disclosure", "LOAN ID # 700200300", "G. Initial Escrow Payment at Closing",
+              "02 Aggregate Adjustment ($123.45)")
+    for read_only in (False, True):
+        fee, = standard_disclosure.parse(cd, read_only=read_only)["document"]["fees"]
+        assert fee["label"] == "Aggregate Adjustment" and fee["amount_minor"] == -12345
+
+
+@pytest.mark.parametrize("amount", ["($-123.45)", "-($123.45)", "($ 123.45)", "($123.45", "-$123.45", "- 123.45"])
+def test_every_way_to_print_a_lowering_adjustment_is_negative(amount):
+    cd = form("Closing Disclosure", "LOAN ID # 700200300", "G. Initial Escrow Payment at Closing",
+              "02 Aggregate Adjustment " + amount)
+    fee, = standard_disclosure.parse(cd)["document"]["fees"]
+    assert (fee["label"], fee["amount_minor"]) == ("Aggregate Adjustment", -12345)
+
+
+@pytest.mark.parametrize("tail", ["(", ")"])
+def test_a_lone_parenthesis_is_not_a_negative_aggregate(tail):
+    cd = form("Closing Disclosure", "LOAN ID # 700200300", "G. Initial Escrow Payment at Closing",
+              "01 Homeowner's Insurance $200.00", "02 Aggregate Adjustment " + tail)
+    fees = standard_disclosure.parse(cd)["document"]["fees"]
+    assert not any(fee["label"] == "Aggregate Adjustment" and (fee["amount_minor"] or 0) < 0 for fee in fees)
+
+
+def test_recording_fees_printed_with_mortgage_only_pair_with_the_estimate():
+    le = form("Loan Estimate", "LOAN ID # 700200300", "- $500 in Lender Credits",
+              "E. Taxes and Other Government Fees", "01 Recording Fees and Other Taxes $85.00")
+    cd = form("Closing Disclosure", "LOAN ID # 700200300", [(300, "Borrower-Paid"), (430, "Seller-Paid"), (540, "Paid by")],
+              "B. Services Borrower Did Not Shop For", "D. TOTAL LOAN COSTS (Borrower-Paid) $0.00",
+              "E. Taxes and Other Government Fees", row("01 Recording Fees Mortgage: $85.00", (BUYER, "$85.00")),
+              "I. TOTAL OTHER COSTS (Borrower-Paid) $85.00", "- $500.00 in Lender Credits")
+    lines, known = bill_prefill.prefill(le, cd)
+    assert known
+    assert lines == [{"name": "Recording Fees and Other Taxes", "estimate": "85.00", "final": "85.00", "kind": "recording"}]
+    for read_only in (False, True):
+        fee, = standard_disclosure.parse(cd, read_only=read_only)["document"]["fees"]
+        assert fee["label"] == "Recording Fees"
+
+
+def test_another_fee_keeps_mortgage_in_its_name():
+    lines, known, _ = pair(row("01 Courier Mortgage: Rush", (BUYER, "$50.00")), buyer_total="$50.00")
+    assert known and any(line["name"] == "Courier Mortgage: Rush" for line in lines)

@@ -166,7 +166,7 @@ _MONEY_ONLY = re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]{2})?")
 # Comment 38(f)-1: "(L)" may be printed left of a Paid by Others amount to mark what the lender paid.
 # A marked amount without a dollar sign must show cents, so that it is not taken for a row number.
 _CENTS = re.compile(r"[0-9][0-9,]*\.[0-9]{2}")
-_LENDER_MARK = re.compile(r"\(L\)\s*\$?\s*(?=[0-9][0-9,]*\.[0-9]{2}(?![0-9]))")
+_LENDER_MARK = re.compile(r"\(L\)\s*(?:\$\s*(?=[0-9][0-9,]*(?:\.[0-9]{2})?(?![0-9.]))|(?=[0-9][0-9,]*\.[0-9]{2}(?![0-9])))")
 
 
 def _payer_rows(data: bytes, *, by_operator: bool, read_only: bool) -> dict[int, list[list[tuple[str, str]]]]:
@@ -232,6 +232,8 @@ def _paid(line: str, payer: str, amount: int, text: str, fee: dict[str, Any], co
     first = list(re.finditer(r"\$[0-9]", line))[-columns]
     label = re.sub(r"^\d{1,2}\s+|\s+Deed:$", "", line[:first.start()].strip()).strip()
     label = re.sub(r"\s+Deed:.*", "", label)
+    if re.match(r"Recording Fees?\b", label, re.IGNORECASE):
+        label = re.sub(r"\s+Mortgage:.*", "", label)
     if "lender_paid_minor" in fee:
         label = label.replace("(L)", "").strip()
     return {"payer": payer, "amount_minor": amount, "amount_text": text, "label": label or fee["label"],
@@ -263,6 +265,8 @@ def _assign_payers(fees: list[dict[str, Any]], lines_by_page: list[list[str]],
         printed = [m[0] for m in re.finditer(r"\$[0-9][0-9,.]*", line)]
         for i, (height, row) in enumerate(rows):
             amounts = [text for _, text in row]
+            if "lender_paid_minor" in fee and not any(who == "LENDER" for who, _ in row):
+                continue  # its line was marked, so a row without the lender is another fee's
             if printed[-len(amounts):] != amounts:
                 continue
             rows.pop(i)
@@ -730,8 +734,8 @@ _CASH_TO_CLOSE = re.compile(
     re.IGNORECASE,
 )
 
-# The one row that lowers the total. Some forms print it without a dollar sign.
-_AGGREGATE = re.compile(rf"^(?:\d{{1,2}}\s+)?(Aggregate\s+Adjustment)\s*(([{_DASH}])?\s*\$?([0-9][0-9,]*(?:\.[0-9]{{1,2}})?))$", re.IGNORECASE)
+# The one row that lowers the total. Some forms print it without a dollar sign, or in parentheses.
+_AGGREGATE = re.compile(rf"^(?:\d{{1,2}}\s+)?(Aggregate\s+Adjustment)\s*(([{_DASH}\s$(]*)([0-9][0-9,]*(?:\.[0-9]{{1,2}})?)\s*\)?)$", re.IGNORECASE)
 
 # "$17.44 per day" / "$100.83 per month" are unit prices, not the row total.
 _UNIT_PRICE_SUFFIX = re.compile(
@@ -781,9 +785,9 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
                 continue
             adjustment = _AGGREGATE.match(line)
             if adjustment:
-                label, amount_text, minus = adjustment[1], adjustment[2], adjustment[3]
+                label, amount_text = adjustment[1], adjustment[2]
                 amount = _money(adjustment[4])
-                amount = -amount if minus and amount is not None else amount
+                amount = -amount if adjustment[3].strip(" $") and amount is not None else amount
             else:
                 # A text stream loses payer columns. Never choose one of several amounts.
                 amounts = [match for match in re.finditer(r"\$[0-9][0-9,.]*", line)
