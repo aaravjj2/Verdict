@@ -278,6 +278,38 @@ export function claimsWrongAmount(answer, ledger, question = "") {
     }));
 }
 
+const SELF = "(?:i|we|this\\s+(?:chat|agent|assistant|session|conversation)|the\\s+(?:agent|assistant|chat))";
+const PARTNER = "(?:partner(?:\\s+site)?|insurer|title\\s+(?:company|agent|desk)|(?:other|external|outside)\\s+site|third[\\s-]party)";
+const SENT_VERBS = "(?:sent|requested|asked|contacted|reached\\s+out(?:\\s+to)?)";
+const VERBS = "(?:send|sent|request(?:ed)?|ask(?:ed)?|contact(?:ed)?|reach(?:ed)?\\s+out(?:\\s+to)?)";
+const NOT_PAST = "(?:\\s+(?:did\\s+not|didn['’]t|have\\s+not|haven['’]t|has\\s+not|hasn['’]t|never)|['’]ve\\s+(?:not|never))";
+const NONE_SENT = `(?:nothing|anything|no\\s+(?:one|body|requests?|questions?|messages?|contact|calls?|${PARTNER})|any\\s+(?:requests?|questions?|messages?|contact|calls?|${PARTNER})|a\\s+(?:request|question|message))`;
+const DENIED_CONTACT = [
+  // "I didn't contact the insurer", "I haven't asked the title company".
+  new RegExp(`\\b${SELF}${NOT_PAST}\\s+(?:contact(?:ed)?|reach(?:ed)?\\s+out(?:\\s+to)?|ask(?:ed)?)\\b[^.!?]{0,30}\\b(?:the\\s+|a\\s+|an\\s+|any\\s+)?${PARTNER}\\b`, "i"),
+  // "I haven't requested anything", "This chat did not send a request".
+  new RegExp(`\\b${SELF}${NOT_PAST}\\s+${VERBS}\\b[^.!?]{0,30}\\b${NONE_SENT}\\b`, "i"),
+  new RegExp(`\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?\\s+${SENT_VERBS}\\s+(?:nothing|no\\s+(?:one|body|requests?|questions?|messages?|contact|calls?|${PARTNER}))\\b`, "i"),
+  new RegExp(`\\b${SELF}${NOT_PAST}\\s+made\\s+(?:any|a)\\s+(?:requests?|contact)\\b|\\b${SELF}\\s+made\\s+no\\s+(?:requests?|contact)\\b`, "i"),
+  // "I've only read the records here - nothing was requested, sent, or changed."
+  new RegExp(`\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?\\s+only\\s+read\\b[^.!?]{0,80}\\bnothing\\s+(?:was|has\\s+been|were)\\s+[^.!?]{0,30}\\b(?:requested|sent|asked)\\b`, "i"),
+  // "Nothing was requested by this chat", "No request was sent to the partner".
+  new RegExp(`\\b(?:nothing|no\\s+(?:requests?|messages?|questions?))\\s+(?:was|has\\s+been|were)\\s+(?:requested|sent|asked)\\b[^.!?]{0,40}\\b(?:by|from|in)\\s+(?:me|us|${SELF})\\b`, "i"),
+  new RegExp(`\\b(?:nothing|no\\s+(?:requests?|messages?|questions?|contact))\\s+(?:was|has\\s+been|were)\\s+(?:requested|sent|asked|made)(?:\\s+(?:from|to|of|with))?\\s+(?:a|an|any|the)?\\s*${PARTNER}\\b`, "i"),
+  // "No partner was contacted", "Neither the insurer nor the title company was contacted".
+  new RegExp(`\\bno\\s+(?:${PARTNER}|\\w+(?:\\s+or\\s+\\w+)?\\s+${PARTNER})\\s+(?:was|has\\s+been|were)\\s+(?:contacted|asked|queried|reached)\\b`, "i"),
+  new RegExp(`\\b(?:neither|none\\s+of)\\b[^.!?]{0,50}\\b${PARTNER}\\b[^.!?]{0,30}\\b(?:was|were|has\\s+been|have\\s+been)\\s+(?:contacted|asked|queried|reached)\\b`, "i"),
+];
+
+/** Whether an answer says this chat or agent contacted no partner, or sent, requested or asked nothing. */
+export function deniesContact(answer) {
+  return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const trimmed = sentence.trim();
+    return Boolean(trimmed) && !/\?["'”’)]*$/.test(trimmed)
+      && DENIED_CONTACT.some((pattern) => pattern.test(trimmed));
+  });
+}
+
 /** Whether a tool result records a human-approved proposal or decision. */
 export function hasApprovedDecision(result) {
   let approved = false;
@@ -320,10 +352,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total && !decision) return null;
-  const warn = missing.length > 0 || decision || wrongPayer || wrongUse;
+  if (!total && !decision && !deniedContact) return null;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -342,6 +374,9 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   if (wrongUse) {
     box.append(element("p", "", "This answer may mix up two amounts. "
       + "In Verdict's records the finance charge gap is separate from the credit the lender owes the buyer."));
+  }
+  if (deniedContact) {
+    box.append(element("p", "", "This answer says nothing was sent, but this chat did ask a partner site after you allowed it."));
   }
   const heading = missing.length ? "Where the other figures come from"
     : !found.length ? "The figures here come from your question, not from a record"
@@ -368,8 +403,17 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
 export function watchFigures(engine, pageOrigin, messages) {
   const ledger = new Map();
   let approved = false;
+  let contacted = false;
   let answered = null;
 
+  if (typeof engine.onConsent === "function") {
+    const ask = engine.onConsent.bind(engine);
+    engine.onConsent = async (info) => {
+      const decision = await ask(info);
+      if (decision === "allow") contacted = true;
+      return decision;
+    };
+  }
   const execute = engine.actions.execute.bind(engine.actions);
   engine.actions.execute = async (plan, ...rest) => {
     const receipts = await execute(plan, ...rest);
@@ -385,6 +429,7 @@ export function watchFigures(engine, pageOrigin, messages) {
   engine.resetHistory = () => {
     ledger.clear();
     approved = false;
+    contacted = false;
     return reset();
   };
   const runTurn = engine.runTurn.bind(engine);
@@ -400,7 +445,8 @@ export function watchFigures(engine, pageOrigin, messages) {
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
-        claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question));
+        claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
+        contacted && deniesContact(answer));
       if (line) {
         bubble.after(line);
         messages.scrollTop = messages.scrollHeight;
