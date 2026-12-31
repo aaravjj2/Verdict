@@ -60,8 +60,8 @@ Reader = Callable[[Database, Settings, dict[str, Any]], dict[str, Any]]
 
 
 # Models read an empty list as "nothing is missing" and a null amount as "nothing is owed".
-_NOT_CHECKED = ("This version of the case has not been checked yet, so what is missing and what is owed are not known. "
-                "Empty lists and null amounts do not mean that nothing is missing or owed.")
+_NOT_CHECKED = ("This version of the case has not been checked yet, so what is owed is not known and more may be missing than "
+                "is listed. Empty lists and null amounts do not mean that nothing is missing or owed.")
 
 
 def is_public_path(path: str) -> bool:
