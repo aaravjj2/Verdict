@@ -106,7 +106,7 @@ Backend only; the browser workspace does not expose these yet, and the `servicin
 | POST /v1/servicing/callback-requests | Number on file only; consent, 8 AM–9 PM borrower-local window, 3 per case | servicing.request_callback |
 | POST /v1/servicing/outreach-drafts | Versioned templates; relief-promise language refused (`PROMISE_LANGUAGE_BLOCKED`); `PENDING_HUMAN_REVIEW`, never sent | servicing.draft_outreach |
 
-Evaluations now also return `regulatory_accuracy`: the APR test (1/8 point; outside it a new three-business-day waiting period) reported separately from the finance-charge test ($100 understatement; correction required). Trusted production issuers are configured with `SETTLEMENT_ISSUER_KEYS=key_id:issuer:base64-public-key,…`. Business-day clocks skip weekends but not federal holidays.
+Evaluations now also return `regulatory_accuracy`: the APR test (1/8 point, or an APR that follows from a finance charge treated as accurate under 12 CFR 1026.22(a)(4)-(5); outside those a new three-business-day waiting period) reported separately from the finance-charge test ($100 understatement; correction required). Trusted production issuers are configured with `SETTLEMENT_ISSUER_KEYS=key_id:issuer:base64-public-key,…`. Business-day clocks skip weekends but not federal holidays.
 
 ## RFC-001 traceability and gaps
 

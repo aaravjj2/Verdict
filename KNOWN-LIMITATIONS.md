@@ -14,8 +14,8 @@ Read this before relying on Verdict. Last checked against the code and test runs
   delivered to a borrower, no money moves and no outside system is told to act.
 * **Not legal approval.** The arithmetic is real. The rules it applies (`demo-fixed-v1`: which fees may rise, the
   10% group, the debt-to-income threshold) are a small fixture that no lawyer has reviewed.
-  Verdict is stricter than Regulation Z on the APR: it allows 0.125 points, and does not apply the further allowance of
-  12 CFR 1026.22(a)(4) and (5) for an APR that follows from an accepted finance charge.
+  The APR check allows 0.125 points, and also treats as accurate an APR that follows from a disclosed finance charge
+  that counts as accurate (12 CFR 1026.22(a)(4) and (5)).
 * **No scanned documents.** Verdict reads JSON exports, its own text PDFs and one standard Loan Estimate and Closing
   Disclosure text layout. A scan, or a PDF it does not recognise, is kept as evidence for a person and changes no figure.
 * **Not built:** email, payments, connections to lenders' or vendors' systems, e-signature, document delivery, mobile

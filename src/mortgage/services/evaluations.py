@@ -145,7 +145,8 @@ def calc_receipt_id(result_hash: str) -> str:
 def regulatory_accuracy(findings: list[dict[str, Any]]) -> dict[str, Any]:
     """Regulation Z accuracy tests, kept apart because they have different consequences.
 
-    APR: inaccurate beyond the regular-transaction tolerance (1/8 point) → a corrected disclosure and a new
+    APR: inaccurate beyond the regular-transaction tolerance (1/8 point) and not accepted as following from a
+    finance charge treated as accurate (12 CFR 1026.22(a)(4)-(5)) → a corrected disclosure and a new
     three-business-day waiting period before consummation. Finance charge: treated as accurate unless
     understated by more than the threshold ($100) → correction/cure required, but on its own no new waiting
     period. Derived only from the deterministic findings; it adds no arithmetic."""

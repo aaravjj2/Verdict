@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 
 from mortgage.arbiter.apr import AprInputError, round_pct, solve_regular_apr
 from mortgage.arbiter.engine import evaluate
-from mortgage.arbiter.rules import check_dti_sensitivity, check_finance_charge, check_hazard_insurance, reconcile_trid
+from mortgage.arbiter.rules import _apr_follows_accurate_finance_charge, check_apr, check_dti_sensitivity, check_finance_charge, check_hazard_insurance, computed_terms, reconcile_trid
 from tests.conftest import scenario_a_snapshot
 
 
@@ -305,6 +305,111 @@ def test_apr_out_of_tolerance_fails(pack):
     snap = scenario_a_snapshot()
     snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = "7.0000"
     assert by_id(evaluate(snap, pack, "2026-11-30")["result"])["APR_REGULAR"]["status"] == "FAIL"
+
+
+def _apr_text(value: Decimal, places: int) -> str:
+    return format(round_pct(value, places), "f")
+
+
+def _rate8(value: Decimal) -> str:
+    return format(value.quantize(Decimal("0.00000001")), "f")
+
+
+def _overstated_finance_charge_case(extra_minor: int = 2_000_000):
+    snap = scenario_a_snapshot()
+    terms = computed_terms(snap, "cd")
+    disclosed_fc = terms["finance_charge_minor"] + extra_minor
+    snap["disclosures"]["cd"]["disclosed"]["finance_charge_minor"] = disclosed_fc
+    implied = solve_regular_apr(terms["total_of_payments_minor"] - disclosed_fc, terms["payment_minor"], terms["term_months"])
+    return snap, terms, implied
+
+
+def test_apr_from_overstated_finance_charge_passes(pack):
+    snap, terms, implied = _overstated_finance_charge_case()
+    disclosed = _apr_text(implied.apr_pct, 3)
+    snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = disclosed
+    assert abs(Decimal(disclosed) - terms["apr"].apr_pct) > Decimal(pack["params"]["apr_tolerance_pp"])
+    r, _ = check_apr(snap, pack["params"])
+    assert r.status.value == "PASS"
+    assert "finance charge that counts as accurate" in r.summary and "12 CFR 1026.22(a)(4)-(5)" in r.summary
+    assert r.intermediates["tolerance_applied"] == "mortgage"
+    assert r.intermediates["implied_apr_pct_unrounded"] == f"{implied.apr_pct:.10f}"
+
+
+def test_same_apr_with_accurate_finance_charge_fails(pack):
+    snap, terms, implied = _overstated_finance_charge_case()
+    disclosed = _apr_text(implied.apr_pct, 3)
+    snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = disclosed
+    snap["disclosures"]["cd"]["disclosed"]["finance_charge_minor"] = terms["finance_charge_minor"]
+    r, _ = check_apr(snap, pack["params"])
+    assert r.status.value == "FAIL"
+    assert r.intermediates["tolerance_applied"] == "general"
+    assert r.summary.startswith("Disclosed ")
+
+
+def test_apr_from_finance_charge_understated_by_more_than_100_fails(pack):
+    snap = scenario_a_snapshot()
+    terms = computed_terms(snap, "cd")
+    under = pack["params"]["finance_charge_understatement_threshold_minor"] + 2_000_000
+    disclosed_fc = terms["finance_charge_minor"] - under
+    snap["disclosures"]["cd"]["disclosed"]["finance_charge_minor"] = disclosed_fc
+    implied = solve_regular_apr(terms["total_of_payments_minor"] - disclosed_fc, terms["payment_minor"], terms["term_months"])
+    disclosed = _apr_text(implied.apr_pct, 3)
+    snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = disclosed
+    assert abs(Decimal(disclosed) - terms["apr"].apr_pct) > Decimal(pack["params"]["apr_tolerance_pp"])
+    r, _ = check_apr(snap, pack["params"])
+    assert r.status.value == "FAIL"
+    assert r.intermediates["tolerance_applied"] == "general"
+
+
+def test_apr_between_actual_and_implied_passes_beyond_implied_fails(pack):
+    snap, terms, implied = _overstated_finance_charge_case()
+    actual = terms["apr"].apr_pct
+    mid = (actual + implied.apr_pct) / 2
+    snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = _rate8(mid)
+    r, _ = check_apr(snap, pack["params"])
+    assert r.status.value == "PASS" and r.intermediates["tolerance_applied"] == "mortgage"
+    beyond = implied.apr_pct + Decimal("0.0001")
+    snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = _rate8(beyond)
+    r, _ = check_apr(snap, pack["params"])
+    assert r.status.value == "FAIL" and r.intermediates["tolerance_applied"] == "general"
+
+
+@pytest.mark.parametrize("actual, implied, disclosed, ok", [
+    ("7.1288", "7.65360", "7.654", True),    # printed to three decimals, just above the implied rate
+    ("7.1288", "7.65360", "7.6539", False),  # as close, but not a rounding of it
+    ("7.1288", "7.65356", "7.6536", True),   # printed to four decimals
+    ("12", "10.15440", "10.154", True),      # the same below the actual rate
+    ("12", "10.15440", "10.1541", False),
+    ("12", "10.15440", "11", True),
+    ("12", "10.15440", "12.0001", False),
+])
+def test_only_a_printed_rounding_may_pass_the_implied_apr(actual, implied, disclosed, ok):
+    assert _apr_follows_accurate_finance_charge(Decimal(disclosed), Decimal(actual), Decimal(implied)) is ok
+
+
+def test_missing_finance_charge_fails_as_today(pack):
+    snap = scenario_a_snapshot()
+    snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = "7.0000"
+    del snap["disclosures"]["cd"]["disclosed"]["finance_charge_minor"]
+    r, terms = check_apr(snap, pack["params"])
+    assert r.status.value == "FAIL" and terms is not None
+    assert r.summary.startswith("Disclosed ")
+    assert r.intermediates["tolerance_applied"] == "general"
+
+
+def test_apr_inside_general_tolerance_keeps_status_and_summary(pack):
+    snap = scenario_a_snapshot()
+    terms = computed_terms(snap, "cd")
+    disclosed = snap["disclosures"]["cd"]["disclosed"]["apr_pct"]
+    computed_display = round_pct(terms["apr"].apr_pct, 4)
+    delta = terms["apr"].apr_pct - Decimal(disclosed)
+    r, _ = check_apr(snap, pack["params"])
+    assert r.status.value == "PASS"
+    assert r.summary == (
+        f"Disclosed {disclosed}% vs computed {computed_display}% (|Δ| {abs(delta):.7f} pp; tolerance {pack['params']['apr_tolerance_pp']} pp)"
+    )
+    assert r.intermediates["tolerance_applied"] == "general"
 
 
 def test_irregular_schedule_unknown(pack):
