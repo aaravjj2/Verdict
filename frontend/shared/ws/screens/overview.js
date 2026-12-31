@@ -233,7 +233,7 @@ function adminSetup(closers, approvers) {
     { done: false, label: "The closer opens the first file", detail: "People and access are separate from the closing record." },
   ];
   return `<section class="first-run" aria-label="First-run setup">
-    <div class="first-run__head"><h2>Open the workspace.</h2><span>${closers && approvers ? "Ready" : "Setup · 2 roles to add"}</span></div>
+    <div class="first-run__head"><h2>Open the workspace.</h2><span>${closers && approvers ? "Ready" : `Setup · ${plural((closers ? 0 : 1) + (approvers ? 0 : 1), "role")} to add`}</span></div>
     <div class="first-run__steps">${steps.map((step, index) => `<div class="first-run__step${step.done ? " is-done" : ""}">
       <span>${step.done ? "✓" : String(index + 1).padStart(2, "0")}</span><div><b>${esc(step.label)}</b><small>${esc(step.detail)}</small></div></div>`).join("")}</div>
   </section>`;
