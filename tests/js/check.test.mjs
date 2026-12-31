@@ -236,7 +236,8 @@ test("credits are filled, and lender-required fees are asked about without guess
   const required = (name) => ({ name, kind: "", estimate: "", final: "10.00", ask_required: true });
   const lines = [{ name: "Survey fee", kind: "", estimate: "1", final: "1", ask_provider: true },
     ...["HOA fee", "Inspection", "Chosen by hand", "Removed"].map(required)];
-  let credits = { lender_credit_estimate: "500.00", lender_credit_final: "0.00", cure_in_credit: "0.00" };
+  let credits = { lender_credit_estimate: "500.00", lender_credit_final: "0.00", cure_in_credit: "0.00",
+    paid_by_others: ["Appraisal Fee"] };
   let checks = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (url.pathname.endsWith("/bill-check")) { checks++; return Response.json({ message: "no" }, { status: 422 }); }
@@ -251,7 +252,7 @@ test("credits are filled, and lender-required fees are asked about without guess
   await ui.prefill.click();
 
   assert.deepEqual([ui["credit-estimate"].value, ui["credit-final"].value, ui.cure.value], ["500.00", "0.00", "0.00"]);
-  assert.match(ui["pdf-status"].textContent, /Lender credits were filled.*lower.*Lender paid/);
+  assert.match(ui["pdf-status"].textContent, /Lender credits were filled.*lower.*Appraisal Fee.*Lender paid/);
   assert.equal(ui.required.hidden, false);
   const ticks = ui["required-list"].querySelectorAll("input");
   assert.equal(ticks.length, 4);
@@ -277,6 +278,14 @@ test("credits are filled, and lender-required fees are asked about without guess
   assert.match(creditNote({ lender_credit_estimate: "500.00", lender_credit_final: "500.00", cure_in_credit: "200.00" }),
     /marked as a refund\. Other refunds and the closing date/);
   assert.match(creditNote({}), /Loan Estimate and Closing Disclosure could not be read/);
+
+  const moved = { lender_credit_estimate: "500.00", lender_credit_final: "95.00", payers_known: true,
+    paid_by_others: ["Survey"] };
+  assert.doesNotMatch(creditNote({ ...moved, lines: [{ lender_paid: "405.00" }] }), /lower/);
+  assert.match(creditNote({ ...moved, lines: [{ lender_paid: "400.00" }] }), /lower.*Survey.*Lender paid/);
+  assert.doesNotMatch(creditNote({ ...moved, paid_by_others: undefined }), /lower/);
+  assert.match(creditNote({ ...moved, paid_by_others: undefined, payers_known: false }), /lower.*Lender paid/);
+  assert.match(creditNote({ ...moved, lender_paid_left_out: ["Broker Fee"] }), /Not added as lender credit: Broker Fee/);
 
   credits = { lender_credit_estimate: null, lender_credit_final: null, cure_in_credit: null };
   await ui.prefill.click();
