@@ -36,11 +36,17 @@
     <form id="bill" novalidate autocomplete="off">
       <label class="loan" for="transaction">Type of loan <select id="transaction"></select></label>
       <p id="transaction-full" aria-hidden="true"></p>
-      <fieldset id="shop" hidden>
+      <fieldset id="shop" class="ask" hidden>
         <legend>Did you pick any of these companies yourself, not from your lender’s list?</legend>
         <p>Tick the ones you picked yourself. Leave the rest if you used the list, did not choose, or got no list.</p>
         <div id="shop-list"></div>
         <button type="button" id="shop-set">Set these kinds</button>
+      </fieldset>
+      <fieldset id="required" class="ask" hidden>
+        <legend>Did your lender require any of these?</legend>
+        <p>Tick the ones your lender required. Leave the rest if the lender did not ask for them.</p>
+        <div id="required-list"></div>
+        <button type="button" id="required-set">Set these kinds</button>
       </fieldset>
       <p id="need-count" role="status" hidden></p>
       <div id="rows"></div>

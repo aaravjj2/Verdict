@@ -399,6 +399,12 @@ def _financial_fields(lines_by_page: list[list[str]], *, estimate: bool) -> dict
         calculation("amount_financed_minor", r"Amount\s+Financed\.", _MONEY_VALUE, flags=0)
         calculation("total_of_payments_minor", r"Total\s+of\s+Payments\.", _MONEY_VALUE)
         capture("seller_credits_minor", r"Seller\s+Credit\s+" + money)
+        # Comment 38(h)(3): the part of the lender credit that already repays a broken limit. A statement
+        # worded or laid out another way is captured without an amount, so a person reads it.
+        capture("cure_in_credit_minor",
+                r"(Includes\s+\S+\s+credit\s+for\s+increase\s+in\s+Closing\s+Costs\s+above\s+legal\s+limit"
+                r"|credit\s+for\s+increase|above\s+(?:the\s+)?legal\s+limit)",
+                lambda said: _money(said.split()[1]) if said.lower().startswith("includes") else None)
     cash = "estimated_cash_to_close_minor" if estimate else "cash_to_close_minor"
     if fields[cash][0]:
         to_borrower = _paid_to_borrower(lines_by_page)
@@ -886,6 +892,9 @@ def parse(data: bytes, *, read_only: bool = False) -> dict[str, Any]:
         ("/lender_credits_minor", extracted.get("lender_credits_minor")),
         ("/seller_credits_minor", extracted.get("seller_credits_minor")),
     ]
+    # Most forms make no such statement, and then there is no field to review.
+    if extracted.get("cure_in_credit_minor", (None, ExtractionStatus.MISSING))[1] != ExtractionStatus.MISSING:
+        cd_scalar.append(("/cure_in_credit_minor", extracted["cure_in_credit_minor"]))
 
     le_scalar = [
         ("/rate_lock", extracted.get("rate_lock")),
