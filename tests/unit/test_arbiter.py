@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 
 from mortgage.arbiter.apr import AprInputError, round_pct, solve_regular_apr
 from mortgage.arbiter.engine import evaluate
-from mortgage.arbiter.rules import check_apr, check_dti_sensitivity, check_finance_charge, check_hazard_insurance, computed_terms, reconcile_trid
+from mortgage.arbiter.rules import _apr_follows_accurate_finance_charge, check_apr, check_dti_sensitivity, check_finance_charge, check_hazard_insurance, computed_terms, reconcile_trid
 from tests.conftest import scenario_a_snapshot
 
 
@@ -369,10 +369,23 @@ def test_apr_between_actual_and_implied_passes_beyond_implied_fails(pack):
     snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = _rate8(mid)
     r, _ = check_apr(snap, pack["params"])
     assert r.status.value == "PASS" and r.intermediates["tolerance_applied"] == "mortgage"
-    beyond = implied.apr_pct + Decimal("0.0006")  # past the 0.0005 allowed for three-decimal printing
+    beyond = implied.apr_pct + Decimal("0.0001")
     snap["disclosures"]["cd"]["disclosed"]["apr_pct"] = _rate8(beyond)
     r, _ = check_apr(snap, pack["params"])
     assert r.status.value == "FAIL" and r.intermediates["tolerance_applied"] == "general"
+
+
+@pytest.mark.parametrize("actual, implied, disclosed, ok", [
+    ("7.1288", "7.65360", "7.654", True),    # printed to three decimals, just above the implied rate
+    ("7.1288", "7.65360", "7.6539", False),  # as close, but not a rounding of it
+    ("7.1288", "7.65356", "7.6536", True),   # printed to four decimals
+    ("12", "10.15440", "10.154", True),      # the same below the actual rate
+    ("12", "10.15440", "10.1541", False),
+    ("12", "10.15440", "11", True),
+    ("12", "10.15440", "12.0001", False),
+])
+def test_only_a_printed_rounding_may_pass_the_implied_apr(actual, implied, disclosed, ok):
+    assert _apr_follows_accurate_finance_charge(Decimal(disclosed), Decimal(actual), Decimal(implied)) is ok
 
 
 def test_missing_finance_charge_fails_as_today(pack):

@@ -253,9 +253,6 @@ def computed_terms(snapshot: dict[str, Any], which: str = "cd") -> dict[str, Any
     }
 
 
-APR_PRINT_SLACK_PP = Decimal("0.0005")  # APR printed to three decimals may sit this far past the implied rate
-
-
 def _implied_apr_from_accurate_finance_charge(snapshot: dict[str, Any], params: dict[str, Any], terms: dict[str, Any]):
     """APR implied by a disclosed finance charge that counts as accurate, or None if that cannot be shown."""
     try:
@@ -279,10 +276,10 @@ def _implied_apr_from_accurate_finance_charge(snapshot: dict[str, Any], params: 
 
 
 def _apr_follows_accurate_finance_charge(disclosed: Decimal, actual: Decimal, implied: Decimal) -> bool:
-    """True when the disclosed APR lies between the actual rate and the rate implied by the finance charge."""
-    if implied >= actual:
-        return actual <= disclosed <= implied + APR_PRINT_SLACK_PP
-    return implied - APR_PRINT_SLACK_PP <= disclosed <= actual
+    """True when the disclosed APR is the implied rate as printed, or lies between it and the actual rate."""
+    # Rounding for print (three or four decimals) can put the implied rate itself just outside the range.
+    printed = disclosed in (round_pct(implied, 3), round_pct(implied, 4))
+    return printed or min(actual, implied) <= disclosed <= max(actual, implied)
 
 
 def check_apr(snapshot: dict[str, Any], params: dict[str, Any]) -> tuple[RuleResult, dict[str, Any] | None]:
