@@ -550,6 +550,21 @@ test("unchecked correction figures say they were not checked on this version", a
   assert.match(checked, /\$0\.00/);
 });
 
+test("a check that could not run is not reported as a covered cure or a zero understatement", () => {
+  const page = (amounts) => record.correction({
+    loan: { version: 2, readiness: "HELD", snapshot: { cure_credit_minor: 0 }, workflow: {} },
+    proposals: [], tasks: [], findings: [{ rule_id: "TRID_CURE", status: "UNKNOWN", blocking: true }],
+    evaluation: { evaluation_id: "e1", amounts },
+  }, { prepare: true });
+  const noFeeCheck = page({ finance_charge_understatement_minor: 12_300 });
+  assert.doesNotMatch(noFeeCheck, /already (equals|covers)|figures are covered/);
+  assert.match(noFeeCheck, /data-action="prepare"/);
+  assert.match(noFeeCheck, /class="is-bad"><span>Finance-charge understatement<\/span><strong class="num">\$123\.00/);
+  const noFinanceCheck = page({ trid_cure_minor: 0, trid_cure_shortfall_minor: 0 });
+  assert.match(noFinanceCheck, /already equals/);
+  assert.match(noFinanceCheck, /Finance-charge understatement<\/span><strong class="num">—<\/strong><small>Not checked on this version/);
+});
+
 test("an expired unanswered request is labelled expired, and the newest request wins", async () => {
   const loan = { loan_id: "loan-abc", version: 2, readiness: "HELD",
     workflow: { missing_information: [] }, snapshot: { disclosures: { le: {}, cd: {} } } };
