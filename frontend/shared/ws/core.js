@@ -596,7 +596,8 @@ export function sheet({ title, body, confirm = "Confirm", cancel = "Cancel", ton
   document.addEventListener("keydown", onKey);
   window.addEventListener("hashchange", onLeave);
   wrapper.addEventListener("click", (event) => {
-    if (event.target === wrapper && !keep) close("cancel");
+    // The second click of a double-click on the opener lands on the backdrop.
+    if (event.target === wrapper && !keep && !(event.detail > 1)) close("cancel");
     if (event.target.closest("[data-close]")) close("cancel");
     if (event.target.closest("[data-confirm]")) submit();
   });

@@ -588,6 +588,17 @@ test("financialFieldValue masks sensitive fields and formats _minor safe integer
   );
 });
 
+test("a backdrop click from the second click of a double-click does not close the sheet", () => {
+  resetDom();
+  sheet({ title: "Request counterparty evidence", body: "<p>Ask</p>", confirm: "Create request" });
+  dom.flushRaf();
+  const wrapper = dom.backdrop();
+  wrapper.dispatchEvent({ type: "click", target: wrapper, detail: 2 });
+  assert.equal(wrapper.isConnected, true, "the second click of a double-click must not close the dialog");
+  wrapper.dispatchEvent({ type: "click", target: wrapper, detail: 1 });
+  assert.equal(wrapper.isConnected, false, "a single backdrop click still closes the dialog");
+});
+
 test("a sheet showing a one-time code closes only by its buttons", () => {
   resetDom();
   let cancelled = 0;

@@ -181,6 +181,7 @@ async function refreshCase(attempts = 4) {
         if (attempt === attempts) {
           live = { state: "reconnecting", cursor: live.cursor, note: "Case refresh failed; retrying" };
           paintLive();
+          queueRefresh(30000);
           return;
         }
         await sleep(delay);
@@ -276,10 +277,10 @@ function paintLive() {
   const strong = node.querySelector("b");
   const small = node.querySelector("small");
   if (strong) strong.textContent = label;
-  if (small) small.textContent = live.cursor != null ? `event ${live.cursor}` : note;
-  node.setAttribute("title", live.state === "live"
+  if (small) small.textContent = live.note || (live.cursor != null ? `event ${live.cursor}` : note);
+  node.setAttribute("title", live.note || (live.state === "live"
     ? "This case updates from the server's event stream."
-    : `${note}. The page re-reads the case when the stream resumes.`);
+    : `${note}. The page re-reads the case when the stream resumes.`));
 }
 
 if (typeof document !== "undefined") {
@@ -513,6 +514,7 @@ async function reload(tab = state.tab) {
 }
 
 async function act(action, button) {
+  if ((action === "prepare" || action === "request") && document.querySelector(".sheet-backdrop")) return;
   if (action === "reconcile") return reconcile(button);
   if (action === "prepare") return prepareCorrection(button);
   if (action === "ready") return proposeReady(button);
@@ -555,6 +557,7 @@ async function prepareCorrection(button, scenario) {
     }
     return;
   }
+  if (document.querySelector(".sheet-backdrop")) return;
   if (state.loanId !== loanId || state.tab !== tab) return;
   if (state.data.loan.version !== data.loan.version || (preview.expected_version ?? data.loan.version) !== data.loan.version) {
     toast("The case revision changed. Reopen the correction from the current case.", "warn");
@@ -571,7 +574,7 @@ async function prepareCorrection(button, scenario) {
     const status = document.getElementById("action-status") || document.getElementById("corr-status");
     const target = status || document.querySelector(".corr__main");
     if (target) target.innerHTML = `<div class="notice notice--warn"><h3>No fee correction is available</h3>
-      <p>The server's preview changes nothing on version ${esc(preview.expected_version ?? state.data.loan.version)}. The recorded cure credit already covers the required cure.</p>
+      <p>The server's preview changes nothing on version ${esc(preview.expected_version ?? state.data.loan.version)}.${state.data.evaluation?.amounts?.trid_cure_shortfall_minor === 0 && state.data.evaluation?.amounts?.trid_cure_minor > 0 ? " The recorded cure credit already covers the required cure." : ""}</p>
       <p><a class="btn" href="#/loans/${esc(state.loanId)}/requests">Request the missing evidence</a></p></div>`;
     return;
   }
