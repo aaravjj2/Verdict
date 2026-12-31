@@ -109,7 +109,8 @@ export function rememberFigures(ledger, result) {
       else if (check && /^(summary|message)$/.test(key)) {
         // The engine's own sentences give whole cents without a unit: "actual 298000 vs cap 286000".
         for (const figure of figuresIn(item)) add(figure, "checks", check);
-        for (const [amount] of String(item).matchAll(/(?<![\d.])\d+(?![\d.]*\d|\s?%|\s?pp\b)/g)) add(cents(Number(amount)), "checks", check);
+        // Bare cents only: not a $ amount, thousands or decimals, a date or hyphenated token, or a day count.
+        for (const [amount] of String(item).matchAll(/(?<!\$\s?)(?<![\d.,-])\d+(?!,\d{3}|[\d-]|[.,]\d|\s?%|\s?pp\b|\s?days?\b)/g)) add(cents(Number(amount)), "checks", check);
       }
     }
   };
@@ -406,7 +407,8 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
  */
 export function watchFigures(engine, pageOrigin, messages) {
   const ledger = new Map();
-  let approved = false;
+  const approvedCases = new Map();
+  let lastCase = "";
   const contacted = new Set();
   let answered = null;
 
@@ -424,7 +426,13 @@ export function watchFigures(engine, pageOrigin, messages) {
     receipts?.forEach((receipt, i) => {
       if (receipt.status === "succeeded" && new URL(plan[i].entry.base).origin === pageOrigin) {
         rememberFigures(ledger, receipt.result);
-        if (hasApprovedDecision(receipt.result)) approved = true;
+        const caseRef = receipt.result?.case_ref;
+        if (caseRef) {
+          lastCase = caseRef;
+          // A later read of the same case may omit the decision; keep an approval already seen.
+          if (hasApprovedDecision(receipt.result)) approvedCases.set(caseRef, true);
+          else if (!approvedCases.has(caseRef)) approvedCases.set(caseRef, false);
+        }
       }
     });
     return receipts;
@@ -432,7 +440,8 @@ export function watchFigures(engine, pageOrigin, messages) {
   const reset = engine.resetHistory.bind(engine);
   engine.resetHistory = () => {
     ledger.clear();
-    approved = false;
+    approvedCases.clear();
+    lastCase = "";
     contacted.clear();
     return reset();
   };
@@ -448,6 +457,8 @@ export function watchFigures(engine, pageOrigin, messages) {
       const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
+      const named = [...approvedCases.keys()].filter((ref) => answer.includes(ref));
+      const approved = named.length ? named.every((ref) => approvedCases.get(ref)) : Boolean(approvedCases.get(lastCase));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
         deniesContact(answer, contacted));
