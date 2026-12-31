@@ -75,6 +75,12 @@ test("a fee from the visitor's own company comes with the reason it has no limit
   assert.deepEqual(withNoLimitReason({ reasons: ["First."] }, { lines: [line, LINES[0]] }).reasons,
     ["First.", "Title fee rose $400.00. It has no limit, because the visitor found this company themselves. It is not in the 10% group."]);
   assert.match(withNoLimitReason({ reasons: [] }, { lines: [{ ...line, estimate: undefined }] }).reasons[0], /^Title fee has no limit/);
+  const insurance = { name: "Homeowner's insurance", kind: "prepaid", estimate: "$1,200", final: "$1,500" };
+  assert.deepEqual(withNoLimitReason({ reasons: [] }, { lines: [insurance] }).reasons,
+    ["Homeowner's insurance rose $300.00. This kind of cost has no fixed limit. The visitor can ask the lender why it rose."]);
+  for (const other of [{ estimate: "0" }, { final: "1100" }, { name: "Prepaid mortgage insurance" }]) {
+    assert.deepEqual(withNoLimitReason({ reasons: [] }, { lines: [{ ...insurance, ...other }] }).reasons, []);
+  }
   const same = { reasons: [] };
   assert.equal(withNoLimitReason(same, { lines: LINES }), same);
 });
@@ -227,6 +233,42 @@ test("cash to close passed as a lender credit is refused unless the visitor name
     askWhichFees({ lines: LINES, lender_credit_estimate: credit, lender_credit_final: credit });
   }
   askWhichFees({ lines: LINES });
+});
+
+test("a seller credit is refused by line name or when passed as a lender credit", () => {
+  const seller = { lender_credit_estimate: "5000", lender_credit_final: "3000" };
+  const line = (name) => ({ lines: [{ name, kind: "lender", estimate: "5000", final: "3000" }] });
+  stubMessages(["My seller credit was $5,000 and is now $3,000."]);
+  for (const name of ["Seller credit", "seller credits", "Seller concession", "seller contribution", "Seller's credit", "Credit from the seller", "Seller payment", "Seller-paid closing cost credit"]) {
+    assert.throws(() => askWhichFees(line(name)), /Nothing was checked: a seller credit comes from the purchase contract/, name);
+  }
+  assert.throws(() => askWhichFees(seller), /not covered by the lender's fee limits/);
+  assert.throws(() => askWhichFees(seller), /compare it with the contract/);
+  assert.throws(() => askWhichFees(seller), /before closing, ask the settlement agent/);
+  assert.throws(() => askWhichFees(seller), /call the tool again with those alone/);
+  for (const text of ["The seller agreed to pay $5,000, now $3,000.", "A credit from the seller went from $5,000 to $3,000.",
+    "The seller is paying $5,000, now $3,000.", "My seller concession was $5,000 and is now $3,000.",
+    "The seller is giving me a $5,000 credit but it shows $3,000.", "Did the lender cut my seller credit from $5,000 to $3,000?",
+    "Did the lender cut my credit from the seller from $5,000 to $3,000?", "Did the lender cut the seller's $5,000.00 credit to $3,000?",
+    "The seller cut my credit from $5,000 to $3,000.", "Credit (seller) $5,000, now $3,000.",
+    "My lender pulled my credit report and my seller credit dropped from $5,000 to $3,000.",
+    "My seller's closing cost credit fell from $5,000 to $3,000."]) {
+    stubMessages([text]);
+    assert.throws(() => askWhichFees(seller), /purchase contract/, text);
+  }
+  stubMessages(["My lender credit was $2,000 and is now $1,500. My seller credit was $5,000 and is now $3,000."]);
+  askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+  for (const text of ["The lender credits were $2,000 and are now $1,500.", "My credit was $2,000 and is now $1,500. The seller chose the title company.",
+    "My credit went from $2,000 to $1,500. The seller agreed to pay for the home warranty.",
+    "The seller agreed to pay for repairs, and the credit from the lender dropped from $2,000 to $1,500.",
+    "The seller paid for the home warranty, and I got a $2,000 credit, now $1,500.",
+    "My lender rebate went from $2,000 to $1,500. The seller paid for the inspection.",
+    "The seller is paying for title. My bank promised a $2,000 credit, now $1,500."]) {
+    stubMessages([text]);
+    askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+  }
+  stubMessages(["The seller chose the title company. The appraisal went from $500 to $650."]);
+  askWhichFees({ lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] });
 });
 
 test("a line named as a total is refused, but a closing fee is not", () => {
