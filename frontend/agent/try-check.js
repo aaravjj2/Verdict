@@ -1,14 +1,14 @@
 // "See the check catch a mistake": the chat's figure check, run on sample sentences with no AI model.
 // The sentences are written here; their amounts come from the live record.
 
-import { checkFigures, claimsBuyerOwes, claimsDecision, hasApprovedDecision, note, rememberFigures } from "./figures.js";
+import { checkFigures, claimsBuyerOwes, claimsDecision, claimsWrongAmount, hasApprovedDecision, note, rememberFigures } from "./figures.js";
 import { formatUsd } from "./guided.js";
 import { SiteActions } from "./site-actions.js";
 
 const CASE_REF = "SYN-DEMO-0001";
 const CAPABILITY = "explain_tolerance_findings";
 
-/** The three sample answers, built from one record's amounts. */
+/** The sample answers, built from one record's amounts. */
 export function sampleAnswers(data, ledger) {
   const credit = data.amounts.trid_cure_minor;
   const shortfall = data.amounts.trid_cure_shortfall_minor;
@@ -25,6 +25,8 @@ export function sampleAnswers(data, ledger) {
     correct: `${say(owed)}${separate}`,
     wrong: say(formatUsd(wrong)),
     swapped: `You owe the lender ${owed}.`,
+    reason: gap > 0 && gap !== credit && gap !== shortfall
+      ? `The lender must credit you ${formatUsd(gap)} because the finance charge is too low.` : "",
   };
 }
 
@@ -70,9 +72,14 @@ export function initTryCheck() {
       return;
     }
     if (mine !== latest) return; // the visitor has moved on
+    if (sample && !read.samples[sample]) {
+      status.textContent = "This record has no amount for that sample.";
+      return;
+    }
     if (sample) text.value = read.samples[sample];
     const answer = text.value;
-    const line = note(checkFigures(answer, read.ledger), claimsDecision(answer, read.approved), claimsBuyerOwes(answer, read.ledger));
+    const line = note(checkFigures(answer, read.ledger), claimsDecision(answer, read.approved),
+      claimsBuyerOwes(answer, read.ledger), claimsWrongAmount(answer, read.ledger));
     if (!line) {
       status.textContent = "There is no amount or rate to check in this text.";
       return;

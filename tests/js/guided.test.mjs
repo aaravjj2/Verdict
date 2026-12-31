@@ -35,7 +35,7 @@ test("the guided summary reports the remaining credit and keeps the finance char
     get_review_authorization_status: { human_authorization_required: true, pending_approval_count: 1 },
   };
   const summary = buildSummary("SYN-DEMO-0002", results);
-  assert.match(summary.lead, /SYN-DEMO-0002.*HELD/);
+  assert.match(summary.lead, /SYN-DEMO-0002 · On hold/);
   assert.equal(summary.metrics[0].value, "$250.00");
   assert.match(summary.metrics[1].value, /proof of hazard insurance.*title fee revision/i);
   assert.match(summary.metrics[2].value, /required.*1 proposal pending/i);
@@ -51,7 +51,7 @@ test("a paid credit, missing data and no evaluation give different summaries", (
     explain_tolerance_findings: { evaluation_id: "e", amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: 0 } },
   };
   const summary = buildSummary("SYN-X-0001", results);
-  assert.match(summary.lead, /REVIEW READY/);
+  assert.match(summary.lead, /Ready for independent confirmation/);
   assert.equal(summary.metrics[0].value, "$0.00");
   assert.match(summary.metrics[1].value, /none/i);
   assert.match(summary.metrics[2].value, /required.*no proposals pending/i);
@@ -112,7 +112,7 @@ test("guided rows disclose each request only with its answer and clear the summa
   assert.equal(list.children.length, 6);
   assert.ok(!list.querySelector(".guided-call"));
   await run.click();
-  assert.match(summary.children[0].textContent, /HELD/);
+  assert.match(summary.children[0].textContent, /On hold/);
   for (const [i, cap] of READ_CAPABILITIES.entries()) {
     const step = list.children[i];
     assert.equal(step.dataset.state, "done");
@@ -144,7 +144,8 @@ test("get_case_status reports readiness, version and blocking count without raw 
     release_allowed: false,
   });
   const text = allText(ans);
-  assert.match(text, /HELD/);
+  assert.match(text, /On hold/);
+  assert.doesNotMatch(text, /HELD/);
   assert.match(text, /v2|version 2/i);
   assert.match(text, /2 blocking reasons/i);
   assert.doesNotMatch(text, /minor units/i);
@@ -163,11 +164,9 @@ test("list_evidence_findings counts fail/unknown out of checked and lists blocki
   const text = allText(ans);
   assert.match(text, /3 of 4 checks failed or are unknown/i);
   assert.match(text, /2 failed, 1 unknown/i);
-  assert.match(text, /TRID_ZERO/);
-  assert.match(text, /fees that may not rise/i);
-  assert.match(text, /HAZARD_INSURANCE/);
-  assert.match(text, /hazard insurance/i);
-  assert.doesNotMatch(text, /DTI_SENSITIVITY/);
+  assert.match(text, /fees that may not rise — failed/);
+  assert.match(text, /proof of hazard insurance — could not be confirmed/);
+  assert.doesNotMatch(text, /TRID_|HAZARD_|debt-to-income/);
   assert.doesNotMatch(text, /minor units/i);
 
   const empty = buildAnswer("list_evidence_findings", { evaluation_id: null, findings: [] });
@@ -227,7 +226,8 @@ test("get_audit_summary reports valid count or broken reason and mentions tamper
   const broken = buildAnswer("get_audit_summary", { valid: false, checked: 3, reason: "EVENT_HASH_MISMATCH" });
   const brokenText = allText(broken);
   assert.match(brokenText, /broken/i);
-  assert.match(brokenText, /EVENT_HASH_MISMATCH/);
+  assert.match(brokenText, /an entry does not match its recorded hash/);
+  assert.doesNotMatch(brokenText, /EVENT_HASH_MISMATCH/);
   assert.match(brokenText, /tamper evidence/i);
 });
 
@@ -324,10 +324,12 @@ test("list_evidence_findings explains non-blocking TRID failures as credit-cover
   assert.match(mixedText, /recorded credit covers 1 of them/i);
   assert.match(mixedText, /Nothing holds the case/i);
   assert.match(mixedText, /Not covered by the credit/i);
-  assert.match(mixedText, /DTI_SENSITIVITY/);
-  assert.match(mixedText, /HAZARD_INSURANCE/);
-  assert.match(mixedText, /TRID_TEN/);
-  assert.doesNotMatch(mixedText, /TRID_ZERO/);
+  assert.match(mixedText, /debt-to-income sensitivity — failed/);
+  assert.match(mixedText, /proof of hazard insurance/);
+  assert.match(mixedText, /fees limited to a 10% rise — could not be confirmed/);
+  assert.doesNotMatch(mixedText, /fees that may not rise|TRID_|HAZARD_|DTI_/);
+  const unnamed = buildAnswer("list_evidence_findings", { evaluation_id: "e", findings: [{ rule_id: "NEW_RULE", status: "FAIL", blocking: true }] });
+  assert.match(allText(unnamed), /NEW_RULE — failed/);
 
   const uncoveredOnly = buildAnswer("list_evidence_findings", {
     evaluation_id: "ev-5",
@@ -339,7 +341,7 @@ test("list_evidence_findings explains non-blocking TRID failures as credit-cover
   const uncoveredText = allText(uncoveredOnly);
   assert.match(uncoveredText, /Nothing holds the case/i);
   assert.match(uncoveredText, /Not covered by the credit/i);
-  assert.match(uncoveredText, /DTI_SENSITIVITY/);
+  assert.match(uncoveredText, /debt-to-income sensitivity/);
   assert.doesNotMatch(uncoveredText, /recorded credit covers/i);
 
   const clean = buildAnswer("list_evidence_findings", {

@@ -10,7 +10,7 @@ Before you call:
 * The sample people, loans and fees are made up.
 * An answer is not legal advice. No lawyer has reviewed the rules.
 * The check covers federal fee limits only, for closed-end US consumer loans on real property or a co-op unit. Not reverse mortgages.
-* The fees you send are not stored. Verdict counts requests per network address (kept as a digest) to limit them, and logs that a request happened, not what was in it.
+* The fees you send are not stored or logged by Verdict. It counts requests per network address to limit them. The server and its host may keep ordinary request logs, which can include the address.
 * No uptime or support is promised.
 
 ## Way 1: plain HTTP
@@ -101,7 +101,7 @@ Amounts are strings, such as `"1,234.50"`, not numbers. Each is at most 24 chara
 * Fee checks: 30 a minute for each network address. A server that calls for many visitors has one allowance for all of them.
 * Sample case reads (`GET /v1/public/cases/{case_ref}/{capability}`): 120 a minute for each address.
 * `422` means the request was refused. `429` means wait: `details.retry_after_seconds` says how long.
-* Every error body has `code` and `message`. Some also have `details` and `correlation_id`.
+* Refused checks (`422`, `429`) have `code` and `message`. Some also have `details` and `correlation_id`. A wrong path or method may only have `detail`.
 
 ## Way 2: the open agentic web route
 

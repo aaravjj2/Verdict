@@ -331,8 +331,9 @@ _FORM_PROBLEMS = {
 
 def _read_bill(body: bytearray, split: int) -> JSONResponse:
     try:
-        lines, payers_known = bill_prefill.prefill(bytes(body[:split]), bytes(body[split:]))
-        return _json({"lines": lines, "payers_known": payers_known, "stored": False})
+        credits: dict[str, str | None] = {}
+        lines, payers_known = bill_prefill.prefill(bytes(body[:split]), bytes(body[split:]), credits)
+        return _json({"lines": lines, "payers_known": payers_known, **credits, "stored": False})
     except subprocess.TimeoutExpired:
         return _json({"code": "TIMEOUT", "message": "Reading the PDFs took too long. Enter the fees manually."}, 504)
     except bill_prefill.Problem as exc:

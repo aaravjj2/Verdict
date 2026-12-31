@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mortgage.db import ROOT
-from mortgage.services import artifacts, bill_prefill
+from mortgage.services import artifacts, bill_check, bill_prefill
 from tests.conftest import FIX
 from tools.make_disclosure_pdf import build
 
@@ -48,7 +48,11 @@ def test_prefill_matches_keys_not_positions_and_never_checks_or_stores(env, monk
     assert result.status_code == 200
     assert result.headers["cache-control"] == "no-store"
     assert not "".join(capfd.readouterr())
-    assert set(result.json()) == {"lines", "payers_known", "stored"} and result.json()["payers_known"] is True and result.json()["stored"] is False
+    assert set(result.json()) == {"lines", "payers_known", "stored", "lender_credit_estimate", "lender_credit_final",
+                                  "cure_in_credit"}
+    assert result.json()["payers_known"] is True and result.json()["stored"] is False
+    # These forms carry no credit, which is not the same as a printed $0.
+    assert [result.json()[k] for k in ("lender_credit_estimate", "lender_credit_final", "cure_in_credit")] == [None, None, ""]
     assert "PRIVATE" not in result.text and "disclosed" not in result.text
     lines = result.json()["lines"]
     assert len(lines) == 8
@@ -81,9 +85,30 @@ def test_standard_pdfs_pair_unique_section_names_and_abstain_on_unclear_amounts(
     assert {"name": "Appraisal Fee", "estimate": "405.00", "final": "", "kind": "no_shop"} in lines  # paid by others
     # One fee under the two forms' own words for it, and the amount from the column, not the two it is made of.
     assert {"name": "Title – Lender’s Title Policy", "estimate": "535.00", "final": "500.00", "kind": "", "ask_provider": True} in lines
-    assert {"name": "Recording Fees and Other Taxes", "estimate": "85.00", "final": "85.00", "kind": ""} in lines
+    assert {"name": "Recording Fees and Other Taxes", "estimate": "85.00", "final": "85.00", "kind": "recording"} in lines
+    # Section H: the person says whether the lender required it. The form's own "(optional)" needs no question.
+    assert [row["name"].split()[0] for row in lines if row.get("ask_required")] == ["HOA", "HOA", "Home"]
+    # Page 1 reads "- $0 in Lender Credits" and Section J is empty: a printed zero, not a blank.
+    assert response.json()["lender_credit_estimate"] == response.json()["lender_credit_final"] == "0.00"
     assert not any(row["name"] == "Aggregate Adjustment" for row in lines)
     assert "123456789" not in response.text and "borrower" not in response.text
+
+
+def test_a_lender_credit_that_shrank_between_the_forms_is_owed(env):
+    # The regulator's two samples share a made-up loan number: $500 of credit on one, $0 on the other.
+    out = upload(env, (FORMS / "le_refinance_sample.pdf").read_bytes(), (FORMS / "cd_fixed_rate_sample.pdf").read_bytes()).json()
+    assert (out["lender_credit_estimate"], out["lender_credit_final"]) == ("500.00", "0.00")
+    checked = bill_check.check_bill([{"name": "Fee", "kind": "lender", "estimate": "1", "final": "1"}],
+                                    credit_estimate=out["lender_credit_estimate"], credit_final=out["lender_credit_final"])
+    assert checked["owed_minor"] == 50000
+
+
+@pytest.mark.parametrize("label, kind", [("Recording Fees", "recording"), ("Recording Fees and Other Taxes", "")])
+def test_one_recording_line_is_recording_fees_only_beside_a_final_line_of_recording_fees(env, label, kind):
+    fee = dict(fee_key="r", section="E", label="Recording Fees and Other Taxes")
+    le = pdf("loan_estimate", fees=[fee, dict(fee, fee_key="alone")])
+    cd = pdf("closing_disclosure", fees=[dict(fee, label=label)])
+    assert [row["kind"] for row in upload(env, le, cd).json()["lines"]] == [kind, ""]
 
 
 def test_rejects_wrong_forms_different_loans_invalid_and_unreadable_pdfs(env, capfd):

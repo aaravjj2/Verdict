@@ -86,7 +86,7 @@ The warning about unsupported amounts is also a small library on its own: [`pack
   server's exact arithmetic, not by a model. After each answer the page looks up the amounts
   written in digits in the records the chat has read, and warns the visitor about any that is not there.
 
-**Not done yet:** three real AI models have answered in the chat, but none through Cognizant's hosted service (Otari). The
+**Not done yet:** three real AI models have answered in the chat, but none through Otari, Mozilla's hosted model service. The
 3D introduction has not been seen in Firefox or on a real graphics card. More in [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md).
 
 ## Two rules built into the code

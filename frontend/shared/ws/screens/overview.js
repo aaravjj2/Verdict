@@ -322,7 +322,8 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
   const focusLoan = focusDetail?.loan || focus;
   const evaluation = focusDetail?.evaluation;
   const focusFindings = (evaluation?.findings || []).filter((f) => f.status === "FAIL").slice(0, 3);
-  const blockingFindings = (evaluation?.findings || []).filter((f) => f.blocking).slice(0, 2);
+  const allBlocking = (evaluation?.findings || []).filter((f) => f.blocking);
+  const blockingFindings = allBlocking.slice(0, 2);
   const required = cure?.required_cure_minor ?? evaluation?.amounts?.trid_cure_minor;
   const credit = cure?.cure_credit_minor ?? focusLoan?.snapshot?.cure_credit_minor;
   const shortfall = cure?.cure_shortfall_minor ?? evaluation?.amounts?.trid_cure_shortfall_minor;
@@ -380,6 +381,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
               <span class="fine">${esc(ruleTitle(finding.rule_id))}</span>
               <span>${esc(findingHeadline(finding, focusLoan))}</span>
               ${finding.amount_minor != null ? `<b class="num">${esc(signedMoney(finding.amount_minor))}</b>` : ""}</a>`).join("")}
+            ${allBlocking.length > 2 ? `<p class="fine"><a class="linkish" href="#/loans/${esc(focusLoan.loan_id)}/examine">And ${plural(allBlocking.length - 2, "more reason")} →</a></p>` : ""}
           </div>` : `<p class="i-focus__clear">${esc(focusLoan.readiness === "READY_FOR_EXTERNAL_REVIEW" ? "All blocking findings are cleared. The case awaits external review, not funding." : "No blocking finding remains on this version.")}</p>`}
           <div class="i-focus__act">
             <a class="btn btn--primary" href="#/loans/${esc(focusLoan.loan_id)}/examine">${urgent ? "Examine the difference" : "Open the case"}</a>

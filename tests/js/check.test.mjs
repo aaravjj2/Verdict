@@ -218,6 +218,108 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   assert.equal(submit.disabled, false);
 });
 
+test("credits are filled, and lender-required fees are asked about without guessing", async (t) => {
+  const html = await readFile(new URL("../../frontend/check/index.html", import.meta.url), "utf8");
+  const ui = page(html);
+  ui.bill.append(node("[type=submit]"));
+  ui["estimate-pdf"].files = [new Blob(["a"])];
+  ui["final-pdf"].files = [new Blob(["b"])];
+  globalThis.document = { getElementById: (id) => ui[id], createElement: node };
+  globalThis.location = new URL("https://verdict.test/check/");
+  t.after(() => { delete globalThis.document; delete globalThis.location; });
+
+  const kinds = ["lender", "listed", "own_choice", "optional"];
+  const properties = {
+    transaction_type: { enum: ["closed_end"], "x-labels": ["Mortgage"] },
+    lines: { items: { properties: { kind: { enum: kinds, "x-labels": kinds, "x-details": kinds } } } },
+  };
+  const required = (name) => ({ name, kind: "", estimate: "", final: "10.00", ask_required: true });
+  const lines = [{ name: "Survey fee", kind: "", estimate: "1", final: "1", ask_provider: true },
+    ...["HOA fee", "Inspection", "Chosen by hand", "Removed"].map(required)];
+  let credits = { lender_credit_estimate: "500.00", lender_credit_final: "0.00", cure_in_credit: "0.00" };
+  let checks = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.pathname.endsWith("/bill-check")) { checks++; return Response.json({ message: "no" }, { status: 422 }); }
+    return Response.json(url.pathname.endsWith("/capabilities")
+      ? { items: [{ name: "check_closing_bill", input_schema: { properties } }] }
+      : { lines, payers_known: true, ...credits });
+  });
+  const { creditNote } = await import("../../frontend/check/check.js?required");
+  await new Promise(setImmediate);
+  globalThis.confirm = () => true;
+  t.after(() => { delete globalThis.confirm; });
+  await ui.prefill.click();
+
+  assert.deepEqual([ui["credit-estimate"].value, ui["credit-final"].value, ui.cure.value], ["500.00", "0.00", "0.00"]);
+  assert.match(ui["pdf-status"].textContent, /Lender credits were filled.*lower.*Lender paid/);
+  assert.equal(ui.required.hidden, false);
+  const ticks = ui["required-list"].querySelectorAll("input");
+  assert.equal(ticks.length, 4);
+  assert.equal(ui["need-count"].textContent, "5 fees need your answer.");
+  const rowsBy = () => Object.fromEntries(ui.rows.querySelectorAll(".fee-row")
+    .map((row) => [row.querySelector('[data-field="name"]').value, row]));
+  const rows = rowsBy();
+  const kind = (name) => rows[name].querySelector("select").value;
+  assert.equal(kind("Inspection"), "", "nothing is set before the button");
+  ticks[0].checked = true; // the lender required the HOA fee
+  rows["Chosen by hand"].querySelector("select").value = "lender";
+  rows.Removed.remove();
+  ui["required-set"].click();
+  assert.deepEqual(["HOA fee", "Inspection", "Chosen by hand", "Survey fee"].map(kind), ["", "optional", "lender", ""]);
+  assert.match(ui.status.textContent, /^Set the kind of 1 fee\..*your lender required \(1\)/);
+  assert.equal(ui["need-count"].textContent, "2 fees need your answer.");
+  assert.equal(ui.required.hidden, true);
+  assert.equal(ui.shop.hidden, false, "the other question stays open");
+
+  const note = creditNote({ lender_credit_estimate: null, lender_credit_final: "500.00", cure_in_credit: null });
+  assert.match(note, /on your Loan Estimate could not be read and is blank/);
+  assert.match(note, /part of the lender credit is a refund.*could not be read/);
+  assert.match(creditNote({ lender_credit_estimate: "500.00", lender_credit_final: "500.00", cure_in_credit: "200.00" }),
+    /marked as a refund\. Other refunds and the closing date/);
+  assert.match(creditNote({}), /Loan Estimate and Closing Disclosure could not be read/);
+
+  credits = { lender_credit_estimate: null, lender_credit_final: null, cure_in_credit: null };
+  await ui.prefill.click();
+  assert.deepEqual([ui["credit-estimate"].value, ui["credit-final"].value, ui.cure.value], ["", "", ""]);
+  assert.match(ui["pdf-status"].textContent, /could not be read and is blank/);
+
+  // A blank is checked as $0, so one unread credit or an unread refund must be typed first.
+  const submit = () => ui.bill.submit({ preventDefault() {} });
+  const settleRows = () => ui.rows.querySelectorAll("select").forEach((select) => { select.value = "lender"; });
+  const type = (id, value) => { ui[id].value = value; ui.bill.input({ target: ui[id] }); };
+  const load = async (estimate, final, cure) => {
+    credits = { lender_credit_estimate: estimate, lender_credit_final: final, cure_in_credit: cure };
+    await ui.prefill.click();
+    settleRows();
+  };
+  await load("500.00", null, "");
+  await submit();
+  assert.equal(checks, 0);
+  assert.equal(document.activeElement, ui["credit-final"]);
+  type("credit-final", "0");
+  await submit();
+  assert.equal(checks, 1);
+  type("credit-final", "");
+  await submit();
+  assert.equal(checks, 1, "emptied again, it is unread again");
+
+  await load("500.00", "500.00", null);
+  await submit();
+  assert.equal(checks, 1);
+  assert.equal(document.activeElement, ui.cure);
+
+  await load(null, null, ""); // neither form printed one: no claim either way
+  await submit();
+  assert.equal(checks, 2);
+
+  await load("500.00", null, null);
+  ui.bill.requestSubmit = () => { ui.bill.pending = submit(); };
+  ui.transaction.selectedIndex = 0;
+  ui.example.click();
+  await ui.bill.pending;
+  assert.equal(checks, 3, "the example is not held up by the forms before it");
+});
+
 test("the calendar entry is one whole day on the date the refund is due", async () => {
   const { refundReminder } = await import("../../frontend/check/check.js");
   const entry = refundReminder("2027-12-31");

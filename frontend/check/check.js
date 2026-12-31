@@ -68,6 +68,22 @@ export const EXAMPLE = Object.freeze({
   creditEstimate: "", creditFinal: "", closingDate: new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10),
 });
 
+/** What the forms gave for lender credits, and what is still the buyer's to type. */
+export function creditNote({ lender_credit_estimate: estimate, lender_credit_final: final, cure_in_credit: cure }) {
+  const unread = [estimate == null && "Loan Estimate", final == null && "Closing Disclosure"].filter(Boolean);
+  return (unread.length
+    ? `The lender credit on your ${unread.join(" and ")} could not be read and is blank: type it under `
+      + `Credits and dates, or ${unread.length === 1 ? "0" : "leave it blank only"} if that form shows none. `
+    : "Lender credits were filled from your forms: compare them too. ")
+    + (cure ? "So was the part of the credit marked as a refund. " : "")
+    + (cure === null ? "Your Closing Disclosure says part of the lender credit is a refund for going over a limit, "
+      + "but that amount could not be read: type it under Credits and dates. " : "")
+    // Only the buyer's own column is imported, so a credit given fee by fee would otherwise look withdrawn.
+    + (Number(final) < Number(estimate) && final != null
+      ? "The final credit is lower: if your lender paid a fee for you, add it under “Lender paid” before you check. " : "")
+    + `${cure ? "Other refunds" : "Refunds"} and the closing date were not imported and are blank. `;
+}
+
 const AMOUNTS = ["name", "estimate", "final", "lender_paid"];
 // Blank in the letter -> the box that fills it. These never leave the page: not in a request, not in storage.
 const YOURS = { "Your name": "your-name", Lender: "your-lender", "Loan number": "loan-number",
@@ -200,37 +216,63 @@ function start() {
   };
   $("transaction").addEventListener("change", showLoan);
 
-  // The forms cannot say who picked a company, so the person is asked once and nothing is set until they answer.
-  let asked = [];
-  const ask = (pairs) => {
-    asked = pairs.map(([line, row]) => ({ row, tick: el("input", { type: "checkbox" }), name: line.name }));
-    $("shop-list").replaceChildren(...asked.map(({ tick, name }) => el("label", {}, tick, ` ${name}`)));
-    $("shop").hidden = !asked.length;
+  // The forms cannot say who picked a company or what the lender required, so the person is asked once and
+  // nothing is set until they answer. An empty kind is left for them to choose on the row.
+  const fees = (n) => `${n} fee${n === 1 ? "" : "s"}`;
+  const questions = [
+    { id: "shop", flag: "ask_provider", kind: (ticked) => (ticked ? "own_choice" : "listed"),
+      done: (set) => `Set the kind of ${fees(set)}. You can change any of them. `
+        + "If a company is tied to your lender or broker, choose that kind instead." },
+    { id: "required", flag: "ask_required", kind: (ticked) => (ticked ? "" : "optional"),
+      done: (set, left) => `Set the kind of ${fees(set)}. You can change any of them.`
+        + (left ? ` Choose the kind of each fee your lender required (${left}) on its row.` : "") },
+  ];
+  const ask = (question, pairs) => {
+    question.asked = pairs.filter(([line]) => line[question.flag])
+      .map(([line, row]) => ({ row, tick: el("input", { type: "checkbox" }), name: line.name }));
+    $(`${question.id}-list`).replaceChildren(...question.asked.map(({ tick, name }) => el("label", {}, tick, ` ${name}`)));
+    $(question.id).hidden = !question.asked.length;
   };
-  $("shop-set").addEventListener("click", () => {
-    stale();
-    let set = 0;
-    for (const { row, tick } of asked) {
-      const select = row.querySelector("select");
-      if (!row.isConnected || select.value) continue; // removed, or already chosen by hand
-      select.value = tick.checked ? "own_choice" : "listed";
-      select.dispatchEvent(new Event("change"));
-      set++;
-    }
-    ask([]);
-    recount();
-    $("status").textContent = `Set the kind of ${set} fee${set === 1 ? "" : "s"}. You can change any of them. `
-      + "If a company is tied to your lender or broker, choose that kind instead.";
-    $("status").focus();
-  });
+  for (const question of questions) {
+    $(`${question.id}-set`).addEventListener("click", () => {
+      stale();
+      let set = 0;
+      let left = 0;
+      for (const { row, tick } of question.asked) {
+        const select = row.querySelector("select");
+        if (!row.isConnected || select.value) continue; // removed, or already chosen by hand
+        const kind = question.kind(tick.checked);
+        if (!kind) { left++; continue; }
+        select.value = kind;
+        select.dispatchEvent(new Event("change"));
+        set++;
+      }
+      ask(question, []);
+      recount();
+      $("status").textContent = question.done(set, left);
+      $("status").focus();
+    });
+  }
 
   const fill = (data) => {
     stale();
     rows.replaceChildren();
     $("need-count").hidden = true;
-    ask(data.lines.map((line) => [line, addRow(line)]).filter(([line]) => line.ask_provider));
-    const values = [data.creditEstimate, data.creditFinal, "", "", data.closingDate];
+    const pairs = data.lines.map((line) => [line, addRow(line)]);
+    questions.forEach((question) => ask(question, pairs));
+    const values = [data.creditEstimate, data.creditFinal, data.cure, "", data.closingDate];
     extras.forEach((id, i) => { $(id).value = values[i] || ""; });
+    // A blank is checked as $0. With only one credit read, or a refund stated, that would give a wrong answer.
+    const oneUnread = (data.creditEstimate === null) !== (data.creditFinal === null);
+    [data.creditEstimate, data.creditFinal, data.cure].forEach((value, i) => {
+      const input = $(extras[i]);
+      delete input.dataset.review;
+      input.placeholder = "";
+      if (value === null && (i === 2 || oneUnread)) {
+        input.dataset.review = "";
+        input.placeholder = "Type it";
+      }
+    });
   };
   const typed = () => !feeRows().every(blank) || [...rows.querySelectorAll("select")].some((s) => s.value)
     || extras.some((id) => $(id).value.trim()) || $("paste").value.trim();
@@ -286,15 +328,16 @@ function start() {
         [response, out] = await send();
       }
       if (!response.ok) throw new Error(out.message || "The forms could not be read.");
-      if (typed() && !confirm("Replace the figures you have typed with the ones from these forms? Credits, refunds and the closing date will be left blank.")) {
+      if (typed() && !confirm("Replace the figures you have typed with the ones from these forms? Credits, refunds and the closing date you typed are cleared unless the forms give them.")) {
         pdfStatus.textContent = "Your figures were kept.";
         return;
       }
-      fill({ lines: out.lines });
+      fill({ lines: out.lines, creditEstimate: out.lender_credit_estimate, creditFinal: out.lender_credit_final,
+        cure: out.cure_in_credit });
       foldSettled();
       const unread = rows.querySelectorAll("[data-review]").length;
       pdfStatus.textContent = `Added ${out.lines.length} fees. Compare each with your forms and choose any missing kind. `
-        + "Lender credits, refunds and the closing date were not imported and are blank. "
+        + creditNote(out)
         + (out.payers_known ? "Only fees you paid were added."
           : "We could not tell who paid every fee: remove any the seller, lender or someone else paid before you check.")
         + (unread ? ` Type the amounts that could not be read (${unread}).` : "");
@@ -316,6 +359,12 @@ function start() {
     if (unsure) { $("status").textContent = "Choose what kind each fee is."; reveal(unsure); return; }
     const unread = rows.querySelector("[data-review]");
     if (unread) { $("status").textContent = "Type the amounts the PDF reader could not read."; reveal(unread); return; }
+    const credit = extras.map((id) => $(id)).find((input) => "review" in input.dataset);
+    if (credit) {
+      $("status").textContent = "Type the amount marked under Credits and dates, or 0 if your form shows none.";
+      credit.focus();
+      return;
+    }
     const body = {
       transaction_type: $("transaction").value,
       lines: feeRows().map((row) => Object.fromEntries(

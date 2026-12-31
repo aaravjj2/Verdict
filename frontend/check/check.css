@@ -56,8 +56,8 @@
   body, .check, #result, #result * { background: #fff !important; color: #000 !important; }
   #letter-print { display: block; white-space: pre-wrap; border: 1px solid #999; padding: 12px; font: 12px/1.5 var(--mono); }
 }
-.check #shop { grid-template-columns: 1fr; }
-.check #shop[hidden] { display: none; }
-.check #shop-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.check #shop-list input { width: 20px; height: 20px; flex: none; }
-.check #shop-set { justify-self: start; }
+.check .ask { grid-template-columns: 1fr; }
+.check .ask[hidden] { display: none; }
+.check .ask label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.check .ask input { width: 20px; height: 20px; flex: none; }
+.check .ask button { justify-self: start; }

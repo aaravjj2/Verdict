@@ -7,6 +7,8 @@ import test from "node:test";
 import {
   checkFigures,
   claimsBuyerOwes,
+  note,
+  claimsWrongAmount,
   claimsDecision,
   figuresIn,
   figureText,
@@ -358,4 +360,108 @@ test("the payer warning shows under an answer, only after this page's own record
   origin = "https://partner.test";
   await read();
   assert.doesNotMatch(await answer(), /payer/);
+});
+
+// SYN-DEMO-0001 as the server returns it: $495 is both the finance charge gap and a fee part of the $615 credit.
+const DEMO = (() => {
+  const ledger = new Map();
+  rememberFigures(ledger, {
+    case_ref: "SYN-DEMO-0001",
+    data: {
+      amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: 61500, finance_charge_understatement_minor: 49500 },
+      computed: { finance_charge_minor: 56318128 },
+      findings: [
+        { rule_id: "TRID_ZERO", amount_minor: 49500 },
+        { rule_id: "TRID_TEN", amount_minor: 12000 },
+        { rule_id: "FINANCE_CHARGE", amount_minor: 49500 },
+      ],
+    },
+  });
+  return ledger;
+})();
+
+test("claimsWrongAmount warns when the finance charge gap is given as what the lender owes", () => {
+  for (const sentence of [
+    "The lender must credit you $495.00 because the finance charge is too low.",
+    "The lender owes you $495 for the finance charge.",
+    "The lender owes the buyer **$495.00** because of the understated finance charge.",
+    "Your lender must refund you $495 due to the finance charge understatement.",
+    "The lender is required to pay you $495 for the understatement of the finance charge.",
+    "You are owed $495 for the understated finance charge.",
+    "The finance charge is too low, so the lender owes you $495.",
+    "Because the disclosed finance charge is understated, the lender must credit the buyer $495.00.",
+    "For the finance charge understatement, the lender must refund you about $495.",
+    "$495.00 is owed to you by the lender for the finance charge.",
+    "The lender owes you a total of $495.",
+    "The lender owes you $495.00 in total.",
+    "The total the lender owes you is **$495**.",
+  ]) {
+    assert.equal(claimsWrongAmount(sentence, DEMO), true, sentence);
+  }
+});
+
+test("claimsWrongAmount stays quiet when the sentence can be right", () => {
+  for (const sentence of [
+    "The lender owes you $495.00.",
+    "The lender must credit $495 for the processing fee.",
+    "The lender must credit $495 for the processing fee, which also raised the finance charge.",
+    "The lender must credit you $495 because the finance charge includes that processing fee.",
+    "The lender owes you $615.00.",
+    "The lender must credit you $615 before closing. Separately, the finance charge is too low by $495.",
+    "The lender owes you $615, and the finance charge is too low by $495.",
+    "The lender must credit you $495, separate from the finance charge.",
+    "The lender must credit you $495 and the finance charge is also too low by $495.",
+    "The lender must correct the finance charge by $495.",
+    "The finance charge is too low by $495.",
+    "The lender does not owe you $495 for the finance charge.",
+    "Does the lender owe you $495 for the finance charge?",
+    "If the fee stands, the lender must credit you $495 for the finance charge.",
+    "It is wrong to say the lender owes you $495 for the finance charge.",
+    "You asked whether the lender owes you $495 for the finance charge.",
+    "The lender owes you $495 for the prepaid finance charge.",
+    "The lender owes you $120 for fees limited to a 10% rise.",
+    "The lender owes you $495 in total for fees that may not rise.",
+    "The lender owes you a total of $495 for that fee. The whole credit is $615.",
+    "There are two parts. The lender owes you $495 in total there. The other part is $120.",
+    "You owe the lender $495 for the finance charge.",
+    "**Zero-tolerance increases**\nThe lender owes you $495.00 in total.",
+    "The zero-tolerance increases come to $495. The lender owes you a total of $495.",
+    "The lender must credit you $495 for the finance charge item that rose past the zero-tolerance limit.",
+  ]) {
+    assert.equal(claimsWrongAmount(sentence, DEMO), false, sentence);
+  }
+});
+
+test("claimsWrongAmount reads the question before calling an amount the wrong total", () => {
+  const answer = "The lender owes you a total of $495.";
+  assert.equal(claimsWrongAmount(answer, DEMO, "What does the lender owe me for the processing fee?"), false);
+  assert.equal(claimsWrongAmount(answer, DEMO, "How much does the lender owe me in total?"), true);
+});
+
+test("claimsWrongAmount never warns on an amount that is owed or part of a bill's total", () => {
+  const sentence = "The lender owes you $495 for the finance charge.";
+  const gap = { finance_charge_understatement_minor: 49500 };
+  for (const data of [
+    { amounts: { ...gap, trid_cure_shortfall_minor: 49500 } },
+    { amounts: gap, owed_minor: 49540 },
+    { amounts: gap, no_increase_allowed: [{ over_minor: 49500 }] },
+    { amounts: gap, lender_credit_shortfall_minor: 49500 },
+    { amounts: gap, cure_credit_minor: 49500 },
+    {},
+  ]) {
+    const ledger = new Map();
+    rememberFigures(ledger, { case_ref: "A", data });
+    assert.equal(claimsWrongAmount(sentence, ledger), false, JSON.stringify(data));
+  }
+  const cents = new Map();
+  rememberFigures(cents, { case_ref: "A", data: { finance_charge_understatement_minor: 49540 } });
+  assert.equal(claimsWrongAmount(sentence, cents), true, "rounded");
+});
+
+test("note warns about an amount used for the wrong thing", () => {
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  const line = note({ found: [["usd:49500", "x"]], asked: [], missing: [] }, false, false, true);
+  assert.equal(line.className, "figure-check figure-check--warn");
+  assert.match(line.children[0].textContent, /mix up two amounts/);
 });

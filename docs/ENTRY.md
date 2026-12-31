@@ -28,7 +28,7 @@ The Consumer Financial Protection Bureau has [reported](https://ConsumerFinance.
 
 Start at the [front page](https://verdict-closing-1096516352309.us-east4.run.app/). Upload your two forms or type the
 fees, or try the sample. Verdict shows which limits broke, what the lender should refund ($615.00 on the sample) and
-drafts the letter. No account, and nothing is saved.
+drafts the letter. No account, and Verdict's server does not save your figures or forms.
 
 Then ask the agent about your bill, or see the lender's side: the case is held until one person prepares a correction
 and a different person approves it, with an audit record.
