@@ -338,8 +338,11 @@ const COMPANIES = [["insur", "(?:insurer|insurance\\s+company|harborline(?:\\s+i
  */
 export function deniesContact(answer, asked) {
   const names = [...asked].join(" ").toLowerCase();
+  // "Keystone answered. I didn't send anything": the contact is told, so the second sentence is about something else.
+  const told = String(answer || "").split(/(?<=[.!?])\s+|\n+/).some((sentence) => /\b(?:answered|replied|responded)\b/i.test(sentence)
+    && !/\b(?:nobody|no one|none|neither|not|never|nothing|has yet to|\w+n['’]t)\b/i.test(sentence));
   return Boolean(names) && String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) =>
-    !/\?["'”’)]*$/.test(sentence.trim()) && (DENIED_ALL.some((claim) => claim.test(sentence))
+    !/\?["'”’)]*$/.test(sentence.trim()) && ((!told && DENIED_ALL.some((claim) => claim.test(sentence)))
       || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
 }
 
