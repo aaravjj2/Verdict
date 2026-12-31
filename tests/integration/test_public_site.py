@@ -116,8 +116,12 @@ def test_public_status_tolerance_and_findings_come_from_the_engine(env):
     assert collecting["readiness"] == "COLLECTING" and collecting["latest_evaluation_id"] is None
     empty_tol = read(env.client, "SYN-R-0004", "explain_tolerance_findings")
     assert empty_tol["evaluation_id"] is None and empty_tol["amounts"] is None and empty_tol["findings"] == []
+    # A model reads empty lists as "nothing is missing or owed", so every lookup says the case was not checked.
+    for name in ("get_case_status", "list_evidence_findings", "list_outstanding_evidence_requirements", "explain_tolerance_findings"):
+        assert "has not been checked yet" in read(env.client, collecting["case_ref"], name)["note"]
+        assert "has not been checked yet" not in read(env.client, "SYN-A-0001", name)["note"]
     empty_findings = read(env.client, "SYN-R-0004", "list_evidence_findings")
-    assert empty_findings["findings"] == [] and "No evaluation" in empty_findings["note"]
+    assert empty_findings["findings"] == []
 
 
 def test_public_outstanding_evidence_reflects_open_finding_and_task(env):

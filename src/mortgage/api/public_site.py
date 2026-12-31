@@ -59,6 +59,11 @@ _FLAGS = {"synthetic": True, "read_only": True, "release_allowed": False, "human
 Reader = Callable[[Database, Settings, dict[str, Any]], dict[str, Any]]
 
 
+# Models read an empty list as "nothing is missing" and a null amount as "nothing is owed".
+_NOT_CHECKED = ("This version of the case has not been checked yet, so what is owed is not known and more may be missing than "
+                "is listed. Empty lists and null amounts do not mean that nothing is missing or owed.")
+
+
 def is_public_path(path: str) -> bool:
     return path == "/v1/public" or path.startswith("/v1/public/")
 
@@ -107,7 +112,8 @@ def _case_status(db: Database, settings: Settings, loan: dict[str, Any]) -> dict
         "pending_proposal_count": len(s["pending_proposals"]),
         **_FLAGS,
         "note": ("Synthetic case. Status and blockers come from Verdict's deterministic control plane. "
-                 "release_allowed is always false: this surface is read-only and a human must authorize any closing."),
+                 "release_allowed is always false: this surface is read-only and a human must authorize any closing."
+                 + ("" if s["latest_evaluation_id"] else f" {_NOT_CHECKED}")),
     }
 
 
@@ -125,7 +131,7 @@ def _evidence_findings(db: Database, settings: Settings, loan: dict[str, Any]) -
     }
     if x.get("evaluation_id") is None:
         out.update(evaluation_status=None, rule_pack_id=None, amounts=None, apr=None,
-                   note="No evaluation is recorded for this case yet. Findings are empty.")
+                   note=_NOT_CHECKED)
     return out
 
 
@@ -167,7 +173,8 @@ def _outstanding_requirements(db: Database, settings: Settings, loan: dict[str, 
         "tasks": tasks, "evidence_requirement_findings": requirement_findings, "outstanding": outstanding,
         **_FLAGS,
         "note": ("Outstanding requirements come from stored task records and deterministic findings. "
-                 "Nothing was requested, sent or changed by this read."),
+                 "Nothing was requested, sent or changed by this read."
+                 + ("" if row.get("latest_evaluation_id") else f" {_NOT_CHECKED}")),
     }
 
 
@@ -180,7 +187,7 @@ def _tolerance_findings(db: Database, settings: Settings, loan: dict[str, Any]) 
                 "case_ref": loan["external_ref"], "version": loan["current_version"], "evaluation_id": None,
                 "evaluation_status": None, "evaluation_is_current": None, "rule_pack_id": None,
                 "amounts": None, "apr": None, "computed": None, "findings": [], "cure_credit_minor": None,
-                **_FLAGS, "note": "No evaluation is recorded for this case yet.",
+                **_FLAGS, "note": _NOT_CHECKED,
             }
         ev = get_evaluation(conn, c.tenant_id, loan["latest_evaluation_id"])
     findings = [{k: f.get(k) for k in ("finding_id", "rule_id", "status", "severity", "blocking", "amount_minor", "summary")}

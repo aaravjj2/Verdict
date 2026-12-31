@@ -59,6 +59,9 @@ agent writes is compared with the records it read; that check is also published 
   in dollars, so they need not convert cents.
 * A model told a buyer they owed the money the lender owed them. The tool result now says who pays, and
   the page warns when an answer plainly gets it the wrong way round.
+* A model read two correct amounts and said both were owed to the buyer. One was a mistake in a disclosed figure, not a
+  debt, and our check passed it because both numbers were in the record. The agent's rules now say which one is money
+  owed, and the page warns about the wordings we know. Checking numbers is not the same as checking meaning.
 * Keeping the figures you type out of model requests while still letting an agent talk about your bill.
 
 ## What we learned

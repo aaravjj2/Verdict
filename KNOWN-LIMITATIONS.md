@@ -32,8 +32,8 @@ Read this before relying on Verdict. Last checked against the code and test runs
   not been tried. The guided check needs no model.
 * **The check of amounts has limits.** Under each answer, `/agent/` says whether every dollar amount and decimal rate is
   in a record the chat has read. It cannot tell whether the sentence around a true amount is right, for example if it
-  names the wrong case. It does warn when an answer plainly says the buyer owes money that the lender owes the buyer, but it
-  misses other wordings of that mistake. It does not read whole percentages, dates, counts or amounts written in words. The Evidence
+  names the wrong case. It does warn when an answer plainly says the buyer owes money that the lender owes the buyer, or
+  that the finance charge error is money owed to the buyer, but it misses other wordings of these mistakes. It does not read whole percentages, dates, counts or amounts written in words. The Evidence
   Review in the workspace has the same check, but its downloaded JSON does not carry the warnings, and its warning about
   approvals only knows common English wordings. The partner sites do not have this check.
 * **The partner companies are simulated.** Harborline Insurance and Keystone Title & Escrow are separate sites with
