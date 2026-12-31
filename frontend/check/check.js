@@ -169,10 +169,19 @@ function start() {
     const input = (key) => row.querySelector(`[data-field="${key}"]`);
     const amount = (key, none) => {
       const value = input(key).value.trim();
-      return value ? `$${value.replace(/^\$/, "")}` : "review" in input(key).dataset ? "not read" : none;
+      if (!value) return "review" in input(key).dataset ? "not read" : none;
+      // Thousands separators are for the label only; the box and the request keep what was typed.
+      const text = value.replace(/^\$/, "");
+      const digits = text.replaceAll(",", "");
+      const plain = (!text.includes(",") || /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) && /^\d+(\.\d+)?$/.test(digits);
+      if (!plain) return `$${text}`;
+      const [whole, frac] = digits.split(".");
+      return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${frac === undefined ? "" : `.${frac}`}`;
     };
+    const paid = input("lender_paid");
+    const none = /[1-9]/.test(paid.value) ? "lender paid" : "review" in paid.dataset ? "not read" : "nothing paid";
     return `${input("name").value.trim() || "Fee with no name"} · ${amount("estimate", "no estimate")} → `
-      + amount("final", input("lender_paid").value.trim() ? "lender paid" : "nothing paid");
+      + amount("final", none);
   };
   const recount = () => {
     const waiting = covered();
@@ -271,8 +280,9 @@ function start() {
       done: (set) => `Set the kind of ${fees(set)}. You can change any of them in the fee list below the questions. `
         + "If a company is tied to your lender or broker, choose that kind instead." },
     { id: "required", asked: [], flag: "ask_required", kind: (ticked) => (ticked ? "" : "optional"),
-      done: (set, left) => `Set the kind of ${fees(set)}. You can change any of them in the fee list below the questions.`
-        + (left ? ` Choose the kind of each fee your lender required (${left}) on its row.` : "") },
+      done: (set, left) => (set ? `Set the kind of ${fees(set)}. You can change any of them in the fee list below the questions.`
+        + (left ? ` Choose the kind of each fee your lender required (${left}) on its row.` : "")
+        : `Choose the kind of each fee your lender required (${left}) on its row.`) },
   ];
   const ask = (question, pairs) => {
     question.asked = pairs.filter(([line]) => line[question.flag]).map(([, row]) => {
@@ -289,6 +299,7 @@ function start() {
       stale();
       let set = 0;
       const left = [];
+      let warned = 0;
       for (const { row, tick } of question.asked) {
         const select = row.querySelector("select");
         if (!row.isConnected || select.value) continue; // removed, or already chosen by hand
@@ -303,10 +314,17 @@ function start() {
         select.value = kind;
         select.dispatchEvent(new Event("change"));
         set++;
+        // A warning inside the closed fold would go unseen, so the row comes out. Focus stays where it goes today.
+        if (row.querySelector(".kind-warning").textContent) {
+          warned++;
+          const fold = row.closest("details");
+          if (fold) rows.insertBefore(row, fold);
+        }
       }
       ask(question, []);
       recount();
-      $("status").textContent = question.done(set, left.length);
+      $("status").textContent = question.done(set, left.length)
+        + (warned ? ` ${fees(warned)} ${warned === 1 ? "has a name that does" : "have names that do"} not fit the kind: read the note on the row.` : "");
       // To what still needs an answer, if anything does; the status is read out either way.
       const next = questions.find((other) => open(other).length);
       (left[0] || (next ? open(next)[0].tick : $("status"))).focus();

@@ -10,6 +10,7 @@ import {
   note,
   claimsWrongAmount,
   claimsDecision,
+  deniesContact,
   figuresIn,
   figureText,
   hasApprovedDecision,
@@ -464,4 +465,75 @@ test("note warns about an amount used for the wrong thing", () => {
   const line = note({ found: [["usd:49500", "x"]], asked: [], missing: [] }, false, false, true);
   assert.equal(line.className, "figure-check figure-check--warn");
   assert.match(line.children[0].textContent, /mix up two amounts/);
+});
+
+test("deniesContact flags a denied contact, not true statements about others or records", () => {
+  const insurer = new Set(["Harborline Insurance (simulated insurer)"]);
+  for (const sentence of [
+    "I've only read the records here — nothing was requested, sent, or changed, and a person must authorize any closing.",
+    "I have only read the records; nothing was requested or sent.",
+    "I did not contact anyone.", "Nobody was contacted.", "I haven't asked anyone.", "I didn't contact the insurer.",
+    "I did not contact the partner site.", "This chat did not ask the insurer.", "This agent sent nothing.",
+    "I've not sent anything to the partner.", "No partner was contacted.", "No partners were contacted.",
+    "The insurer was not contacted.", "Harborline Insurance was never asked.", "None of the partner sites were contacted.",
+    "No request was sent to the partner site.", "No requests were made.", "Nothing was requested by this chat.",
+    "This chat made no requests.",
+  ]) {
+    assert.equal(deniesContact(sentence, insurer), true, sentence);
+    assert.equal(deniesContact(sentence, new Set()), false, `nobody asked: ${sentence}`);
+  }
+  for (const sentence of [
+    "Harborline has been invited to submit the binder (nothing sent yet).", "Nothing has been submitted or changed.",
+    "The insurer has not sent the binder.", "This desk cannot send or change anything.",
+    "No proposal was sent for approval.", "I didn't send a binder to the insurer.",
+    "I haven't asked the title company.", "I contacted the insurer. I didn't ask the title company.",
+    "I didn't ask the insurer for a refund.", "I didn't ask the insurer about the deductible.",
+    "I didn't contact any other companies.", "I didn't contact anyone else.", "I didn't send any messages to you.",
+    "I've only read the records, and nothing was asked of you.", "The title company was not contacted.",
+    "This is a read-only demonstration, so nothing has been submitted or changed.",
+    "Did this chat contact the insurer?", "Was nothing sent to the partner?",
+  ]) assert.equal(deniesContact(sentence, insurer), false, sentence);
+  assert.equal(deniesContact("I haven't asked the title company.", new Set(["Keystone Title & Escrow"])), true);
+});
+
+test("the contact warning shows only after an allowed partner request and clears on reset", async () => {
+  const made = [];
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+
+  let decision = "decline";
+  const engine = {
+    actions: { execute: async () => [] },
+    onConsent: async () => decision,
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  watchFigures(engine, "https://page.test", { querySelectorAll: () => [] });
+  const answer = async (text) => {
+    await engine.runTurn();
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => made.push(line),
+    }] }]);
+    return made.at(-1);
+  };
+
+  assert.equal(await engine.onConsent({}), "decline");
+  const declined = made.length;
+  await answer("I've only read the records here - nothing was requested, sent, or changed.");
+  assert.equal(made.length, declined);
+
+  decision = "allow";
+  assert.equal(await engine.onConsent({}), "allow");
+  const line = await answer("I've only read the records here - nothing was requested, sent, or changed.");
+  assert.equal(line.className, "figure-check figure-check--warn");
+  assert.match(line.children[0].textContent, /This chat did ask a partner site, after you allowed it/);
+
+  engine.resetHistory();
+  const afterReset = made.length;
+  await answer("I've only read the records here - nothing was requested, sent, or changed.");
+  assert.equal(made.length, afterReset);
 });

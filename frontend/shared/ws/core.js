@@ -116,6 +116,7 @@ export function mountShell() {
       <div class="rail__foot">
         <span class="rail__who">${esc(me().display_name || "Member")}</span>
         <span class="rail__role">${esc(roleLabel())}</span>
+        <a href="./" class="linkish">Public site</a>
         <button type="button" class="linkish" data-signout>Sign out</button>
       </div>
     </aside>`;
@@ -133,7 +134,7 @@ export function mountShell() {
       <div class="mast__top">
         <a class="mast__brand" href="#/overview"><b>Verdict</b><span>Closing integrity</span></a>
         <p class="mast__org">${esc(org)}<br><span>${esc(roleLabel())}</span></p>
-        <div class="mast__account">${chip()}<button type="button" class="linkish" data-signout>Sign out</button></div>
+        <div class="mast__account">${chip()}<a href="./" class="linkish">Public site</a><button type="button" class="linkish" data-signout>Sign out</button></div>
       </div>
       <nav class="mast__nav" aria-label="Workspace">${navMarkup({ rail: false })}</nav>
     </header>`;
@@ -146,7 +147,7 @@ export function mountShell() {
       <div class="stage">
         ${comp === "instrument" ? strip : ""}
         <main class="view" id="view" tabindex="-1"></main>
-        ${comp === "ledger" ? colophon : ""}
+        ${comp === "ledger" ? colophon : `<footer class="stage__public"><a href="./" class="linkish">Public site</a></footer>`}
       </div>
       <div class="sr-only" id="ws-said" role="status"></div>
     </div>`;

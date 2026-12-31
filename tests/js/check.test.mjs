@@ -13,7 +13,7 @@ const node = (tag) => ({
   remove() { this.detach(); this.isConnected = false; },
   closest(tag) { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; },
   addEventListener(event, handler) { this[event] = handler; },
-  dispatchEvent() {},
+  dispatchEvent(event) { this[event?.type]?.(); },
   focus() { document.activeElement = this; },
   querySelectorAll(selector) {
     return this.children.flatMap((child) => {
@@ -386,4 +386,90 @@ test("the calendar entry is one whole day on the date the refund is due", async 
   assert.match(entry, /DTSTART;VALUE=DATE:20271231\r\n/);
   assert.match(entry, /DTEND;VALUE=DATE:20280101\r\n/);
   assert.ok(entry.startsWith("BEGIN:VCALENDAR\r\n") && entry.endsWith("END:VCALENDAR\r\n"));
+});
+
+const prefilled = async (t, tag, lines) => {
+  const html = await readFile(new URL("../../frontend/check/index.html", import.meta.url), "utf8");
+  const ui = page(html);
+  ui.bill.append(node("[type=submit]"));
+  ui["estimate-pdf"].files = [new Blob(["a"])];
+  ui["final-pdf"].files = [new Blob(["b"])];
+  globalThis.document = { getElementById: (id) => ui[id], createElement: node };
+  globalThis.location = new URL("https://verdict.test/check/");
+  t.after(() => { delete globalThis.document; delete globalThis.location; });
+  const kinds = ["lender", "listed", "own_choice", "optional", "recording"];
+  const properties = {
+    transaction_type: { enum: ["closed_end"], "x-labels": ["Mortgage"] },
+    lines: { items: { properties: { kind: { enum: kinds, "x-labels": kinds, "x-details": kinds } } } },
+  };
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(url.pathname.endsWith("/capabilities")
+    ? { items: [{ name: "check_closing_bill", input_schema: { properties } }] }
+    : { lines, payers_known: true }));
+  await import(`../../frontend/check/check.js?${tag}`);
+  await new Promise(setImmediate);
+  globalThis.confirm = () => true;
+  t.after(() => { delete globalThis.confirm; });
+  await ui.prefill.click();
+  return ui;
+};
+const named = (ui, name) => ui.rows.querySelectorAll(".fee-row")
+  .find((row) => row.querySelector('[data-field="name"]').value === name);
+const labels = (ui, id) => ui[id].querySelectorAll("span").map((span) => span.textContent);
+
+test("a kind warning set from a question comes out of the closed fold", async (t) => {
+  const ui = await prefilled(t, "warning", [
+    { name: "Origination fee", kind: "lender", estimate: "100.00", final: "100.00" },
+    { name: "Recording fees", kind: "", estimate: "50.00", final: "50.00", ask_provider: true },
+    { name: "HOA fee", kind: "", estimate: "10.00", final: "10.00", ask_required: true },
+  ]);
+  ui["shop-set"].click();
+  const recording = named(ui, "Recording fees");
+  const fold = ui.rows.querySelector(".folded");
+  assert.match(recording.querySelector(".kind-warning").textContent, /recording fee/);
+  assert.equal(recording.parent, ui.rows, "a kind warning comes out of the fold");
+  assert.ok(ui.rows.children.indexOf(recording) < ui.rows.children.indexOf(fold));
+  assert.equal(document.activeElement, ui["required-list"].querySelector("input"),
+    "moving a warning must not take the focus");
+  assert.match(ui.status.textContent, /1 fee has a name that does not fit the kind: read the note on the row\.$/);
+});
+
+test("an unread lender payment is not described as nothing paid", async (t) => {
+  const ui = await prefilled(t, "paid", [
+    { name: "Courier", kind: "", estimate: "10.00", final: "", lender_paid: null, ask_provider: true },
+    { name: "Gift fee", kind: "", estimate: "10.00", final: "", ask_provider: true },
+    { name: "Credit report", kind: "", estimate: "10.00", final: "", lender_paid: "25.00", ask_provider: true },
+    { name: "Notary", kind: "", estimate: "10.00", final: "", lender_paid: "0.00", ask_provider: true },
+  ]);
+  assert.deepEqual(labels(ui, "shop-list"), [
+    "Courier · $10.00 → not read",
+    "Gift fee · $10.00 → nothing paid",
+    "Credit report · $10.00 → lender paid",
+    "Notary · $10.00 → nothing paid",
+  ]);
+});
+
+test("when every required fee is ticked, the status only asks for those kinds", async (t) => {
+  const ui = await prefilled(t, "required-all", [
+    { name: "HOA fee", kind: "", estimate: "10.00", final: "10.00", ask_required: true },
+    { name: "Inspection", kind: "", estimate: "20.00", final: "20.00", ask_required: true },
+  ]);
+  ui["required-list"].querySelectorAll("input").forEach((tick) => { tick.checked = true; });
+  ui["required-set"].click();
+  assert.equal(ui.status.textContent, "Choose the kind of each fee your lender required (2) on its row.");
+});
+
+test("question labels group thousands and leave other amount text as typed", async (t) => {
+  const ui = await prefilled(t, "commas", [
+    { name: "Survey fee", kind: "", estimate: "1261.00", final: "1261.00", ask_provider: true },
+    { name: "Recording fees", kind: "", estimate: "1,261.00", final: "$1261.00", ask_provider: true },
+    { name: "Courier", kind: "", estimate: "about 50", final: "12,50", ask_provider: true },
+  ]);
+  assert.deepEqual(labels(ui, "shop-list"), [
+    "Survey fee · $1,261.00 → $1,261.00",
+    "Recording fees · $1,261.00 → $1,261.00",
+    "Courier · $about 50 → $12,50",
+  ]);
+  const survey = named(ui, "Survey fee");
+  assert.equal(survey.querySelector('[data-field="estimate"]').value, "1261.00");
+  assert.equal(survey.querySelector('[data-field="final"]').value, "1261.00");
 });

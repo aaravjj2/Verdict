@@ -14,7 +14,7 @@ globalThis.document = {
   getElementById: () => view, querySelector: () => dialog, querySelectorAll: () => [],
 };
 
-const { focusScreen, setRoute } = await import("../../frontend/shared/ws/core.js");
+const { focusScreen, mountShell, setRoute } = await import("../../frontend/shared/ws/core.js");
 
 test("navigation focuses the heading only when nothing else has taken the focus", () => {
   const link = element(), input = element();
@@ -51,4 +51,26 @@ test("a finding control is found again by its data attributes and position", asy
   drawn = [];
   assert.equal(again(), null);
   assert.equal(sameControl({ localName: "summary", attributes: [] }), null);
+});
+
+test("mountShell links back to the public site in both the rail foot and the masthead account area", async () => {
+  const app = element({ innerHTML: "", querySelector: () => null });
+  const prevGet = document.getElementById;
+  const prevAll = document.querySelectorAll;
+  document.getElementById = (id) => (id === "app" ? app : view);
+  document.querySelectorAll = () => [];
+  try {
+    mountShell();
+    assert.match(app.innerHTML, /class="rail__foot"[\s\S]*?<a href="\.\/" class="linkish">Public site<\/a>\s*<button type="button" class="linkish" data-signout>Sign out<\/button>/);
+    assert.match(app.innerHTML, /<footer class="stage__public"><a href="\.\/" class="linkish">Public site<\/a>/);
+
+    document.documentElement.dataset.composition = "ledger";
+    const { mountShell: mountLedger } = await import("../../frontend/shared/ws/core.js?ledger");
+    mountLedger();
+    assert.match(app.innerHTML, /class="mast__account"[\s\S]*?<a href="\.\/" class="linkish">Public site<\/a><button type="button" class="linkish" data-signout>Sign out<\/button>/);
+  } finally {
+    delete document.documentElement.dataset.composition;
+    document.getElementById = prevGet;
+    document.querySelectorAll = prevAll;
+  }
 });

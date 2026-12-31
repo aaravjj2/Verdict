@@ -278,6 +278,42 @@ export function claimsWrongAmount(answer, ledger, question = "") {
     }));
 }
 
+const SELF = "(?:i|we|this\\s+(?:chat|agent|assistant|session)|the\\s+(?:agent|assistant|chat))";
+const NOT_YET = "(?:\\s+(?:did\\s+not|didn['’]t|have\\s+not|haven['’]t|has\\s+not|hasn['’]t|never)|['’]ve\\s+(?:not|never))(?:\\s+yet)?";
+const WAS = "(?:was|were|has\\s+been|have\\s+been)";
+const DONE_TO = "(?:contacted|asked|reached|queried)";
+const THIRD = "partners?(?:\\s+sites?)?";
+// "I didn't ask the insurer for a refund" or "about the deductible" is about one question, not the contact.
+const WHOLE = "\\b(?!\\s+(?:for|to|about|if|whether|else|other)\\b)";
+// Says that nobody at all was asked, or that nothing at all was sent.
+const DENIED_ALL = [
+  `\\b${SELF}${NOT_YET}\\s+(?:contact(?:ed)?|ask(?:ed)?|reach(?:ed)?\\s+out\\s+to)\\s+(?:any(?:one|body)|(?:an?y?\\s+|the\\s+)?${THIRD})${WHOLE}`,
+  `\\b${SELF}${NOT_YET}\\s+(?:sen[dt]|request(?:ed)?|ma[dk]e)\\s+(?:anything|(?:an?y?\\s+)(?:requests?|questions?|messages?|contact))\\b(?!\\s+(?:to|of|from)\\s+you\\b)`,
+  `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?\\s+(?:sent|requested|asked|contacted|made)\\s+(?:nothing|no\\s+(?:one|requests?|contact|${THIRD}))\\b`,
+  `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?\\s+only\\s+read\\b.*\\bnothing\\s+${WAS}\\s+(?:\\w+,?\\s+(?:or\\s+)?){0,3}(?:requested|sent|asked)\\b(?!\\s+(?:to|of|from)\\s+you\\b)`,
+  `\\bnothing\\s+${WAS}\\s+(?:requested|sent|asked)\\s+(?:by\\s+${SELF}|(?:to|from|of)\\s+(?:any(?:one|body)|(?:an?y?\\s+|the\\s+)?${THIRD}))\\b`,
+  `\\bno\\s+requests?\\s+${WAS}\\s+(?:sent|made)\\s*(?:[.!,;]|$|to\\s+(?:an?y?\\s+|the\\s+)?${THIRD})`,
+  `\\b(?:nobody|no\\s+(?:one|${THIRD})|none\\s+of\\s+the\\s+${THIRD})\\s+${WAS}\\s+${DONE_TO}\\b`,
+].map((source) => new RegExp(source, "i"));
+// Says that one named company was not asked: only wrong when that company was.
+const COMPANIES = [["insur", "(?:insurer|insurance\\s+company|harborline(?:\\s+insurance)?)"],
+  ["title", "(?:title\\s+company|settlement\\s+agent|keystone(?:\\s+title(?:\\s+(?:&|and)\\s+escrow)?)?)"]]
+  .map(([asked, name]) => [asked, new RegExp(`\\b${SELF}${NOT_YET}\\s+(?:contact(?:ed)?|ask(?:ed)?|reach(?:ed)?\\s+out\\s+to)\\s+(?:the\\s+)?${name}${WHOLE}`
+    + `|\\b${name}\\s+${WAS}\\s+(?:not|never)\\s+${DONE_TO}\\b`, "i")]);
+
+/**
+ * Whether an answer denies a contact this chat made.
+ *
+ * :param answer: The answer's text.
+ * :param asked: Names of the partners the visitor allowed this chat to ask.
+ */
+export function deniesContact(answer, asked) {
+  const names = [...asked].join(" ").toLowerCase();
+  return Boolean(names) && String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) =>
+    !/\?["'”’)]*$/.test(sentence.trim()) && (DENIED_ALL.some((claim) => claim.test(sentence))
+      || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
+}
+
 /** Whether a tool result records a human-approved proposal or decision. */
 export function hasApprovedDecision(result) {
   let approved = false;
@@ -320,10 +356,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total && !decision) return null;
-  const warn = missing.length > 0 || decision || wrongPayer || wrongUse;
+  if (!total && !decision && !deniedContact) return null;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -342,6 +378,9 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   if (wrongUse) {
     box.append(element("p", "", "This answer may mix up two amounts. "
       + "In Verdict's records the finance charge gap is separate from the credit the lender owes the buyer."));
+  }
+  if (deniedContact) {
+    box.append(element("p", "", "This chat did ask a partner site, after you allowed it. Do not rely on a sentence here that says it did not."));
   }
   const heading = missing.length ? "Where the other figures come from"
     : !found.length ? "The figures here come from your question, not from a record"
@@ -368,8 +407,17 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
 export function watchFigures(engine, pageOrigin, messages) {
   const ledger = new Map();
   let approved = false;
+  const contacted = new Set();
   let answered = null;
 
+  if (typeof engine.onConsent === "function") {
+    const ask = engine.onConsent.bind(engine);
+    engine.onConsent = async (info) => {
+      const decision = await ask(info);
+      if (decision === "allow") contacted.add(String(info?.peerLabel || info?.peerOrigin || "partner"));
+      return decision;
+    };
+  }
   const execute = engine.actions.execute.bind(engine.actions);
   engine.actions.execute = async (plan, ...rest) => {
     const receipts = await execute(plan, ...rest);
@@ -385,6 +433,7 @@ export function watchFigures(engine, pageOrigin, messages) {
   engine.resetHistory = () => {
     ledger.clear();
     approved = false;
+    contacted.clear();
     return reset();
   };
   const runTurn = engine.runTurn.bind(engine);
@@ -400,7 +449,8 @@ export function watchFigures(engine, pageOrigin, messages) {
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
-        claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question));
+        claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
+        deniesContact(answer, contacted));
       if (line) {
         bubble.after(line);
         messages.scrollTop = messages.scrollHeight;
