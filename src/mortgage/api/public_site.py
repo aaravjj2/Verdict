@@ -293,7 +293,7 @@ class BillLine(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field("", max_length=80, description="The fee's name as printed.")
     kind: str = Field(max_length=20, description="What kind of fee it is. A title, settlement or other company taken from "
-        "the lender's written list is listed, not lender, affiliate or no_shop. If the kind is unclear, ask; do not guess. "
+        "the lender's written list is listed, not lender or no_shop, unless the lender owns or is tied to it: then it is affiliate. If the kind is unclear, ask; do not guess. "
         + " ".join(f"{key}: {title} ({detail})." for key, (_, _, title, detail) in bill_check.KINDS.items()),
         json_schema_extra={"enum": list(bill_check.KINDS),
                                            "x-labels": [title for _, _, title, _ in bill_check.KINDS.values()],

@@ -44,6 +44,7 @@ test("the ways to write an amount give one figure", () => {
     assert.deepEqual(figuresIn(`49${space}500 minor units`), ["usd:49500"], JSON.stringify(space));
   }
   assert.deepEqual(figuresIn("61 500 minor units"), ["usd:500"]);
+  assert.deepEqual(figuresIn("100.00\u00A0500.00 and 2026\u00A0500.00"), ["usd:10000", "usd:50000"]);
   assert.deepEqual(figuresIn("It is 7.1288 percent, or 7.1288%"), ["pct:7.1288"]);
   assert.equal(figureText("usd:111000"), "$1,110.00");
 });

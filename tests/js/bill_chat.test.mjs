@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { couldBeDate, SiteActions, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { namesDate, SiteActions, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -38,36 +38,20 @@ function stubMessages(texts) {
   };
 }
 
-test("a date is a year, a month word, or digits like 12/17; may and dollar amounts are not", () => {
-  for (const text of ["closed in 2026", "December 18", "closed in Dec", "on 12/17", "12/17/2026", "May 2", "2 May", "12-17-26"]) {
-    assert.equal(couldBeDate(text), true, text);
+test("a closing date is kept only when the visitor named that day and month", () => {
+  for (const text of ["We closed on December 18, 2026.", "18 Dec", "18-Dec-26", "on 12/18", "12.18.26", "2026-12-18", "the 18th of december"]) {
+    assert.equal(namesDate(text, "2026-12-18"), true, text);
   }
-  for (const text of [
-    "My estimate said title insurance $1,200 and recording $150. The final bill says $1,500 and $180.",
-    "What can I get back?",
-    "it may be too high",
-    "Maybe next week",
-    "the fee was $1999",
-    "they charged $2,026",
-    "$2,026.00",
-    "title went from 1200 to 1500",
-  ]) {
-    assert.equal(couldBeDate(text), false, text);
+  assert.equal(namesDate("I closed on May the 5th.", "2026-05-05"), true);
+  for (const text of ["", "Closing was in December.", "The fee was $18 in December.", "It went from 1500 to 2000.",
+    "For my 5/1 ARM with a 2-1 buydown, the appraisal went from $500 to $650.", "We closed on December 8."]) {
+    assert.equal(namesDate(text, "2026-12-18"), false, text);
   }
-});
-
-test("a guessed closing_date is dropped unless the visitor's own messages could name a date", () => {
   const args = { lines: LINES, closing_date: "2023-01-01" };
-  stubMessages(["My estimate said title insurance $1,200. What can I get back? It may be allowed."]);
+  stubMessages(["My estimate said title insurance $1,200. What can I get back?"]);
   assert.deepEqual(withoutGuessedDate(args), { lines: LINES });
-  stubMessages(["We closed on 12/17."]);
+  stubMessages(["We closed on January 1."]);
   assert.equal(withoutGuessedDate(args).closing_date, "2023-01-01");
-  stubMessages(["Closing was in March."]);
-  assert.equal(withoutGuessedDate(args).closing_date, "2023-01-01");
-  stubMessages(["We closed in 2026."]);
-  assert.equal(withoutGuessedDate(args).closing_date, "2023-01-01");
-  stubMessages(["The fee was $1999 and maybe $2,026."]);
-  assert.equal(withoutGuessedDate(args).closing_date, undefined);
 });
 
 test("dropping a guessed date does not throw when there is no document", async () => {

@@ -413,5 +413,5 @@ def test_the_bill_check_tool_uses_only_what_the_page_runtime_accepts(env):
     assert transactions["default"] == "closed_end" and "reverse" in transactions["enum"]
     assert len(transactions["x-labels"]) == len(transactions["enum"])
     kind = fields["lines"]["items"]["properties"]["kind"]["description"]
-    assert "listed" in kind and "not lender, affiliate or no_shop" in kind and "do not guess" in kind
+    assert "listed" in kind and "then it is affiliate" in kind and "do not guess" in kind
     assert "never guess" in fields["closing_date"]["description"] and "leave blank" in fields["closing_date"]["description"]

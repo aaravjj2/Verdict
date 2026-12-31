@@ -543,7 +543,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "What kind of fee it is. lender: Lender's own charge (application, origination, underwriting, points). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal or credit report). transfer_tax: Transfer tax (a tax on the sale or the loan changing hands). listed: Could shop, used the list (you used an independent company on the list, did not pick one or got no list). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance or an escrow deposit). property_tax: Property tax (tax on the property itself, outside escrow).",
+            "description": "What kind of fee it is. A title, settlement or other company taken from the lender's written list is listed, not lender or no_shop, unless the lender owns or is tied to it: then it is affiliate. If the kind is unclear, ask; do not guess. lender: Lender's own charge (application, origination, underwriting, points). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal or credit report). transfer_tax: Transfer tax (a tax on the sale or the loan changing hands). listed: Could shop, used the list (you used an independent company on the list, did not pick one or got no list). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance or an escrow deposit). property_tax: Property tax (tax on the property itself, outside escrow).",
             "enum": [
               "lender",
               "affiliate",
@@ -617,7 +617,7 @@
           },
           "closing_date": {
             "default": "",
-            "description": "Consummation date (when the loan became legally binding) as YYYY-MM-DD.",
+            "description": "Consummation date (when the loan became legally binding) as YYYY-MM-DD. Only a date the person gave; never guess; otherwise leave blank.",
             "format": "date",
             "maxLength": 10,
             "title": "Closing Date",

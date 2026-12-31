@@ -31,17 +31,16 @@ function apiRoot() {
   return typeof location !== "undefined" && /^https?:$/.test(location.protocol || "") ? location.origin : "";
 }
 
-const MONTH = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
-const MAY_DATE = /\bmay\b(?:\s*,)?\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?\bmay\b/i;
-const SLASH_DATE = /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/;
-const YEAR = /\b(?:19|20)\d{2}\b/;
-const DOLLARS = /\$\s*\d[\d,]*(?:\.\d+)?/g;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/** Whether text could name a date: a year that is not a dollar amount, a month word, or 12/17. */
-export function couldBeDate(text) {
-  const said = String(text || "");
-  if (MONTH.test(said) || MAY_DATE.test(said) || SLASH_DATE.test(said)) return true;
-  return YEAR.test(said.replace(DOLLARS, " "));
+/** Whether the text names this day and month, in any usual form: December 18, 18-Dec-26, 12/18, 2026-12-18. */
+export function namesDate(text, date) {
+  const [, month, day] = String(date).split("-").map(Number);
+  if (!month || !day) return false;
+  const said = String(text || "").replace(/\$\s*\d[\d,]*(?:\.\d+)?/g, " ");
+  const has = (n) => new RegExp(`(?<!\\d)0?${n}(?:st|nd|rd|th)?(?!\\d)`, "i").test(said);
+  const digits = new RegExp(`(?<!\\d)(?:0?${month}[/.-]0?${day}|0?${day}[/.-]0?${month})(?!\\d)`);
+  return digits.test(said) || (has(day) && new RegExp(`(?<![a-z])${MONTHS[month - 1]}[a-z]*`, "i").test(said));
 }
 
 /** The visitor's own messages in this chat. Empty when there is no document (tests stub fetch). */
@@ -57,7 +56,7 @@ function visitorSaid() {
 /** Drop a closing_date the visitor never gave. */
 export function withoutGuessedDate(args) {
   if (!args || typeof args !== "object" || !args.closing_date) return args;
-  if (couldBeDate(visitorSaid())) return args;
+  if (namesDate(visitorSaid(), args.closing_date)) return args;
   const { closing_date: _dropped, ...rest } = args;
   return rest;
 }

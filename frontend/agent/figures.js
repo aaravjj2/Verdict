@@ -50,8 +50,9 @@ const PATTERNS = [
   [/(?<![A-Za-z\d.,])((?:\d{3,}|\d{1,3}(?:,\d{3})+)\.\d{2})(?![\d]|\.\d|\s?(?:%|per ?cent\b|percentage points?\b|pp\b))/gi, (n) => cents(number(n) * 100)],
 ];
 
-/** U+00A0, U+2009 and U+202F between digits, when exactly three digits follow, are thousands separators. */
-const grouped = (text) => String(text || "").replace(/(\d)[\u00A0\u2009\u202F](?=\d{3}(?!\d))/g, "$1,");
+/** U+00A0, U+2009 and U+202F are thousands separators in "61 500", but not in "100.00 500.00" or "2026 500". */
+const grouped = (text) => String(text || "").replace(/(?<![\d.,])\d{1,3}(?:[\u00A0\u2009\u202F]\d{3})+(?!\d)/g,
+  (all) => all.replace(/\D/g, ","));
 
 /** The distinct figures in a text, as "usd:<cents>", "eur:<cents>", "gbp:<cents>" and "pct:<rate>". */
 export function figuresIn(text) {
@@ -439,10 +440,10 @@ export function sortNote(lines, schema) {
     const name = String(fee?.name || "").trim() || "Fee";
     const label = labels[fee?.kind] || String(fee?.kind || "");
     return `${name}: ${label}`;
-  }).join(". ");
+  });
   const box = element("div", "figure-check");
   box.setAttribute("role", "status");
-  const text = element("p", "", `How the check sorted your fees: ${sorted}. If one is wrong, say so in the chat, or set it yourself on the `);
+  const text = element("p", "", `How the check sorted your fees: ${[...new Set(sorted)].join(". ")}. If one is wrong, say so in the chat, or set it yourself on the `);
   const link = element("a", "", "bill check page");
   link.href = "../check/";
   text.append(link, ". A revised estimate the lender was allowed to send can change the result.");
@@ -488,7 +489,7 @@ export function watchFigures(engine, pageOrigin, messages) {
         }
         const args = plan[i]?.args;
         if (plan[i]?.entry?.name === "check_closing_bill" && Array.isArray(args?.lines) && args.lines.length) {
-          sorted = { lines: args.lines, schema: plan[i].entry.inputSchema };
+          sorted = { lines: [...(sorted?.lines || []), ...args.lines], schema: plan[i].entry.inputSchema };
         }
       }
     });
