@@ -247,6 +247,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
   const expires = proposal.intent?.expires_at;
   const submitted = tasks.flatMap((task) => (task.submissions || []).map((submission) => ({ task, submission })));
 
+  const open = tasks.filter((task) => ["CREATED", "INVITED"].includes(task.state)).length;
   const evidence = `
     <section class="dec__block">
       <h3>Evidence on the case</h3>
@@ -255,7 +256,7 @@ function decisionSheet(proposal, { loan, evaluation, findings, tasks, actorNames
         <span>${esc(findingHeadline(finding, loan))}</span>
         <b class="num">${esc(finding.amount_minor ? plainMoney(finding.amount_minor) : "—")}</b></li>`).join("")}</ul>`
         : `<p class="quiet">${evaluation ? "No fee finding remains open on this version." : "A current evaluation is unavailable for this version."}</p>`}
-      <p class="fine">${esc(plural(tasks.length, "counterparty request"))} on the case${tasks.length ? ` · ${esc(plural(tasks.reduce((n, task) => n + (task.submissions || []).filter((submission) => submission.state === "VALIDATED").length, 0), "validated submission"))}` : ""}.</p>
+      <p class="fine">${esc(plural(tasks.length, "counterparty request"))} on the case${tasks.length ? ` · ${esc(plural(tasks.reduce((n, task) => n + (task.submissions || []).filter((submission) => submission.state === "VALIDATED").length, 0), "validated submission"))}` : ""}.${open ? ` <b>${esc(plural(open, "request"))} still waiting for an answer.</b>` : ""}</p>
       ${submitted.length ? `<details class="dec__subs"><summary>Counterparty submission values · ${esc(plural(submitted.length, "submission"))}</summary>
         ${submitted.map(({ task, submission }) => `<div class="dec__sub">
           <p class="fine">${esc(titleCase(String(task.kind).replaceAll("_", " ")))} · ${esc(submission.state)} · <span class="mono">${esc(submission.submission_id || "—")}</span></p>

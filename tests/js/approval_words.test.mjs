@@ -26,7 +26,8 @@ const answer = (path) => {
   if (path.endsWith("/evaluations/eval-new") || path === "/v1/evaluations/eval-new") return { evaluation_id: "eval-new", status: "HELD", calc_receipt_id: "calc_5",
     amounts: { trid_cure_minor: 70000 }, findings: [{ rule_id: "TRID_CURE", status: "FAIL", blocking: true, intermediates: { zero_tolerance_minor: 45000, ten_percent_excess_minor: 25000 } }] };
   if (path === "/v1/loans/l1/tasks") return { items: [{ task_id: "t1", kind: "HAZARD_INSURANCE", submissions: [{ submission_id: "s1", state: "VALIDATED",
-    fields: { coverage_amount_minor: 45000000, binder_status: "BOUND", open_exception: false } }] }] };
+    fields: { coverage_amount_minor: 45000000, binder_status: "BOUND", open_exception: false } }] },
+    { task_id: "t2", kind: "TITLE_FEE_REVISION", state: "INVITED", submissions: [] }] };
   return { items: [] };
 };
 globalThis.fetch = async (url) => {
@@ -73,4 +74,8 @@ test("an outside party's amounts read as dollars, as they were typed", async () 
   assert.match(html, /<dt>Coverage Amount<\/dt><dd>\$450,000\.00<\/dd>/);
   assert.match(html, /<dt>Open Exception<\/dt><dd>false<\/dd>/);
   assert.doesNotMatch(html, /45000000/);
+});
+
+test("the approver is told when an outside party has not answered yet", async () => {
+  assert.match(await sheet(3, 70000), /2 counterparty requests on the case · 1 validated submission\. <b>1 request still waiting for an answer\.<\/b>/);
 });

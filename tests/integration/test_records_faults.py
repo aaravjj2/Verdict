@@ -5,7 +5,7 @@ import copy
 import json
 from datetime import timedelta
 
-from mortgage.db import ROOT, all_rows, clock
+from mortgage.db import ROOT, all_rows, clock, execute
 from tests.conftest import APPROVER, CLOSER, FIX, INSURER, TITLE
 from tests.integration.test_comparison_case import create, workspace  # noqa: F401
 from tests.integration.test_scenarios import correction_ops, load_cd
@@ -136,6 +136,21 @@ def ready_case(env):
     env.worker.run_until_idle()
     env.decide(env.propose("loan-demo-001", [], "READY_FOR_EXTERNAL_REVIEW"), key="ready")
     assert env.loan("loan-demo-001")["readiness"] == "READY_FOR_EXTERNAL_REVIEW"
+
+
+def test_a_case_is_made_ready_once(env):
+    ev = load_cd(env)
+    env.decide(env.propose("loan-demo-001", correction_ops(ev)), key="correct")
+    env.worker.run_until_idle()
+    first = env.propose("loan-demo-001", [], "READY_FOR_EXTERNAL_REVIEW")
+    with env.db.tx() as conn:  # as if a second closer had sent the first one
+        execute(conn, "UPDATE proposal SET created_by = 'another-closer' WHERE proposal_id = :p", p=first["proposal_id"])
+    second = env.propose("loan-demo-001", [], "READY_FOR_EXTERNAL_REVIEW")
+    env.decide(first, key="ready")
+    assert env.decide(second, key="again", expect=409)["code"] == "PROPOSAL_NOT_PENDING"
+    waiting = env.client.get("/v1/approvals", headers=APPROVER).json()["items"]
+    assert not [item for item in waiting if item["loan_id"] == "loan-demo-001" and item["status"] == "PENDING_REVIEW"]
+    assert env.propose("loan-demo-001", [], "READY_FOR_EXTERNAL_REVIEW", expect=409)["code"] == "ALREADY_READY"
 
 
 def last_check_audit(env):
