@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { FAST_MODEL, FREE_SETUP, offerFreeChat, pickModel } from "../../frontend/agent/free-chat.js";
-import { getSelectedByokProfile, loadTabByokSetup } from "../../frontend/agent/runtime/byok.js";
+import { getSelectedByokProfile, loadTabByokSetup, saveTabByokSetup, upsertByokProfile } from "../../frontend/agent/runtime/byok.js";
 import { isPlaceholderModel } from "../../frontend/agent/runtime/model.js";
 
 const storage = () => {
@@ -110,4 +110,35 @@ test("a listed model that refuses requests is passed over, and so is one that ha
   assert.equal(await pickModel(FAST_MODEL), FREE_SETUP.model);
   globalThis.fetch = provider(422);
   assert.equal(await pickModel(), FREE_SETUP.model);
+});
+
+test("when no other free model answers, Try another free model stays put and says so", async () => {
+  globalThis.fetch = async () => Response.json({ data: [{ id: "other" }] });
+  const { box, button, status } = page();
+  const messages = { textContent: "" };
+  const query = document.querySelector;
+  document.querySelector = (selector) => (selector === "#ns-msgs" ? messages : query(selector));
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} disconnect() {} };
+  upsertByokProfile({ ...FREE_SETUP }, { select: true });
+  saveTabByokSetup(getSelectedByokProfile());
+  let reloads = 0;
+  offerFreeChat(() => false, () => { reloads += 1; });
+  messages.textContent = "The model at api.kilo.ai did not answer.";
+  observe();
+  assert.equal(box.hidden, false);
+  assert.equal(button.textContent, "Try another free model");
+
+  button.dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(reloads, 0);
+  assert.equal(button.textContent, "Try another free model");
+  assert.equal(status.textContent, "No other free model is answering now. Try again in a few minutes, or connect your own provider in AI model settings.");
+  assert.equal(loadTabByokSetup().model, FREE_SETUP.model);
+  assert.equal(getSelectedByokProfile()?.model, FREE_SETUP.model);
+
+  button.dispatchEvent(new Event("click"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(reloads, 0);
+  assert.equal(button.textContent, "Try another free model");
 });

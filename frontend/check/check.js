@@ -242,6 +242,7 @@ function start() {
   let revision = 0;
   let checked = null;
   let refundBy = null;
+  let creditsUnread = false;
   const stale = () => {
     revision++;
     $("result").hidden = true;
@@ -341,6 +342,7 @@ function start() {
     extras.forEach((id, i) => { $(id).value = values[i] || ""; });
     // A blank is checked as $0. With only one credit read, or a refund stated, that would give a wrong answer.
     const oneUnread = (data.creditEstimate === null) !== (data.creditFinal === null);
+    creditsUnread = data.creditEstimate === null && data.creditFinal === null;
     [data.creditEstimate, data.creditFinal, data.cure].forEach((value, i) => {
       const input = $(extras[i]);
       delete input.dataset.review;
@@ -493,6 +495,9 @@ function start() {
       // Only what was entered is known here: the two forms can name one cost differently.
       list("caveats", [...(out.ask_about ? [`The estimate is blank or $0 for ${out.ask_about.join(", ")}. If your Loan Estimate `
         + "says the same, ask your lender why: a cost it required and knew about should have been there."] : []),
+      ...(creditsUnread && !body.lender_credit_estimate.trim() && !body.lender_credit_final.trim()
+        ? ["Your forms' lender credits could not be read, so they count as $0 here. If either form shows a credit, "
+          + "type both under Credits and dates and check again."] : []),
       ...out.caveats]);
       list("sources", out.sources.map((s) => el("a", { href: s.url, textContent: s.title, rel: "noopener", target: "_blank" })));
       $("result").hidden = false;

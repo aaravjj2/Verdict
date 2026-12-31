@@ -109,7 +109,8 @@ export function rememberFigures(ledger, result) {
       else if (check && /^(summary|message)$/.test(key)) {
         // The engine's own sentences give whole cents without a unit: "actual 298000 vs cap 286000".
         for (const figure of figuresIn(item)) add(figure, "checks", check);
-        for (const [amount] of String(item).matchAll(/(?<![\d.])\d+(?![\d.]*\d|\s?%|\s?pp\b)/g)) add(cents(Number(amount)), "checks", check);
+        // Bare cents only: not a $ amount, thousands or decimals, a date or hyphenated token, or a day count.
+        for (const [amount] of String(item).matchAll(/(?<!\$\s?)(?<![\d.,-])\d+(?!,\d{3}|[\d-]|[.,]\d|\s?%|\s?pp\b|\s?days?\b)/g)) add(cents(Number(amount)), "checks", check);
       }
     }
   };
@@ -168,10 +169,14 @@ const APPROVAL = /\b(?:case|correction|proposal|decision|loan|file|closing)\s+(?
 const BEFORE = /\b(?:not|no|never|cannot|without|if|when|once|until|unless|before|whether|has to|have to|must|needs? to|waiting|pending|requires?|should|would|could|\w+n['’]t)\b/i;
 const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
 
-/** Whether an answer claims an approval or release that the records read in this chat do not back. */
+/**
+ * Whether an answer claims an approval or release that the records read in this chat do not back.
+ *
+ * :param approved: Whether an approval is on record, or a function that says so for one sentence.
+ */
 export function claimsDecision(answer, approved = false) {
   return String(answer || "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !sentence.trim().endsWith("?")
-    && [RELEASE, ...(approved ? [] : [APPROVAL])].some((claim) => {
+    && [RELEASE, ...((typeof approved === "function" ? approved(sentence) : approved) ? [] : [APPROVAL])].some((claim) => {
       const match = claim.exec(sentence);
       return match && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
     }));
@@ -314,6 +319,8 @@ export function deniesContact(answer, asked) {
       || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
 }
 
+const CASE_REF = /\bSYN-[A-Z0-9]+-\d{4,}\b/g; // as in public_site.py
+
 /** Whether a tool result records a human-approved proposal or decision. */
 export function hasApprovedDecision(result) {
   let approved = false;
@@ -406,7 +413,8 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
  */
 export function watchFigures(engine, pageOrigin, messages) {
   const ledger = new Map();
-  let approved = false;
+  const approvedCases = new Map();
+  let lastCase = "";
   const contacted = new Set();
   let answered = null;
 
@@ -424,7 +432,13 @@ export function watchFigures(engine, pageOrigin, messages) {
     receipts?.forEach((receipt, i) => {
       if (receipt.status === "succeeded" && new URL(plan[i].entry.base).origin === pageOrigin) {
         rememberFigures(ledger, receipt.result);
-        if (hasApprovedDecision(receipt.result)) approved = true;
+        const caseRef = receipt.result?.case_ref;
+        if (caseRef) {
+          lastCase = caseRef;
+          // A later read of the same case may omit the decision; keep an approval already seen.
+          if (hasApprovedDecision(receipt.result)) approvedCases.set(caseRef, true);
+          else if (!approvedCases.has(caseRef)) approvedCases.set(caseRef, false);
+        }
       }
     });
     return receipts;
@@ -432,7 +446,8 @@ export function watchFigures(engine, pageOrigin, messages) {
   const reset = engine.resetHistory.bind(engine);
   engine.resetHistory = () => {
     ledger.clear();
-    approved = false;
+    approvedCases.clear();
+    lastCase = "";
     contacted.clear();
     return reset();
   };
@@ -448,6 +463,9 @@ export function watchFigures(engine, pageOrigin, messages) {
       const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
+      // A sentence speaks of the cases it names, else of those the answer names, else of the case read last.
+      const approved = (sentence) => (sentence.match(CASE_REF) || answer.match(CASE_REF) || [lastCase])
+        .every((ref) => approvedCases.get(ref));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
         deniesContact(answer, contacted));

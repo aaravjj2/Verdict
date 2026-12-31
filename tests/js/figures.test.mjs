@@ -537,3 +537,66 @@ test("the contact warning shows only after an allowed partner request and clears
   await answer("I've only read the records here - nothing was requested, sent, or changed.");
   assert.equal(made.length, afterReset);
 });
+
+test("check summaries keep whole cents and ignore dollar pieces, dates and day counts", () => {
+  const figures = new Map();
+  rememberFigures(figures, {
+    case_ref: "SYN-DEMO-0001",
+    data: { findings: [{ rule_id: "TRID_TEN", summary: "actual 298000 vs cap 286000. Fee $2,980 on 2026-01-15 in 30 days." }] },
+  });
+  assert.deepEqual(checkFigures("$2,980.00 and $2,860.00", figures).missing, []);
+  assert.deepEqual(checkFigures("$0.02, $9.80, $20.26, $0.01, $0.15 and $0.30", figures).found, []);
+  const end = new Map();
+  rememberFigures(end, { case_ref: "A", data: { findings: [{ rule_id: "TRID_TEN", summary: "cap 286000." }] } });
+  assert.equal(checkFigures("$2,860.00", end).found.length, 1);
+  const rates = new Map();
+  rememberFigures(rates, { case_ref: "A", data: { findings: [{ rule_id: "APR_REGULAR", summary: "moved 12% and 3 pp" }] } });
+  assert.equal(rates.has("usd:1200"), false);
+  assert.equal(rates.has("usd:300"), false);
+});
+
+test("an approval claim is backed only by the cases the answer names, or else the case read last", async () => {
+  const made = [];
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+
+  const approved = { proposal_id: "p1", status: "APPROVED", decision: null };
+  let result = { case_ref: "SYN-DEMO-0001", data: { proposals: [approved] } };
+  const engine = {
+    actions: { execute: async () => [{ status: "succeeded", result }] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  watchFigures(engine, "https://page.test", { querySelectorAll: () => [] });
+  const read = (next) => { result = next; return engine.actions.execute([{ entry: { base: "https://page.test" } }]); };
+  const answer = async (text) => {
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => made.push(line),
+    }] }]);
+    return made.length > before ? made.at(-1).children.map((child) => child.textContent).join(" ") : "";
+  };
+
+  await read({ case_ref: "SYN-DEMO-0001", data: { proposals: [approved] } });
+  assert.doesNotMatch(await answer("This case is approved."), /cannot approve/);
+  await read({ case_ref: "SYN-DEMO-0001", data: { amounts: { trid_cure_minor: 1 } } });
+  assert.doesNotMatch(await answer("This case is approved."), /cannot approve/);
+  await read({ case_ref: "SYN-DEMO-0002", data: { amounts: { trid_cure_minor: 1 } } });
+  assert.match(await answer("This case is approved."), /cannot approve/);
+  assert.doesNotMatch(await answer("This case is approved for SYN-DEMO-0001."), /cannot approve/);
+  assert.match(await answer("This case is approved. SYN-DEMO-0001 and SYN-DEMO-0002."), /cannot approve/);
+  assert.doesNotMatch(await answer("SYN-DEMO-0001: the case is approved. SYN-DEMO-0002 still waits for review."), /cannot approve/);
+  assert.match(await answer("SYN-DEMO-0002: the case is approved. SYN-DEMO-0001 has an approval."), /cannot approve/);
+  await read({ case_ref: "SYN-DEMO-0001", data: {} });
+  assert.match(await answer("For SYN-DEMO-0003, the case is approved."), /cannot approve/); // never read here
+  await read({ case_ref: "SYN-DEMO-0002", data: {} });
+  await read({ owed_minor: 15000 });
+  assert.match(await answer("This case is approved."), /cannot approve/);
+  engine.resetHistory();
+  assert.match(await answer("This case is approved."), /cannot approve/);
+});

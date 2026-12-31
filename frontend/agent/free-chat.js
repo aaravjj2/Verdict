@@ -79,7 +79,15 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
     let saved = false;
     try {
       // byok.js swallows storage failures, so confirm the setup actually persisted.
-      const { profile } = upsertByokProfile({ ...FREE_SETUP, model: await pickModel(failed) }, { select: true });
+      const model = await pickModel(failed);
+      // After a failure, Kilo's own choice can be the model that just failed.
+      if (failed && model === failed) {
+        connecting = false;
+        button.textContent = "Try another free model";
+        if (status) status.textContent = "No other free model is answering now. Try again in a few minutes, or connect your own provider in AI model settings.";
+        return;
+      }
+      const { profile } = upsertByokProfile({ ...FREE_SETUP, model }, { select: true });
       saveTabByokSetup(profile);
       saved = Boolean(profile) && getSelectedByokProfile()?.id === profile.id
         && loadTabByokSetup().router === profile.router;

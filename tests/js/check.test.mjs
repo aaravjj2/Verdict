@@ -488,3 +488,67 @@ test("question labels group thousands and leave other amount text as typed", asy
   assert.equal(survey.querySelector('[data-field="estimate"]').value, "1261.00");
   assert.equal(survey.querySelector('[data-field="final"]').value, "1261.00");
 });
+
+test("result caveats note unread lender credits only while both uploaded credits stay blank", async (t) => {
+  const html = await readFile(new URL("../../frontend/check/index.html", import.meta.url), "utf8");
+  const ui = page(html);
+  ui.bill.append(node("[type=submit]"));
+  ui["estimate-pdf"].files = [new Blob(["a"])];
+  ui["final-pdf"].files = [new Blob(["b"])];
+  globalThis.document = { getElementById: (id) => ui[id], createElement: node };
+  globalThis.location = new URL("https://verdict.test/check/");
+  globalThis.confirm = () => true;
+  t.after(() => { delete globalThis.document; delete globalThis.location; delete globalThis.confirm; });
+
+  const kinds = ["lender", "no_shop", "listed", "recording", "prepaid"];
+  const properties = {
+    transaction_type: { enum: ["closed_end"], "x-labels": ["Mortgage"] },
+    lines: { items: { properties: { kind: { enum: kinds, "x-labels": kinds, "x-details": kinds } } } },
+  };
+  let credits = {};
+  const lines = [{ name: "Origination fee", kind: "lender", estimate: "100.00", final: "100.00" }];
+  const askAbout = "The estimate is blank or $0 for Survey fee. If your Loan Estimate says the same, ask your lender why: a cost it required and knew about should have been there.";
+  const note = "Your forms' lender credits could not be read, so they count as $0 here. If either form shows a credit, type both under Credits and dates and check again.";
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.pathname.endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", input_schema: { properties } }] });
+    }
+    if (url.pathname.endsWith("/bill-prefill")) return Response.json({ lines, payers_known: true, ...credits });
+    return Response.json({ answer: "No fee limit is exceeded.", reasons: [], ask_about: ["Survey fee"],
+      caveats: ["Server caveat."], sources: [] });
+  });
+  await import("../../frontend/check/check.js?unread-credits");
+  await new Promise(setImmediate);
+
+  const submit = () => ui.bill.submit({ preventDefault() {} });
+  const upload = async (estimate, final) => {
+    credits = { lender_credit_estimate: estimate, lender_credit_final: final };
+    await ui.prefill.click();
+  };
+  const type = (id, value) => { ui[id].value = value; ui.bill.input({ target: ui[id] }); };
+  const caveats = () => ui.caveats.children.map((li) => li.textContent);
+
+  await upload(null, null);
+  await submit();
+  assert.deepEqual(caveats(), [askAbout, note, "Server caveat."]);
+
+  type("credit-estimate", "0");
+  await submit();
+  assert.deepEqual(caveats(), [askAbout, "Server caveat."]);
+
+  await upload("500.00", null);
+  type("credit-final", "0");
+  await submit();
+  assert.deepEqual(caveats(), [askAbout, "Server caveat."]);
+
+  await upload("", "");
+  await submit();
+  assert.deepEqual(caveats(), [askAbout, "Server caveat."]);
+
+  await upload(null, null);
+  ui.bill.requestSubmit = () => { ui.bill.pending = submit(); };
+  ui.transaction.selectedIndex = 0;
+  ui.example.click();
+  await ui.bill.pending;
+  assert.deepEqual(caveats(), [askAbout, "Server caveat."]);
+});
