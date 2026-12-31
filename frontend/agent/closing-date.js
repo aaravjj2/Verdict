@@ -14,10 +14,15 @@ const MAIL_SOURCE = "12 CFR 1026.19(f)(1)(iii)";
 const CORRECTED_RECEIPT = "12 CFR 1026.19(f)(2)(i)";
 const CORRECTED_WAIT = "12 CFR 1026.19(f)(2)(ii)";
 const CORRECTED_EITHER = "12 CFR 1026.19(f)(2)(i) and (f)(2)(ii)";
-const NEW_WAIT = new Set(["apr", "product", "prepayment_penalty"]);
-const CHANGED = new Set([...NEW_WAIT, "other", "unknown"]);
+const APR_OFF = "the APR became inaccurate (usually by more than 1/8 of a percentage point)";
+const NEW_WAIT = new Map([
+  ["apr", `If ${APR_OFF}, a new three-day wait starts.`],
+  ["product", "A changed loan product starts a new three-day wait."],
+  ["prepayment_penalty", "An added prepayment penalty starts a new three-day wait. Removing one does not."],
+]);
+const FIRST_WAIT = "The wait from the first Closing Disclosure still applies.";
+const CHANGED = new Set([...NEW_WAIT.keys(), "other", "unknown"]);
 const SOONER = " If you got it sooner and can show that, count from that day.";
-const WAIT_AGAIN = "That change starts a new three-day wait.";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const WEEKDAY_INDEX = Object.freeze({
@@ -253,7 +258,8 @@ function weekdayAnswer(start, closing, today, mailed, lead) {
   if (changes) return { ...result, answer: `That depends on the dates. ${body}` };
   // A mailed form needs about a week, so say which day was meant.
   const no = mailed ? `No, the first ${WEEKDAYS[closing]} after it was sent is too soon` : "No";
-  return { ...result, answer: `${in_time ? "Yes" : no}. ${body}`, in_time };
+  const yes = gap === 7 ? `Yes, if you mean the ${WEEKDAYS[closing]} a week later` : "Yes";
+  return { ...result, answer: `${in_time ? yes : no}. ${body}`, in_time };
 }
 
 function dateAnswer(startMs, closingMs, mailed, lead) {
@@ -298,13 +304,13 @@ export function closingDate({ arrived, closing, sent, changed } = {}, today = lo
   const change = parseChanged(changed);
   if (change === "other") {
     return {
-      answer: "No new three-day wait is needed for that change. The corrected form must reach you by closing, and you can ask to see it the business day before.",
+      answer: `No new three-day wait is needed, unless the change also means that ${APR_OFF}. The corrected form must reach you by closing, and you can ask to see it the business day before. ${FIRST_WAIT}`,
       source: CORRECTED_RECEIPT,
     };
   }
   if (change === "unknown") {
     return {
-      answer: "That depends on what changed. A new three-day wait is needed only if the APR became inaccurate (usually by more than 1/8 of a percentage point), the loan product changed, or a prepayment penalty was added. Which was it?",
+      answer: `That depends on what changed. A new three-day wait is needed only if ${APR_OFF}, the loan product changed, or a prepayment penalty was added. ${FIRST_WAIT} What changed?`,
       source: CORRECTED_EITHER,
     };
   }
@@ -312,7 +318,7 @@ export function closingDate({ arrived, closing, sent, changed } = {}, today = lo
   const hasSent = given(sent);
   if (!hasArrived && !hasSent) {
     if (NEW_WAIT.has(change)) {
-      return { answer: `${WAIT_AGAIN} Ask the visitor which day the corrected form came.`, source: CORRECTED_WAIT };
+      return { answer: `${NEW_WAIT.get(change)} Ask the visitor which day the corrected form came.`, source: CORRECTED_WAIT };
     }
     ask("The day the Closing Disclosure came is missing. Ask the visitor which weekday or date it arrived or was sent.");
   }
@@ -320,7 +326,7 @@ export function closingDate({ arrived, closing, sent, changed } = {}, today = lo
   const start = mailed ? parseWhen(sent, today, "sent") : parseWhen(arrived, today, "arrived");
   const close = given(closing) ? parseWhen(closing, today, "closing", start.kind === "date" ? new Date(start.ms) : today) : null;
   const newWait = NEW_WAIT.has(change);
-  const lead = newWait ? `${WAIT_AGAIN} ` : "";
+  const lead = newWait ? `${NEW_WAIT.get(change)} ` : "";
   const source = [mailed && MAIL_SOURCE, newWait && CORRECTED_WAIT].filter(Boolean).join(" and ") || SOURCE;
   if (start.kind === "weekday" && close?.kind !== "date") {
     return { ...weekdayAnswer(start.weekday, close ? close.weekday : null, today, mailed, lead), source };

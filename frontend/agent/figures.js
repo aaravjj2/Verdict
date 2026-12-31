@@ -172,8 +172,8 @@ const RELEASE = new RegExp([
   "\\b(?:clear|cleared|ready|safe)\\s+to\\s+(?:close|fund|release|disburse)\\b",
 ].join("|"), "i");
 const APPROVAL = /\b(?:case|correction|proposal|decision|loan|file|closing)\s+(?:(?:is|are|was|were|has been|have been)\s+)?(?:now\s+|already\s+)?approved\b/i;
-// "Not approved", "until it is approved", "approved once a person agrees": no claim that it has happened.
-const BEFORE = /\b(?:not|no|never|cannot|without|if|when|once|until|unless|before|whether|has to|have to|must|needs? to|waiting|pending|requires?|should|would|could|\w+n['’]t)\b/i;
+// "The earliest closing allowed is Monday", "not approved", "until it is approved", "approved once a person agrees": no claim that it has happened.
+const BEFORE = /\b(?:earliest|not|no|never|cannot|without|if|when|once|until|unless|before|whether|has to|have to|must|needs? to|waiting|pending|requires?|should|would|could|\w+n['’]t)\b/i;
 const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
 
 /**

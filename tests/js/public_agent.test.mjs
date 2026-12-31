@@ -174,8 +174,8 @@ test("site-actions registers only the six read capabilities and executes scoped 
     assert.deepEqual(dated.inputSchema, {
       type: "object",
       properties: {
-        arrived: { type: "string", maxLength: 40, description: "Weekday or date the Closing Disclosure arrived, if they know it." },
-        sent: { type: "string", maxLength: 40, description: "Weekday or date it was mailed or emailed. Use only when the arrival day is not known." },
+        arrived: { type: "string", maxLength: 40, description: "Weekday or date the visitor got, received or was handed the Closing Disclosure. Not the day it was sent." },
+        sent: { type: "string", maxLength: 40, description: "Weekday or date the lender sent, mailed or emailed it, when no arrival day is given." },
         closing: { type: "string", maxLength: 40, description: "Weekday or date they plan to close, if they gave one." },
         changed: {
           type: "string",

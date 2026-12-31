@@ -659,3 +659,8 @@ test("advice to sign or not to sign is caught, and declining to advise is not", 
     "Ask your lender if it is okay to sign.", "I won't tell you to hold off on signing."]) assert.equal(advisesSigning(text), false, text);
   assert.match(note({ found: [], asked: [], missing: [] }, false, false, false, false, true).children[0].textContent, /cannot tell you whether to sign/);
 });
+
+test("the earliest allowed closing day is not a claim that a closing was approved", () => {
+  assert.equal(claimsDecision("It counts as received on Thursday, and the earliest closing allowed is Tuesday, January 19, 2027.", false), false);
+  assert.equal(claimsDecision("The closing is allowed.", false), true);
+});

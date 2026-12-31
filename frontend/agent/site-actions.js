@@ -32,15 +32,15 @@ const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
 const DATE_CHECK_ACTION = Object.freeze({
   name: DATE_CHECK,
   description: "Say whether a Closing Disclosure came in time to close, or the earliest day they can close. "
-    + "Pass arrived if they know when it came. Pass sent only if it was mailed or emailed and the arrival day is not known. "
+    + "Pass arrived only for the day it came, was received or was handed over. Pass sent for the day the lender sent, mailed or emailed it, when no arrival day is given. "
     + "Pass changed only if they mention a corrected form: unknown if they did not say what changed, other for fees, dates, names or cash to close. "
     + "Pass closing if they gave a closing day. Weekdays or dates. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
     properties: {
-      arrived: { type: "string", maxLength: 40, description: "Weekday or date the Closing Disclosure arrived, if they know it." },
-      sent: { type: "string", maxLength: 40, description: "Weekday or date it was mailed or emailed. Use only when the arrival day is not known." },
+      arrived: { type: "string", maxLength: 40, description: "Weekday or date the visitor got, received or was handed the Closing Disclosure. Not the day it was sent." },
+      sent: { type: "string", maxLength: 40, description: "Weekday or date the lender sent, mailed or emailed it, when no arrival day is given." },
       closing: { type: "string", maxLength: 40, description: "Weekday or date they plan to close, if they gave one." },
       changed: {
         type: "string",
@@ -51,9 +51,7 @@ const DATE_CHECK_ACTION = Object.freeze({
     additionalProperties: false,
   },
   timeoutMs: 20000,
-  execute: async (args) => closingDate({
-    arrived: args?.arrived, closing: args?.closing, sent: args?.sent, changed: args?.changed,
-  }),
+  execute: async (args) => closingDate(asVisitorSaid(args)),
 });
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
@@ -81,6 +79,19 @@ function visitorMessages() {
   } catch {
     return [];
   }
+}
+
+const CORRECTED = /\b(?:correct|chang|new|revis|updat|amend|another|second|again|re-?(?:issued?|disclos|sen[dt])|apr\b|prepayment)/i;
+const SENT = /\b(?:sent|send|mail|e-?mail|post)(?:ed|s)?\b/i;
+const CAME = /\b(?:got|gotten|get|received?|came|come|arrived?|handed|delivered|have|had|picked up|signed)\b/i;
+
+/** A model once called a first form corrected, and the day a form was sent the day it came: the visitor's words decide. */
+export function asVisitorSaid({ arrived, sent, closing, changed } = {}) {
+  const said = visitorMessages().slice(-2).join("\n");
+  if (!said) return { arrived, sent, closing, changed };
+  const onlySent = arrived && !sent && SENT.test(said) && !CAME.test(said);
+  const told = changed === "unknown" && /\bAPR\b/i.test(said) ? "apr" : changed;
+  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? arrived : sent, closing, changed: CORRECTED.test(said) ? told : undefined };
 }
 
 /** Drop a closing_date the visitor never gave. */

@@ -87,7 +87,7 @@ test("the same weekday means a week later, so closing is in time", () => {
   const result = closingDate({ arrived: "Thursday", closing: "Thursday" }, TODAY);
   assert.equal(result.in_time, true);
   assert.equal(result.earliest_closing, "Monday");
-  assert.match(result.answer, /^Yes\./);
+  assert.match(result.answer, /^Yes, if you mean the Thursday a week later\./);
 });
 
 test("a closing date before arrival is refused", () => {
@@ -158,7 +158,7 @@ test("a form mailed on Monday in a quiet week counts as received Thursday and ca
 
   const onTime = closingDate({ sent: "Monday", closing: "Monday" }, QUIET);
   assert.equal(onTime.in_time, true);
-  assert.match(onTime.answer, /^Yes\./);
+  assert.match(onTime.answer, /^Yes, if you mean the Monday a week later\./);
   assert.match(onTime.answer, /received on Thursday/);
   assert.ok(onTime.answer.endsWith(SOONER), onTime.answer);
 });
@@ -198,9 +198,15 @@ test("neither arrived nor sent asks for the day", () => {
   assert.throws(() => closingDate({ closing: "Monday" }, TODAY), /missing.*Ask the visitor/i);
 });
 
-const OTHER = "No new three-day wait is needed for that change. The corrected form must reach you by closing, and you can ask to see it the business day before.";
-const UNKNOWN = "That depends on what changed. A new three-day wait is needed only if the APR became inaccurate (usually by more than 1/8 of a percentage point), the loan product changed, or a prepayment penalty was added. Which was it?";
-const WAIT = "That change starts a new three-day wait.";
+const OFF = "the APR became inaccurate (usually by more than 1/8 of a percentage point)";
+const FIRST = "The wait from the first Closing Disclosure still applies.";
+const OTHER = `No new three-day wait is needed, unless the change also means that ${OFF}. The corrected form must reach you by closing, and you can ask to see it the business day before. ${FIRST}`;
+const UNKNOWN = `That depends on what changed. A new three-day wait is needed only if ${OFF}, the loan product changed, or a prepayment penalty was added. ${FIRST} What changed?`;
+const WAITS = {
+  apr: `If ${OFF}, a new three-day wait starts.`,
+  product: "A changed loan product starts a new three-day wait.",
+  prepayment_penalty: "An added prepayment penalty starts a new three-day wait. Removing one does not.",
+};
 
 test("each changed value answers with and without a day", () => {
   for (const changed of ["other", "unknown"]) {
@@ -214,7 +220,7 @@ test("each changed value answers with and without a day", () => {
   assert.equal(closingDate({ changed: "other" }, QUIET).source, "12 CFR 1026.19(f)(2)(i)");
   assert.equal(closingDate({ changed: "unknown" }, QUIET).source, "12 CFR 1026.19(f)(2)(i) and (f)(2)(ii)");
 
-  for (const changed of ["apr", "product", "prepayment_penalty"]) {
+  for (const [changed, WAIT] of Object.entries(WAITS)) {
     const noDay = closingDate({ changed }, QUIET);
     assert.equal(noDay.answer, `${WAIT} Ask the visitor which day the corrected form came.`);
     assert.equal(noDay.source, "12 CFR 1026.19(f)(2)(ii)");
@@ -231,7 +237,7 @@ test("each changed value answers with and without a day", () => {
 
     const no = closingDate({ changed, arrived: "Thursday", closing: "Saturday" }, QUIET);
     assert.equal(no.in_time, false);
-    assert.match(no.answer, new RegExp(`^No\\. ${WAIT}`));
+    assert.ok(no.answer.startsWith(`No. ${WAIT}`), no.answer);
   }
 });
 
