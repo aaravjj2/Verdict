@@ -138,8 +138,8 @@ function record({ loan, evaluation, findings, tasks, proposals, audit, actorName
         <p class="panel__k">Financial state</p>
         <dl class="corr__figs">
           <div><dt>Required cure</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_minor))}</dd></div>
-          <div><dt>Shortfall</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_shortfall_minor ?? 0))}</dd></div>
-          <div><dt>Finance-charge understatement</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.finance_charge_understatement_minor ?? 0))}</dd></div>
+          <div><dt>Shortfall</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.trid_cure_shortfall_minor))}</dd></div>
+          <div><dt>Finance-charge understatement</dt><dd class="num">${esc(plainMoney(evaluation?.amounts?.finance_charge_understatement_minor))}</dd></div>
           <div><dt>APR disclosed / computed</dt><dd class="num num--sm">${evaluation?.apr?.original_pct ? `${esc(evaluation.apr.original_pct)}% / ${esc(evaluation.apr.computed_pct || "—")}%` : "—"}</dd></div>
         </dl>
       </section>
@@ -185,9 +185,12 @@ function wire() {
   const chosen = list?.querySelector(".is-selected");
   if (chosen) list.scrollTop = chosen.offsetTop - list.offsetTop - list.clientHeight / 2;
   document.querySelectorAll("[data-case]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", async () => {
+      const typed = document.querySelector('[data-search] [name="q"]')?.value ?? "";
       state.selected = button.dataset.case;
-      viewActivity(true);
+      await viewActivity(true);
+      const input = document.querySelector('[data-search] [name="q"]');
+      if (input) input.value = typed;
     });
   });
   document.querySelector("[data-verify]")?.addEventListener("click", async (event) => {
