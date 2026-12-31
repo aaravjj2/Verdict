@@ -84,7 +84,7 @@ export async function viewNewLoan(loanId) {
             ${inputRow("term", "Term (months)", active.term, "360 for thirty years.")}
             ${inputRow("closing", "Scheduled closing", active.closing, "YYYY-MM-DD.")}
           </div>
-          ${loan ? "" : `<div class="nl-submit"><button class="btn" type="submit" data-save-draft>Save terms only</button>
+          ${loan ? "" : `<div class="nl-submit"><button class="btn" type="button" data-save-draft>Save terms only</button>
             <span class="fine">Add the Loan Estimate later.</span></div>`}
         </section>
 
@@ -169,7 +169,8 @@ function wire(existing, active) {
       active.fees[index].amount = event.target.value.trim();
     });
   });
-  document.querySelector("[data-loan-form]")?.addEventListener("submit", async (event) => {
+  const form = document.querySelector("[data-loan-form]");
+  const onSubmit = async (event) => {
     event.preventDefault();
     if (submitting) return;
     const form = event.currentTarget;
@@ -253,14 +254,15 @@ function wire(existing, active) {
         ? await api.saveLoanEstimate(existing.loan_id, { expected_version: existing.version, loan_estimate: body.loan_estimate })
         : await api.createLoan(body);
       if (!existing) draft = freshDraft();
-      if (!form.isConnected) return;
       if (existing || termsOnly) {
         toast(existing ? "Loan Estimate saved on version " + loan.version : loan.external_ref + " created at version " + loan.version, "ok");
+        if (!form.isConnected) return;
         location.hash = "#/loans/" + encodeURIComponent(loan.loan_id) + "/documents";
         return;
       }
       const id = loan.loan_id || loan.id;
       toast(`${values.reference} created at version ${loan.version || 1}`, "ok");
+      if (!form.isConnected) return;
       sheet({
         title: "Case created on the server",
         body: `<p>${esc(values.reference)} is now at version ${esc(loan.version || 1)}. The Loan Estimate is the baseline.</p>
@@ -296,5 +298,9 @@ function wire(existing, active) {
     } finally {
       submitting = false;
     }
+  };
+  form?.addEventListener("submit", onSubmit);
+  document.querySelector("[data-save-draft]")?.addEventListener("click", (event) => {
+    onSubmit({ preventDefault() {}, currentTarget: form, submitter: event.currentTarget });
   });
 }

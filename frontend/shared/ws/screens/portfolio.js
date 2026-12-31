@@ -149,11 +149,22 @@ export async function viewPortfolio(filtersOpen) {
           page.items.push(...next.items);
           page.next_cursor = next.next_cursor;
           const held = document.activeElement === button;
+          const typed = {};
+          for (const name of ["q", "readiness", "action", "sort"]) {
+            const field = document.querySelector(`[data-filters] [name="${name}"]`);
+            if (field) typed[name] = field.value;
+          }
           render();
+          for (const [name, value] of Object.entries(typed)) {
+            const field = document.querySelector(`[data-filters] [name="${name}"]`);
+            if (field) field.value = value;
+          }
           announceCount();
           // The button is drawn again, or gone with the last page: then the first newly loaded case.
           if (held) (document.querySelector("[data-more]")
-            || document.querySelector(`#portfolio-results a[href="#/loans/${next.items[0]?.loan_id}/examine"]`))?.focus();
+            || document.querySelector(`#portfolio-results a[href="#/loans/${next.items[0]?.loan_id}/examine"]`)
+            || document.querySelector('#portfolio-results a[href*="/examine"]')
+            || document.querySelector("#portfolio-results a, #portfolio-results button"))?.focus();
         } catch (error) {
           release();
           button.insertAdjacentHTML("afterend", errorNotice(error));
