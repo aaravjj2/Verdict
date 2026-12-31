@@ -96,6 +96,7 @@ def test_a_refund_already_inside_the_credit_is_not_claimed_twice(statement):
 @pytest.mark.parametrize("final, statement", [
     ("$500", "Lender Credits include a credit for increase in Closing Costs above legal limit"),
     ("$100", "Includes $200 credit for increase in Closing Costs above legal limit"),  # more than the credit
+    ("$500", "Includes -$200 credit for increase in Closing Costs above legal limit"),
 ])
 def test_a_refund_statement_that_cannot_be_read_is_left_to_the_person(final, statement):
     assert with_credits(final, statement)[1]["cure_in_credit"] is None

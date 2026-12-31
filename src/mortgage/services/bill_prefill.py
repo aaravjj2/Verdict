@@ -119,8 +119,8 @@ def prefill(estimate: bytes, final: bytes, credits: dict | None = None) -> tuple
     if credits is not None:
         estimated, given = (said.get("/lender_credits_minor") for said in (le_said, cd_said))
         cure = cd_said.get("/cure_in_credit_minor", "")
-        # A refund larger than the credit it sits in was misread.
-        if cure and (given is None or float(cure) > float(given)):
+        # A refund below zero, or larger than the credit it sits in, was misread.
+        if cure and (given is None or not 0 <= float(cure) <= float(given)):
             cure = None
         credits.update(lender_credit_estimate=estimated, lender_credit_final=given, cure_in_credit=cure)
     return lines, all(fee["payer"] is not None for _, fee in cd)
