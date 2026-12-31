@@ -143,12 +143,13 @@ function placesOf(cases) {
     : `part of a check in ${caseRef} (${[...checks].join(", ")})`)).join("; ");
 }
 
-const ASKS = /\b(?:tell me|give me|send me|share|provide|let me know|could you|can you|i need|i'll need)\b/i;
-const EXAMPLE = /\((?:for example|for instance|e\.g\.|such as|like)[^()]*\)/gi;
+const ASKS = /\b(?:tell me|give me|send me|let me know|could you|can you|i(?:['’]ll)? need)\b/i;
+const CLAIMS = /\b(?:owed?|owes|refund|over|overcharged|excess|back)\b/i;
+const EXAMPLE = /\((?:for example|for instance|e\.g\.|such as|like)\b[^()]*\)/gi;
 
 /** The answer without a bracketed example of how to type amounts: "Tell me both amounts (for example, appraisal $500, now $650)". */
 function withoutExamples(answer) {
-  return String(answer || "").split(/\n+/).map((line) => line.replace(EXAMPLE, (example, at) => (ASKS.test(line.slice(0, at).split(/[.!?]\s/).at(-1)) ? " " : example))).join("\n");
+  return String(answer || "").split(/\n+/).map((line) => line.replace(EXAMPLE, (example, at) => (!CLAIMS.test(example) && ASKS.test(line.slice(0, at).split(/[.!?]\s/).at(-1)) ? " " : example))).join("\n");
 }
 
 /**

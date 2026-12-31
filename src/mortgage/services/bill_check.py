@@ -46,6 +46,9 @@ KINDS: dict[str, tuple[str, str, str, str]] = {
 # Commas only as thousands separators: "12,50" must not be read as 1250.
 _DOLLARS = re.compile(r"([0-9]{1,9}|[0-9]{1,3}(,[0-9]{3}){1,2})(\.[0-9]{1,2})?")
 
+_PREPAID_MI = re.compile(r"mortgage insurance(?: premium|.*\bmonths?\b)", re.I)
+_ESCROW = re.compile(r"(?<!non-)(?<!non )\b(?:escrow|impound|reserve)|per month", re.I)
+
 CAVEATS = (
     "The forms can round amounts to whole dollars. Ask for the unrounded figures and check again, especially for small differences.",
     "Use a revised estimate only for charges affected by an allowed change, such as a request you made or a rate lock. "
@@ -252,8 +255,8 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     ask_about = [r["name"] for r in rows if r["kind"] == "prepaid" and (r["final"] or 0) > 0 and not r["estimate"]]
     # 19(e)(3)(iii) exempts property insurance premiums and escrow deposits. It does not name mortgage insurance paid ahead,
     # and no comment settles it, so a rise is a question for the lender, not a refund.
-    premiums = [(r["name"], (r["final"] or 0) - (r["estimate"] or 0)) for r in rows
-                if r["kind"] == "prepaid" and "mortgage insurance premium" in r["name"].lower() and "escrow" not in r["name"].lower()]
+    premiums = [(r["name"], (r["final"] or 0) - r["estimate"]) for r in rows
+                if r["kind"] == "prepaid" and r["estimate"] and _PREPAID_MI.search(r["name"]) and not _ESCROW.search(r["name"])]
     result["caveats"][:0] = [f"{name} rose {dollars(rise)}. The rule lets property insurance premiums rise but does not name mortgage "
                              "insurance. Ask the lender why it rose and which limit it applied. It is not counted in any refund stated here."
                              for name, rise in premiums if rise > 0]

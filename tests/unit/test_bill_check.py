@@ -315,5 +315,9 @@ def test_a_rise_in_prepaid_mortgage_insurance_is_a_question_and_not_a_refund():
     assert out["owed_minor"] == 0
     assert out["caveats"][0].startswith("Mortgage Insurance Premium (2 months) rose $100.00.") and "Ask the lender" in out["caveats"][0]
     plain = check_bill([line("prepaid", "200", "200", "Mortgage Insurance Premium"), line("prepaid", "200", "300", "Homeowner's Insurance Premium"),
-                        line("prepaid", "200", "300", "Mortgage insurance premium, escrow")])
+                        line("prepaid", "200", "300", "Mortgage insurance premium, escrow"),
+                        line("prepaid", "200", "300", "Mortgage Insurance Premium (impound)"), line("prepaid", "", "300", "Mortgage Insurance Premium"),
+                        line("prepaid", "200", "300", "Mortgage Insurance $50 per month for 2 months")])
+    for name in ("Mortgage Insurance (2 months)", "Mortgage Insurance Premium (non-escrow)"):
+        assert "Ask the lender" in check_bill([line("prepaid", "200", "300", name)])["caveats"][0]
     assert len(plain["caveats"]) == len(out["caveats"]) - 1

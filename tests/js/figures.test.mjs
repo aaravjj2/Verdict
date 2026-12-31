@@ -669,5 +669,8 @@ test("a bracketed example of how to type amounts is not a claim, and any other a
   const missing = (text) => checkFigures(text, new Map()).missing;
   assert.deepEqual(missing('Tell me the fee names and the amounts you have (for example, "appraisal $500 estimated, $650 final"), and I\'ll check.'), []);
   assert.deepEqual(missing("You are owed money (for example, $500 for the appraisal)."), ["usd:50000"]);
+  for (const text of ["The lender must provide a refund (for example, $500 for the appraisal).", "Tell me the fee name (likely $500 overcharged).", "Tell me more (for example, you are owed $500)."]) {
+    assert.deepEqual(missing(text), ["usd:50000"], text);
+  }
   assert.deepEqual(missing("Tell me the amounts (for example, $500). You are owed $650."), ["usd:65000"]);
 });
