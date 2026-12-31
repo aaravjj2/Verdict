@@ -113,7 +113,7 @@ function nearestYear(month, day, today) {
 
 const RELATIVE = Object.freeze({ yesterday: -1, today: 0, tonight: 0, tomorrow: 1 });
 
-function parseDate(text, today) {
+function parseDate(text, today, near) {
   const plain = String(text || "").trim().replace(/[,.]+$/, "");
   if (Object.hasOwn(RELATIVE, plain.toLowerCase())) return utcMidnight(today) + RELATIVE[plain.toLowerCase()] * DAY_MS;
   // "Thursday, December 31": the date decides.
@@ -161,10 +161,10 @@ function parseDate(text, today) {
     if (ms == null) ask(`That date is not a real day. Ask the visitor for a real date, such as December 31 or 12/31.`);
     return ms;
   }
-  return nearestYear(month, day, today);
+  return nearestYear(month, day, near);
 }
 
-function parseWhen(text, today, role) {
+function parseWhen(text, today, role, near = today) {
   const said = String(text ?? "").trim();
   if (!said) {
     ask(role === "arrived"
@@ -172,7 +172,7 @@ function parseWhen(text, today, role) {
       : "The closing day is missing. Ask the visitor which weekday or date they plan to close.");
   }
   const weekday = parseWeekday(said);
-  const date = weekday == null ? parseDate(said, today) : null;
+  const date = weekday == null ? parseDate(said, today, near) : null;
   if (weekday != null) return { kind: "weekday", weekday };
   if (date != null) return { kind: "date", ms: date };
   ask(role === "arrived"
@@ -197,23 +197,27 @@ function thirdBusinessDayAfter(receiptMs) {
   return { ms: cursor, holidays };
 }
 
-/** Weekdays alone cannot show whether a holiday counts, so one that is near today is named. */
-function holidayNear(today) {
-  for (let ms = utcMidnight(today) - 3 * DAY_MS, end = ms + 13 * DAY_MS; ms <= end; ms += DAY_MS) {
-    if (holidayName(ms) && parts(ms).weekday !== 0) return ` ${holidayName(ms)} is ${formatDate(ms)}: if it falls in between, it does not count, so tell me the dates to be sure.`;
-  }
-  return "";
-}
+const doNotCount = (names) => `${listNames(names)} ${names.length === 1 ? "does" : "do"} not count`;
 
+/** Weekdays hide holidays, so every such arrival within a week of today is counted by date, and one that differs is named. */
 function weekdayAnswer(arrived, closing, today) {
   const earliest = WEEKDAY_EARLIEST[arrived];
-  const came = WEEKDAYS[arrived];
-  const closeOn = WEEKDAYS[earliest];
-  const sentence = `A Closing Disclosure that came on ${came} allows closing on ${closeOn} at the earliest, or a day later if a federal holiday falls in between.${holidayNear(today)}`;
-  const result = { earliest_closing: closeOn, source: SOURCE };
-  if (closing == null) return { ...result, answer: sentence };
-  const in_time = closing === arrived || ((closing - arrived + 7) % 7) >= ((earliest - arrived + 7) % 7);
-  return { ...result, answer: `${in_time ? "Yes" : "No"}. ${sentence}`, in_time };
+  const gap = closing == null ? null : (closing - arrived + 7) % 7 || 7;
+  const result = { earliest_closing: WEEKDAYS[earliest], source: SOURCE };
+  const usual = `A Closing Disclosure that came on ${WEEKDAYS[arrived]} allows closing on ${WEEKDAYS[earliest]} at the earliest, or later if a federal holiday falls in between.`;
+  const in_time = gap == null ? undefined : gap >= ((earliest - arrived + 7) % 7);
+  let special = "";
+  let changes = false;
+  for (let ms = utcMidnight(today) - 7 * DAY_MS, end = ms + 14 * DAY_MS; ms <= end; ms += DAY_MS) {
+    if (parts(ms).weekday !== arrived) continue;
+    const exact = thirdBusinessDayAfter(ms);
+    if (parts(exact.ms).weekday === earliest) continue;
+    special += ` If it came on ${formatDate(ms)}, the earliest is ${formatDate(exact.ms)}, because ${doNotCount(exact.holidays)}.`;
+    changes ||= in_time && ms + gap * DAY_MS < exact.ms;
+  }
+  if (gap == null) return { ...result, answer: usual + special };
+  if (changes) return { ...result, answer: `That depends on the dates. ${usual}${special}` };
+  return { ...result, answer: `${in_time ? "Yes" : "No"}. ${usual}${special}`, in_time };
 }
 
 function dateAnswer(arrivedMs, closingMs) {
@@ -221,10 +225,7 @@ function dateAnswer(arrivedMs, closingMs) {
   const came = formatDate(arrivedMs);
   const earliest = formatDate(earliestMs);
   let sentence = `A Closing Disclosure that came on ${came} allows closing on ${earliest} at the earliest.`;
-  if (holidays.length) {
-    const verb = holidays.length === 1 ? "does" : "do";
-    sentence += ` ${listNames(holidays)} ${verb} not count.`;
-  }
+  if (holidays.length) sentence += ` ${doNotCount(holidays)}.`;
   const result = { earliest_closing: earliest, source: SOURCE };
   if (closingMs == null) return { ...result, answer: sentence };
   if (closingMs < arrivedMs) {
@@ -250,7 +251,7 @@ function localToday() {
 export function closingDate({ arrived, closing } = {}, today = localToday()) {
   const came = parseWhen(arrived, today, "arrived");
   const hasClosing = closing != null && String(closing).trim() !== "";
-  const close = hasClosing ? parseWhen(closing, today, "closing") : null;
+  const close = hasClosing ? parseWhen(closing, today, "closing", came.kind === "date" ? new Date(came.ms) : today) : null;
   if (came.kind === "weekday" && close?.kind !== "date") return weekdayAnswer(came.weekday, close ? close.weekday : null, today);
   // One weekday and one date: the nearest such weekday before closing, or after arrival. The answer states both dates.
   if (came.kind === "weekday") came.ms = close.ms - ((parts(close.ms).weekday - came.weekday + 7) % 7 || 7) * DAY_MS;

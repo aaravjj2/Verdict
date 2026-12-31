@@ -65,7 +65,7 @@ test("resolved network defines only the public desk and its read-only website to
     "closing_desk", "controls_reviewer", "evidence_reviewer",
     "website_explain_tolerance_findings", "website_get_audit_summary", "website_get_case_status",
     "website_get_review_authorization_status", "website_list_evidence_findings",
-    "website_list_outstanding_evidence_requirements", "website_check_closing_bill",
+    "website_list_outstanding_evidence_requirements", "website_check_closing_bill", "website_check_closing_date",
   ].sort());
   for (const name of EXPECTED_CAPABILITIES) {
     assert.ok(byName.has(`website_${name}`), `missing toolbox agent website_${name}`);

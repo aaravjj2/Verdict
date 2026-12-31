@@ -25,24 +25,24 @@ test("every arrival weekday uses the three-business-day table", () => {
     assert.equal(open.source, SOURCE);
     assert.equal("in_time" in open, false);
     assert.equal(open.answer,
-      `A Closing Disclosure that came on ${arrived} allows closing on ${earliest} at the earliest, or a day later if a federal holiday falls in between.`);
+      `A Closing Disclosure that came on ${arrived} allows closing on ${earliest} at the earliest, or later if a federal holiday falls in between.`);
 
     const late = closingDate({ arrived, closing: arrived === "Thursday" ? "Saturday" : "Monday" }, QUIET);
     if (arrived === "Thursday") {
       assert.equal(late.in_time, false);
       assert.equal(late.answer,
-        "No. A Closing Disclosure that came on Thursday allows closing on Monday at the earliest, or a day later if a federal holiday falls in between.");
+        "No. A Closing Disclosure that came on Thursday allows closing on Monday at the earliest, or later if a federal holiday falls in between.");
     }
 
     const onTime = closingDate({ arrived, closing: earliest }, QUIET);
     assert.equal(onTime.in_time, true, arrived);
     assert.equal(onTime.answer,
-      `Yes. A Closing Disclosure that came on ${arrived} allows closing on ${earliest} at the earliest, or a day later if a federal holiday falls in between.`);
+      `Yes. A Closing Disclosure that came on ${arrived} allows closing on ${earliest} at the earliest, or later if a federal holiday falls in between.`);
   }
 
   assert.equal(closingDate({ arrived: "thu" }, QUIET).earliest_closing, "Monday");
   assert.equal(closingDate({ arrived: "Tuesday", closing: "Friday" }, QUIET).answer,
-    "Yes. A Closing Disclosure that came on Tuesday allows closing on Friday at the earliest, or a day later if a federal holiday falls in between.");
+    "Yes. A Closing Disclosure that came on Tuesday allows closing on Friday at the earliest, or later if a federal holiday falls in between.");
 });
 
 test("a Thursday 31 December 2026 disclosure cannot close before Tuesday 5 January because New Year's Day does not count", () => {
@@ -111,11 +111,24 @@ test("one weekday with one date is worked out, and both dates are stated", () =>
   assert.match(after.answer, /^No, closing on Saturday, January 2, 2027 is too soon/);
 });
 
-test("weekdays name a holiday that is near, because it can change the answer", () => {
-  const { answer } = closingDate({ arrived: "Thursday", closing: "Monday" }, TODAY);
-  assert.match(answer, /New Year's Day is Friday, January 1, 2027: if it falls in between/);
-  assert.doesNotMatch(answer, /Christmas/);
-  assert.match(closingDate({ arrived: "Friday" }, new Date("2027-01-13T12:00:00Z")).answer, /Martin Luther King Jr\. Day is Monday, January 18, 2027/);
+test("weekdays near a holiday name the date that changes the answer, and never say a plain yes", () => {
+  for (const [arrived, closing, exact] of [["Wednesday", "Saturday", "Wednesday, December 30, 2026, the earliest is Monday, January 4, 2027"],
+    ["Thursday", "Monday", "Thursday, December 31, 2026, the earliest is Tuesday, January 5, 2027"]]) {
+    for (const now of [TODAY, new Date("2026-12-28T15:00:00Z")]) {
+      const result = closingDate({ arrived, closing }, now);
+      assert.match(result.answer, /^That depends on the dates\./);
+      assert.ok(result.answer.includes(exact), result.answer);
+      assert.equal("in_time" in result, false);
+    }
+  }
+  assert.match(closingDate({ arrived: "Thursday", closing: "Saturday" }, TODAY).answer, /^No\./);
+  assert.match(closingDate({ arrived: "Thursday", closing: "Wednesday" }, TODAY).answer, /^Yes\./, "late enough even with the holiday");
+  assert.match(closingDate({ arrived: "Friday" }, new Date("2027-01-13T12:00:00Z")).answer, /the earliest is Wednesday, January 20, 2027, because Martin Luther King Jr\. Day does not count/);
+});
+
+test("a closing date with no year follows the arrival date", () => {
+  assert.equal(closingDate({ arrived: "June 30", closing: "July 6" }, TODAY).in_time, true);
+  assert.equal(closingDate({ arrived: "December 31", closing: "January 2" }, new Date("2026-07-02T12:00:00Z")).in_time, false);
 });
 
 test("today, a weekday beside a date and a two-digit year are read", () => {
