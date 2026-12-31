@@ -219,6 +219,23 @@ def _audit_details(env, event_type):
     return [e["details"] for e in items if e["event_type"] == event_type]
 
 
+def test_a_changed_value_is_never_left_confirmed_and_an_empty_review_is_refused(env):
+    artifact_id, fields = _fields(env)
+    field = next(f for f in fields if f["source_region"]["json_pointer"] == "/closing_disclosure/fees/2/amount_minor")
+    url = f"/v1/artifacts/{artifact_id}/fields/{field['field_id']}"
+
+    def review(body):
+        response = env.client.patch(url, headers=CLOSER, json=body)
+        now = env.client.get(f"/v1/artifacts/{artifact_id}/evidence", headers=CLOSER).json()["fields"]
+        return response.status_code, next(f["review_status"] for f in now if f["field_id"] == field["field_id"])
+    assert review({"review_status": "confirmed"}) == (200, "confirmed")
+    assert review({"normalized_value": field["normalized_value"]}) == (200, "confirmed")
+    assert review({"normalized_value": field["normalized_value"] + 1}) == (200, "corrected")
+    recorded = len(_audit_details(env, "artifact.field_confirmed"))
+    assert review({}) == (422, "corrected")
+    assert len(_audit_details(env, "artifact.field_confirmed")) == recorded
+
+
 def test_field_correction_audit_traces_old_and_new_values(env):
     artifact_id, fields = _fields(env)
     field = next(f for f in fields if f["source_region"]["json_pointer"] == "/closing_disclosure/fees/2/amount_minor")

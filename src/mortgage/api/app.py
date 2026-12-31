@@ -559,6 +559,11 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                     updates["extraction_status"] = ExtractionStatus(body["extraction_status"]).value
                 except (TypeError, ValueError) as error:
                     raise Invalid("Invalid extraction status") from error
+            if not updates:
+                raise Invalid("Send a review_status or a normalized_value")
+            if "review_status" not in updates and "normalized_value_json" in updates \
+                    and dumps(loads(row["normalized_value_json"])) != updates["normalized_value_json"]:
+                updates["review_status"] = "corrected"  # an earlier confirmation was of the old value
             changes: dict[str, Any] = {}
             for key, new in updates.items():
                 old = row[key]
@@ -566,10 +571,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
                     old, new = loads(old), loads(new)
                 if (type(old), old) != (type(new), new):
                     changes[key] = {"old": _audited(old), "new": _audited(new)}
-            if updates:
-                sets = ", ".join(f"{k} = :{k}" for k in updates)
-                params = {**updates, "t": c.tenant_id, "f": field_id, "a": artifact_id}
-                execute(conn, f"UPDATE field_evidence SET {sets} WHERE tenant_id = :t AND field_id = :f AND artifact_id = :a", **params)
+            sets = ", ".join(f"{k} = :{k}" for k in updates)
+            params = {**updates, "t": c.tenant_id, "f": field_id, "a": artifact_id}
+            execute(conn, f"UPDATE field_evidence SET {sets} WHERE tenant_id = :t AND field_id = :f AND artifact_id = :a", **params)
             env = audit.append(conn, c.db, tenant_id=c.tenant_id, loan_id=art["loan_id"], event_type="artifact.field_confirmed",
                                actor_ref=c.principal.ref(), correlation_id=c.correlation_id,
                                input_hashes=[art["sha256"]], details={"artifact_id": artifact_id, "field_id": field_id, "updates": list(updates),
