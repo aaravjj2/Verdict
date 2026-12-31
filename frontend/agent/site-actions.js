@@ -61,6 +61,35 @@ export function withoutGuessedDate(args) {
   return rest;
 }
 
+// Either guess can be wrong by the whole fee increase: a company the visitor found has no limit, a listed one has.
+const WHO_CHOSE = /\b(?:own|chose|chosen|choose|picked|found|selected|shop|shopped|hired|myself|ourselves|list)\b/i;
+let askedAfter = null;
+
+/**
+ * Refuse a check in which the model guessed who chose a company, so that it asks.
+ * shortcut: any reply after the question is taken as the answer; go per fee if visitors ask about several.
+ */
+export function askWhoChose(args) {
+  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed");
+  if (!guessed || typeof document === "undefined") return;
+  const said = visitorSaid();
+  if (WHO_CHOSE.test(said) || (askedAfter !== null && said !== askedAfter)) return;
+  askedAfter = said;
+  throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
+    + `did the company for "${guessed.name || "this fee"}" come from the lender's list, or did you find it yourself?`);
+}
+
+/** Add why a fee from the visitor's own company is within the rules: a model once put it down to the 10% group. */
+export function withNoLimitReason(result, args) {
+  const own = (Array.isArray(args?.lines) ? args.lines : []).filter((line) => line?.kind === "own_choice");
+  if (!own.length || !Array.isArray(result?.reasons)) return result;
+  const amount = (value) => Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
+  return { ...result, reasons: [...result.reasons, ...own.map((line) => {
+    const rise = Math.round((amount(line.final) - amount(line.estimate)) * 100);
+    return `${line.name || "This fee"}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
+  })] };
+}
+
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
 export function withDollars(value) {
   if (Array.isArray(value)) return value.map(withDollars);
@@ -150,9 +179,13 @@ export class SiteActions {
         effect: "read",
         inputSchema: cap.input_schema,
         timeoutMs: 20000,
-        execute: async (args) => withDollars(cap.method === "POST"
-          ? await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args))
-          : await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)),
+        execute: async (args) => {
+          if (cap.method !== "POST") {
+            return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
+          }
+          askWhoChose(args);
+          return withDollars(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args));
+        },
       });
     }
   }

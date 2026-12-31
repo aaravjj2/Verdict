@@ -58,7 +58,7 @@ const grouped = (text) => String(text || "").replace(/(?<![\d.,])\d{1,3}(?:[\u00
 export function figuresIn(text) {
   const found = new Set();
   // "12 CFR 1026.19(e)" is the rule, not $1,026.19.
-  let rest = grouped(text).replace(/(?<![\d$.,]|\$\s|USD\s)\b10(?:24|26)\.\d{1,3}\b(?!,?\d|\s*(?:USD|dollars))/gi, " ");
+  let rest = grouped(text).replace(/(?:\bCFR|§|\bsections?|\bRegulation Z,?)\s*(?:§\s*)?10(?:24|26)\.\d{1,3}\b|\b10(?:24|26)\.\d{1,3}(?=\([a-z]\))/gi, " ");
   for (const [pattern, toFigure] of PATTERNS) {
     rest = rest.replace(pattern, (_all, ...groups) => {
       const figure = toFigure(...groups);

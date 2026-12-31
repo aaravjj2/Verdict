@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { namesDate, SiteActions, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, namesDate, SiteActions, withNoLimitReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -52,6 +52,27 @@ test("a closing date is kept only when the visitor named that day and month", ()
   assert.deepEqual(withoutGuessedDate(args), { lines: LINES });
   stubMessages(["We closed on January 1."]);
   assert.equal(withoutGuessedDate(args).closing_date, "2023-01-01");
+});
+
+test("a guess about who chose the company is refused until the visitor has answered", () => {
+  const line = (kind) => ({ lines: [{ name: "Title fee", kind, estimate: "800", final: "1200" }] });
+  stubMessages(["My title fee was $800 and is now $1,200."]);
+  assert.throws(() => askWhoChose(line("own_choice")), /Title fee.*lender's list/);
+  assert.throws(() => askWhoChose(line("listed")), /Nothing was checked/, "the other guess, same turn");
+  askWhoChose(line("no_shop"));
+  stubMessages(["My title fee was $800 and is now $1,200.", "no"]);
+  askWhoChose(line("own_choice"));
+  stubMessages(["I found the title company myself. It went from $800 to $1,200."]);
+  askWhoChose(line("own_choice"));
+});
+
+test("a fee from the visitor's own company comes with the reason it has no limit", () => {
+  const line = { name: "Title fee", kind: "own_choice", estimate: "$800", final: "1,200.00" };
+  assert.deepEqual(withNoLimitReason({ reasons: ["First."] }, { lines: [line, LINES[0]] }).reasons,
+    ["First.", "Title fee rose $400.00. It has no limit, because the visitor found this company themselves. It is not in the 10% group."]);
+  assert.match(withNoLimitReason({ reasons: [] }, { lines: [{ ...line, estimate: undefined }] }).reasons[0], /^Title fee has no limit/);
+  const same = { reasons: [] };
+  assert.equal(withNoLimitReason(same, { lines: LINES }), same);
 });
 
 test("dropping a guessed date does not throw when there is no document", async () => {

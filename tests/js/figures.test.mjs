@@ -46,6 +46,7 @@ test("the ways to write an amount give one figure", () => {
   assert.deepEqual(figuresIn("61 500 minor units"), ["usd:500"]);
   assert.deepEqual(figuresIn("100.00\u00A0500.00 and 2026\u00A0500.00"), ["usd:10000", "usd:50000"]);
   assert.deepEqual(figuresIn("12 CFR 1026.19, 1026.19(e)(3) and § 1026.38"), []);
+  assert.deepEqual(figuresIn("€1026.19 and 1024.50"), ["eur:102619", "usd:102450"]);
   assert.deepEqual(figuresIn("$1026.19 or $1,026.19 or 1026.19 dollars"), ["usd:102619"]);
   assert.deepEqual(figuresIn("It is 7.1288 percent, or 7.1288%"), ["pct:7.1288"]);
   assert.equal(figureText("usd:111000"), "$1,110.00");
