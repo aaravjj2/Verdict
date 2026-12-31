@@ -174,7 +174,7 @@ def test_bad_credits_and_unrepresentable_deadlines_are_refused():
     with pytest.raises(Invalid):
         check_bill([dict(row, lender_paid="100")], cure_in_credit="1")
     with pytest.raises(Invalid):
-        check_bill([row], credit_final="100", cure_in_credit="-20")
+        check_bill([row], credit_final="100", cure_in_credit="(-20)")
     with pytest.raises(Invalid):
         check_bill([row], closing_date=date.max)
 
@@ -230,3 +230,31 @@ def test_a_deadline_is_past_only_the_day_after_it(after, passed, final):
     assert ("Those 60 days ended on March 1, 2024. Please tell me what happened." in out["letter"]) is passed
     assert ("(by March 1, 2024)" in out["letter"]) is not passed
     assert out.get("could_be_rounding", False) is (final == "30.40")
+
+
+@pytest.mark.parametrize("text", ["-$250", "($250.00)", "\u2212$250"])
+def test_refunds_accept_credit_notation_but_fee_amounts_do_not(text):
+    rows = [line("lender", "100", "500")]
+    expected = check_bill(rows, credit_final="500", cure_in_credit="250", already_refunded="250")
+    assert check_bill(rows, credit_final="500", cure_in_credit=text, already_refunded="250") == expected
+    assert check_bill(rows, credit_final="500", cure_in_credit="250", already_refunded=text) == expected
+    with pytest.raises(Invalid):
+        check_bill([line("lender", "-$5", "100")])
+
+
+def test_omitted_prepaid_fees_are_flagged_to_ask_about_without_changing_owed():
+    rows = [
+        line("prepaid", None, "1200", "Homeowner's insurance"),
+        line("prepaid", "0", "300", "Prepaid interest"),
+        line("prepaid", "500", "600", "Estimated prepaid"),
+        line("prepaid", "", "0", "Zero final prepaid"),
+        line("lender", "", "100", "New lender fee"),
+        line("optional", "", "50", "Optional fee"),
+    ]
+    base = check_bill([line("lender", "", "100", "New lender fee")])
+    out = check_bill(rows)
+    assert out["ask_about"] == ["Homeowner's insurance", "Prepaid interest"]
+    for key in ("owed", "owed_minor", "answer", "reasons", "letter"):
+        assert out[key] == base[key]
+    clean = check_bill([line("prepaid", "500", "600", "Homeowner's insurance")])
+    assert "ask_about" not in clean

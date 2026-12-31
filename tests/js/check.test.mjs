@@ -4,7 +4,10 @@ import test from "node:test";
 
 const node = (tag) => ({
   tag, children: [], dataset: {}, value: "", files: [], isConnected: true,
-  append(...nodes) { this.adopt(nodes.filter((n) => typeof n !== "string")); },
+  append(...nodes) {
+    if (nodes.length && nodes.every((n) => typeof n === "string")) this.textContent = nodes.join("");
+    this.adopt(nodes.filter((n) => typeof n !== "string"));
+  },
   replaceChildren(...nodes) { this.children = []; this.adopt(nodes); },
   adopt(nodes) { for (const n of nodes) { n.detach(); n.parent = this; this.children.push(n); } },
   detach() { if (this.parent) this.parent.children = this.parent.children.filter((n) => n !== this); },
@@ -210,6 +213,18 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   assert.equal(ui.deadline.textContent, "");
   assert.equal(ui.remind.hidden, true);
   delete out.could_be_rounding;
+  out.caveats = ["Existing caveat."];
+  out.ask_about = ["Homeowner's insurance", "Prepaid interest"];
+  ui.bill.requestSubmit();
+  await ui.bill.pending;
+  assert.deepEqual(ui.caveats.children.map((li) => li.textContent), [
+    "No estimate is entered for Homeowner's insurance, Prepaid interest. If your Loan Estimate shows none either, ask your lender why: a cost it required and knew about should have been there.",
+    "Existing caveat.",
+  ]);
+  delete out.ask_about;
+  ui.bill.requestSubmit();
+  await ui.bill.pending;
+  assert.deepEqual(ui.caveats.children.map((li) => li.textContent), ["Existing caveat."]);
 
   // The four details fill the letter here and nowhere else.
   const type = (id, value) => { ui[id].value = value; ui[id].input({ target: ui[id] }); };
@@ -239,7 +254,7 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   ui.bill.input({ target: fee });
   ui.example.click();
   assert.equal(confirm.mock.callCount(), 1);
-  assert.equal(fetch.mock.callCount(), 5);
+  assert.equal(fetch.mock.callCount(), 7);
   assert.equal(ui.rows.querySelector('[data-field="final"]').value, "123.45");
   ui.bill.requestSubmit();
   fee.value = "222";

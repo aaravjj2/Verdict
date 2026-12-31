@@ -61,7 +61,7 @@ Or save the body above as `bill.json` and run:
 curl -H "Content-Type: application/json" -d @bill.json https://verdict-closing-1096516352309.us-east4.run.app/v1/public/bill-check
 ```
 
-The reply has `answer`, `reasons`, `owed_minor` (US cents), `letter` (or null), `sources` and `caveats`. Two more appear only when true: `could_be_rounding` (the amount is small enough to be rounding on the Loan Estimate) and `refund_deadline_passed`.
+The reply has `answer`, `reasons`, `owed_minor` (US cents), `letter` (or null), `sources` and `caveats`. Three more appear only when they apply: `could_be_rounding` (the amount is small enough to be rounding on the Loan Estimate), `refund_deadline_passed`, and `ask_about` (names of prepaid costs with a final amount but no estimate; a question for the lender, not part of the amount owed).
 
 A whole page that does this is in [examples/check-a-fee.html](examples/check-a-fee.html). Save it and open it.
 
