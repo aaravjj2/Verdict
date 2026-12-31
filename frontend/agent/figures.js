@@ -50,10 +50,13 @@ const PATTERNS = [
   [/(?<![A-Za-z\d.,])((?:\d{3,}|\d{1,3}(?:,\d{3})+)\.\d{2})(?![\d]|\.\d|\s?(?:%|per ?cent\b|percentage points?\b|pp\b))/gi, (n) => cents(number(n) * 100)],
 ];
 
+/** U+00A0, U+2009 and U+202F between digits, when exactly three digits follow, are thousands separators. */
+const grouped = (text) => String(text || "").replace(/(\d)[\u00A0\u2009\u202F](?=\d{3}(?!\d))/g, "$1,");
+
 /** The distinct figures in a text, as "usd:<cents>", "eur:<cents>", "gbp:<cents>" and "pct:<rate>". */
 export function figuresIn(text) {
   const found = new Set();
-  let rest = String(text || "");
+  let rest = grouped(text);
   for (const [pattern, toFigure] of PATTERNS) {
     rest = rest.replace(pattern, (_all, ...groups) => {
       const figure = toFigure(...groups);
@@ -421,6 +424,32 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   return box;
 }
 
+/** Labels from the catalog schema (x-labels next to enum), not a copy of the kind names. */
+function kindLabels(schema) {
+  const kind = schema?.properties?.lines?.items?.properties?.kind;
+  const keys = Array.isArray(kind?.enum) ? kind.enum : [];
+  const labels = Array.isArray(kind?.["x-labels"]) ? kind["x-labels"] : [];
+  return Object.fromEntries(keys.map((key, i) => [key, labels[i] || key]));
+}
+
+/** How the check sorted the typed fees. Fee names come from a model, so they go in as text. */
+export function sortNote(lines, schema) {
+  const labels = kindLabels(schema);
+  const sorted = (Array.isArray(lines) ? lines : []).map((fee) => {
+    const name = String(fee?.name || "").trim() || "Fee";
+    const label = labels[fee?.kind] || String(fee?.kind || "");
+    return `${name}: ${label}`;
+  }).join(". ");
+  const box = element("div", "figure-check");
+  box.setAttribute("role", "status");
+  const text = element("p", "", `How the check sorted your fees: ${sorted}. If one is wrong, say so in the chat, or set it yourself on the `);
+  const link = element("a", "", "bill check page");
+  link.href = "../check/";
+  text.append(link, ". A revised estimate the lender was allowed to send can change the result.");
+  box.append(text);
+  return box;
+}
+
 /**
  * Put the check under every answer in the chat.
  *
@@ -434,6 +463,7 @@ export function watchFigures(engine, pageOrigin, messages) {
   let lastCase = "";
   const contacted = new Set();
   let answered = null;
+  let sorted = null;
 
   if (typeof engine.onConsent === "function") {
     const ask = engine.onConsent.bind(engine);
@@ -456,6 +486,10 @@ export function watchFigures(engine, pageOrigin, messages) {
           if (hasApprovedDecision(receipt.result)) approvedCases.set(caseRef, true);
           else if (!approvedCases.has(caseRef)) approvedCases.set(caseRef, false);
         }
+        const args = plan[i]?.args;
+        if (plan[i]?.entry?.name === "check_closing_bill" && Array.isArray(args?.lines) && args.lines.length) {
+          sorted = { lines: args.lines, schema: plan[i].entry.inputSchema };
+        }
       }
     });
     return receipts;
@@ -466,11 +500,13 @@ export function watchFigures(engine, pageOrigin, messages) {
     approvedCases.clear();
     lastCase = "";
     contacted.clear();
+    sorted = null;
     return reset();
   };
   const runTurn = engine.runTurn.bind(engine);
   engine.runTurn = async (...args) => {
     answered = null;
+    sorted = null; // a stopped turn must not leave its fees for the next answer
     return (answered = await runTurn(...args));
   };
 
@@ -486,10 +522,16 @@ export function watchFigures(engine, pageOrigin, messages) {
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
         deniesContact(answer, contacted));
-      if (line) {
-        bubble.after(line);
-        messages.scrollTop = messages.scrollHeight;
+      const fees = sorted;
+      sorted = null;
+      let placed = bubble;
+      if (fees) {
+        const sort = sortNote(fees.lines, fees.schema);
+        placed.after(sort);
+        placed = sort;
       }
+      if (line) placed.after(line);
+      if (fees || line) messages.scrollTop = messages.scrollHeight;
     }
   }).observe(messages, { childList: true });
 }

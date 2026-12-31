@@ -31,6 +31,37 @@ function apiRoot() {
   return typeof location !== "undefined" && /^https?:$/.test(location.protocol || "") ? location.origin : "";
 }
 
+const MONTH = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
+const MAY_DATE = /\bmay\b(?:\s*,)?\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?\bmay\b/i;
+const SLASH_DATE = /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/;
+const YEAR = /\b(?:19|20)\d{2}\b/;
+const DOLLARS = /\$\s*\d[\d,]*(?:\.\d+)?/g;
+
+/** Whether text could name a date: a year that is not a dollar amount, a month word, or 12/17. */
+export function couldBeDate(text) {
+  const said = String(text || "");
+  if (MONTH.test(said) || MAY_DATE.test(said) || SLASH_DATE.test(said)) return true;
+  return YEAR.test(said.replace(DOLLARS, " "));
+}
+
+/** The visitor's own messages in this chat. Empty when there is no document (tests stub fetch). */
+function visitorSaid() {
+  try {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return "";
+    return [...document.querySelectorAll("#ns-msgs .ns-msg.user")].map((node) => node.textContent || "").join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/** Drop a closing_date the visitor never gave. */
+export function withoutGuessedDate(args) {
+  if (!args || typeof args !== "object" || !args.closing_date) return args;
+  if (couldBeDate(visitorSaid())) return args;
+  const { closing_date: _dropped, ...rest } = args;
+  return rest;
+}
+
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
 export function withDollars(value) {
   if (Array.isArray(value)) return value.map(withDollars);
@@ -121,7 +152,7 @@ export class SiteActions {
         inputSchema: cap.input_schema,
         timeoutMs: 20000,
         execute: async (args) => withDollars(cap.method === "POST"
-          ? await SiteActions.request("/v1/public/bill-check", args)
+          ? await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args))
           : await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)),
       });
     }

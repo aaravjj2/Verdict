@@ -39,6 +39,11 @@ test("the ways to write an amount give one figure", () => {
   for (const text of ["$1,110.00", "$1110", "US$1,110", "USD 1110", "1,110 dollars", "111000 cents", "111,000 minor units", "1,110.00", "$1.11k", "trid_cure_minor: 111000"]) {
     assert.deepEqual(figuresIn(text), ["usd:111000"], text);
   }
+  for (const space of ["\u00A0", "\u2009", "\u202F"]) {
+    assert.deepEqual(figuresIn(`61${space}500 minor units`), ["usd:61500"], JSON.stringify(space));
+    assert.deepEqual(figuresIn(`49${space}500 minor units`), ["usd:49500"], JSON.stringify(space));
+  }
+  assert.deepEqual(figuresIn("61 500 minor units"), ["usd:500"]);
   assert.deepEqual(figuresIn("It is 7.1288 percent, or 7.1288%"), ["pct:7.1288"]);
   assert.equal(figureText("usd:111000"), "$1,110.00");
 });

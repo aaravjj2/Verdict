@@ -292,8 +292,9 @@ def _input_schema(case_refs: list[str]) -> dict[str, Any]:
 class BillLine(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field("", max_length=80, description="The fee's name as printed.")
-    kind: str = Field(max_length=20, description="What kind of fee it is. " + " ".join(
-        f"{key}: {title} ({detail})." for key, (_, _, title, detail) in bill_check.KINDS.items()),
+    kind: str = Field(max_length=20, description="What kind of fee it is. A title, settlement or other company taken from "
+        "the lender's written list is listed, not lender, affiliate or no_shop. If the kind is unclear, ask; do not guess. "
+        + " ".join(f"{key}: {title} ({detail})." for key, (_, _, title, detail) in bill_check.KINDS.items()),
         json_schema_extra={"enum": list(bill_check.KINDS),
                                            "x-labels": [title for _, _, title, _ in bill_check.KINDS.values()],
                                            "x-details": [detail for *_, detail in bill_check.KINDS.values()]})
@@ -312,7 +313,8 @@ class BillRequest(BaseModel):
     lender_credit_final: str = Field("", max_length=24, description="Full Lender Credits line from Closing Disclosure Section J, including any cure. Do not add lender_paid here.")
     cure_in_credit: str = Field("", max_length=24, description="Only the part of Section J explicitly credited for costs above the legal limit, as a positive amount.")
     already_refunded: str = Field("", max_length=24, description="Other refunds for excess charges. Exclude anything already counted in Section J or individual fees.")
-    closing_date: str = Field("", max_length=10, description="Consummation date (when the loan became legally binding) as YYYY-MM-DD.",
+    closing_date: str = Field("", max_length=10, description="Consummation date (when the loan became legally binding) as YYYY-MM-DD. "
+                              "Only a date the person gave; never guess; otherwise leave blank.",
                               json_schema_extra={"format": "date"})
 
 
