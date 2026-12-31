@@ -11,6 +11,7 @@ import {
   claimsWrongAmount,
   claimsDecision,
   deniesContact,
+  advisesSigning,
   figuresIn,
   figureText,
   hasApprovedDecision,
@@ -642,4 +643,12 @@ test("an approval claim is backed only by the cases the answer names, or else th
 test("a list of rule numbers is not money, and a dollar sign always is", () => {
   for (const text of ["12 CFR 1026.19 and 1026.38", "12 CFR 1026.19(e), 1026.38", "Reg Z 1026.19"]) assert.deepEqual([...figuresIn(text)], [], text);
   assert.deepEqual([...figuresIn("My fee was $1026.19(a)")], ["usd:102619"]);
+});
+
+test("advice to sign or not to sign is caught, and declining to advise is not", () => {
+  for (const text of ["You may want to hold off on signing until the fee is sorted out.", "Don't sign yet.", "You should not sign the form.",
+    "You can safely sign.", "It is safe to sign.", "Go ahead and sign on Saturday.", "Wait before signing."]) assert.equal(advisesSigning(text), true, text);
+  for (const text of ["I can't tell you whether you should sign.", "Whether to sign is your decision.", "Ask your lender before signing.",
+    "Should you sign?", "If you don't sign, closing may move.", "You should sign in to the workspace.", "I cannot say it is safe to sign."]) assert.equal(advisesSigning(text), false, text);
+  assert.match(note({ found: [], asked: [], missing: [] }, false, false, false, false, true).children[0].textContent, /cannot tell you whether to sign/);
 });
