@@ -250,6 +250,13 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
         "caveats": list(CAVEATS), "stored": False, "legal_advice": False,
     }
     ask_about = [r["name"] for r in rows if r["kind"] == "prepaid" and (r["final"] or 0) > 0 and not r["estimate"]]
+    # 19(e)(3)(iii) exempts property insurance premiums and escrow deposits. It does not name mortgage insurance paid ahead,
+    # and no comment settles it, so a rise is a question for the lender, not a refund.
+    premiums = [(r["name"], (r["final"] or 0) - (r["estimate"] or 0)) for r in rows
+                if r["kind"] == "prepaid" and "mortgage insurance premium" in r["name"].lower() and "escrow" not in r["name"].lower()]
+    result["caveats"][:0] = [f"{name} rose {dollars(rise)}. The rule lets property insurance premiums rise but does not name mortgage "
+                             "insurance. Ask the lender why it rose and which limit it applied. It is not counted in any refund stated here."
+                             for name, rise in premiums if rise > 0]
     # These appear only when set, so every other answer keeps its shape.
     if passed:
         result["refund_deadline_passed"] = True

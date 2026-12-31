@@ -308,3 +308,12 @@ def test_a_promised_credit_spent_on_a_fee_increase_is_a_question_and_not_a_refun
     questions = [r for r in out["reasons"] if r.startswith("A question for the lender")]
     assert out["owed_minor"] == 0 and len(questions) == bool(asked)
     assert not asked or f"another {asked} may be due" in questions[0]
+
+
+def test_a_rise_in_prepaid_mortgage_insurance_is_a_question_and_not_a_refund():
+    out = check_bill([line("prepaid", "200", "300", "Mortgage Insurance Premium (2 months)")])
+    assert out["owed_minor"] == 0
+    assert out["caveats"][0].startswith("Mortgage Insurance Premium (2 months) rose $100.00.") and "Ask the lender" in out["caveats"][0]
+    plain = check_bill([line("prepaid", "200", "200", "Mortgage Insurance Premium"), line("prepaid", "200", "300", "Homeowner's Insurance Premium"),
+                        line("prepaid", "200", "300", "Mortgage insurance premium, escrow")])
+    assert len(plain["caveats"]) == len(out["caveats"]) - 1
