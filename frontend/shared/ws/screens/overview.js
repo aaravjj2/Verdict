@@ -345,7 +345,7 @@ function instrumentOverview({ dashboard, loans, queue, focus, focusDetail, cure,
     <div class="i-vitals">
       <div class="i-vital${held ? " i-vital--signal" : ""}"><span>Held</span><strong>${held}</strong><small>${blocking} blocking finding${blocking === 1 ? "" : "s"}</small></div>
       <div class="i-vital"><span>Ready for outside review</span><strong>${ready}</strong><small>Files with nothing blocking</small></div>
-      <div class="i-vital"><span>Cure shortfall</span><strong class="num">${esc(money(dashboard.total_cure_shortfall_minor || 0))}</strong><small>Across the portfolio</small></div>
+      <div class="i-vital"><span>Cure shortfall</span><strong class="num">${esc(money(dashboard.total_cure_shortfall_minor || 0))}</strong><small>On the cases checked so far</small></div>
       <div class="i-vital"><span>Assigned to you</span><strong>${mine.length}</strong><small>${mine.length ? "Open the queue below" : "Nothing waiting"}</small></div>
     </div>
 

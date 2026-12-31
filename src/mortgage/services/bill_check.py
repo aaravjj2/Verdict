@@ -132,10 +132,14 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     refunded = _credit(already_refunded, "amount already refunded")
     # Comment 19(e)(3)(ii)-5 turns on performance. A zero borrower payment can still mean the work was done.
     performed = [r for r in rows if r["final"] is not None or r["lender_paid"]]
-    zero, ten, _ = reconcile_trid({"disclosures": {
-        "le": {"fees": [_fee(r, r["estimate"]) for r in rows if r["estimate"] is not None]},
-        "cd": {"fees": [_fee(r, r["final"] or 0) for r in performed]},
-    }}, {"ten_percent_tolerance": "0.10"})
+
+    def limits(with_lender_part=False):
+        return reconcile_trid({"disclosures": {
+            "le": {"fees": [_fee(r, r["estimate"]) for r in rows if r["estimate"] is not None]},
+            "cd": {"fees": [_fee(r, (r["final"] or 0) + (r["lender_paid"] if with_lender_part else 0)) for r in performed]},
+        }}, {"ten_percent_tolerance": "0.10"})
+
+    zero, ten, _ = limits()
 
     name_of = {r["key"]: r["name"] for r in rows}
     over = [{"name": name_of[x["fee_key"]], "estimate": dollars(x["baseline_minor"]), "final": dollars(x["actual_minor"]),
@@ -171,6 +175,13 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
     hidden += min(t["excess_minor"], 55 * sum(r["key"] in rounded for r in group))
     hidden += min(credit_short, 50) if credit_le % 100 == 0 else 0
     maybe_rounding = 0 < owed <= hidden
+    # Comment 19(e)(3)(i)-5: a lender may cover a rise by raising its credit. If it used promised credit instead, the
+    # buyer still pays the rise. Comment 6 counts that payment as credit given, so this is a question, not a refund.
+    covered = sum(x.amount_minor for x in limits(with_lender_part=True)[:2]) - zero.amount_minor - ten.amount_minor
+    spent_twice = max(credit_le - credit_before_refund + covered, 0) - credit_short
+    spent_twice -= max(cure + refunded - total, 0)  # a refund beyond the stated excess already answers this
+    if spent_twice <= 55 * len(rounded) + (50 if credit_le % 100 == 0 else 0):  # rounding could explain it
+        spent_twice = 0
 
     reasons = [f"{x['name']} went from {x['estimate']} to {x['final']}, {x['over']} above the no-increase limit."
                for x in over]
@@ -182,6 +193,11 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
         reasons.append(f"Before refunds, lender credits totaled {dollars(credit_before_refund)}, "
                        f"{dollars(credit_short)} below the {dollars(credit_le)} estimate. "
                        f"Section J shows {dollars(section_j)} and the lender paid {dollars(specific)} toward specific fees.")
+    if spent_twice:
+        helped = ", ".join(r["name"] for r in rows if r["lender_paid"])
+        reasons.append(f"A question for the lender: counting the {dollars(specific)} it paid toward {helped}, fees rose past "
+                       f"the limits. Was that paid out of the {dollars(credit_le)} credit already promised? If so, another "
+                       f"{dollars(spent_twice)} may be due. It is not counted in any refund stated here.")
     if cure:
         reasons.append(f"The {dollars(cure)} refund included in Section J counts once toward the excess.")
     if refunded:
