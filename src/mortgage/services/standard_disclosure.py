@@ -329,7 +329,7 @@ _DASH = "-–—−"
 # "From / To Borrower" beside cash to close: the marked box says who is paid.
 _MARK = "xX☒☑✓✔"
 _BOX = rf"((?:[☐{_MARK}]|\[\s*[{_MARK}]?\s*\])\s*)?"
-_CASH_DIRECTION = re.compile(rf"{_BOX}\bFrom\b\s*{_BOX}\bTo\b\s*{_BOX}\bBorrower\b", re.IGNORECASE)
+_CASH_DIRECTION = re.compile(rf"{_BOX}\bFrom\b(?:\s+Borrower)?\s*{_BOX}\bTo\b\s*{_BOX}\bBorrower\b", re.IGNORECASE)
 # A different row label means the first number after it is not this row's value.
 _CALC_ROW_BREAK = re.compile(
     r"(?:Loan\s+Amount|Sale\s+Price|Closing\s+Costs|Cash\s+to\s+Close|"
@@ -379,8 +379,10 @@ def _months(value: str) -> int:
 def _paid_to_borrower(lines_by_page: list[list[str]]) -> bool | None:
     """Which way cash to close goes. None when the form has the two boxes and they do not say."""
     # The form prints each box before its word. A box anywhere else makes the line unclear.
-    marks = {None if m[3] else tuple(bool(re.search(rf"[{_MARK}]", box or "")) for box in m.groups()[:2])
-             for lines in lines_by_page for line in lines for m in _CASH_DIRECTION.finditer(line)}
+    # Words split over lines count only when no line has them all: a later table repeats them without its boxes.
+    found = ([m for lines in lines_by_page for line in lines for m in _CASH_DIRECTION.finditer(line)]
+             or [m for lines in lines_by_page for m in _CASH_DIRECTION.finditer("\n".join(lines))])
+    marks = {None if m[3] else tuple(bool(re.search(rf"[{_MARK}]", box or "")) for box in m.groups()[:2]) for m in found}
     if not marks or marks == {(True, False)}:
         return False
     return True if marks == {(False, True)} else None
@@ -724,6 +726,10 @@ def _extract_closing_disclosure(lines_by_page: list[list[str]]) -> dict[str, Any
 
 
 _SECTION_HEADER = re.compile(r"^([A-I])\.\s+(.+)")
+# How the form's own section titles begin, without spaces and in lower case.
+_SECTION_TITLE = {"A": "origination", "B": "services", "C": "services", "D": "total", "E": "taxes",
+                  "F": "prepaid", "G": "initialescrow", "H": "other", "I": "total"}
+_NUMBERED_ROW = re.compile(r"^\d{1,2}\s+\S")
 
 # Cash-to-close summary rows (LE page 2 / CD page 3) appear on fee-table pages
 # but are totals/rollups, not individual fees.
@@ -764,19 +770,22 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
         if not any(_SECTION_HEADER.match(line) for line in lines):
             continue
 
-        for line in lines:
+        for index, line in enumerate(lines):
             # Some programs write a row's amounts before its item number: "$25.0001 Title search".
             if early := _AMOUNTS_FIRST.match(line):
                 line = f"{early[2]} {' '.join(re.findall(_PRINTED, early[1]))}"
             # Section header: "A. Origination Charges"
             sec_m = _SECTION_HEADER.match(line)
             if sec_m:
-                current_section = sec_m.group(1).strip()
-                # Clean the section label: strip trailing amounts
-                current_section_label = re.sub(
-                    r"\s+\$?[0-9][0-9,\.]*\s*$", "", sec_m.group(2).strip()
-                ).strip()
-                continue
+                # A wrapped company name can start with an initial: "A. Smith Title Co. $500.00".
+                title = re.sub(r"\s+", "", sec_m.group(2)).lower()
+                prev = lines[index - 1] if index else ""
+                if (index and not title.startswith(_SECTION_TITLE[sec_m.group(1)])
+                        and _NUMBERED_ROW.match(prev) and "$" not in prev):
+                    line = f"{prev} {line}"
+                else:
+                    current_section = sec_m.group(1).strip()
+                    continue
             # Payer column headers on CD page 2
             if "Borrower-Paid" in line or "Seller-Paid" in line:
                 continue
@@ -796,11 +805,18 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
                     continue
                 amount_text = amounts[0].group(0)
                 amount = _money(amount_text) if len(amounts) == 1 else None
-                label = line[:amounts[0].start()].strip()
-                # A dash may be a minus sign or only punctuation, so the amount is left for a person.
-                if re.search(rf"\s[{_DASH}]$", label):
-                    amount, amount_text = None, f"{label[-1]} {amount_text}"
-                    label = label[:-1].strip()
+                before, after = line[:amounts[0].start()], line[amounts[0].end():]
+                label = before.strip()
+                # A sign beside the amount may be a minus or only punctuation, so the amount is left for a person.
+                # A parenthesis counts only when it closes round the amount, a dash after it only when it touches it.
+                lead = re.search(rf"[{_DASH}(]\s*$", before)
+                if lead and lead[0][0] == "(" and not re.match(r"\s*\)", after):
+                    lead = None
+                trail = re.match(rf"\s*\)|[{_DASH}](?!\S)" if lead else rf"[{_DASH}](?!\S)", after)
+                if lead or trail:
+                    amount = None
+                    amount_text = (lead[0] if lead else "") + amount_text + (trail[0] if trail else "")
+                    label = before[:lead.start()].strip() if lead else label
                 # Remove leading item numbers like "01 " and trailing section letter remnants
                 label = re.sub(r"^\d{1,2}\s+", "", label)
                 label = re.sub(r"\s+[A-I]\s*$", "", label).strip()
