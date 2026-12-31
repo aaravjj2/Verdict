@@ -627,7 +627,7 @@ h1 {
 .partner-case-field { margin-bottom: 12px; }
 .partner-flow {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto min-content;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   gap: clamp(4px, .6vw, 8px);
   align-items: center;
   color: var(--ink-2);
