@@ -186,7 +186,9 @@ function explainSteps(finding, data) {
     steps = [
       `The server solved the APR from the payment stream (${detail.solver?.method?.replace(/_/g, " ") || "regular monthly"}, ${detail.solver?.iterations ?? "—"} iterations): ${detail.computed_apr_pct}% (unrounded ${detail.computed_apr_pct_unrounded}).`,
       `Disclosed APR: ${apr.disclosed_pct ?? "—"}%. Difference: ${detail.delta_pp} percentage points.`,
-      `Tolerance for a regular transaction: ${detail.tolerance_pp} pp. ${apr.within_tolerance ? "Within tolerance." : "Outside tolerance."} ${apr.consequence || ""}`,
+      detail.tolerance_applied === "mortgage"
+        ? `The APR follows from a disclosed finance charge that counts as accurate (12 CFR 1026.22(a)(4)-(5)). Implied APR ${detail.implied_apr_pct ?? "—"}%. ${apr.consequence || ""}`
+        : `Tolerance for a regular transaction: ${detail.tolerance_pp} pp. ${apr.within_tolerance ? "Within tolerance." : "Outside tolerance."} ${apr.consequence || ""}`,
     ];
   } else if (finding.rule_id === "FINANCE_CHARGE" && detail.computed_finance_charge_minor != null) {
     const charge = accuracy.finance_charge || {};

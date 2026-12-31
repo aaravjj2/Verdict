@@ -50,8 +50,8 @@ def test_the_engine_holds_a_payment_it_cannot_reconcile_with_the_rate(pack, chan
     snap["loan"].update(change)
     out = evaluate(snap, pack, "2026-11-30")["result"]
     found = {f["rule_id"]: f for f in out["findings"]}
-    for rule in ("APR_REGULAR", "FINANCE_CHARGE"):
-        assert (found[rule]["status"], found[rule]["blocking"], found[rule]["rule_version"]) == ("UNKNOWN", True, "1.0.1")
+    assert (found["APR_REGULAR"]["status"], found["APR_REGULAR"]["blocking"], found["APR_REGULAR"]["rule_version"]) == ("UNKNOWN", True, "1.0.2")
+    assert (found["FINANCE_CHARGE"]["status"], found["FINANCE_CHARGE"]["blocking"], found["FINANCE_CHARGE"]["rule_version"]) == ("UNKNOWN", True, "1.0.1")
     assert out["computed"] is None and "PROPOSE_READY_FOR_EXTERNAL_REVIEW" not in out["recommended_actions"]
 
 

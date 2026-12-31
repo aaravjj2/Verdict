@@ -13,6 +13,7 @@ from .types import Fee, InputError, RuleResult, Severity, Status, one_of, requir
 
 V = "1.0.0"
 V_TERMS = "1.0.1"  # 1.0.1: a monthly payment that does not repay the loan at its note rate no longer passes
+V_APR = "1.0.2"  # 1.0.2: an APR that follows from a finance charge treated as accurate is accepted under 12 CFR 1026.22(a)(4)-(5)
 V_INSURANCE = "1.0.1"  # 1.0.1: a start or closing date that is not a calendar date no longer passes
 TRID_V = "1.0.3"  # 1.0.3: any part of a cent over the ten-percent cap is an excess; 1.0.2: an estimate someone else was to pay, or for a relabelled fee, no longer raises the borrower's ten-percent cap
 
@@ -252,18 +253,59 @@ def computed_terms(snapshot: dict[str, Any], which: str = "cd") -> dict[str, Any
     }
 
 
+APR_PRINT_SLACK_PP = Decimal("0.0005")  # APR printed to three decimals may sit this far past the implied rate
+
+
+def _implied_apr_from_accurate_finance_charge(snapshot: dict[str, Any], params: dict[str, Any], terms: dict[str, Any]):
+    """APR implied by a disclosed finance charge that counts as accurate, or None if that cannot be shown."""
+    try:
+        printed = section(section(section(snapshot, "disclosures"), "cd"), "disclosed")
+        disclosed_fc = require_minor(printed.get("finance_charge_minor"), "cd.disclosed.finance_charge_minor")
+        threshold = require_minor(params["finance_charge_understatement_threshold_minor"], "threshold")
+    except (InputError, KeyError, TypeError):
+        return None
+    if terms["finance_charge_minor"] - disclosed_fc > threshold:
+        return None
+    implied_af = terms["total_of_payments_minor"] - disclosed_fc
+    if implied_af <= 0:
+        return None
+    try:
+        implied = solve_regular_apr(implied_af, terms["payment_minor"], terms["term_months"])
+    except AprInputError:
+        return None
+    if not implied.converged:
+        return None
+    return implied
+
+
+def _apr_follows_accurate_finance_charge(disclosed: Decimal, actual: Decimal, implied: Decimal) -> bool:
+    """True when the disclosed APR lies between the actual rate and the rate implied by the finance charge."""
+    if implied >= actual:
+        return actual <= disclosed <= implied + APR_PRINT_SLACK_PP
+    return implied - APR_PRINT_SLACK_PP <= disclosed <= actual
+
+
 def check_apr(snapshot: dict[str, Any], params: dict[str, Any]) -> tuple[RuleResult, dict[str, Any] | None]:
     try:
         t = computed_terms(snapshot, "cd")
         disclosed = require_rate(section(section(section(snapshot, "disclosures"), "cd"), "disclosed").get("apr_pct"), "cd.disclosed.apr_pct")
         tolerance = require_decimal(params["apr_tolerance_pp"], "apr_tolerance_pp")
     except (InputError, AprInputError, KeyError, TypeError) as exc:
-        return unknown("APR_REGULAR", V_TERMS, f"APR check not evaluable: {exc}"), None
+        return unknown("APR_REGULAR", V_APR, f"APR check not evaluable: {exc}"), None
     apr = t["apr"]
     if not apr.converged:
-        return unknown("APR_REGULAR", V_TERMS, "APR solver did not converge"), None
+        return unknown("APR_REGULAR", V_APR, "APR solver did not converge"), None
     delta = apr.apr_pct - disclosed
     ok = abs(delta) <= tolerance
+    implied = None
+    tolerance_applied = "general"
+    # 12 CFR 1026.22(a)(4)-(5): only when the general tolerance does not already pass. A missing amount or
+    # solver error leaves the result FAIL; it never becomes UNKNOWN or PASS.
+    if not ok:
+        implied = _implied_apr_from_accurate_finance_charge(snapshot, params, t)
+        if implied is not None and _apr_follows_accurate_finance_charge(disclosed, apr.apr_pct, implied.apr_pct):
+            ok = True
+            tolerance_applied = "mortgage"
     computed_display = round_pct(apr.apr_pct, 4)
     delta_display = round_pct(computed_display - disclosed, 4)
     le_trace: dict[str, Any] = {}
@@ -275,25 +317,35 @@ def check_apr(snapshot: dict[str, Any], params: dict[str, Any]) -> tuple[RuleRes
         }
     except (InputError, AprInputError):
         le_trace = {"le_computed_apr_pct_unrounded": None}
+    summary = (
+        f"Disclosed APR {disclosed}% follows from a disclosed finance charge that counts as accurate (12 CFR 1026.22(a)(4)-(5))"
+        if tolerance_applied == "mortgage"
+        else f"Disclosed {disclosed}% vs computed {computed_display}% (|Δ| {abs(delta):.7f} pp; tolerance {tolerance} pp)"
+    )
+    intermediates: dict[str, Any] = {
+        "computed_apr_pct_unrounded": f"{apr.apr_pct:.10f}",
+        "computed_apr_pct": f"{computed_display}",
+        "delta_pp_unrounded": f"{delta:.7f}",
+        "delta_pp": f"{delta_display}",
+        "tolerance_pp": f"{tolerance}",
+        **le_trace,
+        "solver": apr.trace(),
+        "tolerance_applied": tolerance_applied,
+    }
+    if tolerance_applied == "mortgage":
+        intermediates["implied_apr_pct_unrounded"] = f"{implied.apr_pct:.10f}"
+        intermediates["implied_apr_pct"] = f"{round_pct(implied.apr_pct, 4)}"
     result = RuleResult(
         rule_id="APR_REGULAR",
-        rule_version=V_TERMS,
+        rule_version=V_APR,
         status=Status.PASS if ok else Status.FAIL,
         severity=Severity.INFO if ok else Severity.BLOCKING,
         blocking=not ok,
-        summary=f"Disclosed {disclosed}% vs computed {computed_display}% (|Δ| {abs(delta):.7f} pp; tolerance {tolerance} pp)",
+        summary=summary,
         amount_minor=None,
         applicability={"applicable": True, "reason": "fixed-rate, equal monthly periods (regular transaction subset)"},
         inputs={"amount_financed_minor": t["amount_financed_minor"], "payment_minor": t["payment_minor"], "term_months": t["term_months"], "disclosed_apr_pct": f"{disclosed}"},
-        intermediates={
-            "computed_apr_pct_unrounded": f"{apr.apr_pct:.10f}",
-            "computed_apr_pct": f"{computed_display}",
-            "delta_pp_unrounded": f"{delta:.7f}",
-            "delta_pp": f"{delta_display}",
-            "tolerance_pp": f"{tolerance}",
-            **le_trace,
-            "solver": apr.trace(),
-        },
+        intermediates=intermediates,
         evidence_refs=["cd.disclosed.apr_pct", "loan.payment_minor"],
     )
     return result, t

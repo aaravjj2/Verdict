@@ -88,7 +88,7 @@ export async function render({ api, me, loan, panel, loanId, reload, setBusy, go
         !fc || fc.status === "PASS" ? "ok" : "block", !fc ? "—" : fc.status === "PASS" ? "Within the allowed amount" : fc.status !== "FAIL" ? "Could not be checked"
           : fc.amount_minor > (fc.inputs?.threshold_minor ?? 0) ? "Must be corrected" : "The amount financed must be corrected"),
       figure("APR", `${pct(apr.original_pct)} → ${pct(apr.computed_pct)}`,
-        `Shown on the disclosure → recalculated · changed by ${apr.delta_pp ?? "—"} points (1/8 point allowed)`, apr.regular_check === "PASS" ? "ok" : "block",
+        `Shown on the disclosure → recalculated · changed by ${apr.delta_pp ?? "—"} points (1/8 point, or an APR that follows from an accurate finance charge)`, apr.regular_check === "PASS" ? "ok" : "block",
         apr.regular_check ? (apr.regular_check === "PASS" ? "Within the allowed range" : apr.regular_check === "FAIL" ? "Outside the allowed range" : "Could not be checked") : "")),
     discrepancyBreakdown(loan, ev),
     tech(section("Rule-by-rule results", h("div", { class: "findings" }, ev.findings.map(findingCard)))),
