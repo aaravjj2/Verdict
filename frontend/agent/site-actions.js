@@ -2,10 +2,11 @@
 // agent-manifest.json loads this module through "actions.module". Only the names in
 // "actions.agentTools" become model tools, called website_<name>.
 //
-// Every action is one request against FastAPI's /v1/public surface. The backend catalog
+// Every catalog action is one request against FastAPI's /v1/public surface. The backend catalog
 // supplies the descriptions and schemas, so nothing about the capabilities is copied here, and
 // the allowlist below rejects anything that is not one of the capabilities listed. All are reads;
 // check_closing_bill is a POST only so that a person's figures stay out of addresses and logs.
+// check_closing_date is worked out in this browser and makes no request.
 // There is no write, approval, partner or model call in this module.
 
 /** The public capabilities this site may register. Anything else is ignored. */
@@ -20,11 +21,31 @@ export const READ_CAPABILITIES = Object.freeze([
 
 /** The one capability that takes a person's own figures instead of a demo case. */
 import { money } from "../lib/format.js";
+import { closingDate } from "./closing-date.js";
 import { findingsOnly, privateBill } from "./private-bill.js";
 
 export const BILL_CHECK = "check_closing_bill";
+export const DATE_CHECK = "check_closing_date";
 
 const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
+
+const DATE_CHECK_ACTION = Object.freeze({
+  name: DATE_CHECK,
+  description: "Say whether a Closing Disclosure came in time to close, or the earliest day they can close. "
+    + "Pass the arrival day, and the closing day if they gave one, as weekdays or dates. Read only.",
+  effect: "read",
+  inputSchema: {
+    type: "object",
+    properties: {
+      arrived: { type: "string", maxLength: 40 },
+      closing: { type: "string", maxLength: 40 },
+    },
+    required: ["arrived"],
+    additionalProperties: false,
+  },
+  timeoutMs: 20000,
+  execute: async (args) => closingDate({ arrived: args?.arrived, closing: args?.closing }),
+});
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
 function apiRoot() {
@@ -188,6 +209,7 @@ export class SiteActions {
         },
       });
     }
+    actions.register(DATE_CHECK_ACTION);
   }
 }
 

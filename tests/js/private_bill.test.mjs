@@ -22,10 +22,14 @@ test("a bill from the check page reaches the check as sly_data, and only finding
   const { SiteActions } = await import("../../frontend/agent/site-actions.js");
   const registered = [];
   await SiteActions.registerActions({ register: (d) => registered.push(d) });
-  const [action] = registered;
+  const action = registered.find((d) => d.name === "check_closing_bill");
+  const dated = registered.find((d) => d.name === "check_closing_date");
   assert.equal(stored.size, 1, "kept for the reload the free chat does");
   assert.deepEqual(action.inputSchema, { type: "object", properties: {}, additionalProperties: false });
   assert.deepEqual(action.slyData, { reads: ["private_bill"] });
+  assert.equal(dated.effect, "read");
+  assert.deepEqual(dated.inputSchema.required, ["arrived"]);
+  assert.equal((await dated.execute({ arrived: "Thursday", closing: "Saturday" })).answer.startsWith("No."), true);
   const told = await action.execute({}, { slyData: { private_bill: bill } });
   assert.deepEqual(posted, [bill]);
   assert.match(told.note, /already counts every broken limit/);

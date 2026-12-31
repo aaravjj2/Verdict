@@ -25,6 +25,7 @@ const LOOKUPS = Object.freeze({
   get_audit_summary: "Whether the history is intact",
   get_review_authorization_status: "Whether a person has to decide",
   check_closing_bill: "Whether your own fees went up too much",
+  check_closing_date: "Whether your Closing Disclosure came in time",
 });
 
 export class AssistantMount {
