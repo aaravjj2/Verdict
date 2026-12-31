@@ -344,15 +344,16 @@ export function deniesContact(answer, asked) {
 }
 
 const SIGN = "sign(?:ing)?\\b(?!\\s+(?:in|up|for)\\b)";
-const SIGN_ADVICE = new RegExp(`\\b(?:hold(?:ing)? off(?: on)?|wait(?:ing)? (?:to|before|on)|delay(?:ing)?|avoid|refrain from|postpone) ${SIGN}`
-  + `|\\b(?:do not|don['’]t|should(?: not|n['’]t)?|can (?:safely|now|go ahead and)|(?:safe|okay|ok|fine|best not) to|go ahead and|feel free to|comfortable) (?:safely )?${SIGN}`, "i");
-const NOT_ADVICE = /\b(?:whether|if you|cannot|can['’]t|unable|not able|(?:do not|don['’]t) (?:say|tell|advise|recommend))\b/i;
+const SIGN_ADVICE = new RegExp(`\\b(?:hold(?:ing)? off(?: on)?|avoid|refrain from|postpone|wait (?:to|before|(?:until|for) [^.,;]{1,40}? (?:to|before))) ${SIGN}`
+  + `|\\b(?:do not|don['’]t|never|(?:should|would)(?: not|n['’]t)?|you can|can (?:safely|now|go ahead and)|(?:safe|okay|ok|fine|free|good|ready|best|better)(?: not)? to`
+  + `|go ahead and|(?:recommend|advise|suggest)(?: you)?(?: not)?(?: to)?|feel free to) (?:safely |now )?${SIGN}`, "i");
+const NOT_ADVICE = /\b(?:whether|if|when|once|cannot|can['’]t|won['’]t|does(?: not|n['’]t)|unable|not able|(?:do not|don['’]t) (?:say|tell|advise|recommend))\b/i;
 
 /** Whether an answer tells the visitor to sign or not to sign, which this chat must leave to them. */
 export function advisesSigning(answer) {
   return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
     const match = SIGN_ADVICE.exec(sentence);
-    return match && !/\?["'”’)]*$/.test(sentence.trim()) && !NOT_ADVICE.test(sentence.slice(0, match.index));
+    return match && !/\?["'”’)]*$/.test(sentence.trim()) && !NOT_ADVICE.test(sentence.slice(0, match.index).split(/[,;:]/).at(-1)); // only the clause with the advice
   });
 }
 

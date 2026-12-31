@@ -647,8 +647,12 @@ test("a list of rule numbers is not money, and a dollar sign always is", () => {
 
 test("advice to sign or not to sign is caught, and declining to advise is not", () => {
   for (const text of ["You may want to hold off on signing until the fee is sorted out.", "Don't sign yet.", "You should not sign the form.",
-    "You can safely sign.", "It is safe to sign.", "Go ahead and sign on Saturday.", "Wait before signing."]) assert.equal(advisesSigning(text), true, text);
+    "You can safely sign.", "It is safe to sign.", "Go ahead and sign on Saturday.", "Wait before signing.",
+    "If you disagree with the revised fee, don't sign yet.", "I can't verify the other fees, so hold off on signing.", "You can sign on Saturday.",
+    "I recommend not signing.", "Wait for the revised form before signing.", "Wait until Monday to sign."]) assert.equal(advisesSigning(text), true, text);
   for (const text of ["I can't tell you whether you should sign.", "Whether to sign is your decision.", "Ask your lender before signing.",
-    "Should you sign?", "If you don't sign, closing may move.", "You should sign in to the workspace.", "I cannot say it is safe to sign."]) assert.equal(advisesSigning(text), false, text);
+    "Should you sign?", "If you don't sign, closing may move.", "You should sign in to the workspace.", "I cannot say it is safe to sign.",
+    "When you are comfortable signing, contact your settlement agent.", "Waiting to sign past Friday may move your closing date.",
+    "Ask your lender if it is okay to sign.", "I won't tell you to hold off on signing."]) assert.equal(advisesSigning(text), false, text);
   assert.match(note({ found: [], asked: [], missing: [] }, false, false, false, false, true).children[0].textContent, /cannot tell you whether to sign/);
 });
