@@ -360,6 +360,7 @@ def test_a_credit_sign_beside_a_fee_amount_is_left_for_a_person():
         ("01 Courier Fee - $250.00", "Courier Fee", "- $250.00"),
         ("05 Aggregate Adjustment ($123.45) (see note)", "Aggregate Adjustment", "($123.45)"),
         ("06 Aggregate Adjustment $123.45-", "Aggregate Adjustment", "$123.45-"),
+        ("06 Aggregate Adjustment $123.45- (see note)", "Aggregate Adjustment", "$123.45-"),
     ]:
         lines = ["H. Other", line]
         fee, = _extract_fees_generic([lines], "closing_disclosure")
@@ -367,6 +368,16 @@ def test_a_credit_sign_beside_a_fee_amount_is_left_for_a_person():
         assert fee["amount_minor"] is None
         assert fee["amount_text"] == amount_text
         assert fee["extraction_status"] == ExtractionStatus.AMBIGUOUS.value
+
+
+def test_a_dash_or_parenthesis_that_is_not_a_sign_changes_nothing():
+    for line, amount in [
+        ("01 Appraisal Fee $405.00 —", 40500),  # an empty column
+        ("01 Appraisal Fee $405.00 - POC", 40500),
+        ("03 Homeowner's Insurance ($1,200.00 for 12 mo.)", 120000),
+    ]:
+        fee, = _extract_fees_generic([["H. Other", line]], "closing_disclosure")
+        assert (fee["amount_minor"], fee["extraction_status"]) == (amount, ExtractionStatus.EXTRACTED.value)
 
 
 def test_aggregate_parentheses_and_prepaid_interest_keep_today_s_reading():

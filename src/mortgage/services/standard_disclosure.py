@@ -807,16 +807,16 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
                 amount = _money(amount_text) if len(amounts) == 1 else None
                 before, after = line[:amounts[0].start()], line[amounts[0].end():]
                 label = before.strip()
-                # A dash or parentheses may be a minus sign or only punctuation, so the amount is left for a person.
-                lead = re.search(rf"([{_DASH}(])\s*$", before)
-                trail = re.fullmatch(rf"\s*[{_DASH}]\s*", after)
+                # A sign beside the amount may be a minus or only punctuation, so the amount is left for a person.
+                # A parenthesis counts only when it closes round the amount, a dash after it only when it touches it.
+                lead = re.search(rf"[{_DASH}(]\s*$", before)
+                if lead and lead[0][0] == "(" and not re.match(r"\s*\)", after):
+                    lead = None
+                trail = re.match(rf"\s*\)|[{_DASH}](?!\S)" if lead else rf"[{_DASH}](?!\S)", after)
                 if lead or trail:
                     amount = None
-                    left = lead.start() if lead else amounts[0].start()
-                    right = amounts[0].end() + (1 if lead and lead.group(1) == "(" and after.startswith(")") else 0)
-                    amount_text = line[left:right] if lead else (amount_text + after).rstrip()
-                    if lead:
-                        label = label[:label.rfind(lead.group(1))].rstrip()
+                    amount_text = (lead[0] if lead else "") + amount_text + (trail[0] if trail else "")
+                    label = before[:lead.start()].strip() if lead else label
                 # Remove leading item numbers like "01 " and trailing section letter remnants
                 label = re.sub(r"^\d{1,2}\s+", "", label)
                 label = re.sub(r"\s+[A-I]\s*$", "", label).strip()
