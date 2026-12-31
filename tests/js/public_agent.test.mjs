@@ -173,8 +173,16 @@ test("site-actions registers only the six read capabilities and executes scoped 
     const dated = registered.find((a) => a.name === "check_closing_date");
     assert.deepEqual(dated.inputSchema, {
       type: "object",
-      properties: { arrived: { type: "string", maxLength: 40 }, closing: { type: "string", maxLength: 40 } },
-      required: ["arrived"],
+      properties: {
+        arrived: { type: "string", maxLength: 40, description: "Weekday or date the visitor got, received or was handed the Closing Disclosure. Not the day it was sent." },
+        sent: { type: "string", maxLength: 40, description: "Weekday or date the lender sent, mailed or emailed it, when no arrival day is given." },
+        closing: { type: "string", maxLength: 40, description: "Weekday or date they plan to close, if they gave one." },
+        changed: {
+          type: "string",
+          enum: ["apr", "product", "prepayment_penalty", "other", "unknown"],
+          description: "Only when a corrected form is mentioned. unknown if they did not say what changed. other for fees, dates, names or cash to close.",
+        },
+      },
       additionalProperties: false,
     });
     assert.equal((await dated.execute({ arrived: "Thursday", closing: "Saturday" })).in_time, false);

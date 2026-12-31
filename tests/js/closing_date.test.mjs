@@ -87,7 +87,7 @@ test("the same weekday means a week later, so closing is in time", () => {
   const result = closingDate({ arrived: "Thursday", closing: "Thursday" }, TODAY);
   assert.equal(result.in_time, true);
   assert.equal(result.earliest_closing, "Monday");
-  assert.match(result.answer, /^Yes\./);
+  assert.match(result.answer, /^Yes, if you mean the Thursday a week later\./);
 });
 
 test("a closing date before arrival is refused", () => {
@@ -142,4 +142,114 @@ test("unreadable input asks the visitor for a weekday or a date", () => {
   assert.throws(() => closingDate({ arrived: "next week" }, TODAY), /could not read.*Ask the visitor/i);
   assert.throws(() => closingDate({ arrived: "Thursday", closing: "soon" }, TODAY), /could not read the closing day/i);
   assert.throws(() => closingDate({ arrived: "" }, TODAY), /missing.*Ask the visitor/i);
+});
+
+const SOONER = "If you got it sooner and can show that, count from that day.";
+const MAIL = "12 CFR 1026.19(f)(1)(iii)";
+
+test("a form mailed on Monday in a quiet week counts as received Thursday and can close the next Monday", () => {
+  const result = closingDate({ sent: "Monday" }, QUIET);
+  assert.equal(result.earliest_closing, "Monday");
+  assert.equal(result.source, MAIL);
+  assert.equal("in_time" in result, false);
+  assert.match(result.answer, /received on Thursday/);
+  assert.match(result.answer, /allows closing on the following Monday/);
+  assert.ok(result.answer.endsWith(SOONER), result.answer);
+
+  const onTime = closingDate({ sent: "Monday", closing: "Monday" }, QUIET);
+  assert.equal(onTime.in_time, true);
+  assert.match(onTime.answer, /^Yes, if you mean the Monday a week later\./);
+  assert.match(onTime.answer, /received on Thursday/);
+  assert.ok(onTime.answer.endsWith(SOONER), onTime.answer);
+});
+
+test("a form mailed December 28, 2026 counts as received December 31 and can close January 5", () => {
+  const result = closingDate({ sent: "December 28, 2026" }, TODAY);
+  assert.equal(result.earliest_closing, "Tuesday, January 5, 2027");
+  assert.equal(result.source, MAIL);
+  assert.match(result.answer, /received on Thursday, December 31, 2026/);
+  assert.match(result.answer, /received on Thursday, December 31, 2026 and allows closing on Tuesday, January 5, 2027/);
+  assert.match(result.answer, /New Year's Day does not count/);
+  assert.ok(result.answer.endsWith(SOONER), result.answer);
+  assert.equal(closingDate({ sent: "2026-12-28", closing: "2027-01-05" }, TODAY).in_time, true);
+  assert.equal(closingDate({ sent: "2026-12-28", closing: "2027-01-04" }, TODAY).in_time, false);
+});
+
+test("a form mailed December 30, 2026 counts as received January 4 and can close January 7", () => {
+  const result = closingDate({ sent: "December 30, 2026" }, TODAY);
+  assert.equal(result.earliest_closing, "Thursday, January 7, 2027");
+  assert.match(result.answer, /received on Monday, January 4, 2027/);
+  assert.match(result.answer, /New Year's Day does not count/);
+  assert.match(result.answer, /received on Monday, January 4, 2027 and allows closing on Thursday, January 7, 2027/);
+  assert.ok(result.answer.endsWith(SOONER), result.answer);
+  assert.equal(closingDate({ sent: "December 30, 2026", closing: "January 7, 2027" }, TODAY).in_time, true);
+});
+
+test("arrived wins over sent", () => {
+  const arrivedOnly = closingDate({ arrived: "Thursday" }, QUIET);
+  const both = closingDate({ arrived: "Thursday", sent: "Monday" }, QUIET);
+  assert.deepEqual(both, arrivedOnly);
+  assert.equal(both.source, SOURCE);
+  assert.doesNotMatch(both.answer, /sooner/);
+});
+
+test("neither arrived nor sent asks for the day", () => {
+  assert.throws(() => closingDate({}, TODAY), /missing.*Ask the visitor/i);
+  assert.throws(() => closingDate({ closing: "Monday" }, TODAY), /missing.*Ask the visitor/i);
+});
+
+const OFF = "the APR became inaccurate (usually by more than 1/8 of a percentage point)";
+const FIRST = "The wait from the first Closing Disclosure still applies.";
+const OTHER = `No new three-day wait is needed, unless the change also means that ${OFF}. The corrected form must reach you by closing, and you can ask to see it the business day before. ${FIRST}`;
+const UNKNOWN = `That depends on what changed. A new three-day wait is needed only if ${OFF}, the loan product changed, or a prepayment penalty was added. ${FIRST} What changed?`;
+const WAITS = {
+  apr: `If ${OFF}, a new three-day wait starts.`,
+  product: "A changed loan product starts a new three-day wait.",
+  prepayment_penalty: "An added prepayment penalty starts a new three-day wait. Removing one does not.",
+};
+
+test("each changed value answers with and without a day", () => {
+  for (const changed of ["other", "unknown"]) {
+    for (const extra of [{}, { arrived: "Thursday" }, { arrived: "Thursday", closing: "Monday" }]) {
+      const result = closingDate({ changed, ...extra }, QUIET);
+      assert.equal(result.answer, changed === "other" ? OTHER : UNKNOWN, changed);
+      assert.equal("in_time" in result, false, changed);
+      assert.equal("earliest_closing" in result, false, changed);
+    }
+  }
+  assert.equal(closingDate({ changed: "other" }, QUIET).source, "12 CFR 1026.19(f)(2)(i)");
+  assert.equal(closingDate({ changed: "unknown" }, QUIET).source, "12 CFR 1026.19(f)(2)(i) and (f)(2)(ii)");
+
+  for (const [changed, WAIT] of Object.entries(WAITS)) {
+    const noDay = closingDate({ changed }, QUIET);
+    assert.equal(noDay.answer, `${WAIT} Ask the visitor which day the corrected form came.`);
+    assert.equal(noDay.source, "12 CFR 1026.19(f)(2)(ii)");
+    assert.equal("in_time" in noDay, false);
+
+    const open = closingDate({ changed, arrived: "Thursday" }, QUIET);
+    assert.equal(open.earliest_closing, "Monday");
+    assert.equal(open.source, "12 CFR 1026.19(f)(2)(ii)");
+    assert.equal(open.answer, `${WAIT} A Closing Disclosure that came on Thursday allows closing on Monday at the earliest, or later if a federal holiday falls in between.`);
+
+    const yes = closingDate({ changed, arrived: "Thursday", closing: "Monday" }, QUIET);
+    assert.equal(yes.in_time, true);
+    assert.equal(yes.answer, `Yes. ${WAIT} A Closing Disclosure that came on Thursday allows closing on Monday at the earliest, or later if a federal holiday falls in between.`);
+
+    const no = closingDate({ changed, arrived: "Thursday", closing: "Saturday" }, QUIET);
+    assert.equal(no.in_time, false);
+    assert.ok(no.answer.startsWith(`No. ${WAIT}`), no.answer);
+  }
+});
+
+test("a mailed form and a closing day inside the week after it is a plain no", () => {
+  for (const closing of ["Tuesday", "Wednesday", "Friday", "Saturday"]) {
+    const result = closingDate({ sent: "Monday", closing }, QUIET);
+    assert.equal(result.in_time, false, closing);
+    assert.ok(result.answer.startsWith(`No, the first ${closing} after it was sent is too soon.`), result.answer);
+  }
+  assert.match(closingDate({ sent: "January 11, 2027", closing: "January 13, 2027" }, TODAY).answer, /^No, closing on Wednesday, January 13, 2027 is too soon/);
+  assert.match(closingDate({ sent: "Monday", closing: "January 13, 2027" }, TODAY).answer, /^No, .* emailed on Monday, January 11, 2027/);
+  assert.match(closingDate({ sent: "Monday", closing: "Monday" }, TODAY).answer, /^That depends on the dates\. .*December 28, 2026, the earliest is Tuesday, January 5, 2027/);
+  assert.throws(() => closingDate({ sent: "January 13, 2027", closing: "January 11, 2027" }, TODAY), /before the Closing Disclosure was sent/);
+  assert.equal(closingDate({ sent: "Monday", changed: "apr" }, QUIET).source, "12 CFR 1026.19(f)(1)(iii) and 12 CFR 1026.19(f)(2)(ii)");
 });

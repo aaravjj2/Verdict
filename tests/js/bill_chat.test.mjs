@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, namesDate, SiteActions, withNoLimitReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, asVisitorSaid, namesDate, SiteActions, withNoLimitReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -202,4 +202,18 @@ test("the sort line sits under the answer that called the check, even with no fi
 
   await engine.actions.execute(plan({ lines: LINES }));
   assert.equal((await show("The turn before was stopped.")).length, 0);
+});
+
+test("the closing day check follows the visitor's words on what was sent and what was corrected", () => {
+  stubMessages(["I received my Closing Disclosure on January 6. Can we close January 9?"]);
+  assert.deepEqual(asVisitorSaid({ arrived: "January 6", closing: "January 9", changed: "unknown" }),
+    { arrived: "January 6", sent: undefined, closing: "January 9", changed: undefined });
+  stubMessages(["My APR went up and they sent a new Closing Disclosure on January 5. Can we close January 8?"]);
+  assert.deepEqual(asVisitorSaid({ arrived: "January 5", closing: "January 8", changed: "apr" }),
+    { arrived: undefined, sent: "January 5", closing: "January 8", changed: "apr" });
+  assert.equal(asVisitorSaid({ sent: "January 5", changed: "unknown" }).changed, "apr");
+  for (const text of ["They emailed it and I got it on Tuesday.", "They changed it. I have the new form since Tuesday."]) {
+    stubMessages([text]);
+    assert.equal(asVisitorSaid({ arrived: "Tuesday" }).arrived, "Tuesday", text);
+  }
 });

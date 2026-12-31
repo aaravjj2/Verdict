@@ -28,7 +28,9 @@ test("a bill from the check page reaches the check as sly_data, and only finding
   assert.deepEqual(action.inputSchema, { type: "object", properties: {}, additionalProperties: false });
   assert.deepEqual(action.slyData, { reads: ["private_bill"] });
   assert.equal(dated.effect, "read");
-  assert.deepEqual(dated.inputSchema.required, ["arrived"]);
+  assert.equal(dated.inputSchema.required, undefined);
+  assert.ok(dated.inputSchema.properties.sent);
+  assert.ok(dated.inputSchema.properties.changed);
   assert.equal((await dated.execute({ arrived: "Thursday", closing: "Saturday" })).answer.startsWith("No."), true);
   const told = await action.execute({}, { slyData: { private_bill: bill } });
   assert.deepEqual(posted, [bill]);

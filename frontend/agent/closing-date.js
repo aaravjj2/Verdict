@@ -1,11 +1,28 @@
 // Whether a Closing Disclosure came in time to close, in this browser only.
 // 12 CFR 1026.19(f)(1)(ii)(A): closing may be no earlier than the third business day
 // after the day the form is received. The day of receipt is not counted.
+// 12 CFR 1026.19(f)(1)(iii): a form not handed over in person counts as received
+// three business days after it is delivered or placed in the mail.
+// 12 CFR 1026.19(f)(2)(i) and (ii): a corrected form starts a new wait only if the
+// APR became inaccurate, the loan product changed, or a prepayment penalty was added.
 // Business day here is 12 CFR 1026.2(a)(6), second meaning: every day except Sundays
 // and the federal holidays in 5 U.S.C. 6103(a). Saturdays count. For a holiday with a
 // fixed date, only that date is skipped, never an observed weekday.
 
 export const SOURCE = "12 CFR 1026.19(f)(1)(ii)(A)";
+const MAIL_SOURCE = "12 CFR 1026.19(f)(1)(iii)";
+const CORRECTED_RECEIPT = "12 CFR 1026.19(f)(2)(i)";
+const CORRECTED_WAIT = "12 CFR 1026.19(f)(2)(ii)";
+const CORRECTED_EITHER = "12 CFR 1026.19(f)(2)(i) and (f)(2)(ii)";
+const APR_OFF = "the APR became inaccurate (usually by more than 1/8 of a percentage point)";
+const NEW_WAIT = new Map([
+  ["apr", `If ${APR_OFF}, a new three-day wait starts.`],
+  ["product", "A changed loan product starts a new three-day wait."],
+  ["prepayment_penalty", "An added prepayment penalty starts a new three-day wait. Removing one does not."],
+]);
+const FIRST_WAIT = "The wait from the first Closing Disclosure still applies.";
+const CHANGED = new Set([...NEW_WAIT.keys(), "other", "unknown"]);
+const SOONER = " If you got it sooner and can show that, count from that day.";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const WEEKDAY_INDEX = Object.freeze({
@@ -164,12 +181,18 @@ function parseDate(text, today, near) {
   return nearestYear(month, day, near);
 }
 
+function given(value) {
+  return value != null && String(value).trim() !== "";
+}
+
 function parseWhen(text, today, role, near = today) {
   const said = String(text ?? "").trim();
   if (!said) {
     ask(role === "arrived"
       ? "The day the Closing Disclosure came is missing. Ask the visitor which weekday or date it arrived."
-      : "The closing day is missing. Ask the visitor which weekday or date they plan to close.");
+      : role === "sent"
+        ? "The day the Closing Disclosure was sent is missing. Ask the visitor which weekday or date it was mailed or emailed."
+        : "The closing day is missing. Ask the visitor which weekday or date they plan to close.");
   }
   const weekday = parseWeekday(said);
   const date = weekday == null ? parseDate(said, today, near) : null;
@@ -177,7 +200,9 @@ function parseWhen(text, today, role, near = today) {
   if (date != null) return { kind: "date", ms: date };
   ask(role === "arrived"
     ? "I could not read the day the Closing Disclosure came. Ask the visitor for the weekday or the date it arrived, for example Thursday or December 31."
-    : "I could not read the closing day. Ask the visitor for the weekday or the date they plan to close, for example Saturday or January 2.");
+    : role === "sent"
+      ? "I could not read the day the Closing Disclosure was sent. Ask the visitor for the weekday or the date it was mailed or emailed, for example Monday or December 28."
+      : "I could not read the closing day. Ask the visitor for the weekday or the date they plan to close, for example Saturday or January 2.");
 }
 
 function thirdBusinessDayAfter(receiptMs) {
@@ -199,37 +224,55 @@ function thirdBusinessDayAfter(receiptMs) {
 
 const doNotCount = (names) => `${listNames(names)} ${names.length === 1 ? "does" : "do"} not count`;
 
-/** Weekdays hide holidays, so every such arrival within a week of today is counted by date, and one that differs is named. */
-function weekdayAnswer(arrived, closing, today) {
-  const earliest = WEEKDAY_EARLIEST[arrived];
-  const gap = closing == null ? null : (closing - arrived + 7) % 7 || 7;
-  const result = { earliest_closing: WEEKDAYS[earliest], source: SOURCE };
-  const usual = `A Closing Disclosure that came on ${WEEKDAYS[arrived]} allows closing on ${WEEKDAYS[earliest]} at the earliest, or later if a federal holiday falls in between.`;
-  const in_time = gap == null ? undefined : gap >= ((earliest - arrived + 7) % 7);
+/** The count from one real day: received that day, or for a mailed form three business days later. */
+function count(startMs, mailed) {
+  const receipt = mailed ? thirdBusinessDayAfter(startMs) : { ms: startMs, holidays: [] };
+  const close = thirdBusinessDayAfter(receipt.ms);
+  return { received: receipt.ms, earliest: close.ms, holidays: [...new Set([...receipt.holidays, ...close.holidays])] };
+}
+
+const daysUntil = (weekday, from) => (weekday - from + 7) % 7 || 7;
+
+/** Weekdays hide holidays, so every such day within a week of today is counted by date, and one that differs is named. */
+function weekdayAnswer(start, closing, today, mailed, lead) {
+  const received = mailed ? WEEKDAY_EARLIEST[start] : start;
+  const earliest = WEEKDAY_EARLIEST[received];
+  const needed = daysUntil(earliest, received) + (mailed ? daysUntil(received, start) : 0);
+  const gap = closing == null ? null : daysUntil(closing, start);
+  const result = { earliest_closing: WEEKDAYS[earliest] };
+  const how = mailed ? `mailed or emailed on ${WEEKDAYS[start]} counts as received on ${WEEKDAYS[received]} and allows closing on the following ${WEEKDAYS[earliest]}`
+    : `that came on ${WEEKDAYS[start]} allows closing on ${WEEKDAYS[earliest]}`;
+  const usual = `${lead}A Closing Disclosure ${how} at the earliest, or later if a federal holiday falls in between.`;
+  const in_time = gap == null ? undefined : gap >= needed;
   let special = "";
   let changes = false;
   for (let ms = utcMidnight(today) - 7 * DAY_MS, end = ms + 14 * DAY_MS; ms <= end; ms += DAY_MS) {
-    if (parts(ms).weekday !== arrived) continue;
-    const exact = thirdBusinessDayAfter(ms);
-    if (parts(exact.ms).weekday === earliest) continue;
-    special += ` If it came on ${formatDate(ms)}, the earliest is ${formatDate(exact.ms)}, because ${doNotCount(exact.holidays)}.`;
-    changes ||= in_time && ms + gap * DAY_MS < exact.ms;
+    if (parts(ms).weekday !== start) continue;
+    const exact = count(ms, mailed);
+    if (exact.earliest === ms + needed * DAY_MS) continue;
+    special += ` If it ${mailed ? "was sent" : "came"} on ${formatDate(ms)}, the earliest is ${formatDate(exact.earliest)}, because ${doNotCount(exact.holidays)}.`;
+    changes ||= in_time && ms + gap * DAY_MS < exact.earliest;
   }
-  if (gap == null) return { ...result, answer: usual + special };
-  if (changes) return { ...result, answer: `That depends on the dates. ${usual}${special}` };
-  return { ...result, answer: `${in_time ? "Yes" : "No"}. ${usual}${special}`, in_time };
+  const body = usual + special + (mailed ? SOONER : "");
+  if (gap == null) return { ...result, answer: body };
+  if (changes) return { ...result, answer: `That depends on the dates. ${body}` };
+  // A mailed form needs about a week, so say which day was meant.
+  const no = mailed ? `No, the first ${WEEKDAYS[closing]} after it was sent is too soon` : "No";
+  const yes = gap === 7 ? `Yes, if you mean the ${WEEKDAYS[closing]} a week later` : "Yes";
+  return { ...result, answer: `${in_time ? yes : no}. ${body}`, in_time };
 }
 
-function dateAnswer(arrivedMs, closingMs) {
-  const { ms: earliestMs, holidays } = thirdBusinessDayAfter(arrivedMs);
-  const came = formatDate(arrivedMs);
+function dateAnswer(startMs, closingMs, mailed, lead) {
+  const { received, earliest: earliestMs, holidays } = count(startMs, mailed);
   const earliest = formatDate(earliestMs);
-  let sentence = `A Closing Disclosure that came on ${came} allows closing on ${earliest} at the earliest.`;
+  const how = mailed ? `mailed or emailed on ${formatDate(startMs)} counts as received on ${formatDate(received)} and` : `that came on ${formatDate(startMs)}`;
+  let sentence = `${lead}A Closing Disclosure ${how} allows closing on ${earliest} at the earliest.`;
   if (holidays.length) sentence += ` ${doNotCount(holidays)}.`;
-  const result = { earliest_closing: earliest, source: SOURCE };
+  if (mailed) sentence += SOONER;
+  const result = { earliest_closing: earliest };
   if (closingMs == null) return { ...result, answer: sentence };
-  if (closingMs < arrivedMs) {
-    ask("The closing day is before the Closing Disclosure arrived. Ask the visitor to check both days.");
+  if (closingMs < startMs) {
+    ask(`The closing day is before the Closing Disclosure ${mailed ? "was sent" : "arrived"}. Ask the visitor to check both days.`);
   }
   const in_time = closingMs >= earliestMs;
   return { ...result, answer: `${in_time ? "Yes" : "No"}, closing on ${formatDate(closingMs)} is ${in_time ? "allowed" : "too soon"}. ${sentence}`, in_time };
@@ -241,20 +284,55 @@ function localToday() {
   return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 }
 
+function parseChanged(changed) {
+  if (!given(changed)) return null;
+  const key = String(changed).trim().toLowerCase();
+  if (!CHANGED.has(key)) ask("I could not read what changed. Ask the visitor whether the APR, the loan product, a prepayment penalty, or something else changed.");
+  return key;
+}
+
 /**
  * Work out the earliest allowed closing day from the visitor's words.
  *
  * :param arrived: Weekday or date the Closing Disclosure came.
+ * :param sent: Optional weekday or date it was mailed or emailed, used only when arrival is unknown.
  * :param closing: Optional weekday or date they plan to close.
+ * :param changed: Optional correction: apr, product, prepayment_penalty, other, or unknown.
  * :param today: Clock used to fill in a missing year. Read as a UTC date.
  */
-export function closingDate({ arrived, closing } = {}, today = localToday()) {
-  const came = parseWhen(arrived, today, "arrived");
-  const hasClosing = closing != null && String(closing).trim() !== "";
-  const close = hasClosing ? parseWhen(closing, today, "closing", came.kind === "date" ? new Date(came.ms) : today) : null;
-  if (came.kind === "weekday" && close?.kind !== "date") return weekdayAnswer(came.weekday, close ? close.weekday : null, today);
-  // One weekday and one date: the nearest such weekday before closing, or after arrival. The answer states both dates.
-  if (came.kind === "weekday") came.ms = close.ms - ((parts(close.ms).weekday - came.weekday + 7) % 7 || 7) * DAY_MS;
-  if (close?.kind === "weekday") close.ms = came.ms + ((close.weekday - parts(came.ms).weekday + 7) % 7 || 7) * DAY_MS;
-  return dateAnswer(came.ms, close ? close.ms : null);
+export function closingDate({ arrived, closing, sent, changed } = {}, today = localToday()) {
+  const change = parseChanged(changed);
+  if (change === "other") {
+    return {
+      answer: `No new three-day wait is needed, unless the change also means that ${APR_OFF}. The corrected form must reach you by closing, and you can ask to see it the business day before. ${FIRST_WAIT}`,
+      source: CORRECTED_RECEIPT,
+    };
+  }
+  if (change === "unknown") {
+    return {
+      answer: `That depends on what changed. A new three-day wait is needed only if ${APR_OFF}, the loan product changed, or a prepayment penalty was added. ${FIRST_WAIT} What changed?`,
+      source: CORRECTED_EITHER,
+    };
+  }
+  const hasArrived = given(arrived);
+  const hasSent = given(sent);
+  if (!hasArrived && !hasSent) {
+    if (NEW_WAIT.has(change)) {
+      return { answer: `${NEW_WAIT.get(change)} Ask the visitor which day the corrected form came.`, source: CORRECTED_WAIT };
+    }
+    ask("The day the Closing Disclosure came is missing. Ask the visitor which weekday or date it arrived or was sent.");
+  }
+  const mailed = !hasArrived;
+  const start = mailed ? parseWhen(sent, today, "sent") : parseWhen(arrived, today, "arrived");
+  const close = given(closing) ? parseWhen(closing, today, "closing", start.kind === "date" ? new Date(start.ms) : today) : null;
+  const newWait = NEW_WAIT.has(change);
+  const lead = newWait ? `${NEW_WAIT.get(change)} ` : "";
+  const source = [mailed && MAIL_SOURCE, newWait && CORRECTED_WAIT].filter(Boolean).join(" and ") || SOURCE;
+  if (start.kind === "weekday" && close?.kind !== "date") {
+    return { ...weekdayAnswer(start.weekday, close ? close.weekday : null, today, mailed, lead), source };
+  }
+  // One weekday and one date: the nearest such weekday before closing, or after the start. The answer states both dates.
+  if (start.kind === "weekday") start.ms = close.ms - daysUntil(parts(close.ms).weekday, start.weekday) * DAY_MS;
+  if (close?.kind === "weekday") close.ms = start.ms + daysUntil(close.weekday, parts(start.ms).weekday) * DAY_MS;
+  return { ...dateAnswer(start.ms, close ? close.ms : null, mailed, lead), source };
 }
