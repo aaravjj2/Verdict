@@ -57,7 +57,8 @@ const grouped = (text) => String(text || "").replace(/(?<![\d.,])\d{1,3}(?:[\u00
 /** The distinct figures in a text, as "usd:<cents>", "eur:<cents>", "gbp:<cents>" and "pct:<rate>". */
 export function figuresIn(text) {
   const found = new Set();
-  let rest = grouped(text);
+  // "12 CFR 1026.19(e)" is the rule, not $1,026.19.
+  let rest = grouped(text).replace(/(?:\bCFR|§|\bsections?|\bReg(?:ulation|\.)? Z,?)\s*(?:§\s*)?10(?:24|26)\.\d{1,3}\b(?:(?:\([a-z0-9]+\))*(?:,|,? and|,? or)\s*10(?:24|26)\.\d{1,3}\b)*|(?<![\d$€.,]|\$\s|USD\s)\b10(?:24|26)\.\d{1,3}(?=\([a-z]\))/gi, " ");
   for (const [pattern, toFigure] of PATTERNS) {
     rest = rest.replace(pattern, (_all, ...groups) => {
       const figure = toFigure(...groups);
@@ -103,7 +104,9 @@ export function rememberFigures(ledger, result) {
     if (!value || typeof value !== "object") return;
     const check = value.rule_id && describeRule(value.rule_id);
     for (const [key, item] of Object.entries(value)) {
-      if (item && typeof item === "object") walk(item);
+      if (isBill && key === "reasons" && Array.isArray(item)) {
+        for (const figure of figuresIn(item.join("\n"))) add(figure, "names", "the bill check's reasons");
+      } else if (item && typeof item === "object") walk(item);
       else if (/_minor$/.test(key) && Number.isSafeInteger(item)) {
         if (check) add(cents(item), "checks", check);
         else add(cents(item), "names", nameOf(key));

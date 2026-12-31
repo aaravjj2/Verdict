@@ -329,6 +329,16 @@ def test_anyone_can_have_their_own_fees_checked_and_nothing_is_kept(env, capfd):
     assert env.client.post("/v1/public/bill-check", json={"lines": [], "extra": 1}).status_code == 422
 
 
+def test_a_bill_check_request_without_lines_can_check_the_lender_credit(env):
+    r = env.client.post("/v1/public/bill-check", json={
+        "lender_credit_estimate": "2000", "lender_credit_final": "1500"})
+    assert r.status_code == 200 and r.json()["owed_minor"] == 50000
+    assert r.json()["answer"] == "Possible refund of $500.00."
+    refused = env.client.post("/v1/public/bill-check", json={})
+    assert refused.status_code == 422
+    assert refused.json()["message"] == "Enter a fee or the lender credit on the Loan Estimate."
+
+
 @pytest.mark.parametrize(("method", "route", "kwargs", "limit"), [
     ("POST", "/bill-check", {"json": {"lines": [{"kind": "lender", "final": "10"}]}}, 30),
     ("POST", "/bill-prefill", {"content": b"ab", "headers": {
@@ -408,6 +418,10 @@ def test_the_bill_check_tool_uses_only_what_the_page_runtime_accepts(env):
     schema = next(c for c in catalog if c["name"] == "check_closing_bill")["input_schema"]
     walk(schema)
     fields = schema["properties"]
+    assert "lines" not in schema.get("required", [])
+    assert fields["lines"].get("minItems") in (None, 0) and fields["lines"]["maxItems"] == 60
+    assert "lender credits" in fields["lines"]["description"]
+    assert "lender credit alone" in next(c for c in catalog if c["name"] == "check_closing_bill")["description"]
     assert fields["cure_in_credit"]["maxLength"] == fields["lines"]["items"]["properties"]["lender_paid"]["maxLength"] == 24
     transactions = fields["transaction_type"]
     assert transactions["default"] == "closed_end" and "reverse" in transactions["enum"]

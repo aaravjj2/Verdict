@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { namesDate, SiteActions, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, namesDate, SiteActions, withNoLimitReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -52,6 +52,31 @@ test("a closing date is kept only when the visitor named that day and month", ()
   assert.deepEqual(withoutGuessedDate(args), { lines: LINES });
   stubMessages(["We closed on January 1."]);
   assert.equal(withoutGuessedDate(args).closing_date, "2023-01-01");
+});
+
+test("a guess about who chose the company is refused until the visitor has answered", () => {
+  const line = (kind, name = "Title fee") => ({ lines: [{ name, kind, estimate: "800", final: "1200" }] });
+  const first = "My title fee was $800 and is now $1,200.";
+  for (const said of [[first], ["I found out my title fee jumped from $800 to $1,200."],
+    [first, "From the lender's list.", "Thanks.", "And my settlement fee went from $500 to $900."]]) {
+    stubMessages(said);
+    for (const kind of ["own_choice", "listed", "no_shop", "optional"]) assert.throws(() => askWhoChose(line(kind)), /lender's list/, said.at(-1));
+  }
+  askWhoChose(line("no_shop", "Appraisal"));
+  for (const said of [[first, "no"], [first, "Yes"], [first, "They sent me there. We closed on December 18, 2026."], [first, "The lender's"], ["I found the title company myself. It went from $800 to $1,200."],
+    ["My lender required the title company: $800, now $1,200."], []]) {
+    stubMessages(said);
+    askWhoChose(line("own_choice"));
+  }
+});
+
+test("a fee from the visitor's own company comes with the reason it has no limit", () => {
+  const line = { name: "Title fee", kind: "own_choice", estimate: "$800", final: "1,200.00" };
+  assert.deepEqual(withNoLimitReason({ reasons: ["First."] }, { lines: [line, LINES[0]] }).reasons,
+    ["First.", "Title fee rose $400.00. It has no limit, because the visitor found this company themselves. It is not in the 10% group."]);
+  assert.match(withNoLimitReason({ reasons: [] }, { lines: [{ ...line, estimate: undefined }] }).reasons[0], /^Title fee has no limit/);
+  const same = { reasons: [] };
+  assert.equal(withNoLimitReason(same, { lines: LINES }), same);
 });
 
 test("dropping a guessed date does not throw when there is no document", async () => {

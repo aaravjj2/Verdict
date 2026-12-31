@@ -308,9 +308,10 @@ class BillRequest(BaseModel):
     transaction_type: str = Field("closed_end", max_length=20,
         description="Only closed-end consumer loans secured by real property or a co-op unit qualify. Exclude reverse mortgages.",
         json_schema_extra={"enum": list(bill_check.TRANSACTIONS), "x-labels": list(bill_check.TRANSACTIONS.values())})
-    lines: list[BillLine] = Field(min_length=1, max_length=bill_check.MAX_LINES)
+    lines: list[BillLine] = Field(default_factory=list, max_length=bill_check.MAX_LINES,
+        description="Fees from the two forms. May be left out when only the lender credits are checked.")
     lender_credit_estimate: str = Field("", max_length=24, description="Total Lender Credits from Loan Estimate Section J, including credits for specific fees.")
-    lender_credit_final: str = Field("", max_length=24, description="Full Lender Credits line from Closing Disclosure Section J, including any cure. Do not add lender_paid here.")
+    lender_credit_final: str = Field("", max_length=24, description="Full Lender Credits line from Closing Disclosure Section J, including any cure; 0 if it shows none. Ask for it when the estimate has a credit. Do not add lender_paid here.")
     cure_in_credit: str = Field("", max_length=24, description="Only the part of Section J explicitly credited for costs above the legal limit, as a positive amount.")
     already_refunded: str = Field("", max_length=24, description="Other refunds for excess charges. Exclude anything already counted in Section J or individual fees.")
     closing_date: str = Field("", max_length=10, description="Consummation date (when the loan became legally binding) as YYYY-MM-DD. "
@@ -322,7 +323,7 @@ BILL_CHECK = (
     "check_closing_bill",
     "Check a person's OWN US home-closing fees for a possible refund and get a letter to the lender. "
     "Confirm the loan is covered and ask about unclear fee kinds. Pass exact dollar figures, including all fees "
-    "in the 10% group and any fees the lender paid for the borrower. Nothing is stored.",
+    "in the 10% group and any fees the lender paid for the borrower. A lender credit alone is enough. Nothing is stored.",
 )
 
 

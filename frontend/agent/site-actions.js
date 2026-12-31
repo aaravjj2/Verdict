@@ -44,21 +44,50 @@ export function namesDate(text, date) {
 }
 
 /** The visitor's own messages in this chat. Empty when there is no document (tests stub fetch). */
-function visitorSaid() {
+function visitorMessages() {
   try {
-    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return "";
-    return [...document.querySelectorAll("#ns-msgs .ns-msg.user")].map((node) => node.textContent || "").join("\n");
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return [];
+    return [...document.querySelectorAll("#ns-msgs .ns-msg.user")].map((node) => node.textContent || "");
   } catch {
-    return "";
+    return [];
   }
 }
 
 /** Drop a closing_date the visitor never gave. */
 export function withoutGuessedDate(args) {
   if (!args || typeof args !== "object" || !args.closing_date) return args;
-  if (namesDate(visitorSaid(), args.closing_date)) return args;
+  if (namesDate(visitorMessages().join("\n"), args.closing_date)) return args;
   const { closing_date: _dropped, ...rest } = args;
   return rest;
+}
+
+// A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
+const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|found (?:them|it|the|a|my|our|this))\b/i;
+const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
+const TITLE_FEE = /title|settlement|escrow/i;
+
+/**
+ * Refuse a check in which the model guessed who chose a company, so that it asks. A message with no amount in it is
+ * taken as the visitor's answer, so nobody is asked twice.
+ */
+export function askWhoChose(args) {
+  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed"
+    || TITLE_FEE.test(line?.name || ""));
+  const latest = visitorMessages().slice(-2);
+  if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
+  throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
+    + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
+}
+
+/** Add why a fee from the visitor's own company is within the rules: a model once put it down to the 10% group. */
+export function withNoLimitReason(result, args) {
+  const own = (Array.isArray(args?.lines) ? args.lines : []).filter((line) => line?.kind === "own_choice");
+  if (!own.length || !Array.isArray(result?.reasons)) return result;
+  const amount = (value) => Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
+  return { ...result, reasons: [...result.reasons, ...own.map((line) => {
+    const rise = Math.round((amount(line.final) - amount(line.estimate)) * 100);
+    return `${line.name || "This fee"}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
+  })] };
 }
 
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
@@ -150,9 +179,13 @@ export class SiteActions {
         effect: "read",
         inputSchema: cap.input_schema,
         timeoutMs: 20000,
-        execute: async (args) => withDollars(cap.method === "POST"
-          ? await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args))
-          : await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)),
+        execute: async (args) => {
+          if (cap.method !== "POST") {
+            return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
+          }
+          askWhoChose(args);
+          return withDollars(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args));
+        },
       });
     }
   }

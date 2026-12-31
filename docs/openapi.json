@@ -639,17 +639,17 @@
           },
           "lender_credit_final": {
             "default": "",
-            "description": "Full Lender Credits line from Closing Disclosure Section J, including any cure. Do not add lender_paid here.",
+            "description": "Full Lender Credits line from Closing Disclosure Section J, including any cure; 0 if it shows none. Ask for it when the estimate has a credit. Do not add lender_paid here.",
             "maxLength": 24,
             "title": "Lender Credit Final",
             "type": "string"
           },
           "lines": {
+            "description": "Fees from the two forms. May be left out when only the lender credits are checked.",
             "items": {
               "$ref": "#/components/schemas/BillLine"
             },
             "maxItems": 60,
-            "minItems": 1,
             "title": "Lines",
             "type": "array"
           },
@@ -677,9 +677,6 @@
             ]
           }
         },
-        "required": [
-          "lines"
-        ],
         "title": "BillRequest",
         "type": "object"
       },
