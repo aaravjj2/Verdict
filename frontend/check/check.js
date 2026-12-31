@@ -436,7 +436,15 @@ function start() {
     if (!ready || submit.disabled) return;
     stale();
     dropBlankRows();
-    if (!feeRows().length) { addRow(); $("status").textContent = "Add at least one fee."; return; }
+    // A blank starter row is not a fee. A filled lender credit on the estimate is enough on its own.
+    const estimateCredit = $("credit-estimate").value.trim();
+    const creditDigits = estimateCredit.replace(/[$,()\s\u2212+-]/g, "");
+    const creditOnly = creditDigits !== "" && Number(creditDigits) !== 0;
+    if (!feeRows().length && !creditOnly) {
+      addRow();
+      $("status").textContent = "Enter a fee or the lender credit on the Loan Estimate.";
+      return;
+    }
     const pending = questions.find((question) => open(question).length);
     if (pending) {
       // Said inside the question: #status sits below the button, out of sight from up there.

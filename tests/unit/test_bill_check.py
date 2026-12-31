@@ -62,6 +62,31 @@ def test_unusable_requests_are_refused(lines):
         check_bill(lines)
 
 
+def test_a_lender_credit_alone_can_be_checked():
+    out = check_bill([], credit_estimate="2000", credit_final="1500")
+    assert out["owed_minor"] == 50000
+    assert out["answer"] == "Possible refund of $500.00."
+    assert out["lender_credit_shortfall_minor"] == 50000
+    assert out["letter"] and "$500.00" in out["letter"]
+    assert any("lender credits" in reason.lower() for reason in out["reasons"])
+
+
+def test_a_lender_credit_that_did_not_fall_owes_nothing():
+    out = check_bill([], credit_estimate="2000", credit_final="2000")
+    assert out["owed_minor"] == 0 and out["letter"] is None
+    assert out["answer"] == "No fee limit is exceeded by the figures entered."
+
+
+def test_neither_a_fee_nor_a_lender_credit_is_refused():
+    with pytest.raises(Invalid, match="Enter a fee or the lender credit on the Loan Estimate."):
+        check_bill([])
+    with pytest.raises(Invalid, match="Enter a fee or the lender credit on the Loan Estimate."):
+        check_bill([], credit_estimate="0", credit_final="0")
+    with pytest.raises(Invalid, match="or 0 if it shows none"):
+        check_bill([], credit_estimate="2000")
+    assert check_bill([], credit_estimate="2000", credit_final="0")["owed_minor"] == 200000
+
+
 def test_credits_may_be_typed_as_the_forms_print_them():
     for le, cd in (("-500", "-300"), ("($500)", "($300)"), ("-$500.00", "$300")):
         assert check_bill([line("lender", "1", "1")], credit_estimate=le, credit_final=cd)["owed_minor"] == 20000

@@ -645,11 +645,11 @@
             "type": "string"
           },
           "lines": {
+            "description": "Fees from the two forms. May be left out when only the lender credits are checked.",
             "items": {
               "$ref": "#/components/schemas/BillLine"
             },
             "maxItems": 60,
-            "minItems": 1,
             "title": "Lines",
             "type": "array"
           },
@@ -677,9 +677,6 @@
             ]
           }
         },
-        "required": [
-          "lines"
-        ],
         "title": "BillRequest",
         "type": "object"
       },

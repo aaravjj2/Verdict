@@ -45,6 +45,8 @@ test("the ways to write an amount give one figure", () => {
   }
   assert.deepEqual(figuresIn("61 500 minor units"), ["usd:500"]);
   assert.deepEqual(figuresIn("100.00\u00A0500.00 and 2026\u00A0500.00"), ["usd:10000", "usd:50000"]);
+  assert.deepEqual(figuresIn("12 CFR 1026.19, 1026.19(e)(3) and § 1026.38"), []);
+  assert.deepEqual(figuresIn("$1026.19 or $1,026.19 or 1026.19 dollars"), ["usd:102619"]);
   assert.deepEqual(figuresIn("It is 7.1288 percent, or 7.1288%"), ["pct:7.1288"]);
   assert.equal(figureText("usd:111000"), "$1,110.00");
 });
@@ -262,6 +264,13 @@ test("flat bill-check results are remembered so computed refunds and 10% limits 
 const OWED = new Map();
 rememberFigures(OWED, { case_ref: "A", data: { trid_cure_minor: 61500, fees: { processing_minor: 49500 } } });
 rememberFigures(OWED, { owed_minor: 49500 });
+
+test("amounts in the bill check's own reasons are known, a zero included", () => {
+  const ledger = new Map();
+  rememberFigures(ledger, { owed_minor: 50000, reasons: ["Section J shows $1,500.00 and the lender paid $0.00 toward specific fees."] });
+  assert.deepEqual(checkFigures("It shows $1,500.00, the lender paid $0.00, so $500.00.", ledger).missing, []);
+  assert.deepEqual(checkFigures("$1,501.00", ledger).missing, ["usd:150100"]);
+});
 
 test("claimsBuyerOwes flags an answer that makes the buyer the payer", () => {
   for (const sentence of [

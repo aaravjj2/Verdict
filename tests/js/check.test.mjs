@@ -552,3 +552,71 @@ test("result caveats note unread lender credits only while both uploaded credits
   await ui.bill.pending;
   assert.deepEqual(caveats(), [askAbout, "Server caveat."]);
 });
+
+test("a lender credit alone can be checked with no fee rows", async (t) => {
+  const html = await readFile(new URL("../../frontend/check/index.html", import.meta.url), "utf8");
+  const ui = page(html);
+  ui.bill.append(node("[type=submit]"));
+  globalThis.document = { getElementById: (id) => ui[id], createElement: node };
+  globalThis.location = new URL("https://verdict.test/check/");
+  globalThis.print = () => {};
+  t.after(() => { delete globalThis.document; delete globalThis.location; delete globalThis.print; });
+
+  const kinds = ["lender", "listed"];
+  const properties = {
+    transaction_type: { enum: ["closed_end"], "x-labels": ["Mortgage"] },
+    lines: { items: { properties: { kind: { enum: kinds, "x-labels": kinds, "x-details": kinds } } } },
+  };
+  const sent = [];
+  const letter = "To: [Lender]\nLoan number: [Loan number]\n[Property address]\nPlease refund $500.00.\n[Your name]";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname.endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", input_schema: { properties } }] });
+    }
+    sent.push(JSON.parse(init.body));
+    return Response.json({
+      answer: "Possible refund of $500.00.", owed: "$500.00", owed_minor: 50000,
+      reasons: ["Before refunds, lender credits totaled $1,500.00, $500.00 below the $2,000.00 estimate. Section J shows $1,500.00 and the lender paid $0.00 toward specific fees."],
+      refund_deadline: null, letter, caveats: ["Server caveat."], sources: [],
+      no_increase_allowed: [], ten_percent_group: null, lender_credit_shortfall_minor: 50000,
+    });
+  });
+  await import("../../frontend/check/check.js?credit-alone");
+  await new Promise(setImmediate);
+
+  const submit = () => ui.bill.submit({ preventDefault() {} });
+  await submit();
+  assert.equal(sent.length, 0);
+  assert.equal(ui.status.textContent, "Enter a fee or the lender credit on the Loan Estimate.");
+  assert.equal(ui.rows.querySelectorAll(".fee-row").length, 1);
+
+  ui["credit-estimate"].value = "0";
+  ui.bill.input({ target: ui["credit-estimate"] });
+  await submit();
+  assert.equal(sent.length, 0);
+  assert.equal(ui.status.textContent, "Enter a fee or the lender credit on the Loan Estimate.");
+
+  ui["credit-estimate"].value = "2000";
+  ui["credit-final"].value = "1500";
+  ui.bill.input({ target: ui["credit-estimate"] });
+  await submit();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].lines, []);
+  assert.equal(sent[0].lender_credit_estimate, "2000");
+  assert.equal(sent[0].lender_credit_final, "1500");
+  assert.equal(ui.result.hidden, false);
+  assert.equal(ui.answer.textContent, "Possible refund of $500.00.");
+  assert.equal(ui.letter.value, letter);
+  assert.equal(ui["letter-box"].hidden, false);
+  assert.deepEqual(ui.caveats.children.map((li) => li.textContent), ["Server caveat."]);
+  assert.equal(ui.rows.querySelectorAll(".fee-row").length, 0, "the empty starter row is not put back");
+  assert.equal(ui.status.textContent, "");
+  assert.doesNotMatch(ui.status.textContent, /kind|fee|warning/i);
+
+  let stored;
+  globalThis.sessionStorage = { setItem: (key, value) => { stored = value; } };
+  t.after(() => { delete globalThis.sessionStorage; });
+  ui.ask.click();
+  assert.deepEqual(JSON.parse(stored).lines, []);
+  ui.print.click();
+});

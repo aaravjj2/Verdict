@@ -89,8 +89,6 @@ def dollars(minor: int) -> str:
 
 
 def _lines(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not raw:
-        raise Invalid("add at least one fee")
     if len(raw) > MAX_LINES:
         raise Invalid(f"at most {MAX_LINES} fees can be checked at once")
     lines = []
@@ -125,6 +123,10 @@ def check_bill(lines: list[dict[str, Any]], *, credit_estimate: Any = None, cred
                       "excluding reverse mortgages.")
     rows = _lines(lines)
     credit_le = _credit(credit_estimate, "lender credit on the estimate")
+    if not rows and credit_le <= 0:
+        raise Invalid("Enter a fee or the lender credit on the Loan Estimate.")
+    if not rows and not str(credit_final or "").strip():  # a forgotten box must not become a refund of the whole credit
+        raise Invalid("Enter the lender credit on the Closing Disclosure too, or 0 if it shows none.")
     section_j = _credit(credit_final, "lender credit on the final bill")
     cure = _credit(cure_in_credit, "refund included in Section J")
     if cure > section_j:
