@@ -18,6 +18,7 @@ from mortgage.services.standard_disclosure import (
     _extract_closing_disclosure,
     _extract_fees_generic,
     _extract_loan_estimate,
+    _paid_to_borrower,
     _money,
     _rate,
     _iso_date,
@@ -349,3 +350,86 @@ def test_blank_disclosure_does_not_turn_row_numbers_into_money():
     for key in ("/loan_amount_minor", "/seller_credits_minor"):
         assert result["flat"][key] is None
         assert key not in result["regions"]
+
+
+def test_a_credit_sign_beside_a_fee_amount_is_left_for_a_person():
+    for line, label, amount_text in [
+        ("08 Lender Fee Credit ($250.00)", "Lender Fee Credit", "($250.00)"),
+        ("02 Fee Adjustment-$250.00", "Fee Adjustment", "-$250.00"),
+        ("04 Other $250.00-", "Other", "$250.00-"),
+        ("01 Courier Fee - $250.00", "Courier Fee", "- $250.00"),
+        ("05 Aggregate Adjustment ($123.45) (see note)", "Aggregate Adjustment", "($123.45)"),
+        ("06 Aggregate Adjustment $123.45-", "Aggregate Adjustment", "$123.45-"),
+    ]:
+        lines = ["H. Other", line]
+        fee, = _extract_fees_generic([lines], "closing_disclosure")
+        assert fee["label"] == label
+        assert fee["amount_minor"] is None
+        assert fee["amount_text"] == amount_text
+        assert fee["extraction_status"] == ExtractionStatus.AMBIGUOUS.value
+
+
+def test_aggregate_parentheses_and_prepaid_interest_keep_today_s_reading():
+    lines = ["G. Initial Escrow Payment at Closing", "02 Aggregate Adjustment ($123.45)"]
+    adjustment, = _extract_fees_generic([lines], "closing_disclosure")
+    assert adjustment["label"] == "Aggregate Adjustment"
+    assert adjustment["amount_minor"] == -12345
+    assert adjustment["extraction_status"] == ExtractionStatus.EXTRACTED.value
+    lines = ["F. Prepaids", "Prepaid Interest ($17.44 per day from 4/15/13 to 5/1/13) $279.04"]
+    prepaid, = _extract_fees_generic([lines], "closing_disclosure")
+    assert prepaid["amount_minor"] == 27904
+    assert prepaid["extraction_status"] == ExtractionStatus.EXTRACTED.value
+    assert prepaid["label"] == "Prepaid Interest ($17.44 per day from 4/15/13 to 5/1/13)"
+
+
+def test_a_wrapped_company_initial_is_not_a_section_header():
+    lines = [
+        "C. Services You Can Shop For",
+        "01 Title - Settlement Fee to",
+        "A. Smith Title Co. $500.00",
+        "02 Title - Search Fee $250.00",
+    ]
+    fees = _extract_fees_generic([lines], "closing_disclosure")
+    assert [(fee["section"], fee["label"], fee["amount_minor"]) for fee in fees] == [
+        ("C", "Title - Settlement Fee to A. Smith Title Co.", 50000),
+        ("C", "Title - Search Fee", 25000),
+    ]
+
+
+def test_an_unusual_title_and_a_blank_numbered_row_stay_headers():
+    lines = [
+        "A. Origination Charges",
+        "01 Application Fee $100.00",
+        "B. Something Unusual",
+        "01 Title Search $250.00",
+    ]
+    unusual = _extract_fees_generic([lines], "closing_disclosure")
+    assert [(fee["section"], fee["label"], fee["amount_minor"]) for fee in unusual] == [
+        ("A", "Application Fee", 10000),
+        ("B", "Title Search", 25000),
+    ]
+    lines = [
+        "A. Origination Charges",
+        "03",
+        "B. Services Borrower Did Not Shop For",
+        "01 Appraisal Fee $405.00",
+    ]
+    blank = _extract_fees_generic([lines], "closing_disclosure")
+    assert [(fee["section"], fee["label"], fee["amount_minor"]) for fee in blank] == [
+        ("B", "Appraisal Fee", 40500),
+    ]
+
+
+def test_cash_direction_allows_borrower_after_from_and_a_line_break():
+    lines = ["☐ From Borrower ☑ To Borrower"]
+    assert _paid_to_borrower([lines]) is True
+    lines = ["☐ From", "☑ To Borrower"]
+    assert _paid_to_borrower([lines]) is True
+    lines = ["☐ From ☑ To Borrower"]
+    assert _paid_to_borrower([lines]) is True
+    lines = ["Cash to Close $5.00"]
+    assert _paid_to_borrower([lines]) is False
+    # The government's refinance sample: the marked line on page 1, then a table without its boxes.
+    assert _paid_to_borrower([["From    x  To    Borrower"], ["From     To", "Borrower"]]) is True
+    assert _paid_to_borrower([["☑ From", "☐ To Borrower"]]) is False
+    assert _paid_to_borrower([["☐ From", "☐ To Borrower"]]) is None
