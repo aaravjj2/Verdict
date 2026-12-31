@@ -123,6 +123,12 @@ export function askWhoChose(args) {
 const CREDIT_WORD = /(?<!\b(?:good|bad|great|poor|tax)[\s-]+)\b(?:credit(?:s|ed|ing)?|rebates?)\b(?![\s/-]+(?:reports?|scores?|cards?|checks?|unions?|history|pulls?|inquir\w+|monitoring|bureaus?|debit)\b)/i;
 const TOTAL_NAME = /^(?:(?:my|the|total|final|estimated) )*(?:cash (?:needed |due )?to close|closing costs?|loan costs?|other costs?|down ?payment|loan amount|monthly payment)(?: \([a-z]\))?$/i;
 const ASK_FEES = "Ask which fees went up, with the estimated and final amount of each.";
+// "seller credit", "the seller is giving me a $5,000 credit", "credit from the seller". A comma, "and" or a lender ends the search.
+const SELLER_CREDIT = /\bsellers?\b(?:(?!\b(?:and|but|lender|bank|broker)\b)(?:[^.,;?!\n]|[.,](?=\d))){0,60}?\b(?:credits?|concessions?|contributions?)\b|\b(?:credits?|concessions?|contributions?)[ (–-]{1,3}(?:(?:from|by) (?:the |my |our |a )?)?sellers?\b/gi;
+const SELLER_PAYS = /\bsellers?\b[^.?!\n]{0,40}\b(?:pay|pays|paying|paid|cover\w*|giv\w+|gave|promis\w+)\b/i;
+const SELLER_REFUSAL = "Nothing was checked: a seller credit comes from the purchase contract and is not covered by the lender's fee limits. "
+  + "Tell the visitor to compare it with the contract and, before closing, ask the settlement agent and their real estate agent why it differs. "
+  + "If they also gave fees or a lender credit, call the tool again with those alone.";
 
 /** Whether a typed credit is a real amount. "0" and "" are not. */
 function holdsCredit(value) {
@@ -133,17 +139,24 @@ function holdsCredit(value) {
 }
 
 /**
- * Refuse a check that treats cash to close, or another total, as a fee or a lender credit.
- * The visitor's own words decide. With no document (tests) this does nothing.
+ * Refuse a check that treats cash to close, or another total, as a fee or a lender credit,
+ * or that treats a seller credit as a lender credit. A line named after the seller is always
+ * refused. The rest go by the visitor's own words, and do nothing with no document (tests).
  */
 export function askWhichFees(args) {
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  if (lines.some((line) => /\bsellers?\b/i.test(line?.name || ""))) throw new Error(SELLER_REFUSAL);
   const said = visitorMessages();
   if (!said.length) return;
-  const total = (Array.isArray(args?.lines) ? args.lines : []).find((line) => TOTAL_NAME.test(String(line?.name || "").replace(/\s+/g, " ").trim()));
+  const text = said.join("\n");
+  const total = lines.find((line) => TOTAL_NAME.test(String(line?.name || "").replace(/\s+/g, " ").trim()));
   if (total) {
     throw new Error(`Nothing was checked: "${total.name}" is a total, not a fee. ${ASK_FEES}`);
   }
-  if ((holdsCredit(args?.lender_credit_estimate) || holdsCredit(args?.lender_credit_final)) && !CREDIT_WORD.test(said.join("\n"))) {
+  const lenderCreditGiven = holdsCredit(args?.lender_credit_estimate) || holdsCredit(args?.lender_credit_final);
+  const withoutSeller = text.replace(SELLER_CREDIT, "seller");
+  if (lenderCreditGiven && !CREDIT_WORD.test(withoutSeller)) {
+    if (withoutSeller !== text || SELLER_PAYS.test(text)) throw new Error(SELLER_REFUSAL);
     throw new Error("Nothing was checked: the visitor named no lender credit. Cash to close is a total, not a fee or a credit. "
       + ASK_FEES);
   }
@@ -158,15 +171,24 @@ export function notPrepaid(args) {
   if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is a required service the buyer could not shop for. Call the tool again at once with kind no_shop for it.`);
 }
 
-/** Add why a fee from the visitor's own company is within the rules: a model once put it down to the 10% group. */
+/**
+ * Add why a fee without a limit is within the rules, and by how much it rose: a model once put one down to the 10% group,
+ * and a rise it worked out itself is marked as not to be relied on.
+ */
 export function withNoLimitReason(result, args) {
-  const own = (Array.isArray(args?.lines) ? args.lines : []).filter((line) => line?.kind === "own_choice");
-  if (!own.length || !Array.isArray(result?.reasons)) return result;
+  if (!Array.isArray(result?.reasons)) return result;
   const amount = (value) => Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
-  return { ...result, reasons: [...result.reasons, ...own.map((line) => {
-    const rise = Math.round((amount(line.final) - amount(line.estimate)) * 100);
-    return `${line.name || "This fee"}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
-  })] };
+  const why = (Array.isArray(args?.lines) ? args.lines : []).flatMap((line) => {
+    const rise = Math.round((amount(line?.final) - amount(line?.estimate)) * 100);
+    const name = line?.name || "This fee";
+    if (line?.kind === "own_choice") {
+      return `${name}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
+    }
+    // One left off the estimate, and mortgage insurance paid ahead, are questions for the lender, not costs without a limit.
+    if (!["prepaid", "property_tax", "optional"].includes(line?.kind) || !(rise > 0 && amount(line.estimate) > 0) || LOAN_INSURANCE.test(name)) return [];
+    return `${name} rose ${money(rise)}. This kind of cost has no fixed limit. The visitor can ask the lender why it rose.`;
+  });
+  return why.length ? { ...result, reasons: [...result.reasons, ...why] } : result;
 }
 
 /** When the 10% group is within its limit, name the room left so the chat can quote it. */
@@ -274,8 +296,8 @@ export class SiteActions {
           if (cap.method !== "POST") {
             return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
           }
-          askWhoChose(args);
           askWhichFees(args);
+          askWhoChose(args);
           notPrepaid(args);
           return withDollars(withRoomLeftReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args)));
         },
