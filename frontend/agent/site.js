@@ -2,6 +2,7 @@
 // The runtime runs in this browser on the visitor's own model key; it is copied unchanged from
 // the pinned Cognizant agentify-website skill (see runtime/README.md and LICENSE.txt).
 
+import { readinessLabel } from "../lib/format.js";
 import { watchAnswers } from "../workspace/js/agent/answers.js";
 import { guardKeyCookie } from "../workspace/js/agent/key-cookie.js";
 import { isProviderUrl, SpecGuard } from "../workspace/js/agent/spec-guard.js";
@@ -199,7 +200,7 @@ export class AssistantMount {
       const code = document.createElement("code");
       code.textContent = item.case_ref;
       const meta = document.createElement("span");
-      meta.textContent = `${item.readiness} · v${item.version}`;
+      meta.textContent = `${readinessLabel(item.readiness)} · v${item.version}`;
       li.append(code, meta);
       return li;
     }));

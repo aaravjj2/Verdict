@@ -18,14 +18,14 @@ const node = (tag) => ({
 const allText = (item) => [item.textContent, ...item.children.map(allText)].join(" ");
 
 function page(t) {
-  const buttons = ["correct", "wrong", "swapped"].map((sample) => Object.assign(node("button"), { dataset: { sample } }));
+  const buttons = ["correct", "wrong", "swapped", "reason"].map((sample) => Object.assign(node("button"), { dataset: { sample } }));
   const ui = Object.fromEntries(["text", "status", "result", "run"].map((id) => [`#try-check-${id}`, node(id)]));
   const section = { querySelector: (selector) => ui[selector], querySelectorAll: () => buttons };
   const previous = globalThis.document;
   t.after(() => { globalThis.document = previous; });
   globalThis.document = { querySelector: () => section, createElement: node };
   const [text, status, result, run] = Object.values(ui);
-  return { correct: buttons[0], wrong: buttons[1], swapped: buttons[2], text, status, result, run };
+  return { correct: buttons[0], wrong: buttons[1], swapped: buttons[2], reason: buttons[3], text, status, result, run };
 }
 
 const record = (cure, gap, shortfall = cure) => ({
@@ -57,6 +57,10 @@ test("the samples use the live amounts and get the chat's own note", async (t) =
   await ui.swapped.click();
   assert.equal(ui.text.value, "You owe the lender $701.00.");
   assert.match(allText(ui.result), /payer the wrong way round/);
+  await ui.reason.click();
+  assert.equal(ui.text.value, "The lender must credit you $302.00 because the finance charge is too low.");
+  assert.match(allText(ui.result), /mix up two amounts/);
+  assert.match(ui.status.textContent, /found a problem/);
   assert.equal(request.mock.callCount(), 1);
   assert.deepEqual(request.mock.calls[0].arguments, ["/v1/public/cases/SYN-DEMO-0001/explain_tolerance_findings"]);
 
@@ -94,6 +98,9 @@ for (const [name, shortfall, correct] of [
     await ui.correct.click();
     assert.match(ui.text.value, correct);
     assert.match(ui.status.textContent, /no warning/);
+    await ui.reason.click();
+    assert.match(ui.status.textContent, /no amount for that sample/);
+    assert.match(ui.text.value, correct);
     for (const button of [ui.wrong, ui.swapped]) {
       await button.click();
       assert.match(ui.status.textContent, /found a problem/);

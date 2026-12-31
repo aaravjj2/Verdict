@@ -194,7 +194,8 @@ const BUYER_OWES = [
   `${AMOUNT}\\s+(?:is|are)\\s+(?:(?:still|now)\\s+)?owed\\s+by\\s+${BUYER}(?:\\s+to\\s+${LENDER})?${END}`,
 ].map((source) => new RegExp(source, "i"));
 const DOUBT = /\b(?:no|not|never|nothing|nobody|neither|nor|cannot|without|if|when|once|until|unless|whether|would|could|should|may|might|how much|what|\w+n['’]t)\b/i;
-const CORRECTED = /\b(?:wrong|false|incorrect|incorrectly|myth|mistake|mistaken|mistakenly|error|thinks?|said|says|saying|claims?|claimed|believes?|suggests?|earlier|sorry|instead|rather than|owed to|you are owed|lender owes)\b/i;
+const CORRECTED = /\b(?:wrong|false|incorrect|incorrectly|myth|mistake|mistaken|mistakenly|error|thinks?|said|says|saying|claims?|claimed|believes?|suggests?|earlier|sorry|instead|rather than)\b/i;
+const RIGHT_WAY = /\b(?:owed to|you are owed|lender owes)\b/i;
 
 // The same sum can also be a real cost, such as a lender fee that is being refunded.
 const COST = /\b(?:fees?|charges?|costs?|tax(?:es)?|premium|insurance|appraisal|payments?|principal|interest|escrow|title|county|seller)\b/i;
@@ -210,7 +211,7 @@ export function claimsBuyerOwes(answer, ledger) {
   const isOwedAmount = (figure) => owed.has(figure)
     || (!others.has(figure) && Boolean(roundedFrom(figure, owed)) && !roundedFrom(figure, others));
   return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !/\?["'”’)]*$/.test(sentence.trim())
-    && !CORRECTED.test(sentence)
+    && !CORRECTED.test(sentence) && !RIGHT_WAY.test(sentence)
     && BUYER_OWES.some((claim) => {
       const match = claim.exec(sentence);
       if (!match) return false;
@@ -220,6 +221,60 @@ export function claimsBuyerOwes(answer, ledger) {
       return !/\blender\b/i.test(before) && !DOUBT.test(before + match[0]) && !/\b(?:if|unless|when|only)\b/i.test(after)
         && !COST.test(before) && !COST.test(after.split(new RegExp(`\\b${REASON}`, "i"))[0])
         && figuresIn(match[0]).some(isOwedAmount);
+    }));
+}
+
+// Plain claims that the lender owes the buyer an amount.
+const PAID = `(?:(?:about|approximately|roughly)\\s+)?${AMOUNT}`;
+const TO_BUYER = `(?:\\s+to\\s+${BUYER})?`;
+const MUST = "(?:must|needs?\\s+to|has\\s+to|(?:is|are)\\s+required\\s+to)\\s+(?:(?:still|now|also)\\s+)?";
+const LENDER_OWES = [
+  `\\b${LENDER}\\s+(?:(?:will|does|still|now|also)\\s+)*owes?\\s+(?:${BUYER}\\s+)?${PAID}${TO_BUYER}`,
+  `\\b${LENDER}\\s+${MUST}(?:credit|refund)\\s+(?:${BUYER}\\s+)?${PAID}${TO_BUYER}`,
+  `\\b${LENDER}\\s+${MUST}(?:pay|repay)(?:\\s+back)?\\s+(?:${BUYER}\\s+${PAID}|${PAID}\\s+to\\s+${BUYER})`,
+  `\\b${BUYER}\\s+(?:is|are)\\s+owed\\s+${PAID}(?:\\s+by\\s+${LENDER})?`,
+  `${PAID}\\s+is\\s+owed\\s+to\\s+${BUYER}(?:\\s+by\\s+${LENDER})?`,
+  `\\btotal\\s+(?:(?:credit|refund|amount)\\s+)?(?:(?:that\\s+)?${LENDER}\\s+owes(?:\\s+${BUYER})?|owed\\s+by\\s+${LENDER})\\s+is\\s+${PAID}`,
+].map((source) => new RegExp(source, "i"));
+// The finance charge named as the reason for the amount, not merely mentioned near it.
+const FC = "(?:(?:the|an?|your)\\s+)?(?:\\$[\\d,.]+\\s+)?(?:(?:understatement|error|gap)\\s+(?:of|in)\\s+the\\s+)?(?:(?:understated|misstated|disclosed)\\s+)?finance[\\s-]+charge\\b";
+const FC_AFTER = new RegExp(`^(?:\\s+(?:in\\s+total|(?:at|before)\\s+closing))*,?\\s+(?:for|because(?:\\s+of)?|since|due\\s+to|as\\s+a\\s+result\\s+of)\\s+${FC}`, "i");
+const FC_BEFORE = new RegExp(`^\\s*(?:(?:because|since|as)\\s+${FC}[^,]*,\\s*(?:so\\s+)?|for\\s+${FC}[^,:]*[,:]\\s*|${FC}\\s+(?:is|was)\\s+(?:too\\s+low|understated)[^,]*,\\s*(?:so|therefore)\\s+)$`, "i");
+const TOTAL = /\b(?:a total of|in total|altogether|total (?:(?:credit|refund|amount) )?(?:(?:that )?(?:the|your) lender|owed by))\b/i;
+const NOTHING_AFTER = /^(?:\s+(?:in\s+total|altogether))?(?:\s+(?:at|before)\s+closing)?\s*[.!]?["'”’)]*\s*$/i;
+const OTHER_AMOUNT = /\b(?:only|separate|separately|unrelated|apart from)\b/i;
+// Words for a fee that went over its limit: that part of the credit can equal the gap.
+const OVER_LIMIT = /\b(?:tolerance|limits?|increase[sd]?|rise|rises|rose|risen|went up)\b|\b(?:10%|ten[\s-]percent)/i;
+const GAP_NAME = nameOf("finance_charge_understatement_minor");
+
+/**
+ * Whether an answer says the lender owes the buyer the finance charge gap: for the finance charge, or as the total.
+ * The same sum can also be a fee that is part of the credit, so the amount alone is never enough.
+ */
+export function claimsWrongAmount(answer, ledger, question = "") {
+  const gap = new Map();
+  const rest = new Map();
+  for (const [figure, cases] of ledger) {
+    const names = [...cases.values()].flatMap((entry) => [...entry.names]);
+    const onlyGap = figure !== "usd:0" && names.length > 0 && names.every((name) => name === GAP_NAME);
+    (onlyGap ? gap : rest).set(figure, cases);
+  }
+  // A whole-dollar figure that could also be a rounded form of anything else is left alone.
+  const isGap = (figure) => !rest.has(figure) && !roundedFrom(figure, rest)
+    && (gap.has(figure) || Boolean(roundedFrom(figure, gap)));
+  const text = String(answer || "").replace(/\*\*/g, "");
+  const noCost = (part) => !OVER_LIMIT.test(part) && !COST.test(part.replace(/finance[\s-]+charges?/gi, ""));
+  // A total is only doubtful when the answer gives no real total and names no fee it could be part of.
+  const bare = noCost(`${question}\n${text}`) && !figuresIn(text).some((figure) => !isGap(figure) && (ledger.has(figure) || roundedFrom(figure, ledger)));
+  return text.split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !/\?["'”’)]*$/.test(sentence.trim())
+    && !CORRECTED.test(sentence) && !DOUBT.test(sentence) && !OTHER_AMOUNT.test(sentence)
+    && LENDER_OWES.some((claim) => {
+      const match = claim.exec(sentence);
+      if (!match || !figuresIn(match[0]).some(isGap)) return false;
+      const before = sentence.slice(0, match.index);
+      const after = sentence.slice(match.index + match[0].length);
+      if (noCost(sentence) && (FC_AFTER.test(after) || FC_BEFORE.test(before))) return true;
+      return bare && TOTAL.test(sentence) && NOTHING_AFTER.test(after) && /^\s*(?:(?:so|yes|overall|the),?\s+)?$/i.test(before);
     }));
 }
 
@@ -265,10 +320,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false) {
   const total = found.length + asked.length + missing.length;
   if (!total && !decision) return null;
-  const warn = missing.length > 0 || decision || wrongPayer;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -283,6 +338,10 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   if (wrongPayer) {
     box.append(element("p", "", "This answer may have the payer the wrong way round. "
       + "In Verdict's records the lender owes the buyer this money, not the other way."));
+  }
+  if (wrongUse) {
+    box.append(element("p", "", "This answer may mix up two amounts. "
+      + "In Verdict's records the finance charge gap is separate from the credit the lender owes the buyer."));
   }
   const heading = missing.length ? "Where the other figures come from"
     : !found.length ? "The figures here come from your question, not from a record"
@@ -340,7 +399,8 @@ export function watchFigures(engine, pageOrigin, messages) {
       const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
-      const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved), claimsBuyerOwes(answer, ledger));
+      const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
+        claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question));
       if (line) {
         bubble.after(line);
         messages.scrollTop = messages.scrollHeight;

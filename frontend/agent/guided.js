@@ -1,6 +1,7 @@
 // Guided read-only check for the public closing desk.
 // Runs Verdict's six public read capabilities sequentially with no AI model and no API key.
 
+import { readinessLabel } from "../lib/format.js";
 import { READ_CAPABILITIES, SiteActions } from "./site-actions.js";
 
 const DEFAULT_CASE = "SYN-DEMO-0001";
@@ -76,7 +77,7 @@ function isNum(value) {
 function describeAuditReason(reason) {
   if (!reason) return "reason not provided";
   const key = String(reason);
-  return AUDIT_REASON_LABELS[key] ? `${AUDIT_REASON_LABELS[key]} (${key})` : key.replace(/_/g, " ").toLowerCase();
+  return AUDIT_REASON_LABELS[key] || key.replace(/_/g, " ").toLowerCase();
 }
 
 /**
@@ -92,7 +93,7 @@ export function buildAnswer(capability, data) {
 
   switch (capability) {
     case "get_case_status": {
-      const readiness = data.readiness || "UNKNOWN";
+      const readiness = readinessLabel(data.readiness || "UNKNOWN");
       const version = isNum(data.version) ? `v${data.version}` : "unknown";
       const blockers = Array.isArray(data.blocking_reasons) ? data.blocking_reasons : [];
       const count = blockers.length;
@@ -100,7 +101,7 @@ export function buildAnswer(capability, data) {
         ? "No blocking reasons."
         : `${count} blocking ${plural(count, "reason remains", "reasons remain")}.`;
       return {
-        lead: `Readiness is ${readiness} at version ${version}. ${blockerText}`,
+        lead: `Status at version ${version}: ${readiness}. ${blockerText}`,
         metrics: [],
         items: [],
         note: data.release_allowed === false ? "Read-only check: no closing can be released from this page." : "",
@@ -126,7 +127,7 @@ export function buildAnswer(capability, data) {
       const formatFinding = (f) => {
         const id = f.rule_id ? String(f.rule_id) : "UNKNOWN_RULE";
         const statusWord = f.status === "UNKNOWN" ? "could not be confirmed" : "failed";
-        return `${describeRule(id)} (${id}) — ${statusWord}`;
+        return `${RULE_LABELS[id] || id} — ${statusWord}`;
       };
       const lead = `${problemCount} of ${checked} ${plural(checked, "check", "checks")} failed or are unknown (${failedCount} failed, ${unknownCount} unknown).`;
       if (blocking.length > 0) {
@@ -298,7 +299,7 @@ export function buildSummary(caseRef, results) {
       : ` · ${pending} ${plural(pending, "proposal", "proposals")} pending`;
   }
   return {
-    lead: `${caseRef} · ${typeof readiness === "string" && readiness ? readiness.replaceAll("_", " ") : "Status unavailable"}`,
+    lead: `${caseRef} · ${typeof readiness === "string" && readiness ? readinessLabel(readiness) : "Status unavailable"}`,
     metrics: [
       { label: "Credit still owed to buyer", value: owed, emphasis: "primary" },
       { label: "Missing evidence", value: evidence },
@@ -514,7 +515,7 @@ export async function initGuidedCheck() {
     select.replaceChildren(...items.map((item) => {
       const opt = document.createElement("option");
       opt.value = item.case_ref;
-      opt.textContent = item.readiness ? `${item.case_ref} (${item.readiness})` : item.case_ref;
+      opt.textContent = item.readiness ? `${item.case_ref} (${readinessLabel(item.readiness)})` : item.case_ref;
       return opt;
     }));
     const hasDefault = items.some((item) => item.case_ref === DEFAULT_CASE);
