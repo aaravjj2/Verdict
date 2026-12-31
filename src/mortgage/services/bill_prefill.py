@@ -143,7 +143,7 @@ def prefill(estimate: bytes, final: bytes, credits: dict | None = None) -> tuple
     pairs = [(fee, matches.get(key)) for key, fee in le]
     pairs.extend((None, fee) for key, fee in cd if matches.get(key) is not fee)
     named, left_out = [], []
-    quotes = {key: fee for key, fee in le if left[key] == 1}
+    quotes = {key: fee for key, fee in le if key and left[key] == 1}
     asked = {id(fee): quotes.get(key) for key, fee in cd}
     for key, fee in others:
         quoted = quotes.get(key)

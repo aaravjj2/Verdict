@@ -218,7 +218,7 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
   ui.bill.requestSubmit();
   await ui.bill.pending;
   assert.deepEqual(ui.caveats.children.map((li) => li.textContent), [
-    "No estimate is entered for Homeowner's insurance, Prepaid interest. If your Loan Estimate shows none either, ask your lender why: a cost it required and knew about should have been there.",
+    "The estimate is blank or $0 for Homeowner's insurance, Prepaid interest. If your Loan Estimate says the same, ask your lender why: a cost it required and knew about should have been there.",
     "Existing caveat.",
   ]);
   delete out.ask_about;

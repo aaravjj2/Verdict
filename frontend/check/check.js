@@ -491,8 +491,8 @@ function start() {
       refundBy = due && !out.refund_deadline_passed ? due : null;
       $("remind").hidden = !refundBy;
       // Only what was entered is known here: the two forms can name one cost differently.
-      list("caveats", [...(out.ask_about ? [`No estimate is entered for ${out.ask_about.join(", ")}. If your Loan Estimate `
-        + "shows none either, ask your lender why: a cost it required and knew about should have been there."] : []),
+      list("caveats", [...(out.ask_about ? [`The estimate is blank or $0 for ${out.ask_about.join(", ")}. If your Loan Estimate `
+        + "says the same, ask your lender why: a cost it required and knew about should have been there."] : []),
       ...out.caveats]);
       list("sources", out.sources.map((s) => el("a", { href: s.url, textContent: s.title, rel: "noopener", target: "_blank" })));
       $("result").hidden = false;

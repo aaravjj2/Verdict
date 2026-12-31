@@ -735,7 +735,7 @@ _CASH_TO_CLOSE = re.compile(
 )
 
 # The one row that lowers the total. Some forms print it without a dollar sign, or in parentheses.
-_AGGREGATE = re.compile(rf"^(?:\d{{1,2}}\s+)?(Aggregate\s+Adjustment)\s*((\()?\s*([{_DASH}])?\s*\$?([0-9][0-9,]*(?:\.[0-9]{{1,2}})?)\s*(?(3)\)))$", re.IGNORECASE)
+_AGGREGATE = re.compile(rf"^(?:\d{{1,2}}\s+)?(Aggregate\s+Adjustment)\s*(([{_DASH}\s$(]*)([0-9][0-9,]*(?:\.[0-9]{{1,2}})?)\s*\)?)$", re.IGNORECASE)
 
 # "$17.44 per day" / "$100.83 per month" are unit prices, not the row total.
 _UNIT_PRICE_SUFFIX = re.compile(
@@ -786,8 +786,8 @@ def _extract_fees_generic(lines_by_page: list[list[str]], doc_type: str) -> list
             adjustment = _AGGREGATE.match(line)
             if adjustment:
                 label, amount_text = adjustment[1], adjustment[2]
-                amount = _money(adjustment[5])
-                amount = -amount if (adjustment[3] or adjustment[4]) and amount is not None else amount
+                amount = _money(adjustment[4])
+                amount = -amount if adjustment[3].strip(" $") and amount is not None else amount
             else:
                 # A text stream loses payer columns. Never choose one of several amounts.
                 amounts = [match for match in re.finditer(r"\$[0-9][0-9,.]*", line)

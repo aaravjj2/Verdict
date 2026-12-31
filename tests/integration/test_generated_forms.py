@@ -317,6 +317,14 @@ def test_an_aggregate_adjustment_in_parentheses_is_negative():
         assert fee["label"] == "Aggregate Adjustment" and fee["amount_minor"] == -12345
 
 
+@pytest.mark.parametrize("amount", ["($-123.45)", "-($123.45)", "($ 123.45)", "($123.45", "-$123.45", "- 123.45"])
+def test_every_way_to_print_a_lowering_adjustment_is_negative(amount):
+    cd = form("Closing Disclosure", "LOAN ID # 700200300", "G. Initial Escrow Payment at Closing",
+              "02 Aggregate Adjustment " + amount)
+    fee, = standard_disclosure.parse(cd)["document"]["fees"]
+    assert (fee["label"], fee["amount_minor"]) == ("Aggregate Adjustment", -12345)
+
+
 @pytest.mark.parametrize("tail", ["(", ")"])
 def test_a_lone_parenthesis_is_not_a_negative_aggregate(tail):
     cd = form("Closing Disclosure", "LOAN ID # 700200300", "G. Initial Escrow Payment at Closing",
