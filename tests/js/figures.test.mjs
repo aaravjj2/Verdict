@@ -401,6 +401,12 @@ test("claimsWrongAmount warns when the finance charge gap is given as what the l
     "These two amounts are owed to you: $615 and a $495 finance charge gap.",
     "The lender owes the buyer $615.00 and a $495.00 finance-charge understatement.",
     "The lender owes you two amounts: a $615 credit and $495 for the finance charge error.",
+    "Two amounts are owed to the buyer:\n- $615.00 tolerance cure\n- $495.00 finance-charge understatement",
+    "Two amounts are owed to the buyer:\n\n$615.00 tolerance cure\n\n$495.00 finance-charge understatement\n",
+    "Two distinct amounts are owed to the buyer and are kept separate: a $615.00 tolerance cure and a $495.00 finance-charge understatement.",
+    "Two amounts are payable to the buyer: a $615.00 tolerance cure and a finance-charge understatement of $495.00.",
+    "The lender must pay the buyer $615.00 and a $495.00 finance-charge understatement.",
+    "The buyer is owed two amounts: a $615.00 tolerance cure and a $495.00 finance-charge understatement.",
   ]) {
     assert.equal(claimsWrongAmount(sentence, DEMO), true, sentence);
   }
@@ -409,6 +415,10 @@ test("claimsWrongAmount warns when the finance charge gap is given as what the l
 test("claimsWrongAmount stays quiet when the sentence can be right", () => {
   for (const sentence of [
     "Two amounts are owed to the buyer: $495.00 for fees that may not rise and $120.00 over the 10% limit.",
+    "Two amounts are owed to the buyer: $495.00 for new fees and $120.00 over the 10% limit, not the $495.00 finance-charge understatement.",
+    "Two amounts are owed to the buyer: $495 and $120, unrelated to the $495.00 finance-charge understatement.",
+    "The lender owes the buyer $615.00, and the $495.00 finance-charge understatement, which is not money owed, must be corrected.",
+    "The lender owes the buyer $615.00:\n- $495.00 for a new fee\n- $120.00 over the 10% limit\nThe finance charge understatement of $495.00 is a mistake to correct.",
     "Two amounts are owed to the buyer, $495 and $120, separate from a $495 finance charge understatement.",
     "These two amounts are not owed to the buyer: a $20 fee and a $495 finance charge understatement.",
     "Two amounts matter: a $615.00 credit owed to the buyer and a $495.00 finance-charge understatement the lender must correct.",
