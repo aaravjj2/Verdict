@@ -235,11 +235,13 @@ def _carry_or_close_requests(conn: Connection, ctx: Ctx, loan_id: str, version: 
                     payload={"task_id": task["task_id"]})
 
 
-def stale_pending_proposals(conn: Connection, ctx: Ctx, loan_id: str, version: int, reason: str) -> None:
+def stale_pending_proposals(conn: Connection, ctx: Ctx, loan_id: str, version: int, reason: str, action_type: str | None = None) -> None:
     """Caller holds the loan lock. Keep proposal state and causation in the same transaction."""
-    stale = all_rows(conn, """SELECT proposal_id, intent_hash FROM proposal
+    stale = all_rows(conn, """SELECT proposal_id, intent_hash, action_type FROM proposal
         WHERE tenant_id = :t AND loan_id = :l AND status = 'PENDING_REVIEW'""", t=ctx.tenant_id, l=loan_id)
     for proposal in stale:
+        if action_type and proposal["action_type"] != action_type:
+            continue
         proposal_id = proposal["proposal_id"]
         if execute(conn, """UPDATE proposal SET status = 'STALE', status_reason = :r, updated_at = :n
             WHERE tenant_id = :t AND proposal_id = :p AND status = 'PENDING_REVIEW'""",

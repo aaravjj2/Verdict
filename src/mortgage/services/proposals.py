@@ -373,7 +373,8 @@ def _apply_decision(conn: Connection, ctx: Ctx, loan: dict[str, Any], prop: dict
         elif prop["action_type"] == "READY_FOR_EXTERNAL_REVIEW":
             execute(conn, "UPDATE loan SET readiness = 'READY_FOR_EXTERNAL_REVIEW', readiness_reason = NULL, updated_at = :n WHERE tenant_id = :t AND loan_id = :l",
                     n=now, t=ctx.tenant_id, l=loan_id)
-            stale_pending_proposals(conn, ctx, loan_id, resulting_version, "the case was approved for external review")
+            stale_pending_proposals(conn, ctx, loan_id, resulting_version, "the case was approved for external review",
+                                    action_type="READY_FOR_EXTERNAL_REVIEW")  # a waiting correction is still worth deciding
         execute(conn, "UPDATE commit_record SET state = 'APPLIED', to_version = :v, updated_at = :n WHERE tenant_id = :t AND commit_id = :c",
                 v=resulting_version, n=now, t=ctx.tenant_id, c=commit_id)
         commit = {"commit_id": commit_id, "state": "APPLIED", "from_version": loan["current_version"], "to_version": resulting_version,
