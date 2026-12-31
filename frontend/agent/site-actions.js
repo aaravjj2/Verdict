@@ -32,19 +32,28 @@ const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
 const DATE_CHECK_ACTION = Object.freeze({
   name: DATE_CHECK,
   description: "Say whether a Closing Disclosure came in time to close, or the earliest day they can close. "
-    + "Pass the arrival day, and the closing day if they gave one, as weekdays or dates. Read only.",
+    + "Pass arrived if they know when it came. Pass sent only if it was mailed or emailed and the arrival day is not known. "
+    + "Pass changed only if they mention a corrected form: unknown if they did not say what changed, other for fees, dates, names or cash to close. "
+    + "Pass closing if they gave a closing day. Weekdays or dates. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
     properties: {
-      arrived: { type: "string", maxLength: 40 },
-      closing: { type: "string", maxLength: 40 },
+      arrived: { type: "string", maxLength: 40, description: "Weekday or date the Closing Disclosure arrived, if they know it." },
+      sent: { type: "string", maxLength: 40, description: "Weekday or date it was mailed or emailed. Use only when the arrival day is not known." },
+      closing: { type: "string", maxLength: 40, description: "Weekday or date they plan to close, if they gave one." },
+      changed: {
+        type: "string",
+        enum: ["apr", "product", "prepayment_penalty", "other", "unknown"],
+        description: "Only when a corrected form is mentioned. unknown if they did not say what changed. other for fees, dates, names or cash to close.",
+      },
     },
-    required: ["arrived"],
     additionalProperties: false,
   },
   timeoutMs: 20000,
-  execute: async (args) => closingDate({ arrived: args?.arrived, closing: args?.closing }),
+  execute: async (args) => closingDate({
+    arrived: args?.arrived, closing: args?.closing, sent: args?.sent, changed: args?.changed,
+  }),
 });
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
