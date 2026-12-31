@@ -664,3 +664,13 @@ test("the earliest allowed closing day is not a claim that a closing was approve
   assert.equal(claimsDecision("It counts as received on Thursday, and the earliest closing allowed is Tuesday, January 19, 2027.", false), false);
   assert.equal(claimsDecision("The closing is allowed.", false), true);
 });
+
+test("a bracketed example of how to type amounts is not a claim, and any other amount is", () => {
+  const missing = (text) => checkFigures(text, new Map()).missing;
+  assert.deepEqual(missing('Tell me the fee names and the amounts you have (for example, "appraisal $500 estimated, $650 final"), and I\'ll check.'), []);
+  assert.deepEqual(missing("You are owed money (for example, $500 for the appraisal)."), ["usd:50000"]);
+  for (const text of ["The lender must provide a refund (for example, $500 for the appraisal).", "Tell me the fee name (likely $500 overcharged).", "Tell me more (for example, you are owed $500)."]) {
+    assert.deepEqual(missing(text), ["usd:50000"], text);
+  }
+  assert.deepEqual(missing("Tell me the amounts (for example, $500). You are owed $650."), ["usd:65000"]);
+});
