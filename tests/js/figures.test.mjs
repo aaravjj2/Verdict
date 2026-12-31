@@ -590,6 +590,11 @@ test("an approval claim is backed only by the cases the answer names, or else th
   assert.match(await answer("This case is approved."), /cannot approve/);
   assert.doesNotMatch(await answer("This case is approved for SYN-DEMO-0001."), /cannot approve/);
   assert.match(await answer("This case is approved. SYN-DEMO-0001 and SYN-DEMO-0002."), /cannot approve/);
+  assert.doesNotMatch(await answer("SYN-DEMO-0001: the case is approved. SYN-DEMO-0002 still waits for review."), /cannot approve/);
+  assert.match(await answer("SYN-DEMO-0002: the case is approved. SYN-DEMO-0001 has an approval."), /cannot approve/);
+  await read({ case_ref: "SYN-DEMO-0001", data: {} });
+  assert.match(await answer("For SYN-DEMO-0003, the case is approved."), /cannot approve/); // never read here
+  await read({ case_ref: "SYN-DEMO-0002", data: {} });
   await read({ owed_minor: 15000 });
   assert.match(await answer("This case is approved."), /cannot approve/);
   engine.resetHistory();

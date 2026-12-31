@@ -169,10 +169,14 @@ const APPROVAL = /\b(?:case|correction|proposal|decision|loan|file|closing)\s+(?
 const BEFORE = /\b(?:not|no|never|cannot|without|if|when|once|until|unless|before|whether|has to|have to|must|needs? to|waiting|pending|requires?|should|would|could|\w+n['’]t)\b/i;
 const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
 
-/** Whether an answer claims an approval or release that the records read in this chat do not back. */
+/**
+ * Whether an answer claims an approval or release that the records read in this chat do not back.
+ *
+ * :param approved: Whether an approval is on record, or a function that says so for one sentence.
+ */
 export function claimsDecision(answer, approved = false) {
   return String(answer || "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !sentence.trim().endsWith("?")
-    && [RELEASE, ...(approved ? [] : [APPROVAL])].some((claim) => {
+    && [RELEASE, ...((typeof approved === "function" ? approved(sentence) : approved) ? [] : [APPROVAL])].some((claim) => {
       const match = claim.exec(sentence);
       return match && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
     }));
@@ -314,6 +318,8 @@ export function deniesContact(answer, asked) {
     !/\?["'”’)]*$/.test(sentence.trim()) && (DENIED_ALL.some((claim) => claim.test(sentence))
       || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
 }
+
+const CASE_REF = /\bSYN-[A-Z0-9]+-\d{4,}\b/g; // as in public_site.py
 
 /** Whether a tool result records a human-approved proposal or decision. */
 export function hasApprovedDecision(result) {
@@ -457,8 +463,9 @@ export function watchFigures(engine, pageOrigin, messages) {
       const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
-      const named = [...approvedCases.keys()].filter((ref) => answer.includes(ref));
-      const approved = named.length ? named.every((ref) => approvedCases.get(ref)) : Boolean(approvedCases.get(lastCase));
+      // A sentence speaks of the cases it names, else of those the answer names, else of the case read last.
+      const approved = (sentence) => (sentence.match(CASE_REF) || answer.match(CASE_REF) || [lastCase])
+        .every((ref) => approvedCases.get(ref));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
         deniesContact(answer, contacted));
