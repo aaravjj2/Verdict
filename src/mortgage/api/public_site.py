@@ -192,7 +192,8 @@ def _tolerance_findings(db: Database, settings: Settings, loan: dict[str, Any]) 
         **_FLAGS,
         "note": ("Every amount and rate is the deterministic engine's stored result. amounts.trid_cure_minor is the "
                  "tolerance cure credit (fees that may not rise plus the amount over the 10% limit); amounts.finance_charge_understatement_minor is the finance-charge "
-                 "understatement. They are separate amounts and must not be added or offset. Nothing here changes a disclosure."),
+                 "understatement. They are separate amounts and must not be added or offset. Only the cure is owed to the buyer; "
+                 "the understatement is a disclosed figure to correct, not money owed. Nothing here changes a disclosure."),
     }
 
 

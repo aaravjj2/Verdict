@@ -250,6 +250,14 @@ const NOTHING_AFTER = /^(?:\s+(?:in\s+total|altogether))?(?:\s+(?:at|before)\s+c
 const OTHER_AMOUNT = /\b(?:only|separate|separately|unrelated|apart from)\b/i;
 // Words for a fee that went over its limit: that part of the credit can equal the gap.
 const OVER_LIMIT = /\b(?:tolerance|limits?|increase[sd]?|rise|rises|rose|risen|went up)\b|\b(?:10%|ten[\s-]percent)/i;
+// "Two amounts are owed to the buyer: … and a $495 finance-charge understatement" or "owes you $615 and a $495 finance
+// charge gap". The gap is named outright here, so a fee of the same size is no excuse.
+const GAP_ITEM = `((?:(?:an?|the|another|an\\s+additional)\\s+)?${AMOUNT}\\s+(?:(?:for|in)\\s+(?:the|an?)\\s+)?finance[\\s-]+charge\\s+(?:understatement|error|gap|shortfall))`;
+const NOT_APART = "(?:(?!\\b(?:separate|separately|apart|besides|unlike|not\\s+(?:owed|part))\\b).)*";
+const GAP_LISTED = [
+  `\\b(?:two|both|these)\\s+(?:\\w+\\s+){0,2}(?:amounts|sums)\\s+(?:are|is)\\s+(?:(?!not\\b)\\w+\\s+)?(?:owed|due)\\s+to\\s+${BUYER}\\b(?!['’]s)${NOT_APART}${GAP_ITEM}`,
+  `\\b${LENDER}\\s+owes\\s+${BUYER}\\s+(?:two\\s+(?:\\w+\\s+){0,2}(?:amounts|sums)\\b|${AMOUNT})${NOT_APART}\\band\\s+${GAP_ITEM}(?=\\s*(?:[.;,)]|$))`,
+].map((source) => new RegExp(source, "i"));
 const GAP_NAME = nameOf("finance_charge_understatement_minor");
 
 /**
@@ -271,7 +279,12 @@ export function claimsWrongAmount(answer, ledger, question = "") {
   const noCost = (part) => !OVER_LIMIT.test(part) && !COST.test(part.replace(/finance[\s-]+charges?/gi, ""));
   // A total is only doubtful when the answer gives no real total and names no fee it could be part of.
   const bare = noCost(`${question}\n${text}`) && !figuresIn(text).some((figure) => !isGap(figure) && (ledger.has(figure) || roundedFrom(figure, ledger)));
-  return text.split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !/\?["'”’)]*$/.test(sentence.trim())
+  const sentences = text.split(/(?<=[.!?;])\s+|\n+/);
+  const listed = sentences.flatMap((sentence) => GAP_LISTED.map((claim) => claim.exec(sentence))
+    .filter((match) => match && !CORRECTED.test(sentence.slice(0, match.index)) && !DOUBT.test(sentence.slice(0, match.index))
+      && !/\?["'”’)]*$/.test(sentence.trim())).flatMap((match) => figuresIn(match[1])));
+  if (listed.some((figure) => figure !== "usd:0" && [...(ledger.get(figure)?.values() || [])].some(({ names }) => names.has(GAP_NAME)))) return true;
+  return sentences.some((sentence) => !/\?["'”’)]*$/.test(sentence.trim())
     && !CORRECTED.test(sentence) && !DOUBT.test(sentence) && !OTHER_AMOUNT.test(sentence)
     && LENDER_OWES.some((claim) => {
       const match = claim.exec(sentence);
