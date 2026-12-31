@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, asVisitorSaid, namesDate, SiteActions, withNoLimitReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, namesDate, SiteActions, withNoLimitReason, withRoomLeftReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -202,6 +202,103 @@ test("the sort line sits under the answer that called the check, even with no fi
 
   await engine.actions.execute(plan({ lines: LINES }));
   assert.equal((await show("The turn before was stopped.")).length, 0);
+});
+
+test("cash to close passed as a lender credit is refused unless the visitor named a credit", () => {
+  const cash = { lender_credit_estimate: "20000", lender_credit_final: "24000" };
+  stubMessages(["My cash to close went from $20,000 to $24,000. Can I get that back?"]);
+  assert.throws(() => askWhichFees(cash), /Nothing was checked: the visitor named no lender credit/);
+  assert.throws(() => askWhichFees(cash), /Cash to close is a total, not a fee or a credit/);
+  assert.throws(() => askWhichFees(cash), /estimated and final amount of each/);
+  for (const text of ["My credit report fee is fine, but cash", "My credit-report fee is fine, but cash", "I have good credit, so why did my cash", "After the credit pull my cash"]) {
+    stubMessages([`${text} to close went from $20,000 to $24,000.`]);
+    assert.throws(() => askWhichFees(cash), /named no lender credit/, text);
+  }
+  for (const text of ["My lender credited me $2,000, now only $1,500.", "My lender rebates dropped from $2,000 to $1,500."]) {
+    stubMessages([text]);
+    askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+  }
+  stubMessages(["The lender credit was $2,000 and is now $1,500."]);
+  askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+  stubMessages(["My credits fell from $2,000 to $1,500."]);
+  askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+  stubMessages(["My appraisal went from $500 to $650."]);
+  for (const credit of ["0", "", "0.00", "$0.00"]) {
+    askWhichFees({ lines: LINES, lender_credit_estimate: credit, lender_credit_final: credit });
+  }
+  askWhichFees({ lines: LINES });
+});
+
+test("a line named as a total is refused, but a closing fee is not", () => {
+  stubMessages(["My cash to close went from $20,000 to $24,000."]);
+  for (const name of ["Cash to close", "TOTAL CLOSING COSTS", "closing costs", "Total loan costs", "loan costs",
+    "Down payment", "loan amount", "Estimated cash to close", "Total closing costs (J)", "Cash needed to close", "Total other costs", "Monthly payment", "total cash to close"]) {
+    assert.throws(() => askWhichFees({ lines: [{ name, kind: "lender", estimate: "20000", final: "24000" }] }),
+      /is a total, not a fee/, name);
+  }
+  for (const name of ["Closing fee", "Settlement or closing fee", "Appraisal"]) {
+    askWhichFees({ lines: [{ name, kind: "no_shop", estimate: "500", final: "650" }] });
+  }
+});
+
+test("the total and credit guard does nothing when there is no document", () => {
+  const previous = globalThis.document;
+  delete globalThis.document;
+  try {
+    askWhichFees({ lender_credit_estimate: "20000", lender_credit_final: "24000",
+      lines: [{ name: "Cash to close", kind: "lender", estimate: "20000", final: "24000" }] });
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("a 10% group within its limit names the room left in whole cents", () => {
+  const within = {
+    reasons: ["First."],
+    ten_percent_group: {
+      fees: ["Title insurance", "Recording"],
+      estimate_total: "$1,100.00", final_total: "$1,200.00", limit: "$1,210.00", over: "$0.00", over_minor: 0,
+    },
+  };
+  assert.deepEqual(withRoomLeftReason(within).reasons, ["First.",
+    "The fees that may rise 10% together (Title insurance, Recording) total $1,200.00, $10.00 below the $1,210.00 limit."]);
+  const over = { reasons: [], ten_percent_group: { ...within.ten_percent_group, final_total: "$1,300.00", over: "$90.00", over_minor: 9000 } };
+  assert.equal(withRoomLeftReason(over), over);
+  const none = { reasons: [] };
+  assert.equal(withRoomLeftReason(none), none);
+  const cents = { reasons: [], ten_percent_group: { fees: ["Recording"], estimate_total: "$1,100.00",
+    final_total: "$1,200.50", limit: "$1,210.00", over: "$0.00", over_minor: 0 } };
+  assert.match(withRoomLeftReason(cents).reasons[0], /total \$1,200\.50, \$9\.50 below the \$1,210\.00 limit/);
+});
+
+test("the bill check refuses guessed credits and adds the 10% room left", async () => {
+  const previousFetch = globalThis.fetch;
+  stubMessages(["My cash to close went from $20,000 to $24,000. Can I get that back?"]);
+  const posted = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    posted.push(JSON.parse(init.body));
+    return Response.json({
+      owed_minor: 0, reasons: [],
+      ten_percent_group: { fees: ["Recording"], estimate_total: "$1,100.00", final_total: "$1,200.00",
+        limit: "$1,210.00", over: "$0.00", over_minor: 0 },
+    });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    await assert.rejects(() => registered[0].execute({ lender_credit_estimate: "20000", lender_credit_final: "24000" }),
+      /named no lender credit/);
+    assert.deepEqual(posted, []);
+    stubMessages(["My recording fee went from $1,100 to $1,200."]);
+    const result = await registered[0].execute({ lines: [{ name: "Recording", kind: "recording", estimate: "1100", final: "1200" }] });
+    assert.match(result.reasons.at(-1), /total \$1,200\.00, \$10\.00 below the \$1,210\.00 limit/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("the closing day check follows the visitor's words on what was sent and what was corrected", () => {
