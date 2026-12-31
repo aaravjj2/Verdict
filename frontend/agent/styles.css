@@ -770,3 +770,32 @@ h1 {
 #try-check-result { margin-top: 10px; min-width: 0; }
 #try-check-result .figure-check { max-width: 100%; margin: 0; }
 @media (max-width: 480px) { #try-check .partner-actions button { width: 100%; } }
+
+/* From 720 px up, stack the uneven pairs so a short panel cannot leave a tall empty
+ * column. Runtime CSS is injected later, so these selectors stay at least as specific. */
+@media (min-width: 720px) {
+  .assistant-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .assistant-settings {
+    flex: none;
+    width: 100%;
+  }
+  #agent-app [data-ns-slot="agents"],
+  #agent-app .ns-agents,
+  #agent-app .ns-dev {
+    width: 100%;
+  }
+  #agent-app #ns-anodes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 10px;
+  }
+  #agent-app .ns-anode { min-width: 0; }
+  #agent-app :is(.ns-aname, .ns-arole, .ns-aaddr) { overflow-wrap: anywhere; }
+  .assistant-settings :is(input, select, textarea) { max-width: 100%; }
+
+  .desk-actions { grid-template-columns: minmax(0, 1fr); }
+  #guided-summary .guided-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
