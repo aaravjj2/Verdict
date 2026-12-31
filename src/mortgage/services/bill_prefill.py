@@ -144,11 +144,13 @@ def prefill(estimate: bytes, final: bytes, credits: dict | None = None) -> tuple
     pairs.extend((None, fee) for key, fee in cd if matches.get(key) is not fee)
     named, left_out = [], []
     quotes = {key: fee for key, fee in le if left[key] == 1}
+    asked = {id(fee): quotes.get(key) for key, fee in cd}
     for key, fee in others:
         quoted = quotes.get(key)
         (left_out if _maybe_broker_pay(quoted, fee) else named).append(_name((quoted or fee)["label"]))
     for i, (quoted, fee) in enumerate(pairs):
-        if fee and "lender_paid_minor" in fee and _maybe_broker_pay(quoted, fee):
+        # The lender's part can have its own row, beside the buyer's row that took the quote.
+        if fee and "lender_paid_minor" in fee and _maybe_broker_pay(quoted or asked[id(fee)], fee):
             left_out.append(_name(fee["label"]))
             fee = {key: value for key, value in fee.items() if key != "lender_paid_minor"}
             pairs[i] = (quoted, None if fee["payer"] not in (None, "BORROWER") else fee)
