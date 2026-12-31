@@ -20,7 +20,7 @@ export const READ_CAPABILITIES = Object.freeze([
 ]);
 
 /** The one capability that takes a person's own figures instead of a demo case. */
-import { money } from "../lib/format.js";
+import { money, toMinor } from "../lib/format.js";
 import { closingDate } from "./closing-date.js";
 import { findingsOnly, privateBill } from "./private-bill.js";
 
@@ -120,6 +120,35 @@ export function askWhoChose(args) {
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
 }
 
+const CREDIT_WORD = /(?<!\b(?:good|bad|great|poor|tax)[\s-]+)\b(?:credit(?:s|ed|ing)?|rebates?)\b(?![\s/-]+(?:reports?|scores?|cards?|checks?|unions?|history|pulls?|inquir\w+|monitoring|bureaus?|debit)\b)/i;
+const TOTAL_NAME = /^(?:(?:my|the|total|final|estimated) )*(?:cash (?:needed |due )?to close|closing costs?|loan costs?|other costs?|down ?payment|loan amount|monthly payment)(?: \([a-z]\))?$/i;
+const ASK_FEES = "Ask which fees went up, with the estimated and final amount of each.";
+
+/** Whether a typed credit is a real amount. "0" and "" are not. */
+function holdsCredit(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
+  const minor = toMinor(text.replace(/^[−-]/, "").replace(/^\((.*)\)$/, "$1"));
+  return !Number.isFinite(minor) || minor !== 0;
+}
+
+/**
+ * Refuse a check that treats cash to close, or another total, as a fee or a lender credit.
+ * The visitor's own words decide. With no document (tests) this does nothing.
+ */
+export function askWhichFees(args) {
+  const said = visitorMessages();
+  if (!said.length) return;
+  const total = (Array.isArray(args?.lines) ? args.lines : []).find((line) => TOTAL_NAME.test(String(line?.name || "").replace(/\s+/g, " ").trim()));
+  if (total) {
+    throw new Error(`Nothing was checked: "${total.name}" is a total, not a fee. ${ASK_FEES}`);
+  }
+  if ((holdsCredit(args?.lender_credit_estimate) || holdsCredit(args?.lender_credit_final)) && !CREDIT_WORD.test(said.join("\n"))) {
+    throw new Error("Nothing was checked: the visitor named no lender credit. Cash to close is a total, not a fee or a credit. "
+      + ASK_FEES);
+  }
+}
+
 /** Add why a fee from the visitor's own company is within the rules: a model once put it down to the 10% group. */
 export function withNoLimitReason(result, args) {
   const own = (Array.isArray(args?.lines) ? args.lines : []).filter((line) => line?.kind === "own_choice");
@@ -129,6 +158,18 @@ export function withNoLimitReason(result, args) {
     const rise = Math.round((amount(line.final) - amount(line.estimate)) * 100);
     return `${line.name || "This fee"}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
   })] };
+}
+
+/** When the 10% group is within its limit, name the room left so the chat can quote it. */
+export function withRoomLeftReason(result) {
+  const group = result?.ten_percent_group;
+  if (!group || group.over_minor || !Array.isArray(result?.reasons)) return result;
+  const total = toMinor(group.final_total);
+  const limit = toMinor(group.limit);
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(limit) || total > limit) return result;
+  const fees = Array.isArray(group.fees) ? group.fees.join(", ") : "";
+  return { ...result, reasons: [...result.reasons,
+    `The fees that may rise 10% together (${fees}) total ${money(total)}, ${money(limit - total)} below the ${money(limit)} limit.`] };
 }
 
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
@@ -225,7 +266,8 @@ export class SiteActions {
             return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
           }
           askWhoChose(args);
-          return withDollars(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args));
+          askWhichFees(args);
+          return withDollars(withRoomLeftReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args)));
         },
       });
     }
