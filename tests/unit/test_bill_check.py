@@ -258,3 +258,18 @@ def test_omitted_prepaid_fees_are_flagged_to_ask_about_without_changing_owed():
         assert out[key] == base[key]
     clean = check_bill([line("prepaid", "500", "600", "Homeowner's insurance")])
     assert "ask_about" not in clean
+
+
+@pytest.mark.parametrize("rows, promised, asked", [
+    # The commentary's $750 credit for a $750 appraisal that rises to $900, first without the extra $150 of credit.
+    ([dict(line("no_shop", "750", "150", "Appraisal"), lender_paid="750")], "750", "$150.00"),
+    ([dict(line("no_shop", "750", "", "Appraisal"), lender_paid="900")], "750", None),
+    ([dict(line("no_shop", "500", "500"), lender_paid="200")], "0", None),
+    ([dict(line("listed", "500", "", "Settlement"), lender_paid="500"), line("recording", "500", "650")], "500", "$50.00"),
+    ([dict(line("no_shop", "500", "0.40"), lender_paid="500")], "500", None),  # rounding on the estimate
+])
+def test_a_promised_credit_spent_on_a_fee_increase_is_a_question_and_not_a_refund(rows, promised, asked):
+    out = check_bill(rows, credit_estimate=promised)
+    questions = [r for r in out["reasons"] if r.startswith("A question for the lender")]
+    assert out["owed_minor"] == 0 and len(questions) == bool(asked)
+    assert not asked or f"another {asked} may be due" in questions[0]
