@@ -48,13 +48,14 @@ and a different person approves it, with an audit record.
 Python (FastAPI) holds the rules, arithmetic and audit chain. The site is plain HTML, CSS and JavaScript with a strict
 content policy, Three.js for the films, on Google Cloud Run. The limits are in code, not in a prompt. Each amount the
 agent writes is compared with the records it read; that check is also published as a small MIT library,
-[`figure-check`](../packages/figure-check/). Built with AI coding assistants, with tests and browser checks.
+[`figure-check`](https://github.com/aaravjj2/Verdict/tree/main/packages/figure-check). Built with AI coding assistants, with tests and browser checks.
 
 ## Challenges
 
 * Free models run out of daily allowance, so the page tries one and falls back to another. Some spare models invented
   totals and were rejected.
-* A model told a buyer they owed the money the lender owed them. The tool result now says who pays.
+* A model told a buyer they owed the money the lender owed them. The tool result now says who pays, and
+  the page warns when an answer plainly gets it the wrong way round.
 * Keeping the figures you type out of model requests while still letting an agent talk about your bill.
 
 ## What we learned
@@ -65,7 +66,7 @@ Let code decide and agents explain, and ask before anything leaves the site.
 
 * Partner companies are simulated; no independent site's agent is connected.
 * The rules cover federal fee limits only and no lawyer has reviewed them. Loans are synthetic.
-* A real AI model has only been tried through a free service.
+* Tried with three real AI models, but not through hosted Otari.
 * Tested in Chromium, Firefox (without the 3D introduction) and WebKit, not Apple's Safari.
 
 ## What is next

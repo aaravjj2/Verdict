@@ -32,5 +32,10 @@ test("a bill from the check page reaches the check as sly_data, and only finding
   assert.match(told.who_pays, /lender owes this money back to the visitor/);
   assert.deepEqual(told.broken_limits, [{ limit: "fees that may not increase", over: "$1,234.56" }]);
   assert.doesNotMatch(JSON.stringify(told), /Zebra|2026-12-18|2027-02-16|letter":/);
+  Object.assign(answer, { could_be_rounding: true, refund_deadline_passed: true });
+  const small = await action.execute({}, { slyData: { private_bill: bill } });
+  assert.match(small.who_pays, /small enough to be rounding/);
+  assert.doesNotMatch(small.who_pays, /owes this money back/);
+  assert.match(small.deadline, /have ended/);
   await assert.rejects(() => action.execute({}, { slyData: {} }), /no longer held/);
 });

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check a closing fee with Verdict</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin: .5rem 0; }
+    input, select, button { font: inherit; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #8882; padding: .75rem; }
+  </style>
+</head>
+<body>
+  <h1>Did a closing fee rise too far?</h1>
+  <p>An example of calling <a href="https://github.com/aaravjj2/Verdict/blob/main/docs/CONNECT.md">Verdict</a> from another site.
+    The sample data is made up. Answers are not legal advice, and no lawyer has reviewed the rules.
+    Only federal fee limits are covered. The fees you send are not stored.</p>
+
+  <form id="fee">
+    <label>Fee name <input name="name" value="Appraisal fee" maxlength="80"></label>
+    <label>Kind of fee
+      <select name="kind">
+        <option value="lender">Lender's own charge</option>
+        <option value="affiliate">Lender's affiliate or broker</option>
+        <option value="no_shop" selected>Required, could not shop</option>
+        <option value="transfer_tax">Transfer tax</option>
+        <option value="listed">Could shop, used the list</option>
+        <option value="recording">Recording fee</option>
+        <option value="own_choice">My own company</option>
+        <option value="optional">Not required by lender</option>
+        <option value="prepaid">Prepaid or escrow</option>
+        <option value="property_tax">Property tax</option>
+      </select>
+    </label>
+    <label>Estimate, in dollars <input name="estimate" value="500" maxlength="24" inputmode="decimal"></label>
+    <label>Final bill, in dollars <input name="final" value="650" maxlength="24" inputmode="decimal"></label>
+    <p>Pressing the button sends exactly this to <strong id="host"></strong>, and nothing before that:</p>
+    <pre id="sent"></pre>
+    <button id="send">Send to Verdict</button>
+  </form>
+
+  <p id="status" role="status"></p>
+  <pre id="answer"></pre>
+
+  <script>
+    const LIVE = "https://verdict-closing-1096516352309.us-east4.run.app";
+    const $ = (id) => document.getElementById(id);
+    const form = $("fee");
+
+    // ?verdict=http://127.0.0.1:8100 is for testing a local copy. Only this computer is accepted,
+    // so a link cannot send a visitor's figures somewhere else.
+    function target() {
+      const given = new URLSearchParams(location.search).get("verdict");
+      if (!given) return LIVE;
+      try {
+        const url = new URL(given);
+        return /^https?:$/.test(url.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ? url.origin : null;
+      } catch { return null; }
+    }
+    const verdict = target();
+    const body = () => JSON.stringify({ lines: [Object.fromEntries(new FormData(form))] }, null, 2);
+    const show = () => { $("sent").textContent = body(); };
+
+    form.addEventListener("input", () => { show(); $("status").textContent = ""; $("answer").textContent = ""; });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const sent = body();
+      $("send").disabled = true;
+      $("answer").textContent = "";
+      $("status").textContent = "Asking Verdict…";
+      try {
+        const response = await fetch(`${verdict}/v1/public/bill-check`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", body: sent,
+        });
+        const reply = await response.json();
+        // Fields that changed while waiting make this answer stale.
+        if (sent !== body()) return;
+        if (!response.ok) throw new Error(reply.message);
+        $("status").textContent = "Verdict answered.";
+        $("answer").textContent = [reply.answer, ...reply.reasons].join("\n\n");
+      } catch (error) {
+        if (sent === body()) $("status").textContent = `No answer: ${error.message}`;
+      } finally {
+        $("send").disabled = false;
+      }
+    });
+
+    $("host").textContent = verdict ?? "nowhere (the ?verdict= address must be on this computer)";
+    $("send").disabled = !verdict;
+    show();
+  </script>
+</body>
+</html>
