@@ -190,7 +190,7 @@ test("site-actions registers only the six read capabilities and executes scoped 
     const ruled = registered.find((a) => a.name === "explain_closing_rule");
     assert.equal(ruled.effect, "read");
     assert.deepEqual(ruled.inputSchema.required, ["topic"]);
-    assert.deepEqual(ruled.inputSchema.properties.topic.enum, ["fee_limits", "other_loans", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
+    assert.deepEqual(ruled.inputSchema.properties.topic.enum, ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
     assert.match((await ruled.execute({ topic: "complaint" })).answer, /consumerfinance/);
     const urls = calls.filter((c) => !c.url.endsWith("/v1/public/capabilities")).map((c) => c.url);
     assert.deepEqual(urls, EXPECTED_CAPABILITIES.map((n) => `http://127.0.0.1:8100/v1/public/cases/SYN-DEMO-0001/${n}`));

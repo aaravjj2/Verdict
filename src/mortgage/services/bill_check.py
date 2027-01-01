@@ -26,7 +26,7 @@ TRANSACTIONS = {
     "heloc": "Home equity line of credit (HELOC)",
     "reverse": "Reverse mortgage",
     "cash": "Cash purchase without a loan",
-    "business": "Business loan",
+    "business": "Business loan or a home you only rent out",
     "personal_property": "Loan on personal property only (except a co-op)",
 }
 

@@ -1,7 +1,7 @@
 // Fixed answers for the public closing desk, in this browser only.
 // Each topic is a rule the chat used to carry in its instructions.
 
-export const TOPICS = Object.freeze(["fee_limits", "other_loans", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
+export const TOPICS = Object.freeze(["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
 
 const ANSWERS = Object.freeze({
   fee_limits: "Under 12 CFR 1026.19, some fees may not rise. These are the lender's, broker's and affiliates' fees, transfer taxes, and required services you could not shop for, such as the appraisal, the credit report and upfront mortgage insurance. "
@@ -12,6 +12,7 @@ const ANSWERS = Object.freeze({
     + "You can ask what changed, when, and for a copy. "
     + "A fee that came in lower brings no refund by itself, and it cannot be set off against another fee that rose too far, except inside the 10% group, which is added up together.",
   other_loans: "These fee limits and this check do not cover a home equity line of credit (HELOC) or a reverse mortgage. For a HELOC, if a disclosed term changes before the line is opened and you decide not to open it because of that, the lender must refund all the fees you paid for the application, except when only the index moved (12 CFR 1026.40(g)). Most reverse mortgages come with a Good Faith Estimate that has its own limits (12 CFR 1024.7), which Verdict does not check. Ask the lender in writing why the fee rose. A home equity loan paid out as one lump sum is different: this check covers it.",
+  other_deals: "These fee limits and this check cover a personal loan secured by real estate or a co-op. They do not cover a cash purchase, a business loan, a loan for a home you will only rent out, which the rules count as business, or a loan on a mobile home that the law does not treat as real estate, often because it comes without land (12 CFR 1026.3(a) and 1026.19(e)). Compare the final bill with the price you were quoted in writing, and ask for the reason in writing. If you will also live in the home you rent out, for more than 14 days in the coming year, say so here and the fees can be checked.",
   interest_rate: "The interest rate is not a fee and has no fee limit. Whether it may change depends on whether it was locked, so ask the lender for the lock agreement. If the APR became inaccurate, a corrected Closing Disclosure starts a new wait of three business days.",
   appraisal_copy: "When the home secures the main loan, a refinance included, the lender must give you a copy of every appraisal and other written valuation promptly when it is finished, or three business days before closing if that is sooner, unless you agreed to get it at closing. It may charge for the appraisal but not charge for the copy (12 CFR 1002.14). Ask the lender in writing.",
   complaint: "You can complain at any time to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Your state attorney general or banking regulator may also take it. Ask the lender in writing too, and keep a copy.",
@@ -24,7 +25,7 @@ const ANSWERS = Object.freeze({
 /**
  * Return the fixed answer for one closing-rule topic.
  *
- * :param topic: fee_limits, other_loans, interest_rate, appraisal_copy, complaint, after_closing, cancel_after_signing, photo_or_file or fee_before_estimate.
+ * :param topic: fee_limits, other_loans, other_deals, interest_rate, appraisal_copy, complaint, after_closing, cancel_after_signing, photo_or_file or fee_before_estimate.
  * :return: { answer } with the text for that topic.
  */
 export function explainClosingRule({ topic } = {}) {

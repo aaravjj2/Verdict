@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -68,6 +68,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
         enum: [...TOPICS],
         description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, a revised Loan Estimate, or a changed circumstance. "
           + "other_loans: a home equity line of credit (HELOC) or a reverse mortgage, which these fee limits do not cover. A home equity loan paid out as one lump sum is covered. "
+          + "other_deals: a cash purchase, a business loan, a home they will only rent out, or a mobile home the law does not treat as real estate, often without land. "
           + "interest_rate: whether the interest rate may change, or a rate lock. A new wait before closing is check_closing_date instead. "
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
           + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
@@ -84,6 +85,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
   execute: async (args) => {
     const other = otherLoan();
     if (args?.topic === "fee_limits" && other === "own") return explainClosingRule({ topic: "other_loans" });
+    if (args?.topic === "fee_limits" && otherDeal()) return explainClosingRule({ topic: "other_deals" });
     if (args?.topic === "other_loans" && other === "aside") {
       throw new Error("The visitor's new loan only pays off or replaces that one, so the fee limits cover it. Check the fees they gave with the bill check, or use topic fee_limits.");
     }
@@ -412,6 +414,61 @@ export function otherLoan() {
   return LOAN_ASIDE.test(last) && !NEW_OTHER_LOAN.test(last) ? "aside" : "own";
 }
 
+const DEAL_KINDS = Object.freeze({
+  cash: /\bcash (?:purchase|buyer)\b|\b(?:buy|bought|purchas|pay|paid)\w*\b(?:[^.?!,]|,(?=\d)){0,25}\b(?:house|home|property|condo|place)\s+(?:in|with|all)\s+cash\b|\b(?:pay(?:ing)?|paid) all cash\b|\b(?:pay(?:ing)?|paid) cash for (?:(?:the|an?|my|our|this) )?(?:house|home|property|condo|place)\b/i,
+  business: /\b(?:business|commercial)(?:[- ]purpose)? (?:loan|mortgage|property|building)\b/i,
+  rental: /\b(?:rental|investment) (?:property|home|house|condo|unit|loan)\b|\brental\b(?=[.,;!?]|$)|\bdscr loan\b|\brent(?:ing)? (?:it|(?:the|this) (?:house|home|condo|property|place)) out\b/i,
+  mobile: /\b(?:no land|without (?:the |any )?land|(?:in|home|trailer) (?:a )?park|(?:rented|leased) (?:lot|land))\b/i,
+});
+const MOBILE_HOME = /\b(?:mobile|manufactured|trailer) home\b/i;
+const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|our|for|in|really|be|being|going|to|buying|paying)){0,4}\s*$/i;
+// A rental they sell or live in now is not the home this loan is for.
+const ASIDE_BEFORE = /\b(?:sell(?:ing)?|sold|moving out of|(?<!\bwill |['’]ll )(?:live|living) in)(?:\s+(?:my|our|the|an?))?\s*$/i;
+const LIVE_IN = /\b(?:(?:I|we)(?:['’]ll| will)|(?:going|plan|planning|want) to)(?: also)? (?:live|move|stay|occupy)\b|\b(?:I|we) (?:also )?live (?:there|here|in it)\b|\b(?:my|our) (?:primary|main) (?:home|house|residence)\b|\b(?:more|longer) than (?:14|fourteen) days\b/i;
+
+/** Whether the visitor says they will live in the home, for more than the 14 days a year that make it their own. */
+function livesIn(message) {
+  const found = message.match(LIVE_IN);
+  const days = message.match(/\b(?:live|stay|occupy|there|here)\b[^.?!;]{0,40}?(?<!\bin )\b(\d+|fourteen) days\b(?! ago)/i);
+  const few = days && !(Number(days[1]) > 14) && !/\b(?:more|longer) than (?:14|fourteen) days\b/i.test(message);
+  const denied = /(?:\b(?:not?|never)|n['’]t)\b[^.?!,;]{0,25}\b(?:more|longer) than (?:14|fourteen) days\b/i.test(message);
+  return Boolean(found) && !few && !denied && !DENIED_BEFORE.test(message.slice(0, found.index));
+}
+
+/** The deal the visitor is left with after a message: a key of DEAL_KINDS, or "" for a loan the limits cover. */
+function dealAfter(known, message, index, messages) {
+  let kind = known;
+  for (const [key, pattern] of Object.entries(DEAL_KINDS)) {
+    const found = message.match(pattern);
+    if (!found || (key === "mobile" && !messages.slice(0, index + 1).some((text) => MOBILE_HOME.test(text)))) continue;
+    const before = message.slice(0, found.index);
+    if (DENIED_BEFORE.test(before)) kind = kind === key ? "" : kind;
+    else if (!ASIDE_BEFORE.test(before)) kind = key;
+  }
+  if (kind === "rental" && livesIn(message)) return "";
+  // A rental or mobile home can have a mortgage; a cash purchase cannot.
+  const loan = message.match(/\b(?:have|got|getting|taking) a (?:home loan|mortgage|loan)\b/i);
+  if (kind === "cash" && kind === known && loan && !DENIED_BEFORE.test(message.slice(0, loan.index))) return "";
+  return kind;
+}
+
+/** Whether the visitor's own deal is a cash purchase, a business or rental loan, or a mobile home without land. */
+export function otherDeal() {
+  return visitorMessages().reduce(dealAfter, "") !== "";
+}
+
+const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any) )?|\b(?:just in|my|our) )\bcases?\b/i;
+
+/** A model once read a made-up case for a visitor's own bill and told them they were owed its $615. */
+export function notSampleCase() {
+  const about = visitorMessages().reduce((known, message) => {
+    if (SAMPLE_WORD.test(message)) return "sample";
+    return AMOUNT.test(message) && (!known || /\b(?:my|mine|our|ours)\b/i.test(message)) ? "own" : known;
+  }, "");
+  if (about !== "own") return;
+  throw new Error("Nothing was read: the visitor asked about their own closing, and the sample cases are made up. Call website_check_closing_bill with the amounts they already gave.");
+}
+
 /** Dollar text from the visitor, as a number; blank or junk is NaN. */
 function visitorAmount(value) {
   return Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
@@ -519,6 +576,15 @@ export function withDollars(value) {
     : [[key, withDollars(item)]]));
 }
 
+/** What the lender still owes, in words: a model once read a recorded credit of $0.00 as nothing owed on a case that owes $615. */
+export function withOwed(reply) {
+  const data = reply?.data;
+  const cure = (Array.isArray(data?.blocking_reasons) ? data.blocking_reasons : []).find((reason) => reason?.rule_id === "TRID_CURE");
+  const shortfall = data?.amounts?.trid_cure_shortfall_minor ?? Number(/shortfall (\d+)/.exec(cure?.message || "")?.[1]);
+  if (!(shortfall > 0)) return reply;
+  return { ...reply, owed_to_buyer: `The lender still owes the buyer ${money(shortfall)}. Any recorded credit is already taken off.`, data };
+}
+
 export class SiteActions {
   /**
    * Fetch one public JSON resource from this origin.
@@ -601,10 +667,12 @@ export class SiteActions {
         timeoutMs: 20000,
         execute: async (args) => {
           if (cap.method !== "POST") {
-            return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
+            notSampleCase();
+            return withDollars(withOwed(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)));
           }
           const other = otherLoan();
           if (other === "own") throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_loans" }).answer}`);
+          if (otherDeal()) throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_deals" }).answer}`);
           // A model once filed a refinance that pays off a HELOC as the HELOC.
           if (other === "aside") args = { ...args, transaction_type: "closed_end" };
           const { args: withoutSeller, note: sellerNote } = withoutSellerCredit(args);
