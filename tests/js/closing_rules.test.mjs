@@ -83,10 +83,10 @@ const KEY_FACTS = {
     /Before you have the Loan Estimate/,
     /said that you want to go ahead/,
     /nobody may charge you a fee for the mortgage application/,
-    /reasonable fee for your credit report/,
+    /reasonable fee for getting your credit report/,
     /12 CFR 1026\.19\(e\)\(2\)\(i\)/,
     /application, appraisal or processing fee should wait/,
-    /within 3 business days of your application/,
+    /within 3 business days of receiving your application/,
     /ask the lender in writing to return it/,
   ],
 };
@@ -100,7 +100,7 @@ test("each topic returns its key facts", () => {
   assert.equal(explainClosingRule({ topic: "photo_or_file" }).answer,
     "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.");
   assert.equal(explainClosingRule({ topic: "fee_before_estimate" }).answer,
-    "Before you have the Loan Estimate and have said that you want to go ahead, nobody may charge you a fee for the mortgage application, with one exception: a reasonable fee for your credit report (12 CFR 1026.19(e)(2)(i)). So an application, appraisal or processing fee should wait. The lender must send the Loan Estimate within 3 business days of your application. If you were charged too early, ask the lender in writing to return it.");
+    "Before you have the Loan Estimate and have said that you want to go ahead, nobody may charge you a fee for the mortgage application, with one exception: a reasonable fee for getting your credit report (12 CFR 1026.19(e)(2)(i)). So an application, appraisal or processing fee should wait. The lender must send the Loan Estimate within 3 business days of receiving your application. If you were charged too early, ask the lender in writing to return it.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -156,7 +156,7 @@ test("explain_closing_rule makes no fetch", async () => {
     const photo = await ruled.execute({ topic: "photo_or_file" });
     assert.match(photo.answer, /cannot open photos or files/);
     const before = await ruled.execute({ topic: "fee_before_estimate" });
-    assert.match(before.answer, /reasonable fee for your credit report/);
+    assert.match(before.answer, /reasonable fee for getting your credit report/);
     await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate/);
     assert.equal(fetches, 0);
   } finally {

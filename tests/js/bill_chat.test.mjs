@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notOptional, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -791,4 +791,16 @@ test("an amount the visitor typed without a dollar sign is theirs, not made up",
   const asked = (answer, question) => checkFigures(answer, new Map(), question);
   assert.deepEqual(asked("The appraisal stayed at $550 and origination was $1,200.", "appraisal 550 to 550, origination 1,200 to 1,450").missing, []);
   assert.deepEqual(asked("You are owed $2,027, $650 or $123.", "I close in 2027, rate 6.650%, form 12/123").missing.length, 3);
+});
+
+test("a service that is part of the loan is not accepted as optional", () => {
+  const line = (name, kind = "optional") => ({ lines: [{ name, kind, estimate: "0", final: "300" }] });
+  stubMessages(["They added a $300 courier fee that was not on the Loan Estimate."]);
+  for (const name of ["Courier fee", "Wire transfer fee", "Second appraisal", "Flood certification", "Processing fee", "Rate lock extension"]) {
+    assert.throws(() => notOptional(line(name)), /not an optional service.*kind lender.*kind no_shop/, name);
+  }
+  for (const name of ["Home warranty", "HOA transfer fee", "HOA application fee", "Real estate commission", "Home inspection", "Flood insurance"]) notOptional(line(name));
+  notOptional(line("Courier fee", "no_shop"));
+  stubMessages(["I paid $300 for an appraisal the lender did not require."]);
+  notOptional(line("Appraisal"));
 });

@@ -73,7 +73,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "after_closing: whether it is too late after closing. "
           + "cancel_after_signing: whether they can cancel after signing. "
           + "photo_or_file: whether this chat can read a photo or file. "
-          + "fee_before_estimate: whether a fee may be charged before the Loan Estimate.",
+          + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead.",
       },
     },
     required: ["topic"],
@@ -315,6 +315,16 @@ export function askWhichFees(args) {
 
 const LOAN_INSURANCE = /\bmortgage insurance\b|\b(?:uf)?mip\b|\bpmi\b|\b(?:funding|guarantee) fee\b/i;
 
+const LOAN_SERVICE = /\b(?:appraisal|credit report|flood (?:cert\w*|determination|monitoring)|courier|wire|underwriting|origination|processing|application|tax service|verification|rate[ -]lock|lock extension|discount points?)\b/i;
+
+/** A model once filed a courier fee as optional, which has no limit, and missed a $300 refund. */
+export function notOptional(args) {
+  const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "optional" && LOAN_SERVICE.test(line.name || "")
+    && !/\b(?:hoa|association|condo|seller)\b/i.test(line.name));
+  if (!wrong || /\boptional\b|\bnot required\b|\b(?:did|does)(?: not|n['’]t) require\b/i.test(visitorMessages().join("\n"))) return;
+  throw new Error(`Nothing was checked: "${wrong.name}" is part of getting the loan, not an optional service. Call the tool again at once with kind lender if the lender charges it for its own work, or kind no_shop if another company does it.`);
+}
+
 /** Only property insurance has no limit. A model once filed upfront mortgage insurance with it, and missed a $500 refund. */
 export function notPrepaid(args) {
   const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => LOAN_INSURANCE.test(line?.name || "")
@@ -518,6 +528,7 @@ export class SiteActions {
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
+          notOptional(withoutSeller);
           const sent = withoutGuessedDate(checked);
           const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
