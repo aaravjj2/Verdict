@@ -184,7 +184,9 @@ export function askWhoChose(args) {
     || TITLE_FEE.test(line?.name || latest.at(-1) || "")));
   if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
   throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
-    + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
+    + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`
+    + " Do not mention kinds to the visitor. After the answer: required or picked by the lender is kind no_shop, on the lender's list is listed, found it themselves is own_choice."
+    + (sellerPromisedFee() ? ` Also tell the visitor: "${SELLER_PROMISE}"` : ""));
 }
 
 const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b[1-9]\\d+\\b|\\b(?:part|portion|half|some|all)\\b|\\bfor\\s+(?:the|my|our)\\b)";
@@ -295,6 +297,18 @@ const SELLER_PAID_FEE = /\bsellers?\b[^.?!\n]{0,60}\b(?:pay(?:s|ing)?|paid|cover
 const NAMED_FEE = new RegExp("\\b(?:title|settlement|escrow|transfer tax|recording|survey|inspection|appraisal|warranty|commission|origination|underwriting|processing|(?:discount )?points|credit report|flood|notary|attorney|courier|deed|pest|termite|hoa|polic(?:y|ies))\\b"
   + "|\\b(?!(?:my|the|all|some|any|these|those|your|their|closing|of|other|lender)\\b)\\w+\\s+(?:fees?|tax(?:es)?)\\b", "i");
 const CREDIT_NAME = /\b(?:credits?(?!\s+reports?\b)|concessions?|contributions?)\b/i;
+const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
+// The words between must not bring in a refusal or someone else: "the seller refused, so I agreed to pay the survey".
+const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?!['’]s? (?:\\w+ )?(?:agent|realtor|broker|attorney|lawyer))(?:(?!\\b(?:I|we|my|our|buyers?|so|but|not|never|refus\\w+)\\b|n['’]t\\b)[^.?!\\n]){0,40}?"
+  + "\\b(?:(?:agree[sd]?|promis(?:e|es|ed|ing))(?: in (?:the |our |my )?(?:\\w+ )?\\w+)? to|(?:was|were|is|are|(?<=['’])s) (?:(?:supposed|meant|going) )?to|(?:has|have|had) to"
+  + "|(?:said|says|told (?:me|us)|agreed|promised)(?: that)? (?:he|she|they|it)(?: (?:would|will)|['’](?:d|ll))) (?:pay|cover)\\b", "i");
+const ASKED_PROMISE = /^\s*(?:is|are|was|were|do|does|did|can|could|should|would|will)\b/i;
+
+/** Whether the visitor says the seller was to pay or cover a named fee. A credit, a refusal, a question, or the seller's agent doing something else is not that. */
+export function sellerPromisedFee() {
+  return visitorMessages().some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) =>
+    SELLER_PROMISED.test(sentence) && (NAMED_FEE.test(sentence) || /\bclosing costs?\b/i.test(sentence)) && !ASKED_PROMISE.test(sentence)));
+}
 
 /** Whether a typed credit is a real amount. "0" and "" are not. */
 function holdsCredit(value) {
@@ -581,7 +595,7 @@ export function withRoomLeftReason(result) {
     `The fees that may rise 10% together (${fees}) total ${money(total)}, ${money(limit - total)} below the ${money(limit)} limit.`] };
 }
 
-const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked)";
+const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:(?:loan )?estimate|LE\\b))";
 const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
 // Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
 const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: been)?(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
@@ -628,8 +642,32 @@ export function withSigningReason(result) {
   return { ...result, reasons: [...result.reasons, SIGNING_NOTE] };
 }
 
+/**
+ * When the visitor says the seller was to pay a named fee, say that the promise is in the contract. Unlike a signing
+ * note, this is added even when nothing is owed: the fee can sit on the buyer's side with no limit broken. A seller
+ * credit note is about a different amount that was not checked, so both stay when both apply.
+ */
+export function withSellerPromiseReason(result) {
+  if (!Array.isArray(result?.reasons) || !sellerPromisedFee() || result.reasons.includes(SELLER_PROMISE)) return result;
+  return { ...result, reasons: [...result.reasons, SELLER_PROMISE] };
+}
+
+// Only the server's own four sentences (arbiter/rules.py), so no other number is ever rewritten.
+const CENTS_SENTENCE = /^(?:Zero-tolerance increases total N minor units|10% aggregate: actual N vs cap N minor units|Required tolerance cure N; recorded credit N; shortfall N|Disclosed finance charge N vs computed N; understatement N)$/;
+const CENTS = /\b\d+(?:\.\d+)?\b(?!%)/g;
+
+/** A finding's sentence with its cents written as dollars: a model once read "actual 298000 vs cap 286000" as $1,200 over, not $120. */
+function sentenceInDollars(text) {
+  if (!CENTS_SENTENCE.test(text.replace(CENTS, "N"))) return text;
+  const sums = /actual (\d+) vs cap (\d+(?:\.\d+)?)/.exec(text);
+  const over = sums ? sums[1] - Math.round(Number(sums[2])) : 0;
+  return text.replace(CENTS, (cents) => money(Math.round(Number(cents)))).replace(/ minor units\b/, "")
+    + (over > 0 ? `; ${money(over)} over the cap` : "");
+}
+
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
 export function withDollars(value) {
+  if (typeof value === "string") return sentenceInDollars(value);
   if (Array.isArray(value)) return value.map(withDollars);
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => /_minor$/.test(key) && Number.isSafeInteger(item)
@@ -758,7 +796,7 @@ export class SiteActions {
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          const done = withDollars(withSigningReason(withLenderReason(noted)));
+          const done = withDollars(withSellerPromiseReason(withSigningReason(withLenderReason(noted))));
           const kept = Array.isArray(sent?.lines) ? sent.lines : [];
           const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
             .filter((line) => !kept.includes(line))
