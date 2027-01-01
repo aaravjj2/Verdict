@@ -297,7 +297,7 @@ const SELLER_PAID_FEE = /\bsellers?\b[^.?!\n]{0,60}\b(?:pay(?:s|ing)?|paid|cover
 const NAMED_FEE = new RegExp("\\b(?:title|settlement|escrow|transfer tax|recording|survey|inspection|appraisal|warranty|commission|origination|underwriting|processing|(?:discount )?points|credit report|flood|notary|attorney|courier|deed|pest|termite|hoa|polic(?:y|ies))\\b"
   + "|\\b(?!(?:my|the|all|some|any|these|those|your|their|closing|of|other|lender)\\b)\\w+\\s+(?:fees?|tax(?:es)?)\\b", "i");
 const CREDIT_NAME = /\b(?:credits?(?!\s+reports?\b)|concessions?|contributions?)\b/i;
-const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
+export const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
 // The words between must not bring in a refusal or someone else: "the seller refused, so I agreed to pay the survey".
 const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?!['’]s? (?:\\w+ )?(?:agent|realtor|broker|attorney|lawyer))(?:(?!\\b(?:I|we|my|our|buyers?|so|but|not|never|refus\\w+)\\b|n['’]t\\b)[^.?!\\n]){0,40}?"
   + "\\b(?:(?:agree[sd]?|promis(?:e|es|ed|ing))(?: in (?:the |our |my )?(?:\\w+ )?\\w+)? to|(?:was|were|is|are|(?<=['’])s) (?:(?:supposed|meant|going) )?to|(?:has|have|had) to"
@@ -305,8 +305,8 @@ const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?!['’]s? (?:\
 const ASKED_PROMISE = /^\s*(?:is|are|was|were|do|does|did|can|could|should|would|will)\b/i;
 
 /** Whether the visitor says the seller was to pay or cover a named fee. A credit, a refusal, a question, or the seller's agent doing something else is not that. */
-export function sellerPromisedFee() {
-  return visitorMessages().some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) =>
+export function sellerPromisedFee(said = visitorMessages()) {
+  return said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) =>
     SELLER_PROMISED.test(sentence) && (NAMED_FEE.test(sentence) || /\bclosing costs?\b/i.test(sentence)) && !ASKED_PROMISE.test(sentence)));
 }
 

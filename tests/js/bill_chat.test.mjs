@@ -1467,6 +1467,59 @@ test("a seller's promise to pay a named fee is a contract matter, including when
   }
 });
 
+test("a seller's promise is shown under an answer that does not mention the contract", async () => {
+  const made = [];
+  const node = () => ({
+    children: [], className: "",
+    append(...more) { this.children.push(...more); },
+    setAttribute(key, value) { this[key] = value; },
+  });
+  let said = [];
+  globalThis.document = { createElement: node, querySelectorAll: () => [] };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+  const engine = {
+    actions: { execute: async () => [] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  const messages = {
+    querySelectorAll: () => said.map((textContent) => ({ textContent })),
+    scrollTop: 0,
+    scrollHeight: 40,
+  };
+  watchFigures(engine, "https://page.test", messages);
+  const show = async (text) => {
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => {
+        made.push(line);
+        line.after = (next) => made.push(next);
+      },
+    }] }]);
+    return made.slice(before);
+  };
+
+  said = ["The seller agreed to pay my title insurance but it is on my side of the final bill now, $900."];
+  const asked = await show("Who chose the title company?");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].className, "figure-check");
+  assert.equal(asked[0].role, "status");
+  assert.equal(asked[0].children.length, 1);
+  assert.equal(asked[0].children[0].textContent, SELLER_PROMISE);
+  assert.equal(messages.scrollTop, 40);
+
+  const told = await show("That promise is in the purchase Contract.");
+  assert.equal(told.length, 0);
+
+  said = [...said, "Thanks."];
+  const later = await show("Ask me anything else.");
+  assert.equal(later.length, 0);
+});
+
 test("an expired Loan Estimate leaves a possible refund conditional", () => {
   const refund = { answer: "Possible refund of $200.00.", owed_minor: 20000, reasons: ["Processing fee rose."] };
   for (const text of ["My Loan Estimate expired and now the processing fee is $700 instead of $500.", "They said the estimate had expired.", "After an expired LE, my origination fee rose."]) {
