@@ -80,14 +80,15 @@ test("the page may contact the free provider and says where messages go", async 
   assert.match(html, /id="free-chat"(?:(?!<\/div>)[\s\S])*id="free-chat-status"[^>]*role="status"/);
   assert.match(html, /id="examples"[\s\S]*data-ns-slot="chat"[\s\S]*data-ns-slot="settings"/);
   const withoutAi = html.match(/<p id="free-chat-without-ai"[^>]*>[\s\S]*?<\/p>/)?.[0] || "";
-  assert.match(withoutAi, /<p id="free-chat-without-ai" class="figure-check" role="status" hidden>/);
+  assert.match(withoutAi, /<p id="free-chat-without-ai" class="figure-check" hidden>/);
+  assert.doesNotMatch(withoutAi, /role="status"/);
   assert.match(withoutAi, /<a href="\.\.\/check\/">check your own bill<\/a>/);
   assert.match(withoutAi, /<a href="#guided">run the guided check<\/a>/);
-  assert.match(html, /<button type="button" aria-describedby="free-chat-notice">Chat free, no key<\/button>\s*<p id="free-chat-without-ai" class="figure-check" role="status" hidden>/);
+  assert.match(html, /<button type="button" aria-describedby="free-chat-notice">Chat free, no key<\/button>\s*<p id="free-chat-without-ai" class="figure-check" hidden>/);
 });
 
 test("the no-AI note stays hidden on the first offer and shows after a provider failure", async () => {
-  const { box, button, withoutAi } = page();
+  const { box, button, status, withoutAi } = page();
   offerFreeChat(() => true);
   assert.equal(box.hidden, false);
   assert.equal(withoutAi.hidden, true);
@@ -107,6 +108,7 @@ test("the no-AI note stays hidden on the first offer and shows after a provider 
   assert.equal(button.textContent, "Try another free model");
   assert.equal(withoutAi.hidden, false);
   assert.deepEqual(messages.added, [withoutAi], "it sits under the failed answer");
+  assert.equal(status.textContent, "The free model did not answer. The bill check and the guided check still work.");
 });
 
 test("blocked storage restores the free-chat button and says why instead of staying on Connecting…", async () => {

@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notOptional, notOwnBroker, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -607,6 +608,17 @@ test("upfront mortgage insurance and funding fees are not filed with homeowner's
   for (const name of ["Homeowner's insurance", "Mortgage insurance escrow", "Mortgage insurance premium (2 months)"]) notPrepaid(line(name, "prepaid"));
 });
 
+test("a recording fee is not filed as a service the buyer could shop for", () => {
+  const line = (name, kind) => ({ lines: [{ name, kind, estimate: "60", final: "120" }] });
+  for (const name of ["County recording fee", "Recording fee", "Recordation fee", "Deed recording"]) {
+    assert.throws(() => notRecording(line(name, "no_shop")), /what the county charges.*kind recording/, name);
+    notRecording(line(name, "recording"));
+  }
+  for (const name of ["Recording tax", "Stamp tax", "Recording service", "E-recording fee", "Electronic recording fee", "Transfer tax"]) {
+    notRecording(line(name, "no_shop"));
+  }
+});
+
 test("a rule question that holds amounts or an APR wait is sent to the check that answers it", () => {
   stubMessages(["My title insurance went from $900 to $1,300. Is there a limit?"]);
   assert.throws(() => explainRule({ topic: "fee_limits" }), /website_check_closing_bill.*who chose the company/);
@@ -876,6 +888,15 @@ test("a mortgage broker fee is never filed as a fee without a limit", () => {
   assert.throws(() => notOwnBroker(line("Broker fee", "optional")), /kind affiliate/);
   stubMessages(["My mortgage broker fee went from $3,000 to $3,600. My agent's commission fell."]);
   assert.throws(() => notOwnBroker(line("Broker fee", "optional")), /kind affiliate/);
+  stubMessages(["My mortgage broker's commission went from $2,000 to $2,500."]);
+  assert.throws(() => notOwnBroker(line("Broker commission", "optional")), /kind affiliate/);
+  for (const message of ["My real estate commission went from $10,000 to $12,000.",
+    "My mortgage broker said my real estate broker fee went from $10,000 to $12,000.",
+    "My commission went from $2,000 to $2,500.", "My broker commission went from $2,000 to $2,500."]) {
+    stubMessages([message]);
+    notOwnBroker(line("Broker fee", "optional"));
+    notOwnBroker(line("Broker commission", "optional"));
+  }
 });
 
 test("a company the lender made the visitor use is an answer to who chose it", () => {
@@ -888,6 +909,33 @@ test("a company the lender made the visitor use is an answer to who chose it", (
     stubMessages([`They added a $125 courier fee from the title company${said}`]);
     assert.throws(() => askWhoChose(args), /who chose the company/, said);
   }
+  stubMessages(["They added a $125 courier fee from the title company. The lender made me use them."]);
+  askWhoChose(args);
+  for (const said of ["The lender never told me to use their title company.",
+    "I don't know if I have to use their title company.",
+    "The lender never told me to use them.",
+    "I don't know if I had to use them."]) {
+    stubMessages([`They added a $125 courier fee from the title company. ${said}`]);
+    assert.throws(() => askWhoChose(args), /who chose the company/, said);
+  }
+});
+
+test("only the visitor's own HELOC or reverse mortgage stops the fee check", () => {
+  for (const said of ["My loan is a HELOC and the origination fee went from $500 to $900.", "The closing costs on my HELOC rose.",
+    "I'm refinancing into a HELOC and the fee rose.", "We closed on our home equity line last week.", "I paid $900 for my HELOC appraisal.", "I am paying HELOC closing costs.",
+    "I'm getting a HELOC to pay off credit cards.", "I'm taking out a reverse mortgage to pay off my existing mortgage.", "I'm getting a HELOC to replace my roof.",
+    "My reverse mortgage origination fee went up."]) {
+    stubMessages([said]);
+    assert.equal(otherLoan(), "own", said);
+  }
+  for (const said of ["I'm paying my HELOC off with this loan.", "This refinances my HELOC.", "I'm refinancing out of a HELOC into a fixed-rate loan.",
+    "I'm refinancing my mortgage and my HELOC into one loan.", "Is this a HELOC? No, it's a home equity loan.", "My HELOC is being paid off.", "It's a home equity loan, not a HELOC.",
+    "The payoff of my HELOC is $20,000.", "My appraisal went from $500 to $650.", "My home equity loan origination fee went up."]) {
+    stubMessages([said]);
+    assert.notEqual(otherLoan(), "own", said);
+  }
+  stubMessages(["My loan is a HELOC.", "Now my purchase loan: the appraisal went from $500 to $650."]);
+  assert.equal(otherLoan(), "");
 });
 
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
@@ -922,4 +970,86 @@ test("a service that is part of the loan is not accepted as optional", () => {
     stubMessages([text]);
     assert.throws(() => notOptional(line("Appraisal")), /not an optional service/, text);
   }
+});
+
+const OTHER_LOANS = explainClosingRule({ topic: "other_loans" }).answer;
+
+test("a HELOC or reverse mortgage is outside the fee-limit check", async () => {
+  const heloc = "My loan is a HELOC and the origination fee went from $500 to $900.";
+  stubMessages([heloc]);
+  assert.equal(otherLoan(), "own");
+  for (const text of ["My reverse mortgage origination fee went from $500 to $900.",
+    "This is a HECM and the origination fee went from $500 to $900.",
+    "My home equity line of credit origination fee went from $500 to $900."]) {
+    stubMessages([text]);
+    assert.equal(otherLoan(), "own", text);
+  }
+  for (const text of ["I am paying off my HELOC with this loan and the origination fee went from $500 to $900.",
+    "my home equity loan origination fee went from $500 to $900",
+    "This is not a HELOC. The origination fee went from $500 to $900.",
+    "No HELOC. The origination fee went from $500 to $900.",
+    "Pay off my HELOC. The origination fee went from $500 to $900.",
+    "My first mortgage origination fee went from $500 to $900.",
+    "My FHA loan origination fee went from $500 to $900.",
+    "My refinance origination fee went from $500 to $900."]) {
+    stubMessages([text]);
+    assert.notEqual(otherLoan(), "own", text);
+  }
+  stubMessages(["My loan is a HELOC.", "The origination fee went from $500 to $900."]);
+  assert.equal(otherLoan(), "own", "the last message that names a loan type still counts");
+  stubMessages(["My loan is a HELOC.", "Actually it is a home equity loan."]);
+  assert.equal(otherLoan(), "");
+
+  const previousFetch = globalThis.fetch;
+  let fetches = 0;
+  let body;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    fetches += 1;
+    body = JSON.parse(options.body);
+    return Response.json({ owed_minor: 0, reasons: [] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const bill = registered.find((d) => d.name === "check_closing_bill");
+    const ruled = registered.find((d) => d.name === "explain_closing_rule");
+    const args = { lines: [{ name: "Origination fee", kind: "lender", estimate: "500", final: "900" }] };
+    stubMessages([heloc]);
+    await assert.rejects(() => bill.execute(args), (error) => error.message === `Nothing was checked. Say: ${OTHER_LOANS}`);
+    assert.equal(fetches, 0);
+    stubMessages(["My reverse mortgage origination fee went from $500 to $900."]);
+    await assert.rejects(() => bill.execute(args), /do not cover a home equity line of credit/);
+    stubMessages(["I am paying off my HELOC with this loan and the origination fee went from $500 to $900."]);
+    await bill.execute({ ...args, transaction_type: "heloc" });
+    assert.equal(body.transaction_type, "closed_end");
+    stubMessages(["my home equity loan origination fee went from $500 to $900"]);
+    await bill.execute(args);
+    stubMessages(["Which fees can go up on a HELOC?"]);
+    assert.equal((await ruled.execute({ topic: "fee_limits" })).answer, OTHER_LOANS);
+    stubMessages(["Which fees can go up on a reverse mortgage?"]);
+    assert.equal((await ruled.execute({ topic: "fee_limits" })).answer, OTHER_LOANS);
+    stubMessages(["Which fees can go up?"]);
+    assert.match((await ruled.execute({ topic: "fee_limits" })).answer, /may rise 10% together/);
+    stubMessages(["I am paying off my HELOC with this loan. Which fees can go up?"]);
+    assert.match((await ruled.execute({ topic: "fee_limits" })).answer, /may rise 10% together/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("recording taxes, stamps and services are not the county recording fee", () => {
+  for (const name of ["Recordation taxes", "Recording stamps", "Recording services fee"]) {
+    notRecording({ lines: [{ name, kind: "transfer_tax", estimate: "1", final: "2" }] });
+  }
+});
+
+test("a broker line follows the fee the visitor named", () => {
+  const line = (name) => ({ lines: [{ name, kind: "optional", estimate: "1", final: "2" }] });
+  stubMessages(["My mortgage broker fee went from $1,000 to $1,500, and my real estate commission went from $10,000 to $12,000."]);
+  assert.throws(() => notOwnBroker(line("Broker fee")), /kind affiliate/);
+  stubMessages(["My mortgage broker sent the form and the broker commission went from $10,000 to $12,000."]);
+  notOwnBroker(line("Broker commission"));
 });

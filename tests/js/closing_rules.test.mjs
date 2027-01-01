@@ -89,10 +89,20 @@ const KEY_FACTS = {
     /within 3 business days of receiving your application/,
     /ask the lender in writing to return it/,
   ],
+  other_loans: [
+    /do not cover a home equity line of credit \(HELOC\) or a reverse mortgage/,
+    /12 CFR 1026\.40\(g\)/,
+    /Good Faith Estimate/,
+    /12 CFR 1024\.7/,
+    /Ask the lender in writing why the fee rose/,
+    /home equity loan paid out as one lump sum/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
+  assert.equal(explainClosingRule({ topic: "other_loans" }).answer,
+    "These fee limits and this check do not cover a home equity line of credit (HELOC) or a reverse mortgage. For a HELOC, if a disclosed term changes before the line is opened and you decide not to open it because of that, the lender must refund all the fees you paid for the application, except when only the index moved (12 CFR 1026.40(g)). Most reverse mortgages come with a Good Faith Estimate that has its own limits (12 CFR 1024.7), which Verdict does not check. Ask the lender in writing why the fee rose. A home equity loan paid out as one lump sum is different: this check covers it.");
   assert.equal(explainClosingRule({ topic: "after_closing" }).answer,
     "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.");
   assert.equal(explainClosingRule({ topic: "cancel_after_signing" }).answer,
@@ -120,7 +130,8 @@ test("an unknown topic is refused and names the topics", () => {
         && /after_closing/.test(error.message)
         && /cancel_after_signing/.test(error.message)
         && /photo_or_file/.test(error.message)
-        && /fee_before_estimate/.test(error.message),
+        && /fee_before_estimate/.test(error.message)
+        && /other_loans/.test(error.message),
     );
   }
 });
@@ -157,7 +168,9 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.match(photo.answer, /cannot open photos or files/);
     const before = await ruled.execute({ topic: "fee_before_estimate" });
     assert.match(before.answer, /reasonable fee for getting your credit report/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate/);
+    const other = await ruled.execute({ topic: "other_loans" });
+    assert.match(other.answer, /do not cover a home equity line of credit \(HELOC\) or a reverse mortgage/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;
@@ -169,6 +182,7 @@ test("the closing desk instructions send too-late questions to the rule and trea
   assert.match(hocon, /whether it is too late after closing/);
   assert.match(hocon, /cancelling after signing, whether you can read or check a photo or file/);
   assert.match(hocon, /a fee charged before the Loan Estimate,/);
+  assert.match(hocon, /fee limits without amounts, a HELOC or reverse mortgage,/);
   assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that was not on the Loan Estimate has estimate 0, and the one amount given for it is the final: ask for neither amount and call the tool/);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);
