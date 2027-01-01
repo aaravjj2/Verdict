@@ -154,6 +154,19 @@ export function askWhoChose(args) {
 const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b[1-9]\\d+\\b|\\b(?:part|portion|half|some|all)\\b|\\bfor\\s+(?:the|my|our)\\b)";
 const LENDER_PAID_PART = new RegExp(`\\blender(?:['’]s)?\\s+(?:(?:has|have|had|is|was|also|already|only|will|did|agreed\\s+to)\\s+){0,2}(?:pa(?:y|id|ys|ying)|cover(?:s|ed|ing)?|contribut(?:e|es|ed|ing))\\b(?!\\s+no\\b)[^.?!\\n]{0,60}?${PART}`
   + `|${PART}[^.?!\\n]{0,60}?\\b(?:paid|covered)\\s+by\\s+(?:the|my|our)\\s+lender\\b`, "i");
+// A lender credit tied to one named fee is the lender paying part of that fee: "lender credit of $150 for my appraisal".
+const LENDER_CREDIT_TIED = /\blender(?:['’]s)?\s+credits?\b|\blender\b[^.?!\n]{0,50}?\bcredited\b|\blender\b[^.?!\n]{0,40}?\bgave\b[^.?!\n]{0,40}?\bcredits?\b|\bcredits?\b[^.?!\n]{0,20}?\b(?:from|by)\s+(?:the|my|our)\s+lender\b/i;
+const CREDIT_FOR_FEE = /\b(?:for|towards?|against|on|to\s+cover)\b/i;
+const CREDIT_TIED_SKIP = /\b(?:cures?|refund(?:s|ed)?|legal limits?|credit[\s/-]*reports?|credit[\s/-]*scores?)\b|\bsellers?\b[^.]*\bcredits?\b|\bcredits?\b[^.]*\bsellers?\b/i;
+
+/** Fees this sentence ties a lender credit to. Same sentence only: a neighbour is not read for this pattern. */
+function lenderCreditTiedFees(lines, sentence) {
+  if (!LENDER_CREDIT_TIED.test(sentence) || !CREDIT_FOR_FEE.test(sentence) || CREDIT_TIED_SKIP.test(sentence)) return [];
+  // Only what follows "for" counts, up to the next statement: in "my lender credit on the bill is $1,500 and my appraisal went up" the credit is not for the appraisal.
+  const toward = sentence.split(CREDIT_FOR_FEE).slice(1)
+    .map((part) => part.split(/[,;]|\b(?:is|was|went|rose|fell|dropped|instead|but|while)\b|\band\b(?=[^,;]*\b(?:is|was|went|rose|increased)\b)/)[0]).join(" ");
+  return lines.filter((line) => namedIn(line, toward));
+}
 
 /**
  * Set aside the fees the lender paid part of, and send the visitor to the check page, which has a box for that part. Only
@@ -168,11 +181,14 @@ export function withoutLenderPaid(args) {
   for (const message of visitorMessages()) {
     const sentences = message.toLowerCase().split(/(?<=[.?!])\s+|\n+/);
     sentences.forEach((sentence, at) => {
-      if (!LENDER_PAID_PART.test(sentence)) return;
-      const inside = lines.filter((line) => namedIn(line, sentence));
-      // "The lender paid $300 of it": the name is in the sentence before or after.
-      const near = inside.length ? inside : lines.filter((line) => namedIn(line, sentences.slice(Math.max(at - 1, 0), at + 2).join(" ")));
-      for (const line of lines) if (near.includes(line) || !line?.name || visitorAmount(line.lender_paid) > 0) aside.add(line);
+      if (LENDER_PAID_PART.test(sentence)) {
+        const inside = lines.filter((line) => namedIn(line, sentence));
+        // "The lender paid $300 of it": the name is in the sentence before or after.
+        const near = inside.length ? inside : lines.filter((line) => namedIn(line, sentences.slice(Math.max(at - 1, 0), at + 2).join(" ")));
+        for (const line of lines) if (near.includes(line) || !line?.name || visitorAmount(line.lender_paid) > 0) aside.add(line);
+        return;
+      }
+      for (const line of lenderCreditTiedFees(lines, sentence)) aside.add(line);
     });
   }
   if (!aside.size) return { args, note: "" };
