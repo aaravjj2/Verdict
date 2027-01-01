@@ -371,6 +371,81 @@ test("the bill check sets a seller credit aside and still checks the appraisal",
   }
 });
 
+test("the bill check names set-aside lines in not_checked, and a plain check has no such field", async () => {
+  const previousFetch = globalThis.fetch;
+  stubMessages(["The seller is paying $3,000 of my closing costs. My appraisal went from $500 to $650."]);
+  const appraisal = { name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    return Response.json({ owed_minor: 15000, reasons: ["Checked."] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const mixed = await registered[0].execute({
+      lines: [{ name: "Seller credit", kind: "lender", estimate: "3000", final: "3000" }, appraisal],
+    });
+    assert.deepEqual(mixed.not_checked, ["Seller credit"]);
+    stubMessages(["My appraisal went from $500 to $650."]);
+    const plain = await registered[0].execute({ lines: [appraisal] });
+    assert.equal("not_checked" in plain, false);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("the sort note leaves out set-aside lines, and is omitted when none were checked", async () => {
+  const made = [];
+  const node = () => ({
+    children: [],
+    append(...more) { this.children.push(...more); },
+    setAttribute() {},
+  });
+  globalThis.document = { createElement: node, querySelectorAll: () => [] };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+
+  let receipt = { status: "succeeded", result: { owed_minor: 15000, not_checked: ["Seller credit"] } };
+  let during = () => {};
+  const engine = {
+    actions: { execute: async () => [receipt] },
+    resetHistory() {},
+    runTurn: async () => { await during(); return {}; },
+  };
+  watchFigures(engine, "https://page.test", { querySelectorAll: () => [] });
+
+  const show = async (text, sent) => {
+    during = () => sent && engine.actions.execute(sent);
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => {
+        made.push(line);
+        line.after = (next) => made.push(next);
+      },
+    }] }]);
+    return made.slice(before);
+  };
+  const plan = (args) => [{
+    entry: { base: "https://page.test", name: "check_closing_bill", inputSchema: SCHEMA },
+    args,
+  }];
+  const sortText = (nodes) => nodes.map((n) => n.children?.[0]?.textContent || "").join(" ");
+  const seller = { name: "Seller credit", kind: "lender", estimate: "3000", final: "3000" };
+  const appraisal = { name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" };
+
+  const mixed = await show("The check is done.", plan({ lines: [seller, appraisal] }));
+  assert.match(sortText(mixed), /Appraisal: Required, could not shop/);
+  assert.doesNotMatch(sortText(mixed), /Seller credit/);
+
+  receipt = { status: "succeeded", result: { owed_minor: 0, not_checked: ["Seller credit"] } };
+  assert.equal((await show("The check is done.", plan({ lines: [seller] }))).length, 0);
+});
+
 test("a line named as a total is refused, but a closing fee is not", () => {
   stubMessages(["My cash to close went from $20,000 to $24,000."]);
   for (const name of ["Cash to close", "TOTAL CLOSING COSTS", "closing costs", "Total loan costs", "loan costs",

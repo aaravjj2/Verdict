@@ -153,7 +153,7 @@ test("the closing desk instructions send too-late questions to the rule and trea
   const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
   assert.match(hocon, /whether it is too late after closing/);
   assert.match(hocon, /cancelling after signing, whether you can read or check a photo or file/);
-  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that was not on the Loan Estimate has estimate 0/);
+  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that was not on the Loan Estimate has estimate 0, and the one amount given for it is the final: ask for neither/);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);
   assert.doesNotMatch(partner, /"/);

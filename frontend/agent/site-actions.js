@@ -517,11 +517,17 @@ export class SiteActions {
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
+          const sent = withoutGuessedDate(checked);
           const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(
-            await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked), checked));
+            await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          return withDollars(withLenderReason(noted));
+          const done = withDollars(withLenderReason(noted));
+          const kept = Array.isArray(sent?.lines) ? sent.lines : [];
+          const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
+            .filter((line) => !kept.includes(line))
+            .map((line) => line?.name);
+          return not_checked.length ? { ...done, not_checked } : done;
         },
       });
     }
