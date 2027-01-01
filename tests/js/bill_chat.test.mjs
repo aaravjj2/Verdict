@@ -940,7 +940,7 @@ test("only the visitor's own HELOC or reverse mortgage stops the fee check", () 
 });
 
 test("a deal is read from ordinary wording, and can be taken back", () => {
-  for (const said of ["We bought our $300,000 home with cash.", "I'm paying all cash.", "I paid cash for my house.", "I paid all cash for the condo.",
+  for (const said of ["We bought our $300,000 home with cash.", "I'm buying a rental property and it won't be my primary home.", "I'm paying all cash.", "I paid cash for my house.", "I paid all cash for the condo.",
     "It's a rental property. I'll live there for less than 14 days a year.", "It's a rental property. I won't live there more than 14 days a year.",
     "I'll live in my rental property for 10 days a year.", "I live in Texas and I'm buying a rental property in Florida.",
     "It's a rental property, it isn't my primary home.", "I'm buying a rental property and I'll live there 10 days a year.",
@@ -950,13 +950,16 @@ test("a deal is read from ordinary wording, and can be taken back", () => {
     assert.equal(otherDeal(), true, said);
   }
   for (const said of ["I live in a rental home now and I'm buying my first house.", "It's a rental property but I'll live in one of the units.",
-    "I paid the home inspection in cash.", "This isn't a business loan.", "I'm not paying all cash for the house.", "I'm not renting it out.",
+    "I paid the home inspection in cash.", "This isn't a business loan.", "This isn't going to be a cash purchase.",
+    "It's a rental property, but I plan to live there. Closing is in 10 days.", "I'm not paying all cash for the house.", "I'm not renting it out.",
     "My mobile home is not in a park.", "I sold my investment property to buy this."]) {
     stubMessages([said]);
     assert.equal(otherDeal(), false, said);
   }
   stubMessages(["I'm a cash buyer.", "Sorry, I'm getting a mortgage. The appraisal went from $500 to $650."]);
   assert.equal(otherDeal(), false);
+  stubMessages(["I paid cash for my house.", "Right, I don't have a mortgage."]);
+  assert.equal(otherDeal(), true);
   stubMessages(["I'm buying a mobile home.", "There's no land, it's on a rented lot."]);
   assert.equal(otherDeal(), true);
   for (const said of ["Actually we're going to live there.", "Yes, more than 14 days.", "I'll stay there 20 days a year."]) {
@@ -972,7 +975,12 @@ test("a deal is read from ordinary wording, and can be taken back", () => {
 test("a sample case is not read for a visitor's own bill", () => {
   stubMessages(["My origination fee went from $1,500 to $2,100.", "Actually I will live there."]);
   assert.throws(() => notSampleCase(), /made up.*website_check_closing_bill/);
-  for (const said of [["Why is SYN-DEMO-0001 on hold?"], ["Which cases are held?"], ["My fee went from $500 to $650.", "Now show me a sample case."], ["What is on hold?"]]) {
+  for (const said of [["In my case, origination went from $1,000 to $1,500."], ["For example, my title fee jumped from $800 to $1,200."],
+    ["Show me a sample case.", "Check mine: origination went from $1,000 to $1,500."]]) {
+    stubMessages(said);
+    assert.throws(() => notSampleCase(), /made up/, said.at(-1));
+  }
+  for (const said of [["Why is SYN-DEMO-0001 on hold?"], ["Which cases are held?"], ["My fee went from $500 to $650.", "Now show me a sample case."], ["What is on hold?"], ["Why is SYN-DEMO-0001 on hold?", "Why is it $615?"]]) {
     stubMessages(said);
     notSampleCase();
   }

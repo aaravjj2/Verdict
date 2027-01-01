@@ -421,7 +421,7 @@ const DEAL_KINDS = Object.freeze({
   mobile: /\b(?:no land|without (?:the |any )?land|(?:in|home|trailer) (?:a )?park|(?:rented|leased) (?:lot|land))\b/i,
 });
 const MOBILE_HOME = /\b(?:mobile|manufactured|trailer) home\b/i;
-const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|for|in|really|being|going|to|buying|paying)){0,3}\s*$/i;
+const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|our|for|in|really|be|being|going|to|buying|paying)){0,4}\s*$/i;
 // A rental they sell or live in now is not the home this loan is for.
 const ASIDE_BEFORE = /\b(?:sell(?:ing)?|sold|moving out of|(?<!\bwill |['’]ll )(?:live|living) in)(?:\s+(?:my|our|the|an?))?\s*$/i;
 const LIVE_IN = /\b(?:(?:I|we)(?:['’]ll| will)|(?:going|plan|planning|want) to)(?: also)? (?:live|move|stay|occupy)\b|\b(?:I|we) (?:also )?live (?:there|here|in it)\b|\b(?:my|our) (?:primary|main) (?:home|house|residence)\b|\b(?:more|longer) than (?:14|fourteen) days\b/i;
@@ -429,7 +429,7 @@ const LIVE_IN = /\b(?:(?:I|we)(?:['’]ll| will)|(?:going|plan|planning|want) to
 /** Whether the visitor says they will live in the home, for more than the 14 days a year that make it their own. */
 function livesIn(message) {
   const found = message.match(LIVE_IN);
-  const days = message.match(/\b(\d+|fourteen) days\b/i);
+  const days = message.match(/\b(?:live|stay|occupy|there|here)\b[^.?!;]{0,25}?(?<!\bin )\b(\d+|fourteen) days\b(?! ago)/i);
   const few = days && !(Number(days[1]) > 14) && !/\b(?:more|longer) than (?:14|fourteen) days\b/i.test(message);
   const denied = /(?:\b(?:not?|never)|n['’]t)\b[^.?!,;]{0,25}\b(?:more|longer) than (?:14|fourteen) days\b/i.test(message);
   return Boolean(found) && !few && !denied && !DENIED_BEFORE.test(message.slice(0, found.index));
@@ -447,7 +447,8 @@ function dealAfter(known, message, index, messages) {
   }
   if (kind === "rental" && livesIn(message)) return "";
   // A rental or mobile home can have a mortgage; a cash purchase cannot.
-  if (kind === "cash" && kind === known && /\b(?:have|got|getting|taking) a (?:home loan|mortgage|loan)\b/i.test(message)) return "";
+  const loan = message.match(/\b(?:have|got|getting|taking) a (?:home loan|mortgage|loan)\b/i);
+  if (kind === "cash" && kind === known && loan && !DENIED_BEFORE.test(message.slice(0, loan.index))) return "";
   return kind;
 }
 
@@ -456,10 +457,15 @@ export function otherDeal() {
   return visitorMessages().reduce(dealAfter, "") !== "";
 }
 
+const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any) )?|\b(?:just in|my|our) )\bcases?\b/i;
+
 /** A model once read a made-up case for a visitor's own bill and told them they were owed its $615. */
 export function notSampleCase() {
-  const said = visitorMessages().join("\n");
-  if (!AMOUNT.test(said) || /\bsyn\b|\bdemo|\bsample|\bcases?\b|\bexample/i.test(said)) return;
+  const about = visitorMessages().reduce((known, message) => {
+    if (SAMPLE_WORD.test(message)) return "sample";
+    return AMOUNT.test(message) && (!known || /\b(?:my|mine|our|ours)\b/i.test(message)) ? "own" : known;
+  }, "");
+  if (about !== "own") return;
   throw new Error("Nothing was read: the visitor asked about their own closing, and the sample cases are made up. Call website_check_closing_bill with the amounts they already gave.");
 }
 
