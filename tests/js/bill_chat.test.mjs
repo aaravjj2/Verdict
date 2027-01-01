@@ -1243,7 +1243,7 @@ test("a broker line follows the fee the visitor named", () => {
 test("a paper nobody has sent names who has to send it, not the visitor", () => {
   const task = { kind: "INSURANCE_BINDER", state: "INVITED", assignee_name: "Harborline Insurance", submission_count: 0 };
   assert.deepEqual(withWaiting({ data: { tasks: [task] } }).waiting_for,
-    ["Harborline Insurance was asked for the insurance binder and has not sent it yet. It has to come from Harborline Insurance, not from the person asking in this chat."]);
+    ["Harborline Insurance was asked for the insurance binder and has not sent it yet. It has to come from Harborline Insurance. This is a made-up sample case, so the person asking in this chat has nothing to send or do."]);
   for (const tasks of [undefined, [], [{ ...task, submission_count: 1 }], [{ ...task, state: "CREATED" }], [{ ...task, state: "EXPIRED" }], [{ ...task, assignee_name: null }]]) {
     const reply = { data: { tasks } };
     assert.equal(withWaiting(reply), reply);

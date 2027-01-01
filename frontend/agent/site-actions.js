@@ -615,7 +615,7 @@ export function withOwed(reply) {
 export function withWaiting(reply) {
   const waiting = (Array.isArray(reply?.data?.tasks) ? reply.data.tasks : [])
     .filter((task) => task?.state === "INVITED" && task.submission_count === 0 && task.assignee_name)
-    .map((task) => `${task.assignee_name} was asked for the ${String(task.kind).toLowerCase().replaceAll("_", " ")} and has not sent it yet. It has to come from ${task.assignee_name}, not from the person asking in this chat.`);
+    .map((task) => `${task.assignee_name} was asked for the ${String(task.kind).toLowerCase().replaceAll("_", " ")} and has not sent it yet. It has to come from ${task.assignee_name}. This is a made-up sample case, so the person asking in this chat has nothing to send or do.`);
   return waiting.length ? { ...reply, waiting_for: waiting } : reply;
 }
 
