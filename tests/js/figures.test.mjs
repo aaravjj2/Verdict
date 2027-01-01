@@ -692,3 +692,9 @@ test("a claim that the chat wrote to the lender or a regulator is caught, and a 
   const line = note({ found: [], asked: [], missing: [] }, false, false, false, false, false, true);
   assert.match(line.children[0].textContent, /has not written to your lender/);
 });
+
+test("nothing was sent to them is a denial once a partner was asked", () => {
+  const text = "This is just a description of what they return — nothing was sent to them.";
+  assert.equal(deniesContact(text, new Set(["hazard_insurance_desk"])), true);
+  assert.equal(deniesContact(text, new Set()), false);
+});
