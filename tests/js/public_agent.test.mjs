@@ -50,7 +50,7 @@ test("manifest publishes one public network, two named partner sites, BYOK route
   assert.equal(manifest.llm_router.byok_router, "https://api.otari.ai/api/v1");
   assert.equal(manifest.deployment.browser_mock, false);
   assert.equal(manifest.agent_mcp.available, false);
-  assert.deepEqual(manifest.actions.agentTools, [...EXPECTED_CAPABILITIES, "check_closing_bill", "check_closing_date"]);
+  assert.deepEqual(manifest.actions.agentTools, [...EXPECTED_CAPABILITIES, "check_closing_bill", "check_closing_date", "explain_closing_rule"]);
   assert.equal(manifest.actions.module, "./site-actions.js");
   assert.equal(manifest.actions.bridge, "./bridge/action-bridge.html");
   assert.equal(manifest.actions.capabilities, "/v1/public/capabilities");
@@ -66,6 +66,7 @@ test("resolved network defines only the public desk and its read-only website to
     "website_explain_tolerance_findings", "website_get_audit_summary", "website_get_case_status",
     "website_get_review_authorization_status", "website_list_evidence_findings",
     "website_list_outstanding_evidence_requirements", "website_check_closing_bill", "website_check_closing_date",
+    "website_explain_closing_rule",
   ].sort());
   for (const name of EXPECTED_CAPABILITIES) {
     assert.ok(byName.has(`website_${name}`), `missing toolbox agent website_${name}`);
@@ -115,7 +116,7 @@ test("the bridge shares the six reads with every site, and nothing else", async 
     const registry = new ActionRegistry();
     await registerActions({ register: (d) => registry.register({ base: "http://verdict.test", network: "n" }, d, d.execute) });
     const shared = [...registry.entries.values()];
-    assert.deepEqual(shared.map((a) => a.name), [...EXPECTED_CAPABILITIES, "check_closing_date"]);
+    assert.deepEqual(shared.map((a) => a.name), [...EXPECTED_CAPABILITIES, "check_closing_date", "explain_closing_rule"]);
     for (const action of shared) {
       assert.equal(action.effect, "read");
       assert.equal(action.availability, "bridge");
@@ -163,10 +164,10 @@ test("site-actions registers only the six read capabilities and executes scoped 
     assert.deepEqual([...READ_CAPABILITIES], EXPECTED_CAPABILITIES);
     const registered = [];
     await registerActions({ register: (definition) => registered.push(definition) });
-    assert.deepEqual(registered.map((a) => a.name), [...EXPECTED_CAPABILITIES, "check_closing_date"]);
+    assert.deepEqual(registered.map((a) => a.name), [...EXPECTED_CAPABILITIES, "check_closing_date", "explain_closing_rule"]);
     assert.ok(registered.every((a) => a.effect === "read"));
     assert.ok(registered.every((a) => a.timeoutMs === 20000));
-    for (const action of registered.filter((a) => a.name !== "check_closing_date")) {
+    for (const action of registered.filter((a) => a.name !== "check_closing_date" && a.name !== "explain_closing_rule")) {
       const result = await action.execute({ case_ref: "SYN-DEMO-0001" });
       assert.equal(result.capability, action.name);
     }
@@ -186,6 +187,11 @@ test("site-actions registers only the six read capabilities and executes scoped 
       additionalProperties: false,
     });
     assert.equal((await dated.execute({ arrived: "Thursday", closing: "Saturday" })).in_time, false);
+    const ruled = registered.find((a) => a.name === "explain_closing_rule");
+    assert.equal(ruled.effect, "read");
+    assert.deepEqual(ruled.inputSchema.required, ["topic"]);
+    assert.deepEqual(ruled.inputSchema.properties.topic.enum, ["fee_limits", "interest_rate", "appraisal_copy", "complaint"]);
+    assert.match((await ruled.execute({ topic: "complaint" })).answer, /consumerfinance/);
     const urls = calls.filter((c) => !c.url.endsWith("/v1/public/capabilities")).map((c) => c.url);
     assert.deepEqual(urls, EXPECTED_CAPABILITIES.map((n) => `http://127.0.0.1:8100/v1/public/cases/SYN-DEMO-0001/${n}`));
 
@@ -198,7 +204,7 @@ test("site-actions registers only the six read capabilities and executes scoped 
     globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ items: [], reason: "none" }) });
     const none = [];
     await SiteActions.registerActions({ register: (d) => none.push(d) });
-    assert.deepEqual(none.map((a) => a.name), ["check_closing_date"]);
+    assert.deepEqual(none.map((a) => a.name), ["check_closing_date", "explain_closing_rule"]);
     // A failing catalog rejects so the runtime can report the site's tools as unavailable.
     globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ message: "down" }) });
     await assert.rejects(() => SiteActions.registerActions({ register: () => {} }), /down/);

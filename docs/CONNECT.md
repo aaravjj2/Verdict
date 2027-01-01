@@ -111,7 +111,7 @@ Verdict publishes files that another site's page or browser agent can read:
 * [action bridge](https://verdict-closing-1096516352309.us-east4.run.app/agent/bridge/action-bridge.html): a page your site loads in a hidden frame to call a read
 * [network file](https://verdict-closing-1096516352309.us-east4.run.app/agent/verdict_closing_desk.network.json): Verdict's own agents, for a site that runs them
 
-The bridge shares six sample case reads, `check_closing_bill` and `check_closing_date` (the earliest closing day after a Closing Disclosure arrives, is mailed or is corrected, worked out in the browser). It shares no writes.
+The bridge shares six sample case reads, `check_closing_bill`, `check_closing_date` (the earliest closing day after a Closing Disclosure arrives, is mailed or is corrected, worked out in the browser) and `explain_closing_rule` (fixed answers on fee limits, the interest rate, an appraisal copy or a complaint, also worked out in the browser). It shares no writes.
 
 ### Call one read, with no AI model
 
