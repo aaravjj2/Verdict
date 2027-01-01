@@ -662,6 +662,78 @@ test("a fee the lender paid part of goes to the check page, and other fees are s
   }
 });
 
+test("a lender credit tied to one named fee goes to the check page, and other fees are still checked", () => {
+  const appraisal = { name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" };
+  const recording = { name: "Recording fee", kind: "recording", estimate: "100", final: "180" };
+  const report = { name: "Credit report", kind: "no_shop", estimate: "50", final: "50" };
+  const only = { lines: [appraisal] };
+  const beside = { lines: [appraisal, recording] };
+  const refused = (text, args = only) => {
+    stubMessages([text]);
+    assert.throws(() => withoutLenderPaid(args), /\/check\/.*Lender paid/, text);
+  };
+  const setAside = (text, args = beside) => {
+    stubMessages([text]);
+    const { args: next, note } = withoutLenderPaid(args);
+    assert.deepEqual(next.lines.map((item) => item.name), ["Recording fee"], text);
+    assert.match(note, /lender paid part of the appraisal, so it was not checked/);
+  };
+  const passes = (text, args = only) => {
+    stubMessages([text]);
+    assert.deepEqual(withoutLenderPaid(args), { args, note: "" }, text);
+  };
+  const tied = [
+    "My final bill shows a lender credit of $150 for my appraisal. The appraisal went from $500 to $650.",
+    "lender credit of $150 for my appraisal",
+    "the lender gave me a $150 credit toward the appraisal",
+    "the lender credited me $150 for the appraisal",
+    "a $150 lender credit against the appraisal fee",
+    "a $150 lender credit towards the appraisal",
+    "a $150 lender credit on the appraisal",
+    "a $150 lender credit to cover the appraisal",
+    "I got a $150 lender credit for the appraisal and my appraisal went from $500 to $650.",
+    "I got a $150 lender credit for my appraisal, do I still get a refund?",
+    "My lender gave me a $150 credit for my appraisal and my credit report went from $30 to $50.",
+    "I got a $150 lender credit for my appraisal, and a $500 seller credit for closing costs.",
+    "I got a $150 credit from my lender for the appraisal.",
+  ];
+  for (const text of tied) {
+    refused(text);
+    setAside(text);
+    setAside(`${/[.?!]$/.test(text) ? text : `${text}.`} My recording fee went from $100 to $180.`);
+  }
+  const left = [
+    "a $150 lender credit that says cure for increase above legal limits",
+    "a $150 lender credit that says cure for increase above legal limits. The appraisal went from $500 to $650.",
+    "my lender charged $50 for my credit report",
+    "my lender charged $50 for my credit report. The appraisal went from $500 to $650.",
+    "my lender credit for closing costs went from $2,000 to $1,500. My appraisal went from $500 to $650.",
+    "a $150 seller credit for my appraisal. The appraisal went from $500 to $650.",
+    "My lender credit on the final bill is $1,500 instead of $2,000 and my appraisal went from $500 to $650.",
+    "My lender credit for closing costs dropped, and my appraisal went from $500 to $650.",
+    "My lender credit on the final bill is $1,500, and I paid $650 for my appraisal.",
+    "My estimate for the appraisal was $500, but my lender credit dropped.",
+    "I got no lender credit for my appraisal. My appraisal went from $500 to $650.",
+    "My lender credit for my appraisal is $0.", "My lender credit for my appraisal went from $150 to $0.",
+  ];
+  for (const text of left) {
+    passes(text);
+    passes(text, beside);
+    passes(`${/[.?!]$/.test(text) ? text : `${text}.`} My recording fee went from $100 to $180.`, beside);
+  }
+  passes("my lender charged $50 for my credit report", { lines: [report] });
+  passes("my lender charged $50 for my credit report. My recording fee went from $100 to $180.", { lines: [report, recording] });
+  refused("My lender credit for the appraisal and recording fee is $150.", beside);
+  const dropped = {
+    lines: [appraisal],
+    lender_credit_estimate: "2000",
+    lender_credit_final: "1500",
+  };
+  passes("my lender credit for closing costs went from $2,000 to $1,500. My appraisal went from $500 to $650.", dropped);
+  passes("my lender credit for closing costs went from $2,000 to $1,500. My appraisal went from $500 to $650. My recording fee went from $100 to $180.",
+    { ...dropped, lines: [appraisal, recording] });
+});
+
 test("an after-closing question that holds two amounts is sent to the bill check first", () => {
   stubMessages(["I already closed. The appraisal went from $500 to $650. Is it too late?"]);
   assert.throws(() => explainRule({ topic: "after_closing" }), /website_check_closing_bill.*It is not too late to ask/);

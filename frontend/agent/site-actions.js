@@ -154,6 +154,21 @@ export function askWhoChose(args) {
 const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b[1-9]\\d+\\b|\\b(?:part|portion|half|some|all)\\b|\\bfor\\s+(?:the|my|our)\\b)";
 const LENDER_PAID_PART = new RegExp(`\\blender(?:['’]s)?\\s+(?:(?:has|have|had|is|was|also|already|only|will|did|agreed\\s+to)\\s+){0,2}(?:pa(?:y|id|ys|ying)|cover(?:s|ed|ing)?|contribut(?:e|es|ed|ing))\\b(?!\\s+no\\b)[^.?!\\n]{0,60}?${PART}`
   + `|${PART}[^.?!\\n]{0,60}?\\b(?:paid|covered)\\s+by\\s+(?:the|my|our)\\s+lender\\b`, "i");
+// A lender credit tied to one named fee is the lender paying part of that fee: "lender credit of $150 for my appraisal".
+const LENDER_CREDIT = /\blender(?:['’]s)?\s+credits?\b|\blender\b.*?\b(?:credited|g[ai]ves?\b.*?\bcredits?)\b|\bcredits?\b.*?\b(?:from|by)\s+(?:the|my|our)\s+lender\b/;
+const NEW_CLAUSE = /,\s+|;|\b(?:but|while|however)\b|\band\b(?=[^,;]*\b(?:went|rose|jumped|increased)\b)/;
+// A cure is counted by the check itself, and a credit that is zero or was never given pays for nothing.
+const NO_SHARE = /\bsellers?\b|\bcures?\b|\brefund|\blegal limits?\b|\b(?:no|not|never|without|zero)\b|n['’]t\b|\$\s?0+(?:\.0+)?(?![\d.,]*\d)|\b(?:removed|gone|disappeared|cancell?ed)\b/;
+
+/** The fees a sentence ties a lender credit to, read clause by clause: the words after "for", up to the next statement. */
+function lenderCreditedFees(lines, sentence) {
+  if (/\b(?:cures?|legal limits?)\b/.test(sentence)) return [];
+  const toward = sentence.replace(/\bcredit[\s-]*(?:reports?|scores?)\b/g, "report").split(NEW_CLAUSE)
+    .filter((clause) => LENDER_CREDIT.test(clause) && !NO_SHARE.test(clause))
+    .map((clause) => clause.slice(clause.indexOf("credit")).split(/\b(?:for|towards?|against|on|to cover)\b/).slice(1).join(" ")
+      .split(/\b(?:is|was|went|rose|fell|dropped|instead)\b/)[0]).join(" ");
+  return lines.filter((line) => namedIn(line, toward));
+}
 
 /**
  * Set aside the fees the lender paid part of, and send the visitor to the check page, which has a box for that part. Only
@@ -168,11 +183,14 @@ export function withoutLenderPaid(args) {
   for (const message of visitorMessages()) {
     const sentences = message.toLowerCase().split(/(?<=[.?!])\s+|\n+/);
     sentences.forEach((sentence, at) => {
-      if (!LENDER_PAID_PART.test(sentence)) return;
-      const inside = lines.filter((line) => namedIn(line, sentence));
-      // "The lender paid $300 of it": the name is in the sentence before or after.
-      const near = inside.length ? inside : lines.filter((line) => namedIn(line, sentences.slice(Math.max(at - 1, 0), at + 2).join(" ")));
-      for (const line of lines) if (near.includes(line) || !line?.name || visitorAmount(line.lender_paid) > 0) aside.add(line);
+      if (LENDER_PAID_PART.test(sentence)) {
+        const inside = lines.filter((line) => namedIn(line, sentence));
+        // "The lender paid $300 of it": the name is in the sentence before or after.
+        const near = inside.length ? inside : lines.filter((line) => namedIn(line, sentences.slice(Math.max(at - 1, 0), at + 2).join(" ")));
+        for (const line of lines) if (near.includes(line) || !line?.name || visitorAmount(line.lender_paid) > 0) aside.add(line);
+        return;
+      }
+      for (const line of lenderCreditedFees(lines, sentence)) aside.add(line);
     });
   }
   if (!aside.size) return { args, note: "" };
