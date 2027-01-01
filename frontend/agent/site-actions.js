@@ -382,6 +382,26 @@ export function notOptional(args) {
   throw new Error(`Nothing was checked: "${wrong.name}" is part of getting the loan, not an optional service. Call the tool again at once with kind lender if the lender charges it for its own work, or kind no_shop if another company does it.`);
 }
 
+const PEST_INSPECTION = /\b(?:termites?|pests?|wood[- ]destroying|wd[io])\b/i;
+// A state abbreviation is not a VA loan: "Richmond, VA" and words that only contain va stay out.
+const VA_LOAN = /\bVA[ -](?:home |purchase |mortgage )?(?:loan|mortgage|refi\w*|funding fee)\b|\b(?:loan|mortgage) is (?:a |through (?:the )?)?VA\b|\bveterans?(?:['’]s?)? (?:affairs )?(?:home )?(?:loan|mortgage)\b/i;
+
+/**
+ * A VA lender often requires a termite inspection, so filing it as optional can skip a limit. Ask once who required it.
+ * It asks only when the newest message is the first to give this fee's amounts, so nobody is asked twice.
+ */
+export function askWhoRequired(args) {
+  const line = (Array.isArray(args?.lines) ? args.lines : []).find((item) => item?.kind === "optional" && PEST_INSPECTION.test(item.name || ""));
+  const said = visitorMessages();
+  const about = said.filter((message) => PEST_INSPECTION.test(message));
+  if (!line || !AMOUNT.test(said.at(-1) || "") || !said.some((message) => VA_LOAN.test(message))) return;
+  if (about.at(-1) !== said.at(-1) || about.slice(0, -1).some((message) => AMOUNT.test(message))) return;
+  if (about.some((message) => WHO_CHOSE.test(message) || /\boptional\b/i.test(message))) return;
+  throw new Error("Nothing was checked: the visitor has not said who required the inspection. Do not guess or give a result. Ask them now: "
+    + `for "${line.name}", did the lender require the inspection and, if so, could you choose the company? `
+    + "Then call the tool: required with no choice is kind no_shop, picked from the lender's list is listed, found their own company is own_choice, not required is optional.");
+}
+
 /** The mortgage broker's fee has a zero limit. Filed as the visitor's own choice, a rise would look allowed. */
 export function notOwnBroker(args) {
   const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => isMortgageBrokerFee(line) && !["affiliate", "lender", "no_shop"].includes(line.kind));
@@ -732,6 +752,7 @@ export class SiteActions {
           notRecording(withoutSeller);
           notOwnBroker(withoutSeller);
           notOptional(withoutSeller);
+          askWhoRequired(withoutSeller);
           const sent = withoutGuessedDate(checked);
           const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));

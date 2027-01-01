@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -1155,6 +1155,46 @@ test("an amount the visitor typed without a dollar sign is theirs, not made up",
   const asked = (answer, question) => checkFigures(answer, new Map(), question);
   assert.deepEqual(asked("The appraisal stayed at $550 and origination was $1,200.", "appraisal 550 to 550, origination 1,200 to 1,450").missing, []);
   assert.deepEqual(asked("You are owed $2,027, $650 or $123.", "I close in 2027, rate 6.650%, form 12/123").missing.length, 3);
+});
+
+test("a VA termite inspection filed as optional is asked about once", () => {
+  const line = (kind = "optional", name = "Termite inspection") => ({ lines: [{ name, kind, estimate: "75", final: "150" }] });
+  const asked = "I have a VA loan. The termite inspection went from $75 to $150.";
+  stubMessages([asked]);
+  assert.throws(() => askWhoRequired(line()), /Nothing was checked.*lender require the inspection.*choose the company/);
+  for (const name of ["Pest inspection", "Wood-destroying insect inspection"]) {
+    assert.throws(() => askWhoRequired(line("optional", name)), /Nothing was checked/, name);
+  }
+  for (const loan of ["It is a VA mortgage.", "My loan is a VA.", "The VA funding fee is the same.", "We have a veteran's loan.", "It's a VA home loan."]) {
+    stubMessages([`${loan} The termite inspection went from $75 to $150.`]);
+    assert.throws(() => askWhoRequired(line()), /Nothing was checked/, loan);
+  }
+  stubMessages(["The termite inspection went from $75 to $150."]);
+  askWhoRequired(line());
+  stubMessages([asked, "no"]);
+  askWhoRequired(line());
+  stubMessages([asked, "I don't know"]);
+  askWhoRequired(line());
+  stubMessages([asked, "the lender did"]);
+  askWhoRequired(line());
+  stubMessages(["I have a VA loan. The lender required the termite inspection. It went from $75 to $150."]);
+  askWhoRequired(line());
+  stubMessages(["I have a VA loan. I ordered the termite inspection myself. It went from $75 to $150."]);
+  askWhoRequired(line());
+  for (const answer of ["I don't know, the bill just says $150.", "No, I just paid $150 for peace of mind.", "No, and the termite one was $160, not $150."]) {
+    stubMessages([asked, answer]);
+    askWhoRequired(line());
+  }
+  stubMessages([asked, "No.", "Also my appraisal went from $500 to $600."]);
+  askWhoRequired(line());
+  stubMessages(["I have a VA loan. The termite inspection wasn't required. It went from $75 to $150."]);
+  askWhoRequired(line());
+  stubMessages(["It's a VA refi.", "Inspection for termites went from $75 to $150."]);
+  assert.throws(() => askWhoRequired(line()), /Nothing was checked/);
+  stubMessages([asked]);
+  askWhoRequired(line("no_shop"));
+  stubMessages(["The house is in Richmond, VA. The termite inspection went from $75 to $150."]);
+  askWhoRequired(line());
 });
 
 test("a service that is part of the loan is not accepted as optional", () => {

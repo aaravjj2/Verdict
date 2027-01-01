@@ -78,9 +78,9 @@ const TASK_KINDS = {
     kind: "INSURANCE_BINDER",
     fields: {
       binder_status: { type: "string", required: true, enum: ["BOUND", "EXCEPTION", "PENDING", "CANCELLED"], description: "Binder state reported by the insurer." },
-      coverage_amount_minor: { type: "integer", required: false, description: "Dwelling coverage in cents. Required when BOUND." },
+      coverage_amount_minor: { type: "integer", required: false, required_when: { binder_status: "BOUND" }, description: "Dwelling coverage in cents. Must be sent when the binder is bound; not needed otherwise." },
       annual_premium_minor: { type: "integer", required: false, description: "Annual premium in cents." },
-      effective_date: { type: "string", required: false, description: "Policy effective date, YYYY-MM-DD. Required when BOUND." },
+      effective_date: { type: "string", required: false, required_when: { binder_status: "BOUND" }, description: "Policy effective date, YYYY-MM-DD. Must be sent when the binder is bound; not needed otherwise." },
       open_exception: { type: "string|null", required: false, description: "Open underwriting exception code, or null if none." },
     },
   },
@@ -146,7 +146,7 @@ test("insurance binder money field hints say dollars to match USD input conversi
     const coverageHint = view.hintFor("f-coverage_amount_minor");
     const premiumHint = view.hintFor("f-annual_premium_minor");
     assert.doesNotMatch(coverageHint, /\bin cents\b/i);
-    assert.match(coverageHint, /Dwelling coverage in dollars\. Required when BOUND\./);
+    assert.match(coverageHint, /Dwelling coverage in dollars\. Must be sent when the binder is bound; not needed otherwise\./);
     assert.doesNotMatch(premiumHint, /\bin cents\b/i);
     assert.match(premiumHint, /Annual premium in dollars\./);
     assert.equal(view.hintFor("f-binder_status"), "Binder state reported by the insurer.");
