@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -437,6 +437,50 @@ test("a rule question that holds amounts or an APR wait is sent to the check tha
   assert.match(explainRule({ topic: "fee_limits" }).answer, /may rise 10% together/);
   stubMessages(["My interest rate went up. Is that allowed?"]);
   assert.match(explainRule({ topic: "interest_rate" }).answer, /locked/);
+});
+
+test("a fee the lender paid part of goes to the check page, and other fees are still checked", () => {
+  const line = (name, more = {}) => ({ lines: [{ name, kind: "no_shop", estimate: "500", final: "800", ...more }] });
+  const live = "The lender paid $300 of my appraisal. It was $500 and is now $800.";
+  const refused = (messages, args = line("Appraisal")) => { stubMessages(messages); assert.throws(() => withoutLenderPaid(args), /\/check\/.*Lender paid/, messages.at(-1)); };
+  const passes = (messages, args = line("Appraisal")) => { stubMessages(messages); assert.deepEqual(withoutLenderPaid(args), { args, note: "" }, messages.at(-1)); };
+  for (const messages of [[live], [live, "$800 is the whole price."], ["The lender paid $300 of my appraisal.", "It was $500 and is now $800."],
+    ["The lender paid $300. My appraisal was $500 and is now $800."], ["My appraisal went from $500 to $800, with $300 paid by the lender."],
+    ["The lender agreed to pay $300 of my appraisal. It was $500, now $800."], ["The lender's paying part of my appraisal, $500 before and $800 now."],
+    ["The lender contributed $300 toward my appraisal. It was $500, now $800."]]) refused(messages);
+  refused([live], line("Appraisal fee", { final: "500", lender_paid: "300" }));
+  refused([live], line(undefined));
+  passes([live, "My recording fee went from $100 to $180."], line("Recording fee"));
+  for (const text of ["The lender credit was $2,000 and is now $1,500.", "I paid the lender $300. The appraisal was $500 and is now $800.",
+    "The lender paid nothing. The appraisal was $500 and is now $800.", "The lender paid $0 of my appraisal. It was $500 and is now $800.",
+    "The lender paid no part of my appraisal. It was $500, now $800.", "The lender says the appraisal of $500 is now $650."]) passes([text]);
+  passes([]);
+  for (const [text, name] of [["My appraisal went from $500 to $700. The lender paid $200 of the fee.", "Appraisal"],
+    ["My appraisal went from $500 to $700, and the lender paid 200 toward it.", "Appraisal"], ["My PMI went from $500 to $700, and the lender paid $200 of the PMI.", "PMI"],
+    ["The lender paid for the appraisal. It was $500 and is now $800.", "Appraisal"]]) refused([text], line(name));
+  const two = { lines: [line("Appraisal").lines[0], line("Credit report").lines[0]] };
+  refused(["My appraisal went from $500 to $700, and the lender paid $200 of the appraisal. My credit report went from $30 to $80, and the lender paid $50 of the credit report."], two);
+  refused(["The lender paid $200 of my appraisal, $500 before and $700 now.", "The lender paid $50 of my credit report, $30 before and $80 now."], two);
+  // The other fee in the same message is checked, and the result says why one is missing.
+  const both = { lines: [line("Appraisal").lines[0], { name: "Recording fee", kind: "recording", estimate: "100", final: "180" }] };
+  for (const text of ["The lender paid $300 of my appraisal, which was $500 and is now $800. My recording fee went from $100 to $180.",
+    "My recording fee went from $100 to $180. The lender paid $300 of my appraisal. It was $500 and is now $800."]) {
+    stubMessages([text]);
+    const { args, note } = withoutLenderPaid(both);
+    assert.deepEqual(args.lines.map((item) => item.name), ["Recording fee"], text);
+    assert.match(note, /lender paid part of the appraisal, so it was not checked/);
+    const credited = withoutLenderPaid({ ...both, lender_credit_estimate: "2000", lender_credit_final: "1700" });
+    assert.deepEqual(Object.keys(credited.args), ["lines"], "the credit alone would look $300 short");
+    assert.match(credited.note, /lender credit was not checked either/);
+  }
+});
+
+test("an after-closing question that holds two amounts is sent to the bill check first", () => {
+  stubMessages(["I already closed. The appraisal went from $500 to $650. Is it too late?"]);
+  assert.throws(() => explainRule({ topic: "after_closing" }), /website_check_closing_bill.*It is not too late to ask/);
+  assert.match(explainRule({ topic: "after_closing" }).answer, /60 days after closing/, "the second call in one message gets the rule");
+  stubMessages(["I already closed, is it too late?"]);
+  assert.match(explainRule({ topic: "after_closing" }).answer, /12 CFR 1026\.19\(f\)\(2\)\(v\)/);
 });
 
 test("a title fee sent without its name is still asked about", () => {

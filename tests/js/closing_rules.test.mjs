@@ -1,6 +1,7 @@
 // Browser-only closing-rule answers. Run: node --test tests/js/closing_rules.test.mjs
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { explainClosingRule, TOPICS } from "../../frontend/agent/closing-rules.js";
@@ -44,10 +45,21 @@ const KEY_FACTS = {
     /state attorney general or banking regulator/,
     /Ask the lender in writing too, and keep a copy/,
   ],
+  after_closing: [
+    /It is not too late to ask/,
+    /12 CFR 1026\.19\(f\)\(2\)\(v\)/,
+    /60 days after closing/,
+    /ask the lender in writing/,
+    /consumerfinance\.gov\/complaint/,
+    /as short as one year/,
+    /ask a lawyer soon/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing"]);
+  assert.equal(explainClosingRule({ topic: "after_closing" }).answer,
+    "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -63,7 +75,8 @@ test("an unknown topic is refused and names the topics", () => {
         && /fee_limits/.test(error.message)
         && /interest_rate/.test(error.message)
         && /appraisal_copy/.test(error.message)
-        && /complaint/.test(error.message),
+        && /complaint/.test(error.message)
+        && /after_closing/.test(error.message),
     );
   }
 });
@@ -92,9 +105,20 @@ test("explain_closing_rule makes no fetch", async () => {
     };
     const result = await ruled.execute({ topic: "complaint" });
     assert.match(result.answer, /consumerfinance\.gov\/complaint/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint/);
+    const after = await ruled.execute({ topic: "after_closing" });
+    assert.match(after.answer, /It is not too late to ask/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;
   }
+});
+
+test("the closing desk instructions send too-late questions to the rule and treat a missing credit as 0", async () => {
+  const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
+  assert.match(hocon, /whether it is too late after closing/);
+  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\./);
+  const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
+  assert.ok(partner);
+  assert.doesNotMatch(partner, /"/);
 });

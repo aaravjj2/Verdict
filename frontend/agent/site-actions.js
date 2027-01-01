@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -69,7 +69,8 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
         description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, a revised Loan Estimate, or a changed circumstance. "
           + "interest_rate: whether the interest rate may change, or a rate lock. A new wait before closing is check_closing_date instead. "
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
-          + "complaint: where to complain, or what to do when the lender refuses or does not answer.",
+          + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
+          + "after_closing: whether it is too late after closing.",
       },
     },
     required: ["topic"],
@@ -146,6 +147,51 @@ export function askWhoChose(args) {
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
 }
 
+const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b[1-9]\\d+\\b|\\b(?:part|portion|half|some|all)\\b|\\bfor\\s+(?:the|my|our)\\b)";
+const LENDER_PAID_PART = new RegExp(`\\blender(?:['’]s)?\\s+(?:(?:has|have|had|is|was|also|already|only|will|did|agreed\\s+to)\\s+){0,2}(?:pa(?:y|id|ys|ying)|cover(?:s|ed|ing)?|contribut(?:e|es|ed|ing))\\b(?!\\s+no\\b)[^.?!\\n]{0,60}?${PART}`
+  + `|${PART}[^.?!\\n]{0,60}?\\b(?:paid|covered)\\s+by\\s+(?:the|my|our)\\s+lender\\b`, "i");
+
+/**
+ * Set aside the fees the lender paid part of, and send the visitor to the check page, which has a box for that part. Only
+ * the buyer's own part counts, and neither the model nor a pattern could tell it reliably from a message: one wrong
+ * reading turns "nothing owed" into a refund. The other fees are still checked.
+ *
+ * :return: The arguments without those fees, and the sentence to add to the result, or "" when there are none.
+ */
+export function withoutLenderPaid(args) {
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  const aside = new Set();
+  for (const message of visitorMessages()) {
+    const sentences = message.toLowerCase().split(/(?<=[.?!])\s+|\n+/);
+    sentences.forEach((sentence, at) => {
+      if (!LENDER_PAID_PART.test(sentence)) return;
+      const inside = lines.filter((line) => namedIn(line, sentence));
+      // "The lender paid $300 of it": the name is in the sentence before or after.
+      const near = inside.length ? inside : lines.filter((line) => namedIn(line, sentences.slice(Math.max(at - 1, 0), at + 2).join(" ")));
+      for (const line of lines) if (near.includes(line) || !line?.name || visitorAmount(line.lender_paid) > 0) aside.add(line);
+    });
+  }
+  if (!aside.size) return { args, note: "" };
+  const names = [...aside].map((line) => line.name ? `the ${line.name.toLowerCase()}` : "this fee").join(" and ");
+  const { lender_credit_estimate: before, lender_credit_final: after, ...others } = args;
+  // Comment 19(e)(3)(i)-5: what the lender pays toward a fee counts as credit given, so the credit alone can look short.
+  const credit = holdsCredit(before) || holdsCredit(after);
+  const note = `Your lender paid part of ${names}, so it was not checked here: only the part you pay yourself counts toward the limit. `
+    + (credit ? "The lender credit was not checked either, because what the lender paid can be part of it. " : "")
+    + "On the bill check page (/check/), enter what you pay as the final amount and the lender's part under Lender paid, or upload both forms.";
+  const rest = lines.filter((line) => !aside.has(line));
+  if (!rest.length) {
+    throw new Error(`Nothing was checked. Say only: "${note}" Give no refund and no amounts for it, and do not work out the two parts.`);
+  }
+  return { args: { ...others, lines: rest }, note };
+}
+
+/** Whether the text names this fee, by any word of its name that is not a general one. */
+function namedIn(line, text) {
+  return String(line?.name || "").toLowerCase().split(/\W+/)
+    .some((word) => word.length > 2 && !/^(?:fees?|costs?|charges?|lender|the|and|for)$/.test(word) && new RegExp(`\\b${word}`).test(text));
+}
+
 /**
  * The fixed answer, unless the visitor's last message needs a check instead. The free model asked for amounts it had
  * just been given, and took a title fee for the 10% group without asking who chose the company.
@@ -164,7 +210,9 @@ export function explainRule(args) {
     throw new Error(`${text} If that does not fit the question or is done, call this tool again for the rule.`);
   };
   if (args?.topic === "fee_limits" && amounts) steer(check);
-  if (args?.topic === "complaint" && amounts) steer(`${check} Give its result first, then also say: "${explainClosingRule(args).answer}"`);
+  if ((args?.topic === "complaint" || args?.topic === "after_closing") && amounts) {
+    steer(`${check} Give its result first, then also say: "${explainClosingRule(args).answer}"`);
+  }
   if (args?.topic === "interest_rate" && /\bAPR\b/i.test(said) && /\bwait|\b(?:new|corrected|revised) closing disclosure\b/i.test(said)) {
     steer("Call website_check_closing_date instead, with changed apr: it says whether there is a new wait.");
   }
@@ -378,8 +426,11 @@ export class SiteActions {
           }
           askWhichFees(args);
           askWhoChose(args);
+          const { args: checked, note } = withoutLenderPaid(args);
           notPrepaid(args);
-          return withDollars(withRoomLeftReason(withTenPercentReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args), args)));
+          const result = withRoomLeftReason(withTenPercentReason(withNoLimitReason(
+            await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked));
+          return withDollars(note && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, note] } : result);
         },
       });
     }
