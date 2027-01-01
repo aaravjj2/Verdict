@@ -429,7 +429,7 @@ const LIVE_IN = /\b(?:(?:I|we)(?:['’]ll| will)|(?:going|plan|planning|want) to
 /** Whether the visitor says they will live in the home, for more than the 14 days a year that make it their own. */
 function livesIn(message) {
   const found = message.match(LIVE_IN);
-  const days = message.match(/\b(?:live|stay|occupy|there|here)\b[^.?!;]{0,25}?(?<!\bin )\b(\d+|fourteen) days\b(?! ago)/i);
+  const days = message.match(/\b(?:live|stay|occupy|there|here)\b[^.?!;]{0,40}?(?<!\bin )\b(\d+|fourteen) days\b(?! ago)/i);
   const few = days && !(Number(days[1]) > 14) && !/\b(?:more|longer) than (?:14|fourteen) days\b/i.test(message);
   const denied = /(?:\b(?:not?|never)|n['’]t)\b[^.?!,;]{0,25}\b(?:more|longer) than (?:14|fourteen) days\b/i.test(message);
   return Boolean(found) && !few && !denied && !DENIED_BEFORE.test(message.slice(0, found.index));
