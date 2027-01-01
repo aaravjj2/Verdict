@@ -22,6 +22,9 @@ const KEY_FACTS = {
     /changed circumstance/,
     /3 business days/,
     /ask what changed, when, and for a copy/,
+    /A fee that came in lower brings no refund by itself/,
+    /cannot be set off against another fee that rose too far/,
+    /except inside the 10% group, which is added up together/,
   ],
   interest_rate: [
     /interest rate is not a fee/,

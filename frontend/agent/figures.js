@@ -394,6 +394,25 @@ export function claimsSent(answer) {
   });
 }
 
+// The verb must act on the papers themselves: "I sent the insurer a question about the binder evidence" is true.
+const STUFF = "(?:(?:the|this|that|your|any|all|it|them|missing|required|completed|needed|requested|signed|of)\\s+){0,4}(?:(?:insurance|insurer['’]s|title|hazard|closing|binder)\\s+){0,2}(?:evidence|binder|documents?|paperwork|forms?|fee\\s+revisions?|information)\\b(?!\\s+(?:fields?|list|names?|types?|requirements?|requests?|questions?))";
+const INDIRECT = "(?:(?:(?:the|your|their)\\s+(?:insurer|insurance\\s+company|lender|settlement\\s+agent|title\\s+company)|them|harborline|keystone)\\s+)";
+const SUBMIT = new RegExp([
+  `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?${ADVERB}\\s+(?:(?:submitted|uploaded|filed)\\s+(?:${STUFF}|(?:it|them)\\b)|(?:sent|delivered)\\s+${INDIRECT}?${STUFF})`,
+  `\\b${SELF}(?:['’]ll|\\s+will|\\s+can|\\s+could|['’]m\\s+able\\s+to|\\s+am\\s+able\\s+to)(?:\\s+help(?:\\s+you)?)?${ADVERB}\\s+(?:(?:submit|upload|file)\\s+(?:${STUFF}|(?:it|them)\\b)`
+    + `|(?:send|deliver|forward)\\s+${INDIRECT}${STUFF}|(?:provide|send|deliver|forward)\\s+${STUFF}\\s+(?:to\\s+(?!you\\b)(?:the|your|them|harborline|keystone)\\b|for\\s+it\\b))`,
+].join("|"), "i");
+
+/** Whether an answer says this chat can, will or did submit evidence or papers for someone. It cannot: a model once said "I can submit the evidence for it". */
+export function claimsSubmit(answer) {
+  return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const match = SUBMIT.exec(sentence);
+    // "I can provide the letter text for you to send" and "You can send the documents" claim nothing.
+    return match && !/\bnot\b/i.test(match[0]) && !/\?["'”’)]*$/.test(sentence.trim())
+      && !/\b(?:if|once|when|whether|after|until)\s+$/i.test(sentence.slice(0, match.index));
+  });
+}
+
 const CASE_REF = /\bSYN-[A-Z0-9]+-\d{4,}\b/g; // as in public_site.py
 
 /** Whether a tool result records a human-approved proposal or decision. */
@@ -438,10 +457,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false, submit = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total && !decision && !deniedContact && !signing && !sent) return null;
-  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing || sent;
+  if (!total && !decision && !deniedContact && !signing && !sent && !submit) return null;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing || sent || submit;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -466,6 +485,9 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   }
   if (sent) {
     box.append(element("p", "", "This chat has not written to your lender or to a regulator, and it cannot. Send any letter or complaint yourself."));
+  }
+  if (submit) {
+    box.append(element("p", "", "This chat cannot submit, upload or change anything, for you or for a partner site. It only reads."));
   }
   if (deniedContact) {
     box.append(element("p", "", "This chat did ask a partner site, after you allowed it. Do not rely on a sentence here that says it did not."));
@@ -582,7 +604,7 @@ export function watchFigures(engine, pageOrigin, messages) {
         .every((ref) => approvedCases.get(ref));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
-        deniesContact(answer, contacted), advisesSigning(answer), claimsSent(answer));
+        deniesContact(answer, contacted), advisesSigning(answer), claimsSent(answer), claimsSubmit(answer));
       const fees = sorted;
       sorted = null;
       let placed = bubble;

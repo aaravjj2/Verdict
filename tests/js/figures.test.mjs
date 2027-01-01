@@ -13,6 +13,7 @@ import {
   deniesContact,
   advisesSigning,
   claimsSent,
+  claimsSubmit,
   figuresIn,
   figureText,
   hasApprovedDecision,
@@ -691,6 +692,37 @@ test("a claim that the chat wrote to the lender or a regulator is caught, and a 
     "You can send the letter to your lender."]) assert.equal(claimsSent(text), false, text);
   const line = note({ found: [], asked: [], missing: [] }, false, false, false, false, false, true);
   assert.match(line.children[0].textContent, /has not written to your lender/);
+});
+
+test("a claim that the chat can submit evidence or papers is caught, and a refusal or a visitor's own send is not", () => {
+  for (const text of [
+    "If you have a specific task id for the binder, give it and I can submit the evidence for it.",
+    "I've submitted the binder evidence.",
+    "I will upload the documents to the insurer.",
+    "I sent Harborline the binder evidence.", "I can send the insurer the binder evidence.", "I've submitted it.",
+    "Once you give me the task id I can submit the evidence for it.",
+    "This chat could file the paperwork for it.",
+    "I can submit the evidence.", "Give me the task id and I'll submit it.", "I can help you submit the binder evidence.",
+    "We can deliver the fee revision to the settlement agent.",
+  ]) assert.equal(claimsSubmit(text), true, text);
+  for (const text of [
+    "I can't submit anything here.",
+    "I cannot submit or change anything.",
+    "I can provide the letter text for you to send.",
+    "I can show you the letter here.",
+    "Harborline's staff check and send it.",
+    "the insurer can submit the evidence.",
+    "You can send the documents to your lender.",
+    "I can provide the list of evidence fields.", "I sent Harborline a question about the binder evidence.",
+    "I can provide the evidence details to help you.", "I sent the evidence request to Harborline.", "I've listed the documents for you.",
+    "I can send the insurer your question about the binder.", "Their staff can submit it.",
+    "I can provide the closing information for you.", "I can't say whether I can submit the evidence.", "I sent the documents list to you.",
+    "Should I ask the insurer?",
+  ]) assert.equal(claimsSubmit(text), false, text);
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  const line = note({ found: [], asked: [], missing: [] }, false, false, false, false, false, false, true);
+  assert.match(line.children[0].textContent, /cannot submit, upload or change anything/);
 });
 
 test("nothing was sent to them is a denial once a partner was asked", () => {

@@ -9,7 +9,8 @@ const ANSWERS = Object.freeze({
     + "Some fees have no limit. These are homeowner's insurance, property tax, prepaid interest, escrow deposits, optional services, and companies you were free to choose that are not on the list. "
     + "A revised Loan Estimate can raise a limit only for charges affected by an allowed change, such as a changed circumstance, a request by you or a rate lock. "
     + "It must be sent within 3 business days of learning of the change or locking the rate. "
-    + "You can ask what changed, when, and for a copy.",
+    + "You can ask what changed, when, and for a copy. "
+    + "A fee that came in lower brings no refund by itself, and it cannot be set off against another fee that rose too far, except inside the 10% group, which is added up together.",
   interest_rate: "The interest rate is not a fee and has no fee limit. Whether it may change depends on whether it was locked, so ask the lender for the lock agreement. If the APR became inaccurate, a corrected Closing Disclosure starts a new wait of three business days.",
   appraisal_copy: "When the home secures the main loan, a refinance included, the lender must give you a copy of every appraisal and other written valuation promptly when it is finished, or three business days before closing if that is sooner, unless you agreed to get it at closing. It may charge for the appraisal but not charge for the copy (12 CFR 1002.14). Ask the lender in writing.",
   complaint: "You can complain at any time to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Your state attorney general or banking regulator may also take it. Ask the lender in writing too, and keep a copy.",

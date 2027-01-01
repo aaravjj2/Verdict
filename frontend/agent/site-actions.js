@@ -322,6 +322,18 @@ export function withTenPercentReason(result, args) {
   return why.length ? { ...result, reasons: [...result.reasons, ...why] } : result;
 }
 
+/**
+ * When a transfer tax rose, say that who pays it depends on the state and the contract: a rise on the buyer's side of the
+ * bill is not always the buyer's cost.
+ */
+export function withTransferTaxReason(result, args) {
+  if (!Array.isArray(result?.reasons)) return result;
+  const rose = (Array.isArray(args?.lines) ? args.lines : []).some((line) => line?.kind === "transfer_tax" && visitorRise(line) > 0);
+  if (!rose) return result;
+  return { ...result, reasons: [...result.reasons,
+    "Who pays the transfer tax, buyer or seller, depends on the state and the purchase contract. If the contract says the seller pays it, ask the lender and the settlement agent why it is on your side of the bill."] };
+}
+
 /** When the 10% group is within its limit, name the room left so the chat can quote it. */
 export function withRoomLeftReason(result) {
   const group = result?.ten_percent_group;
@@ -454,8 +466,8 @@ export class SiteActions {
           askWhoChose(args);
           const { args: checked, note } = withoutLenderPaid(args);
           notPrepaid(args);
-          const result = withRoomLeftReason(withTenPercentReason(withNoLimitReason(
-            await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked));
+          const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(
+            await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked), checked));
           const noted = note && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, note] } : result;
           return withDollars(withLenderReason(noted));
         },
