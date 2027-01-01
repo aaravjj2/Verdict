@@ -232,6 +232,13 @@ const SELLER_PAYS = /\bsellers?\b[^.?!\n]{0,40}\b(?:pay|pays|paying|paid|cover\w
 const SELLER_REFUSAL = "Nothing was checked. Say: \"A seller credit comes from the purchase contract and is not covered by the lender's fee limits. "
   + "Compare it with your contract and, before closing, ask the settlement agent and your real estate agent why it differs.\" "
   + "If they also gave fees or a lender credit, call the tool again with those alone.";
+const SELLER_NOTE = "A seller credit comes from the purchase contract and is not covered by the lender's fee limits, so it was not checked. "
+  + "Compare it with your contract and, before closing, ask the settlement agent and your real estate agent if it differs.";
+const SELLER_FEE = "Nothing was checked: a fee the seller was to pay but that is on the visitor's bill is that fee, not a seller credit. "
+  + "Call the tool again at once with the fee under its own name, what the Loan Estimate showed (0 if it was not there) and what is on the bill.";
+const SELLER_PAID_FEE = /\bsellers?\b[^.?!\n]{0,60}\b(?:pay(?:s|ing)?|paid|cover(?:s|ed|ing)?|promis(?:e|es|ed|ing))\b/i;
+const NAMED_FEE = /\b(?:title|settlement|escrow|transfer tax|recording|survey|inspection|appraisal|warranty|commission)\b|\b\w+\s+(?:fees?|tax(?:es)?)\b/i;
+const CREDIT_NAME = /\b(?:credits?|concessions?|contributions?)\b/i;
 
 /** Whether a typed credit is a real amount. "0" and "" are not. */
 function holdsCredit(value) {
@@ -241,14 +248,52 @@ function holdsCredit(value) {
   return !Number.isFinite(minor) || minor !== 0;
 }
 
+/** Whether the visitor named only a seller credit, so a typed lender credit is that seller credit. */
+function sellerCreditOnly(args, text) {
+  const lenderCreditGiven = holdsCredit(args?.lender_credit_estimate) || holdsCredit(args?.lender_credit_final);
+  const withoutSeller = text.replace(SELLER_CREDIT, "seller");
+  return lenderCreditGiven && !CREDIT_WORD.test(withoutSeller) && (withoutSeller !== text || SELLER_PAYS.test(text));
+}
+
 /**
- * Refuse a check that treats cash to close, or another total, as a fee or a lender credit,
- * or that treats a seller credit as a lender credit. A line named after the seller is always
- * refused. The rest go by the visitor's own words, and do nothing with no document (tests).
+ * Set aside a seller credit so the other fees are still checked, as withoutLenderPaid does for a lender-paid part.
+ * A line named after the seller is taken out, and so is a lender credit when the only credit the visitor named is the seller's.
+ *
+ * :return: The arguments without the seller's part, and the sentence to add to the result, or "" when there is none.
+ */
+export function withoutSellerCredit(args) {
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  const rest = lines.filter((line) => !/\bsellers?\b/i.test(line?.name || ""));
+  const tookLines = rest.length !== lines.length;
+  const said = visitorMessages();
+  const text = said.join("\n");
+  const tookCredit = said.length > 0 && sellerCreditOnly(args, text);
+  if (!tookLines && !tookCredit) return { args, note: "" };
+  let next = tookLines ? { ...args, lines: rest } : args;
+  if (tookCredit) {
+    const { lender_credit_estimate: _estimate, lender_credit_final: _final, ...others } = next;
+    next = others;
+  }
+  // "Seller-paid title insurance" on the visitor's bill is that fee, and dropping it would hide a refund.
+  const fee = (name) => NAMED_FEE.test(name) && !CREDIT_NAME.test(name);
+  const wasFee = lines.some((line) => !rest.includes(line) && fee(line.name));
+  const leftLines = Array.isArray(next?.lines) ? next.lines : [];
+  if (!wasFee && (leftLines.length || holdsCredit(next?.lender_credit_estimate) || holdsCredit(next?.lender_credit_final))) {
+    return { args: next, note: SELLER_NOTE };
+  }
+  if (wasFee || (SELLER_PAID_FEE.test(text) && fee(text))) {
+    throw new Error(SELLER_FEE + (TITLE_FEE.test(text)
+      ? " For a title or settlement fee, first ask who chose the company, unless they said." : ""));
+  }
+  throw new Error(SELLER_REFUSAL);
+}
+
+/**
+ * Refuse a check that treats cash to close, or another total, as a fee or a lender credit.
+ * The rest go by the visitor's own words, and do nothing with no document (tests).
  */
 export function askWhichFees(args) {
   const lines = Array.isArray(args?.lines) ? args.lines : [];
-  if (lines.some((line) => /\bsellers?\b/i.test(line?.name || ""))) throw new Error(SELLER_REFUSAL);
   const said = visitorMessages();
   if (!said.length) return;
   const text = said.join("\n");
@@ -259,7 +304,6 @@ export function askWhichFees(args) {
   const lenderCreditGiven = holdsCredit(args?.lender_credit_estimate) || holdsCredit(args?.lender_credit_final);
   const withoutSeller = text.replace(SELLER_CREDIT, "seller");
   if (lenderCreditGiven && !CREDIT_WORD.test(withoutSeller)) {
-    if (withoutSeller !== text || SELLER_PAYS.test(text)) throw new Error(SELLER_REFUSAL);
     throw new Error("Nothing was checked: the visitor named no lender credit. Cash to close is a total, not a fee or a credit. "
       + ASK_FEES);
   }
@@ -295,6 +339,9 @@ export function withNoLimitReason(result, args) {
     const name = line?.name || "This fee";
     if (line?.kind === "own_choice") {
       return `${name}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
+    }
+    if (line?.kind === "optional" && visitorAmount(line.estimate) === 0 && visitorAmount(line.final) > 0 && !LOAN_INSURANCE.test(name)) {
+      return `${name} was not on the estimate. It was treated as a service the lender did not require, and those have no fixed limit. If the lender required it, say so: then it may not be added like this, and it is checked again.`;
     }
     // One left off the estimate, and mortgage insurance paid ahead, are questions for the lender, not costs without a limit.
     if (!["prepaid", "property_tax", "optional"].includes(line?.kind) || !(rise > 0 && visitorAmount(line.estimate) > 0) || LOAN_INSURANCE.test(name)) return [];
@@ -462,13 +509,15 @@ export class SiteActions {
           if (cap.method !== "POST") {
             return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
           }
-          askWhichFees(args);
-          askWhoChose(args);
-          const { args: checked, note } = withoutLenderPaid(args);
-          notPrepaid(args);
+          const { args: withoutSeller, note: sellerNote } = withoutSellerCredit(args);
+          askWhichFees(withoutSeller);
+          askWhoChose(withoutSeller);
+          const { args: checked, note } = withoutLenderPaid(withoutSeller);
+          notPrepaid(withoutSeller);
           const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(
             await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked), checked));
-          const noted = note && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, note] } : result;
+          const notes = [sellerNote, note].filter(Boolean);
+          const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
           return withDollars(withLenderReason(noted));
         },
       });
