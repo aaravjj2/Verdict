@@ -652,8 +652,19 @@ export function withSellerPromiseReason(result) {
   return { ...result, reasons: [...result.reasons, SELLER_PROMISE] };
 }
 
+const CENTS_SENTENCE = /\bminor units\b|^Required tolerance cure \d|^Disclosed finance charge \d/;
+
+/** A finding's sentence with its cents written as dollars: a model once read "actual 298000 vs cap 286000" as $1,200 over, not $120. */
+function sentenceInDollars(text) {
+  if (!CENTS_SENTENCE.test(text)) return text;
+  const over = /actual (\d+) vs cap (\d+(?:\.\d+)?)/.exec(text);
+  return text.replace(/\b\d+(?:\.\d+)?\b(?!%)/g, (cents) => money(Math.round(Number(cents)))).replace(/ minor units\b/, "")
+    + (over && Number(over[1]) > Number(over[2]) ? `; ${money(Math.round(over[1] - over[2]))} over the cap` : "");
+}
+
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
 export function withDollars(value) {
+  if (typeof value === "string") return sentenceInDollars(value);
   if (Array.isArray(value)) return value.map(withDollars);
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => /_minor$/.test(key) && Number.isSafeInteger(item)

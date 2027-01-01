@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -1475,4 +1475,20 @@ test("an expired Loan Estimate leaves a possible refund conditional", () => {
   }
   stubMessages(["My Loan Estimate has not expired."]);
   assert.equal(withLenderReason(refund), refund);
+});
+
+test("a finding's sentence reaches the model in dollars, with the amount over the cap", () => {
+  for (const [cents, dollars] of [
+    ["Zero-tolerance increases total 49500 minor units", "Zero-tolerance increases total $495.00"],
+    ["10% aggregate: actual 298000 vs cap 286000 minor units", "10% aggregate: actual $2,980.00 vs cap $2,860.00; $120.00 over the cap"],
+    ["10% aggregate: actual 270000 vs cap 286000 minor units", "10% aggregate: actual $2,700.00 vs cap $2,860.00"],
+    ["10% aggregate: actual 14000 vs cap 13580.6 minor units", "10% aggregate: actual $140.00 vs cap $135.81; $4.19 over the cap"],
+    ["Required tolerance cure 61500; recorded credit 0; shortfall 61500", "Required tolerance cure $615.00; recorded credit $0.00; shortfall $615.00"],
+    ["Disclosed finance charge 56268628 vs computed 56318128; understatement 49500", "Disclosed finance charge $562,686.28 vs computed $563,181.28; understatement $495.00"],
+    ["Disclosed 7.1163% vs computed 7.1288% (|Δ| 0.0124643 pp; tolerance 0.125 pp)", "Disclosed 7.1163% vs computed 7.1288% (|Δ| 0.0124643 pp; tolerance 0.125 pp)"],
+    ["12 CFR 1026.19(e)(3)", "12 CFR 1026.19(e)(3)"],
+  ]) {
+    assert.equal(withDollars({ data: { findings: [{ summary: cents }] } }).data.findings[0].summary, dollars);
+  }
+  assert.match(withDollars(withOwed({ data: { blocking_reasons: [{ rule_id: "TRID_CURE", message: "Required tolerance cure 61500; recorded credit 0; shortfall 61500" }] } })).owed_to_buyer, /\$615\.00/);
 });
