@@ -44,18 +44,10 @@ const KEY_FACTS = {
     /state attorney general or banking regulator/,
     /Ask the lender in writing too, and keep a copy/,
   ],
-  privacy: [
-    /AI provider you chose/,
-    /Kilo/,
-    /type no names, addresses or account numbers/,
-    /does not save them/,
-    /\/check\//,
-    /which limits were broken and by how much/,
-  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "privacy"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint"]);
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -71,8 +63,7 @@ test("an unknown topic is refused and names the topics", () => {
         && /fee_limits/.test(error.message)
         && /interest_rate/.test(error.message)
         && /appraisal_copy/.test(error.message)
-        && /complaint/.test(error.message)
-        && /privacy/.test(error.message),
+        && /complaint/.test(error.message),
     );
   }
 });
@@ -101,7 +92,7 @@ test("explain_closing_rule makes no fetch", async () => {
     };
     const result = await ruled.execute({ topic: "complaint" });
     assert.match(result.answer, /consumerfinance\.gov\/complaint/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*privacy/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;

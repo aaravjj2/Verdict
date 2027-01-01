@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, the interest rate or APR, a copy of the appraisal, where to complain, or privacy. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -66,11 +66,10 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
       topic: {
         type: "string",
         enum: [...TOPICS],
-        description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, or a revised Loan Estimate. "
-          + "interest_rate: whether the interest rate or APR may change, a rate lock, or a new wait after the APR became inaccurate. "
+        description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, a revised Loan Estimate, or a changed circumstance. "
+          + "interest_rate: whether the interest rate may change, or a rate lock. A new wait before closing is check_closing_date instead. "
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
-          + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
-          + "privacy: privacy, safety, or what happens to the numbers they type.",
+          + "complaint: where to complain, or what to do when the lender refuses or does not answer.",
       },
     },
     required: ["topic"],
