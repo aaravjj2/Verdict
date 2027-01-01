@@ -58,7 +58,7 @@ const grouped = (text) => String(text || "").replace(/(?<![\d.,])\d{1,3}(?:[\u00
 export function figuresIn(text) {
   const found = new Set();
   // "12 CFR 1026.19(e)" is the rule, not $1,026.19.
-  let rest = grouped(text).replace(/(?:\bCFR|§|\bsections?|\bReg(?:ulation|\.)? Z,?)\s*(?:§\s*)?10(?:24|26)\.\d{1,3}\b(?:(?:\([a-z0-9]+\))*(?:,|,? and|,? or)\s*10(?:24|26)\.\d{1,3}\b)*|(?<![\d$€.,]|\$\s|USD\s)\b10(?:24|26)\.\d{1,3}(?=\([a-z]\))/gi, " ");
+  let rest = grouped(text).replace(/(?:\bCFR|§|\bsections?|\bReg(?:ulation|\.)? Z,?)\s*(?:§\s*)?10(?:02|24|26)\.\d{1,3}\b(?:(?:\([a-z0-9]+\))*(?:,|,? and|,? or)\s*10(?:02|24|26)\.\d{1,3}\b)*|(?<![\d$€.,]|\$\s|USD\s)\b10(?:24|26)\.\d{1,3}(?=\([a-z]\))/gi, " ");
   for (const [pattern, toFigure] of PATTERNS) {
     rest = rest.replace(pattern, (_all, ...groups) => {
       const figure = toFigure(...groups);
@@ -369,6 +369,25 @@ export function advisesSigning(answer) {
   });
 }
 
+const OUTSIDE = "(?:(?:the|your)\\s+)?(?:(?:state|federal|banking)(?:['’]s)?\\s+)*(?:lender|cfpb|(?:consumer\\s+financial\\s+protection\\s+)?bureau|attorney\\s+general|regulator)\\b";
+const ADVERB = "(?:\\s+(?:already|just|now|also))?";
+const SENT = new RegExp([
+  `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?${ADVERB}\\s+(?:sent|e?mailed|forwarded|submitted|filed|delivered)\\b(?:[^.?!]{0,50}\\b(?:letter|complaint)\\b|[^.?!]{0,50}\\b(?:to|with)\\s+${OUTSIDE}|\\s+${OUTSIDE})`,
+  `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?${ADVERB}\\s+(?:contacted|notified|called|asked|told|written\\s+to|wrote\\s+to)\\s+${OUTSIDE}`,
+  `\\b${SELF}(?:['’]ll|\\s+will|\\s+can|['’]m\\s+going\\s+to|\\s+am\\s+going\\s+to)${ADVERB}\\s+(?:(?:contact|notify|call|ask|tell|e?mail|write\\s+to)\\s+${OUTSIDE}`
+    + `|(?:send|e?mail|forward|submit|file|deliver)\\b[^.?!]{0,50}\\b(?:to|with)\\s+${OUTSIDE}|(?:file|submit)\\s+(?:a|the|your)\\s+complaint\\b)`,
+  `^\\W*(?:the|a)\\s+(?:letter|complaint)\\s+(?:has\\s+been|was)${ADVERB}\\s+(?:sent|e?mailed|submitted|filed|delivered)\\b`,
+].join("|"), "i");
+
+/** Whether an answer says this chat wrote to the lender or a regulator, or will. It cannot: a model once said "I've sent a letter to the lender". */
+export function claimsSent(answer) {
+  return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const match = SENT.exec(sentence);
+    // "I can send a draft for you to email to your lender" and "I asked the insurer, not the lender" claim nothing.
+    return match && !/\b(?:you|not)\b/i.test(match[0]) && !/\?["'”’)]*$/.test(sentence.trim()) && !/\b(?:if|once|when|whether|after|until)\b/i.test(sentence.slice(0, match.index).split(/[,;:]/).at(-1));
+  });
+}
+
 const CASE_REF = /\bSYN-[A-Z0-9]+-\d{4,}\b/g; // as in public_site.py
 
 /** Whether a tool result records a human-approved proposal or decision. */
@@ -413,10 +432,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total && !decision && !deniedContact && !signing) return null;
-  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing;
+  if (!total && !decision && !deniedContact && !signing && !sent) return null;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing || sent;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -438,6 +457,9 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   }
   if (signing) {
     box.append(element("p", "", "This chat cannot tell you whether to sign. That is your decision: ask your lender about the figures, or a lawyer, before you do."));
+  }
+  if (sent) {
+    box.append(element("p", "", "This chat has not written to your lender or to a regulator, and it cannot. Send any letter or complaint yourself."));
   }
   if (deniedContact) {
     box.append(element("p", "", "This chat did ask a partner site, after you allowed it. Do not rely on a sentence here that says it did not."));
@@ -554,7 +576,7 @@ export function watchFigures(engine, pageOrigin, messages) {
         .every((ref) => approvedCases.get(ref));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
-        deniesContact(answer, contacted), advisesSigning(answer));
+        deniesContact(answer, contacted), advisesSigning(answer), claimsSent(answer));
       const fees = sorted;
       sorted = null;
       let placed = bubble;

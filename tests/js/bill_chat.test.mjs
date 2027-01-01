@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -292,6 +292,60 @@ test("the total and credit guard does nothing when there is no document", () => 
   } finally {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
+  }
+});
+
+test("a recording fee or listed company that rose names the rise and why it is in the 10% group", () => {
+  const recording = { name: "Recording fee", kind: "recording", estimate: "100", final: "180" };
+  const listed = { name: "Survey", kind: "listed", estimate: "400", final: "420" };
+  const recordingWhy = "Recording fee rose $80.00. Recording fees are in the 10% group by rule; the buyer does not shop for them.";
+  const listedWhy = "Survey rose $20.00. It is in the 10% group because the buyer used an independent company from the lender's list.";
+  const within = { reasons: ["First."], ten_percent_group: { over_minor: 0 } };
+  const over = { reasons: ["First."], ten_percent_group: { over_minor: 9000 } };
+  for (const result of [within, over]) {
+    assert.deepEqual(withTenPercentReason(result, { lines: [recording] }).reasons, ["First.", recordingWhy]);
+    assert.deepEqual(withTenPercentReason(result, { lines: [listed] }).reasons, ["First.", listedWhy]);
+    assert.deepEqual(withTenPercentReason(result, { lines: [recording, listed] }).reasons, ["First.", recordingWhy, listedWhy]);
+  }
+  for (const line of [recording, listed]) {
+    for (const other of [{ final: "100" }, { final: "90" }, { estimate: "0" }, { estimate: undefined }, { estimate: "" }]) {
+      assert.deepEqual(withTenPercentReason({ reasons: [] }, { lines: [{ ...line, ...other }] }).reasons, []);
+    }
+  }
+  const same = { reasons: [] };
+  assert.equal(withTenPercentReason(same, { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] }), same);
+  assert.equal(withTenPercentReason({ owed_minor: 0 }, { lines: [recording] }).owed_minor, 0);
+});
+
+test("the bill check names recording and listed rises whether the 10% group is over or within", async () => {
+  const previousFetch = globalThis.fetch;
+  stubMessages(["My recording fee went from $100 to $180 and my survey from the lender list went from $400 to $420."]);
+  const lines = [
+    { name: "Recording fee", kind: "recording", estimate: "100", final: "180" },
+    { name: "Survey", kind: "listed", estimate: "400", final: "420" },
+  ];
+  const recordingWhy = "Recording fee rose $80.00. Recording fees are in the 10% group by rule; the buyer does not shop for them.";
+  const listedWhy = "Survey rose $20.00. It is in the 10% group because the buyer used an independent company from the lender's list.";
+  let group = { fees: ["Recording fee", "Survey"], estimate_total: "$500.00", final_total: "$600.00",
+    limit: "$550.00", over: "$50.00", over_minor: 5000 };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    return Response.json({ owed_minor: group.over_minor, reasons: ["Checked."], ten_percent_group: group });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const over = await registered[0].execute({ lines });
+    assert.deepEqual(over.reasons, ["Checked.", recordingWhy, listedWhy]);
+    group = { ...group, final_total: "$540.00", over: "$0.00", over_minor: 0 };
+    const within = await registered[0].execute({ lines });
+    assert.equal(within.reasons[1], recordingWhy);
+    assert.equal(within.reasons[2], listedWhy);
+    assert.match(within.reasons.at(-1), /below the \$550\.00 limit/);
+  } finally {
+    globalThis.fetch = previousFetch;
   }
 });
 
