@@ -652,14 +652,17 @@ export function withSellerPromiseReason(result) {
   return { ...result, reasons: [...result.reasons, SELLER_PROMISE] };
 }
 
-const CENTS_SENTENCE = /\bminor units\b|^Required tolerance cure \d|^Disclosed finance charge \d/;
+// Only the server's own four sentences (arbiter/rules.py), so no other number is ever rewritten.
+const CENTS_SENTENCE = /^(?:Zero-tolerance increases total N minor units|10% aggregate: actual N vs cap N minor units|Required tolerance cure N; recorded credit N; shortfall N|Disclosed finance charge N vs computed N; understatement N)$/;
+const CENTS = /\b\d+(?:\.\d+)?\b(?!%)/g;
 
 /** A finding's sentence with its cents written as dollars: a model once read "actual 298000 vs cap 286000" as $1,200 over, not $120. */
 function sentenceInDollars(text) {
-  if (!CENTS_SENTENCE.test(text)) return text;
-  const over = /actual (\d+) vs cap (\d+(?:\.\d+)?)/.exec(text);
-  return text.replace(/\b\d+(?:\.\d+)?\b(?!%)/g, (cents) => money(Math.round(Number(cents)))).replace(/ minor units\b/, "")
-    + (over && Number(over[1]) > Number(over[2]) ? `; ${money(Math.round(over[1] - over[2]))} over the cap` : "");
+  if (!CENTS_SENTENCE.test(text.replace(CENTS, "N"))) return text;
+  const sums = /actual (\d+) vs cap (\d+(?:\.\d+)?)/.exec(text);
+  const over = sums ? sums[1] - Math.round(Number(sums[2])) : 0;
+  return text.replace(CENTS, (cents) => money(Math.round(Number(cents)))).replace(/ minor units\b/, "")
+    + (over > 0 ? `; ${money(over)} over the cap` : "");
 }
 
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */

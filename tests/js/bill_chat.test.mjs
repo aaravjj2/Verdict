@@ -1487,6 +1487,8 @@ test("a finding's sentence reaches the model in dollars, with the amount over th
     ["Disclosed finance charge 56268628 vs computed 56318128; understatement 49500", "Disclosed finance charge $562,686.28 vs computed $563,181.28; understatement $495.00"],
     ["Disclosed 7.1163% vs computed 7.1288% (|Δ| 0.0124643 pp; tolerance 0.125 pp)", "Disclosed 7.1163% vs computed 7.1288% (|Δ| 0.0124643 pp; tolerance 0.125 pp)"],
     ["12 CFR 1026.19(e)(3)", "12 CFR 1026.19(e)(3)"],
+    ["Amounts are minor units, 12 CFR 1026.19, 12.5%, $615.00", "Amounts are minor units, 12 CFR 1026.19, 12.5%, $615.00"],
+    ["10% aggregate: actual 14000 vs cap 13580.5 minor units", "10% aggregate: actual $140.00 vs cap $135.81; $4.19 over the cap"],
   ]) {
     assert.equal(withDollars({ data: { findings: [{ summary: cents }] } }).data.findings[0].summary, dollars);
   }
