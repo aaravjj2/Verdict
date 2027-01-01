@@ -15,13 +15,14 @@ function page() {
   const button = new EventTarget();
   button.textContent = "Chat free, no key";
   const status = { textContent: "" };
-  const box = { hidden: true, querySelector: (s) => (s === "#free-chat-status" ? status : button) };
+  const withoutAi = { hidden: true, scrollIntoView() {} };
+  const box = { hidden: true, querySelector: (s) => (s === "#free-chat-status" ? status : s === "#free-chat-without-ai" ? withoutAi : button) };
   const input = { value: "my question" };
-  globalThis.document = { querySelector: (s) => ({ "#free-chat": box, "#ns-input": input })[s] || null, cookie: "" };
+  globalThis.document = { querySelector: (s) => ({ "#free-chat": box, "#ns-input": input, "#free-chat-without-ai": withoutAi })[s] || null, cookie: "" };
   globalThis.location = { hostname: "verdict.test", origin: "https://verdict.test", hash: "" };
   globalThis.localStorage = storage();
   globalThis.sessionStorage = storage();
-  return { box, button, status };
+  return { box, button, status, withoutAi };
 }
 
 const blockedStorage = () => {
@@ -31,13 +32,14 @@ const blockedStorage = () => {
 
 test("the free chat is chosen only by a click, and only without another provider", async () => {
   globalThis.fetch = async () => Response.json({ data: [{ id: FAST_MODEL }] });
-  const { box, button } = page();
+  const { box, button, withoutAi } = page();
   let reloads = 0;
   offerFreeChat(() => false, () => { reloads += 1; });
   assert.equal(box.hidden, true, "someone with a key keeps it");
 
   offerFreeChat(() => true, () => { reloads += 1; });
   assert.equal(box.hidden, false);
+  assert.equal(withoutAi.hidden, true, "the first offer does not mention the no-AI paths");
   assert.equal(getSelectedByokProfile(), null, "showing the offer saves nothing");
 
   button.dispatchEvent(new Event("click"));
@@ -74,9 +76,37 @@ test("the page may contact the free provider and says where messages go", async 
   const config = await readFile(new URL("../../src/mortgage/config.py", import.meta.url), "utf8");
   assert.ok(config.includes(`"${new URL(FREE_SETUP.router).origin}"`));
   const html = await readFile(new URL("../../frontend/agent/index.html", import.meta.url), "utf8");
-  assert.match(html, /id="free-chat"[\s\S]{0,400}go to Kilo[\s\S]{0,200}nothing private/);
+  assert.match(html, /id="free-chat"[\s\S]{0,800}go to Kilo[\s\S]{0,200}nothing private/);
   assert.match(html, /id="free-chat"(?:(?!<\/div>)[\s\S])*id="free-chat-status"[^>]*role="status"/);
   assert.match(html, /id="examples"[\s\S]*data-ns-slot="chat"[\s\S]*data-ns-slot="settings"/);
+  const withoutAi = html.match(/<p id="free-chat-without-ai"[^>]*>[\s\S]*?<\/p>/)?.[0] || "";
+  assert.match(withoutAi, /<p id="free-chat-without-ai" class="figure-check" role="status" hidden>/);
+  assert.match(withoutAi, /<a href="\.\.\/check\/">check your own bill<\/a>/);
+  assert.match(withoutAi, /<a href="#guided">run the guided check<\/a>/);
+  assert.match(html, /<button type="button" aria-describedby="free-chat-notice">Chat free, no key<\/button>\s*<p id="free-chat-without-ai" class="figure-check" role="status" hidden>/);
+});
+
+test("the no-AI note stays hidden on the first offer and shows after a provider failure", async () => {
+  const { box, button, withoutAi } = page();
+  offerFreeChat(() => true);
+  assert.equal(box.hidden, false);
+  assert.equal(withoutAi.hidden, true);
+
+  const messages = { textContent: "", added: [], append(node) { this.added.push(node); } };
+  const query = document.querySelector;
+  document.querySelector = (selector) => (selector === "#ns-msgs" ? messages : query(selector));
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} disconnect() {} };
+  upsertByokProfile({ ...FREE_SETUP }, { select: true });
+  saveTabByokSetup(getSelectedByokProfile());
+  offerFreeChat(() => false);
+  assert.equal(withoutAi.hidden, true, "connecting a free model does not show the note");
+  messages.textContent = "The model at api.kilo.ai did not answer.";
+  observe();
+  assert.equal(box.hidden, false);
+  assert.equal(button.textContent, "Try another free model");
+  assert.equal(withoutAi.hidden, false);
+  assert.deepEqual(messages.added, [withoutAi], "it sits under the failed answer");
 });
 
 test("blocked storage restores the free-chat button and says why instead of staying on Connecting…", async () => {
@@ -115,7 +145,7 @@ test("a listed model that refuses requests is passed over, and so is one that ha
 test("when no other free model answers, Try another free model stays put and says so", async () => {
   globalThis.fetch = async () => Response.json({ data: [{ id: "other" }] });
   const { box, button, status } = page();
-  const messages = { textContent: "" };
+  const messages = { textContent: "", added: [], append(node) { this.added.push(node); } };
   const query = document.querySelector;
   document.querySelector = (selector) => (selector === "#ns-msgs" ? messages : query(selector));
   let observe;

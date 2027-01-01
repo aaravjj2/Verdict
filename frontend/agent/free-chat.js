@@ -116,6 +116,12 @@ function offerAnotherModel(box, button, choose) {
     observer.disconnect();
     button.textContent = "Try another free model";
     box.hidden = false;
+    const withoutAi = document.querySelector("#free-chat-without-ai");
+    if (withoutAi) {
+      withoutAi.hidden = false;
+      messages.append(withoutAi); // under the failed answer, where the visitor is looking
+      withoutAi.scrollIntoView({ block: "nearest" });
+    }
     button.addEventListener("click", () => choose(profile.model));
   });
   observer.observe(messages, { childList: true, subtree: true, characterData: true });
