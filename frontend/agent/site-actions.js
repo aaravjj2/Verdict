@@ -157,7 +157,8 @@ function isMortgageBrokerFee(line) {
   if (/\bmortgage\b/i.test(name)) return true;
   if (REAL_ESTATE_FEE.test(name) || /\binsurance\b/i.test(name)) return false;
   const said = visitorMessages().filter((message) => BROKER_FEE.test(message) || /\b(?:commission|real estate)\b/i.test(message)).at(-1) || "";
-  if (/\bmortgage broker(?:['’]?s)? (?:fee|commission|charge|compensation)/i.test(said)) return true;
+  if (/\bmortgage broker(?:['’]?s)? (?:fee|commission|charge|compensation)/i.test(said)
+    && (!/\bcommission\b/i.test(name) || /\bmortgage broker(?:['’]?s)? commission/i.test(said))) return true;
   if (/\bcommission\b/i.test(name) || REAL_ESTATE_FEE.test(said)) return false;
   return /\bmortgage broker/i.test(said) || !OTHER_BROKER.test(said);
 }
@@ -398,15 +399,17 @@ export function notRecording(args) {
 const OTHER_LOAN = "(?:helocs?|home equity lines?|reverse mortgages?|hecm)";
 const LOAN_TYPE = new RegExp(`\\b(?:${OTHER_LOAN}|home equity loan|purchase loan|first mortgage|conventional|fha|va loan|usda loan|refinanc\\w*)\\b`, "i");
 // Another loan than the one being closed: denied, old, or paid off by it. "Refinancing into a HELOC" is the loan itself.
-const LOAN_ASIDE = new RegExp(`(?:\\b(?:not|no|old|existing|never)|n['’]t)\\s+(?:(?:an?|my|our|the)\\s+)?${OTHER_LOAN}\\b`
-  + `|\\b(?:pay(?:s|ing)?\\s+off|paid\\s+off|pay-?off(?:\\s+of)?|replac\\w+|subordinat\\w+|refinanc\\w*(?:\\s+out\\s+of)?|pay(?:s|ing)?)\\s+(?:(?:an?|my|our|the|this|old|existing|first|mortgage|loan|and)\\s+){0,5}${OTHER_LOAN}\\b(?!\\s+(?:fees?|costs?|closing|appraisal|application|origination))`
-  + `|\\b${OTHER_LOAN}\\s+(?:(?:is|was|gets?|getting|will|be|being)\\s+){0,3}(?:paid\\s+off|pay-?off)\\b`, "i");
+const LOAN_ASIDE = new RegExp(`(?:\\b(?:not|no|old|existing|never)|n['’]t)\\s+(?:(?:get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|open(?:ing)?|out|an?|my|our|the)\\s+){0,3}${OTHER_LOAN}\\b`
+  + `|\\b(?:pay(?:s|ing)?\\s+off|paid\\s+off|pay-?off(?:\\s+of)?|replac\\w+|subordinat\\w+|refinanc\\w*(?:\\s+out\\s+of)?)\\s+(?:(?:an?|my|our|the|this|old|existing|first|mortgage|loan|and)\\s+){0,5}${OTHER_LOAN}\\b(?!\\s+(?:fees?|costs?|closing|appraisal|application|origination))`
+  + `|\\bpay(?:s|ing)?\\s+(?:my|our|the|an?)\\s+${OTHER_LOAN}\\s+off\\b|\\b${OTHER_LOAN}\\s+(?:(?:is|was|gets?|getting|will|be|being)\\s+){0,3}(?:paid\\s+off|pay-?off)\\b`, "i");
+
+const NEW_OTHER_LOAN = new RegExp(`(?<!\\bnot\\s|n['’]t\\s)\\b(?:into|get|getting|opening|taking\\s+out)\\s+(?:(?:an?|another|new)\\s+){1,2}${OTHER_LOAN}\\b`, "i");
 
 /** What the last sentence that names a loan type says: "own" for the visitor's own HELOC or reverse mortgage, "aside" for one this loan only pays off. */
 export function otherLoan() {
   const last = visitorMessages().flatMap((message) => message.split(/(?<=[.?!])\s+|\n+/)).filter((sentence) => LOAN_TYPE.test(sentence)).at(-1) || "";
   if (!new RegExp(`\\b${OTHER_LOAN}\\b`, "i").test(last)) return "";
-  return LOAN_ASIDE.test(last) ? "aside" : "own";
+  return LOAN_ASIDE.test(last) && !NEW_OTHER_LOAN.test(last) ? "aside" : "own";
 }
 
 /** Dollar text from the visitor, as a number; blank or junk is NaN. */

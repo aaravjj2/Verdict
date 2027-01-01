@@ -923,13 +923,14 @@ test("a company the lender made the visitor use is an answer to who chose it", (
 test("only the visitor's own HELOC or reverse mortgage stops the fee check", () => {
   for (const said of ["My loan is a HELOC and the origination fee went from $500 to $900.", "The closing costs on my HELOC rose.",
     "I'm refinancing into a HELOC and the fee rose.", "We closed on our home equity line last week.", "I paid $900 for my HELOC appraisal.", "I am paying HELOC closing costs.",
-    "I'm getting a HELOC to pay off credit cards.", "I'm taking out a reverse mortgage to pay off my existing mortgage.", "I'm getting a HELOC to replace my roof.",
+    "I'm getting a HELOC to pay off credit cards.", "I'm taking out a reverse mortgage to pay off my existing mortgage.", "I'm getting a HELOC to replace my roof.", "I'm paying my HELOC lender $500 more than the estimate.",
+    "I'm refinancing my old HELOC into a new HELOC.", "I'm getting a new HELOC to pay off my old HELOC.",
     "My reverse mortgage origination fee went up."]) {
     stubMessages([said]);
     assert.equal(otherLoan(), "own", said);
   }
   for (const said of ["I'm paying my HELOC off with this loan.", "This refinances my HELOC.", "I'm refinancing out of a HELOC into a fixed-rate loan.",
-    "I'm refinancing my mortgage and my HELOC into one loan.", "Is this a HELOC? No, it's a home equity loan.", "My HELOC is being paid off.", "It's a home equity loan, not a HELOC.",
+    "I'm refinancing my mortgage and my HELOC into one loan.", "Is this a HELOC? No, it's a home equity loan.", "My HELOC is being paid off.", "I'm not getting a HELOC, I'm getting a home equity loan.", "I don't have a HELOC, it's a home equity loan.", "It's a home equity loan, not a HELOC.",
     "The payoff of my HELOC is $20,000.", "My appraisal went from $500 to $650.", "My home equity loan origination fee went up."]) {
     stubMessages([said]);
     assert.notEqual(otherLoan(), "own", said);
@@ -1051,5 +1052,7 @@ test("a broker line follows the fee the visitor named", () => {
   stubMessages(["My mortgage broker fee went from $1,000 to $1,500, and my real estate commission went from $10,000 to $12,000."]);
   assert.throws(() => notOwnBroker(line("Broker fee")), /kind affiliate/);
   stubMessages(["My mortgage broker sent the form and the broker commission went from $10,000 to $12,000."]);
+  notOwnBroker(line("Broker commission"));
+  stubMessages(["My mortgage broker's fee went from $1,000 to $1,500, and my real estate broker commission went from $9,000 to $10,000."]);
   notOwnBroker(line("Broker commission"));
 });
