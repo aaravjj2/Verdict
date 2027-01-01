@@ -26,7 +26,7 @@ const LOOKUPS = Object.freeze({
   get_review_authorization_status: "Whether a person has to decide",
   check_closing_bill: "Whether your own fees went up too much",
   check_closing_date: "Whether your Closing Disclosure came in time",
-  explain_closing_rule: "The rule for fees, the rate, an appraisal copy or a complaint",
+  explain_closing_rule: "The rule for fees, the rate, an appraisal copy, a complaint or what you can do after closing",
 });
 
 export class AssistantMount {

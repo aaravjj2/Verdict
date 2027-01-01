@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -69,7 +69,8 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
         description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, a revised Loan Estimate, or a changed circumstance. "
           + "interest_rate: whether the interest rate may change, or a rate lock. A new wait before closing is check_closing_date instead. "
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
-          + "complaint: where to complain, or what to do when the lender refuses or does not answer.",
+          + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
+          + "after_closing: whether it is too late after closing.",
       },
     },
     required: ["topic"],
@@ -146,6 +147,54 @@ export function askWhoChose(args) {
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
 }
 
+const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b(?:part|portion|half|some)\\b)";
+const LENDER_PAID_PART = new RegExp(`\\blender(?:['’]s)?\\s+(?:(?:has|have|had|is|was|also|already|only|will|did|agreed\\s+to)\\s+){0,2}(?:pa(?:y|id|ys|ying)|cover(?:s|ed|ing)?|contribut(?:e|es|ed|ing))\\b(?!\\s+no\\b)[^.?!\\n]{0,60}?${PART}`
+  + `|${PART}[^.?!\\n]{0,60}?\\b(?:paid|covered)\\s+by\\s+(?:the|my|our)\\s+lender\\b`, "i");
+let askedShare = { text: "", at: 0 };
+
+/**
+ * Refuse a check until the visitor has been asked whose share the final amount is, when the lender paid part of a fee: a
+ * model once gave a $300 refund on an $800 fee of which the buyer may have paid only the estimated $500. The message
+ * after the question is the answer, so nobody is asked twice.
+ */
+export function askLenderPaid(args) {
+  const messages = visitorMessages();
+  const text = messages.findLast((message) => LENDER_PAID_PART.test(message));
+  if (!text) return args;
+  if (askedShare.text === text && messages.length > askedShare.at) {
+    return messages.length === askedShare.at + 1 ? withShares(args, text, messages.at(-1)) : args;
+  }
+  askedShare = { text, at: messages.length };
+  throw new Error("Nothing was checked: the visitor said the lender paid part of a fee. Do not guess or give a result. "
+    + "Ask them now: is the final amount the whole price, or only what you pay yourself? After their answer, call again with the same amounts.");
+}
+
+const dollarsIn = (text) => (text.match(/\$\s?[\d,]+(?:\.\d+)?/g) || []).map(visitorAmount).filter((amount) => amount > 0);
+
+/** Put the buyer's and the lender's part in the line from the visitor's answer: a model got this wrong in both directions. */
+function withShares(args, text, answer) {
+  const mine = /\bmy (?:own )?(?:part|share|portion|cost)\b|\bI(?:['’]m| am)? (?:\w+ )?(?:pay|paid|paying|owe)\b|\bpay myself\b|\bout of pocket\b/i.test(answer);
+  const whole = /\b(?:whole|total|full|entire|altogether|includ\w+)\b/i.test(answer);
+  const not = /\bnot\b|n['’]t\b/i.test(answer);
+  if (!mine && !whole) {
+    throw new Error("Nothing was checked: the answer does not say whose part the final amount is. Say that the result depends on it, give none, and ask the visitor to look at the Paid by Others column for that fee.");
+  }
+  const buyerOnly = mine !== (not && mine !== whole); // "not the whole price" is the buyer's part, "not what I pay" is the whole price
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  const line = lines.find((item) => visitorAmount(item?.lender_paid) > 0)
+    || lines.find((item) => item?.name && text.toLowerCase().includes(item.name.toLowerCase().split(" ")[0])) || (lines.length === 1 ? lines[0] : null);
+  // The phrase ends or starts at the "$" of the lender's amount, so read on from there. "Part of" names no amount.
+  const phrase = LENDER_PAID_PART.exec(text);
+  const at = phrase[0].indexOf("$");
+  const paid = at < 0 ? visitorAmount(line?.lender_paid) : dollarsIn(text.slice(phrase.index + at))[0];
+  const final = Math.max(...(dollarsIn(answer).length ? dollarsIn(answer) : dollarsIn(text)));
+  if (!line || !(paid > 0) || !(final > 0) || (!buyerOnly && final < paid)) {
+    throw new Error("Nothing was checked: the lender's part or the final amount is missing. Ask the visitor how much the lender paid and how much they pay themselves.");
+  }
+  const share = { ...line, final: String(buyerOnly ? final : Math.round((final - paid) * 100) / 100), lender_paid: String(paid) };
+  return { ...args, lines: lines.map((item) => (item === line ? share : item)) };
+}
+
 /**
  * The fixed answer, unless the visitor's last message needs a check instead. The free model asked for amounts it had
  * just been given, and took a title fee for the 10% group without asking who chose the company.
@@ -164,7 +213,9 @@ export function explainRule(args) {
     throw new Error(`${text} If that does not fit the question or is done, call this tool again for the rule.`);
   };
   if (args?.topic === "fee_limits" && amounts) steer(check);
-  if (args?.topic === "complaint" && amounts) steer(`${check} Give its result first, then also say: "${explainClosingRule(args).answer}"`);
+  if ((args?.topic === "complaint" || args?.topic === "after_closing") && amounts) {
+    steer(`${check} Give its result first, then also say: "${explainClosingRule(args).answer}"`);
+  }
   if (args?.topic === "interest_rate" && /\bAPR\b/i.test(said) && /\bwait|\b(?:new|corrected|revised) closing disclosure\b/i.test(said)) {
     steer("Call website_check_closing_date instead, with changed apr: it says whether there is a new wait.");
   }
@@ -378,6 +429,7 @@ export class SiteActions {
           }
           askWhichFees(args);
           askWhoChose(args);
+          args = askLenderPaid(args);
           notPrepaid(args);
           return withDollars(withRoomLeftReason(withTenPercentReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args), args)));
         },

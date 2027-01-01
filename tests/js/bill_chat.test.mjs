@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askLenderPaid, askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -437,6 +437,76 @@ test("a rule question that holds amounts or an APR wait is sent to the check tha
   assert.match(explainRule({ topic: "fee_limits" }).answer, /may rise 10% together/);
   stubMessages(["My interest rate went up. Is that allowed?"]);
   assert.match(explainRule({ topic: "interest_rate" }).answer, /locked/);
+});
+
+test("a lender paying part of a fee is asked once whether the final is the whole price", () => {
+  const live = "The lender paid $300 of my appraisal. It was $500 and is now $800.";
+  const asks = (messages) => { stubMessages(messages); assert.throws(() => askLenderPaid(), /whole price, or only what you pay yourself/, messages.at(-1)); };
+  const line = (final, paid = "300") => ({ lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final, lender_paid: paid }] });
+  const passes = (messages) => { stubMessages(messages); askLenderPaid(line("500")); };
+  asks([live]);
+  asks([live]); // the model tries again without asking
+  for (const answer of ["The $800 is the whole price.", "$500 is my portion.", "$800 includes the lender's $300."]) passes([live, answer]);
+  // Whatever shares the model sends, the visitor's answer decides them.
+  for (const [answer, final] of [["$800 is the whole price.", "500"], ["The whole price.", "500"], ["$800 includes the lender's $300.", "500"], ["That's not what I pay.", "500"],
+    ["$800 is what I pay myself.", "800"], ["It is not the whole price.", "800"], ["$500 is my portion.", "500"], ["That's the total I pay.", "800"]]) {
+    for (const sent of [line("800"), line("500"), line("800", "")]) {
+      stubMessages([live, answer]);
+      const [fixed] = askLenderPaid(sent).lines;
+      assert.deepEqual([fixed.final, fixed.lender_paid, fixed.estimate], [final, "300", "500"], answer);
+    }
+  }
+  stubMessages([live, "Yes."]);
+  assert.throws(() => askLenderPaid(line("800")), /does not say whose part/);
+  stubMessages([live, "$800 is the whole price.", "My recording fee went from $100 to $180."]);
+  askLenderPaid({ lines: [{ name: "Recording fee", kind: "recording", estimate: "100", final: "180" }] });
+  // Another question came first, so its answer is not the answer to this one.
+  const title = "The lender paid $300 of my title fee. It was $500 and is now $800.";
+  asks([title, "It was on the lender's list."]);
+  passes([title, "It was on the lender's list.", "$800 is the whole price."]);
+  for (const text of ["The lender paid $300. My appraisal was $500 and is now $800.", "$300 of my appraisal was paid by the lender. It was $500, now $800.",
+    "The lender agreed to pay $300 of my appraisal. It was $500, now $800.", "The lender's paying $300 toward my appraisal, $500 before and $800 now.",
+    "The lender contributed part of my appraisal. It was $500, now $800.", `${live} How much do I owe?`]) asks([text]);
+  for (const text of ["The lender credit was $2,000 and is now $1,500.", "I paid the lender $300. The appraisal was $500 and is now $800.",
+    "The lender paid nothing. The appraisal was $500 and is now $800.", "The lender paid $0 of my appraisal. It was $500 and is now $800.",
+    "The lender paid no part of my appraisal. It was $500, now $800.", "The lender says the appraisal of $500 is now $650."]) passes([text]);
+  passes([]);
+});
+
+test("the bill check refuses a lender-paid part until the visitor says whose share the final is", async () => {
+  const previousFetch = globalThis.fetch;
+  stubMessages(["The lender paid $300 of my appraisal. It was $500 and is now $800."]);
+  const posted = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    posted.push(JSON.parse(init.body));
+    return Response.json({ owed_minor: 0 });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    await assert.rejects(() => registered[0].execute({ lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "800" }] }),
+      /Nothing was checked/);
+    await assert.rejects(() => registered[0].execute({ lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "800", lender_paid: "300" }] }),
+      /Nothing was checked/, "a lender_paid the model filled in does not skip the question");
+    assert.deepEqual(posted, []);
+    stubMessages(["The lender paid $300 of my appraisal. It was $500 and is now $800.", "The $800 is the whole price."]);
+    const input = { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "500", lender_paid: "300" }] };
+    await registered[0].execute(input);
+    assert.deepEqual(posted, [input]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("an after-closing question that holds two amounts is sent to the bill check first", () => {
+  stubMessages(["I already closed. The appraisal went from $500 to $650. Is it too late?"]);
+  assert.throws(() => explainRule({ topic: "after_closing" }), /website_check_closing_bill.*It is not too late to ask/);
+  assert.match(explainRule({ topic: "after_closing" }).answer, /60 days after closing/, "the second call in one message gets the rule");
+  stubMessages(["I already closed, is it too late?"]);
+  assert.match(explainRule({ topic: "after_closing" }).answer, /12 CFR 1026\.19\(f\)\(2\)\(v\)/);
 });
 
 test("a title fee sent without its name is still asked about", () => {
