@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -315,6 +315,18 @@ test("a recording fee or listed company that rose names the rise and why it is i
   const same = { reasons: [] };
   assert.equal(withTenPercentReason(same, { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] }), same);
   assert.equal(withTenPercentReason({ owed_minor: 0 }, { lines: [recording] }).owed_minor, 0);
+});
+
+test("a transfer tax that rose names who may pay it, and other kinds or no rise add nothing", () => {
+  const tax = { name: "Transfer tax", kind: "transfer_tax", estimate: "800", final: "950" };
+  const why = "Who pays the transfer tax, buyer or seller, depends on the state and the purchase contract. If the contract says the seller pays it, ask the lender and the settlement agent why it is on your side of the bill.";
+  assert.deepEqual(withTransferTaxReason({ reasons: ["First."] }, { lines: [tax] }).reasons, ["First.", why]);
+  for (const other of [{ final: "800" }, { final: "700" }, { estimate: undefined }, { estimate: "" }]) {
+    assert.deepEqual(withTransferTaxReason({ reasons: [] }, { lines: [{ ...tax, ...other }] }).reasons, []);
+  }
+  const same = { reasons: [] };
+  assert.equal(withTransferTaxReason(same, { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] }), same);
+  assert.equal(withTransferTaxReason({ owed_minor: 0 }, { lines: [tax] }).owed_minor, 0);
 });
 
 test("the bill check names recording and listed rises whether the 10% group is over or within", async () => {
