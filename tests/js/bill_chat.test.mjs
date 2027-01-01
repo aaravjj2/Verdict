@@ -796,11 +796,17 @@ test("an amount the visitor typed without a dollar sign is theirs, not made up",
 test("a service that is part of the loan is not accepted as optional", () => {
   const line = (name, kind = "optional") => ({ lines: [{ name, kind, estimate: "0", final: "300" }] });
   stubMessages(["They added a $300 courier fee that was not on the Loan Estimate."]);
-  for (const name of ["Courier fee", "Wire transfer fee", "Second appraisal", "Flood certification", "Processing fee", "Rate lock extension"]) {
+  for (const name of ["Courier fee", "Condo underwriting fee", "Second appraisal", "Flood certification", "Processing fee", "Rate lock extension"]) {
     assert.throws(() => notOptional(line(name)), /not an optional service.*kind lender.*kind no_shop/, name);
   }
-  for (const name of ["Home warranty", "HOA transfer fee", "HOA application fee", "Real estate commission", "Home inspection", "Flood insurance"]) notOptional(line(name));
+  for (const name of ["Home warranty", "HOA transfer fee", "HOA application fee", "Real estate commission", "Home inspection", "Flood insurance", "Wire fee"]) notOptional(line(name));
   notOptional(line("Courier fee", "no_shop"));
-  stubMessages(["I paid $300 for an appraisal the lender did not require."]);
-  notOptional(line("Appraisal"));
+  for (const text of ["I paid $300 for an appraisal the lender did not require.", "The appraisal wasn't required, I wanted it.", "The appraisal was optional."]) {
+    stubMessages([text]);
+    notOptional(line("Appraisal"));
+  }
+  for (const text of ["My lender said the appraisal is not optional.", "The owner's policy is optional, right? My appraisal was added."]) {
+    stubMessages([text]);
+    assert.throws(() => notOptional(line("Appraisal")), /not an optional service/, text);
+  }
 });

@@ -315,13 +315,16 @@ export function askWhichFees(args) {
 
 const LOAN_INSURANCE = /\bmortgage insurance\b|\b(?:uf)?mip\b|\bpmi\b|\b(?:funding|guarantee) fee\b/i;
 
-const LOAN_SERVICE = /\b(?:appraisal|credit report|flood (?:cert\w*|determination|monitoring)|courier|wire|underwriting|origination|processing|application|tax service|verification|rate[ -]lock|lock extension|discount points?)\b/i;
+const LOAN_SERVICE = /\b(?:appraisal|credit report|flood (?:cert\w*|determination|monitoring)|courier|underwriting|origination|processing|tax service|verification|rate[ -]lock|lock extension|discount points?)\b/i;
 
 /** A model once filed a courier fee as optional, which has no limit, and missed a $300 refund. */
 export function notOptional(args) {
   const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "optional" && LOAN_SERVICE.test(line.name || "")
-    && !/\b(?:hoa|association|condo|seller)\b/i.test(line.name));
-  if (!wrong || /\boptional\b|\bnot required\b|\b(?:did|does)(?: not|n['’]t) require\b/i.test(visitorMessages().join("\n"))) return;
+    && !/\b(?:hoa|association|seller)\b/i.test(line.name));
+  // The visitor may say that this fee was their choice, in a sentence that names it.
+  const chosen = (sentence) => /\boptional\b|(?:\bnot|n['’]t) requir/i.test(sentence.replace(/(?:\bnot|n['’]t) optional\b/gi, ""));
+  if (!wrong || visitorMessages().some((message) => message.toLowerCase().split(/(?<=[.?!])\s+|\n+/)
+    .some((sentence) => namedIn(wrong, sentence) && chosen(sentence)))) return;
   throw new Error(`Nothing was checked: "${wrong.name}" is part of getting the loan, not an optional service. Call the tool again at once with kind lender if the lender charges it for its own work, or kind no_shop if another company does it.`);
 }
 
