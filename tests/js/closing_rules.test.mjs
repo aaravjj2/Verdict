@@ -79,16 +79,28 @@ const KEY_FACTS = {
     /type each fee that changed here/,
     /without names, addresses or account numbers/,
   ],
+  fee_before_estimate: [
+    /Before you have the Loan Estimate/,
+    /said that you want to go ahead/,
+    /nobody may charge you a fee for the mortgage application/,
+    /reasonable fee for your credit report/,
+    /12 CFR 1026\.19\(e\)\(2\)\(i\)/,
+    /application, appraisal or processing fee should wait/,
+    /within 3 business days of your application/,
+    /ask the lender in writing to return it/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
   assert.equal(explainClosingRule({ topic: "after_closing" }).answer,
     "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.");
   assert.equal(explainClosingRule({ topic: "cancel_after_signing" }).answer,
     "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money above the total of the old balance, any unpaid interest on it and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice gives the last day and says how to cancel. Do it in writing, and ask a lawyer if the deadline is close.");
   assert.equal(explainClosingRule({ topic: "photo_or_file" }).answer,
     "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.");
+  assert.equal(explainClosingRule({ topic: "fee_before_estimate" }).answer,
+    "Before you have the Loan Estimate and have said that you want to go ahead, nobody may charge you a fee for the mortgage application, with one exception: a reasonable fee for your credit report (12 CFR 1026.19(e)(2)(i)). So an application, appraisal or processing fee should wait. The lender must send the Loan Estimate within 3 business days of your application. If you were charged too early, ask the lender in writing to return it.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -107,7 +119,8 @@ test("an unknown topic is refused and names the topics", () => {
         && /complaint/.test(error.message)
         && /after_closing/.test(error.message)
         && /cancel_after_signing/.test(error.message)
-        && /photo_or_file/.test(error.message),
+        && /photo_or_file/.test(error.message)
+        && /fee_before_estimate/.test(error.message),
     );
   }
 });
@@ -142,7 +155,9 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.match(cancel.answer, /no right to cancel after you sign/);
     const photo = await ruled.execute({ topic: "photo_or_file" });
     assert.match(photo.answer, /cannot open photos or files/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file/);
+    const before = await ruled.execute({ topic: "fee_before_estimate" });
+    assert.match(before.answer, /reasonable fee for your credit report/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;
@@ -153,6 +168,7 @@ test("the closing desk instructions send too-late questions to the rule and trea
   const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
   assert.match(hocon, /whether it is too late after closing/);
   assert.match(hocon, /cancelling after signing, whether you can read or check a photo or file/);
+  assert.match(hocon, /a fee charged before the Loan Estimate,/);
   assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that was not on the Loan Estimate has estimate 0, and the one amount given for it is the final: ask for neither amount and call the tool/);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);

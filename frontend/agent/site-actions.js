@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -72,7 +72,8 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
           + "after_closing: whether it is too late after closing. "
           + "cancel_after_signing: whether they can cancel after signing. "
-          + "photo_or_file: whether this chat can read a photo or file.",
+          + "photo_or_file: whether this chat can read a photo or file. "
+          + "fee_before_estimate: whether a fee may be charged before the Loan Estimate.",
       },
     },
     required: ["topic"],
