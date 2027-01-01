@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -80,6 +80,17 @@ test("a fee from the visitor's own company comes with the reason it has no limit
     ["Homeowner's insurance rose $300.00. This kind of cost has no fixed limit. The visitor can ask the lender why it rose."]);
   for (const other of [{ estimate: "0" }, { final: "1100" }, { name: "Prepaid mortgage insurance" }]) {
     assert.deepEqual(withNoLimitReason({ reasons: [] }, { lines: [{ ...insurance, ...other }] }).reasons, []);
+  }
+  const hoa = { name: "HOA transfer fee", kind: "optional", estimate: "0", final: "350" };
+  assert.deepEqual(withNoLimitReason({ reasons: ["First."] }, { lines: [hoa] }).reasons, ["First.",
+    "HOA transfer fee was not on the estimate. It was treated as a service the lender did not require, and those have no fixed limit. If the lender required it, say so: then it may not be added like this, and it is checked again."]);
+  for (const other of [{ kind: "prepaid" }, { kind: "property_tax" }, { kind: "no_shop" }, { final: "0" }, { estimate: "100" }]) {
+    const reasons = withNoLimitReason({ reasons: [] }, { lines: [{ ...hoa, ...other }] }).reasons;
+    if (other.estimate === "100") {
+      assert.deepEqual(reasons, ["HOA transfer fee rose $250.00. This kind of cost has no fixed limit. The visitor can ask the lender why it rose."]);
+    } else {
+      assert.deepEqual(reasons, [], JSON.stringify(other));
+    }
   }
   const same = { reasons: [] };
   assert.equal(withNoLimitReason(same, { lines: LINES }), same);
@@ -240,12 +251,12 @@ test("a seller credit is refused by line name or when passed as a lender credit"
   const line = (name) => ({ lines: [{ name, kind: "lender", estimate: "5000", final: "3000" }] });
   stubMessages(["My seller credit was $5,000 and is now $3,000."]);
   for (const name of ["Seller credit", "seller credits", "Seller concession", "seller contribution", "Seller's credit", "Credit from the seller", "Seller payment", "Seller-paid closing cost credit"]) {
-    assert.throws(() => askWhichFees(line(name)), /Nothing was checked\. Say: "A seller credit comes from the purchase contract/, name);
+    assert.throws(() => withoutSellerCredit(line(name)), /Nothing was checked\. Say: "A seller credit comes from the purchase contract/, name);
   }
-  assert.throws(() => askWhichFees(seller), /not covered by the lender's fee limits/);
-  assert.throws(() => askWhichFees(seller), /Compare it with your contract/);
-  assert.throws(() => askWhichFees(seller), /before closing, ask the settlement agent/);
-  assert.throws(() => askWhichFees(seller), /call the tool again with those alone/);
+  assert.throws(() => withoutSellerCredit(seller), /not covered by the lender's fee limits/);
+  assert.throws(() => withoutSellerCredit(seller), /Compare it with your contract/);
+  assert.throws(() => withoutSellerCredit(seller), /before closing, ask the settlement agent/);
+  assert.throws(() => withoutSellerCredit(seller), /call the tool again with those alone/);
   for (const text of ["The seller agreed to pay $5,000, now $3,000.", "A credit from the seller went from $5,000 to $3,000.",
     "The seller is paying $5,000, now $3,000.", "My seller concession was $5,000 and is now $3,000.",
     "The seller is giving me a $5,000 credit but it shows $3,000.", "Did the lender cut my seller credit from $5,000 to $3,000?",
@@ -254,10 +265,12 @@ test("a seller credit is refused by line name or when passed as a lender credit"
     "My lender pulled my credit report and my seller credit dropped from $5,000 to $3,000.",
     "My seller's closing cost credit fell from $5,000 to $3,000."]) {
     stubMessages([text]);
-    assert.throws(() => askWhichFees(seller), /purchase contract/, text);
+    assert.throws(() => withoutSellerCredit(seller), /purchase contract/, text);
   }
   stubMessages(["My lender credit was $2,000 and is now $1,500. My seller credit was $5,000 and is now $3,000."]);
   askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+  assert.deepEqual(withoutSellerCredit({ lender_credit_estimate: "2000", lender_credit_final: "1500" }),
+    { args: { lender_credit_estimate: "2000", lender_credit_final: "1500" }, note: "" });
   for (const text of ["The lender credits were $2,000 and are now $1,500.", "My credit was $2,000 and is now $1,500. The seller chose the title company.",
     "My credit went from $2,000 to $1,500. The seller agreed to pay for the home warranty.",
     "The seller agreed to pay for repairs, and the credit from the lender dropped from $2,000 to $1,500.",
@@ -266,9 +279,96 @@ test("a seller credit is refused by line name or when passed as a lender credit"
     "The seller is paying for title. My bank promised a $2,000 credit, now $1,500."]) {
     stubMessages([text]);
     askWhichFees({ lender_credit_estimate: "2000", lender_credit_final: "1500" });
+    assert.equal(withoutSellerCredit({ lender_credit_estimate: "2000", lender_credit_final: "1500" }).note, "", text);
   }
   stubMessages(["The seller chose the title company. The appraisal went from $500 to $650."]);
   askWhichFees({ lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] });
+});
+
+const SELLER_NOTE = "A seller credit comes from the purchase contract and is not covered by the lender's fee limits, so it was not checked. Compare it with your contract and, before closing, ask the settlement agent and your real estate agent if it differs.";
+const SELLER_FEE = "Nothing was checked: a fee the seller was to pay but that is on the visitor's bill is that fee, not a seller credit. Call the tool again at once with the fee under its own name, what the Loan Estimate showed (0 if it was not there) and what is on the bill.";
+const LENDER_PAID_NOTE = /lender paid part of the appraisal, so it was not checked/;
+
+test("a seller credit is set aside when another fee or a lender credit is left", () => {
+  const appraisal = { name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" };
+  const sellerLine = { name: "Seller credit", kind: "lender", estimate: "3000", final: "3000" };
+  const mixed = { lines: [sellerLine, appraisal] };
+  stubMessages(["The seller is paying $3,000 of my closing costs. My appraisal went from $500 to $650."]);
+  const setAside = withoutSellerCredit(mixed);
+  assert.deepEqual(setAside.args, { lines: [appraisal] });
+  assert.equal(setAside.note, SELLER_NOTE);
+  const two = withoutSellerCredit({ lines: [sellerLine, { name: "Seller concession", kind: "lender", estimate: "1000", final: "500" }, appraisal] });
+  assert.deepEqual(two.args.lines, [appraisal]);
+  assert.equal(two.note, SELLER_NOTE);
+  const credited = withoutSellerCredit({ ...mixed, lender_credit_estimate: "3000", lender_credit_final: "3000" });
+  assert.deepEqual(credited.args, { lines: [appraisal] });
+  assert.equal(credited.note, SELLER_NOTE);
+  assert.throws(() => withoutSellerCredit({ lines: [{ name: "Seller-paid title insurance", kind: "no_shop", estimate: "0", final: "1400" }, appraisal] }), /under its own name/);
+  const payment = { name: "Seller payment", kind: "lender", estimate: "0", final: "1400" };
+  for (const [text, lines] of [
+    ["My seller promised to pay my title insurance but it is on my bill, $1,400. The estimate said $0. My appraisal went from $500 to $650.", [payment, appraisal]],
+    ["My lender pulled my credit report. My seller promised to pay my title insurance but it is on my bill, $1,400.", [payment]],
+    ["The seller promised to pay my credit report fee, $75, but it is on my bill.", [{ ...payment, name: "Seller-paid credit report fee" }, appraisal]],
+    ["The seller promised to pay my underwriting.", [{ ...payment, name: "Seller-paid underwriting" }, appraisal]]]) {
+    stubMessages([text]);
+    assert.throws(() => withoutSellerCredit({ lines }), /under its own name/, text);
+  }
+  stubMessages(["The seller promised to pay my title insurance, $1,400. The seller also gives me $3,000."]);
+  assert.equal(withoutSellerCredit({ lines: [sellerLine, { ...payment, name: "Title insurance" }] }).note, SELLER_NOTE, "the fee is already there");
+  for (const text of ["The seller is paying $3,000 of my closing costs. My appraisal went from $500 to $650.", "The seller agreed to cover $3,000 of my fees."]) {
+    stubMessages([text]);
+    assert.throws(() => withoutSellerCredit({ lines: [sellerLine] }), /purchase contract/, text);
+  }
+  const kept = { lines: [appraisal] };
+  assert.deepEqual(withoutSellerCredit(kept), { args: kept, note: "" });
+  stubMessages(["My seller credit was $5,000 and is now $3,000."]);
+  assert.throws(() => withoutSellerCredit({ lines: [sellerLine] }), /Nothing was checked\. Say: "A seller credit comes from the purchase contract/);
+  stubMessages(["The seller agreed to a $5,000 credit, now $3,000."]);
+  assert.throws(() => withoutSellerCredit({ lender_credit_estimate: "5000", lender_credit_final: "3000" }),
+    /Nothing was checked\. Say: "A seller credit comes from the purchase contract/);
+  stubMessages(["My seller promised to pay my title insurance but it is on my bill, $1,400. The estimate said $0."]);
+  assert.throws(() => withoutSellerCredit({ lines: [{ name: "Seller payment", kind: "lender", estimate: "0", final: "1400" }] }),
+    (error) => error.message === `${SELLER_FEE} For a title or settlement fee, first ask who chose the company, unless they said.`);
+  stubMessages(["My seller promised to pay my appraisal but it is on my bill, $650. The estimate said $500."]);
+  assert.throws(() => withoutSellerCredit({ lines: [{ name: "Seller payment", kind: "lender", estimate: "500", final: "650" }] }),
+    (error) => error.message === SELLER_FEE);
+});
+
+test("the bill check sets a seller credit aside and still checks the appraisal", async () => {
+  const previousFetch = globalThis.fetch;
+  stubMessages(["The seller is paying $3,000 of my closing costs. My appraisal went from $500 to $650."]);
+  const appraisal = { name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" };
+  const posted = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    posted.push(JSON.parse(init.body));
+    return Response.json({ owed_minor: 15000, reasons: ["Checked."] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const result = await registered[0].execute({
+      lines: [{ name: "Seller credit", kind: "lender", estimate: "3000", final: "3000" }, appraisal],
+    });
+    assert.deepEqual(posted, [{ lines: [appraisal] }]);
+    assert.equal(result.reasons.at(-1), SELLER_NOTE);
+    posted.length = 0;
+    stubMessages(["The seller is paying $3,000 of my closing costs. The lender paid $300 of my appraisal. It was $500 and is now $800. My recording fee went from $100 to $180."]);
+    const both = await registered[0].execute({
+      lines: [
+        { name: "Seller credit", kind: "lender", estimate: "3000", final: "3000" },
+        { name: "Appraisal", kind: "no_shop", estimate: "500", final: "800" },
+        { name: "Recording fee", kind: "recording", estimate: "100", final: "180" },
+      ],
+    });
+    assert.deepEqual(posted, [{ lines: [{ name: "Recording fee", kind: "recording", estimate: "100", final: "180" }] }]);
+    assert.equal(both.reasons.at(-2), SELLER_NOTE);
+    assert.match(both.reasons.at(-1), LENDER_PAID_NOTE);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
 
 test("a line named as a total is refused, but a closing fee is not", () => {
