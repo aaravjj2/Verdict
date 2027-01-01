@@ -913,7 +913,7 @@ test("a change the buyer asked for leaves a possible refund conditional, unless 
     ["Would I have asked for a lower rate?", false],
     ["The loan was not changed at my request", false],
     ["The closing disclosure was emailed at my request", false],
-    ["I asked for a rate-lock", false],
+    ["I asked for a rate-sheet", false],
     ["The appraiser came at my request", false],
   ]) {
     stubMessages([text]);
