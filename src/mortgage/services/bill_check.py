@@ -32,7 +32,7 @@ TRANSACTIONS = {
 
 # kind -> (tolerance category, provider choice, short name, explanation)
 KINDS: dict[str, tuple[str, str, str, str]] = {
-    "lender": ("ZERO", "NOT_SHOPPABLE", "Lender's own charge", "application, origination, underwriting, points"),
+    "lender": ("ZERO", "NOT_SHOPPABLE", "Lender's own charge", "application, origination, underwriting, points, rate lock or extension"),
     "affiliate": ("ZERO", "NOT_SHOPPABLE", "Lender's affiliate or broker", "paid to a company the lender owns or is tied to, or to your mortgage broker"),
     "no_shop": ("ZERO", "NOT_SHOPPABLE", "Required, could not shop", "often the appraisal, credit report, upfront mortgage insurance or VA or USDA funding fee"),
     "transfer_tax": ("ZERO", "NOT_SHOPPABLE", "Transfer tax", "a tax on the sale or the loan changing hands"),
