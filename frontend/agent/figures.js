@@ -69,6 +69,12 @@ export function figuresIn(text) {
   return [...found];
 }
 
+/** Amounts a visitor typed without a dollar sign: "appraisal 550, origination 1,200". Not years, dates, rates or codes. */
+function bareAmounts(text) {
+  return [...String(text || "").matchAll(/(?<![\w$.,/-])(?!(?:19|20)\d\d(?!\d|,\d))(\d{1,3}(?:,\d{3})+|\d{3,6})(?![\w%/-]|[.,]\d|\s?(?:%|per ?cent\b))/g)]
+    .map(([, amount]) => cents(number(amount) * 100));
+}
+
 /** A figure as a person writes it. */
 export function figureText(figure) {
   const [kind, raw] = figure.split(":");
@@ -161,7 +167,7 @@ function withoutExamples(answer) {
  * :return: {found: [[figure, where]], asked: [figure], missing: [figure]}
  */
 export function checkFigures(answer, ledger, question = "") {
-  const typed = new Set(figuresIn(question));
+  const typed = new Set([...figuresIn(question), ...bareAmounts(question)]);
   const out = { found: [], asked: [], missing: [] };
   for (const figure of figuresIn(withoutExamples(answer))) {
     if (!/^(?:usd|pct):/.test(figure)) {
