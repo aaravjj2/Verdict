@@ -543,7 +543,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "What kind of fee it is. A title, settlement or other company taken from the lender's written list is listed, not lender or no_shop, unless the lender owns or is tied to it: then it is affiliate. If the kind is unclear, ask; do not guess. lender: Lender's own charge (application, origination, underwriting, points, rate lock or extension). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal, credit report, upfront mortgage insurance or VA or USDA funding fee). transfer_tax: Transfer tax (a tax on the sale or the loan changing hands). listed: Could shop, used the list (you used an independent company on the list, did not pick one or got no list). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance or an escrow deposit, not upfront mortgage insurance). property_tax: Property tax (tax on the property itself, outside escrow).",
+            "description": "What kind of fee it is. A title, settlement or other company taken from the lender's written list is listed, not lender or no_shop, unless the lender owns or is tied to it: then it is affiliate. If the kind is unclear, ask; do not guess. lender: Lender's own charge (application, origination, underwriting, points, rate lock or extension). affiliate: Lender's affiliate or broker (paid to a company the lender owns or is tied to, or to your mortgage broker). no_shop: Required, could not shop (often the appraisal, credit report, upfront mortgage insurance or VA or USDA funding fee). transfer_tax: Transfer tax (a state or local tax on the sale price or the loan amount, such as a mortgage registration tax). listed: Could shop, used the list (you used an independent company on the list, did not pick one or got no list). recording: Recording fee (what the county charges to record the deed or loan). own_choice: My own company (you chose a company that was not on the lender's list). optional: Not required by lender (such as owner's title insurance). prepaid: Prepaid or escrow (prepaid interest, homeowner's insurance or an escrow deposit, not upfront mortgage insurance). property_tax: Property tax (tax on the property itself, outside escrow).",
             "enum": [
               "lender",
               "affiliate",
@@ -563,7 +563,7 @@
               "application, origination, underwriting, points, rate lock or extension",
               "paid to a company the lender owns or is tied to, or to your mortgage broker",
               "often the appraisal, credit report, upfront mortgage insurance or VA or USDA funding fee",
-              "a tax on the sale or the loan changing hands",
+              "a state or local tax on the sale price or the loan amount, such as a mortgage registration tax",
               "you used an independent company on the list, did not pick one or got no list",
               "what the county charges to record the deed or loan",
               "you chose a company that was not on the lender's list",

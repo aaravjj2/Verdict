@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -1546,4 +1546,28 @@ test("a finding's sentence reaches the model in dollars, with the amount over th
     assert.equal(withDollars({ data: { findings: [{ summary: cents }] } }).data.findings[0].summary, dollars);
   }
   assert.match(withDollars(withOwed({ data: { blocking_reasons: [{ rule_id: "TRID_CURE", message: "Required tolerance cure 61500; recorded credit 0; shortfall 61500" }] } })).owed_to_buyer, /\$615\.00/);
+});
+
+test("a tax on the loan or the sale is a transfer tax, which may not rise", () => {
+  const line = (name, kind) => ({ lines: [{ name, kind, estimate: "0", final: "350" }] });
+  for (const name of ["Mortgage registration tax", "Transfer tax", "Intangible tax", "Mortgage tax", "Doc stamps", "Documentary stamp tax", "Recordation tax", "Deed transfer tax"]) {
+    for (const kind of ["prepaid", "property_tax", "recording", "optional"]) {
+      assert.throws(() => notUnlimitedTax(line(name, kind)), /kind transfer_tax/, name);
+    }
+    notUnlimitedTax(line(name, "transfer_tax"));
+  }
+  for (const [name, kind] of [["Property tax", "property_tax"], ["County taxes", "prepaid"], ["Tax service fee", "no_shop"], ["Recording fee", "recording"], ["Mortgage insurance", "no_shop"], ["Mortgage tax credit certificate fee", "optional"], ["Recording and transfer tax", "recording"], ["Transfer tax service", "no_shop"]]) notUnlimitedTax(line(name, kind));
+  notUnlimitedTax({});
+});
+
+test("a lender credit that grew may already repay the overcharge", () => {
+  const refund = { answer: "Possible refund of $300.00. More.", owed_minor: 30000, reasons: ["Underwriting rose."] };
+  const told = withCreditReason(refund, { lender_credit_estimate: "0", lender_credit_final: "300" });
+  assert.equal(told.answer, "Possible refund of $300.00, unless the added lender credit of $300.00 was given to repay it. More.");
+  assert.match(told.reasons.at(-1), /grew by \$300\.00.*above the legal limit/);
+  assert.match(withCreditReason(refund, { lender_credit_estimate: "-100", lender_credit_final: "-$250.00" }).answer, /less any part of the added lender credit of \$150\.00/);
+  for (const args of [{}, { lender_credit_final: "" }, { lender_credit_estimate: "300", lender_credit_final: "300" }, { lender_credit_estimate: "500", lender_credit_final: "200" },
+    { lender_credit_final: "300", cure_in_credit: "300" }]) assert.equal(withCreditReason(refund, args), refund);
+  const none = { answer: "No fee limit is exceeded.", owed_minor: 0, reasons: [] };
+  assert.equal(withCreditReason(none, { lender_credit_final: "300" }), none);
 });

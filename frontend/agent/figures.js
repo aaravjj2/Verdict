@@ -626,7 +626,7 @@ export function watchFigures(engine, pageOrigin, messages) {
       // The newest message alone: a later turn that says nothing about the seller must not repeat this.
       const newest = asked.at(-1)?.textContent || "";
       let promise = null;
-      if (sellerPromisedFee([newest]) && !/contract/i.test(answer)) {
+      if (sellerPromisedFee([newest]) && !/\bcontract\b/i.test(answer)) {
         promise = element("div", "figure-check");
         promise.setAttribute("role", "status");
         promise.append(element("p", "", SELLER_PROMISE));
