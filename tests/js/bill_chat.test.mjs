@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -823,6 +823,115 @@ test("a cited lender reason or revised estimate leaves a possible refund conditi
   }
 });
 
+const BUYER_NOTE = "A change you asked for, such as a lower rate or a different loan amount, can raise the limit for the fees it raised. It counts only if the lender sent you the revised figures in time, usually within 3 business days of learning what you wanted changed, on a revised Loan Estimate or, close to closing, on the Closing Disclosure. Other fees keep their old limit. Ask the lender which fees your change raised and for a copy of the revised figures.";
+
+test("a change the buyer asked for leaves a possible refund conditional, unless a lender reason is also named", () => {
+  const refund = {
+    answer: "Possible refund of $600.00.",
+    owed: "$600.00",
+    owed_minor: 60000,
+    reasons: ["Points went from $2,000.00 to $2,600.00, $600.00 above the no-increase limit."],
+  };
+  stubMessages(["points went from 2000 to 2600 because we lowered the rate", "We asked for the lower rate ourselves."]);
+  assert.deepEqual(withLenderReason(refund), {
+    ...refund,
+    answer: "Possible refund of $600.00, unless a change you asked for raised these fees and the lender sent revised figures in time.",
+    reasons: [...refund.reasons, BUYER_NOTE],
+  });
+  stubMessages(["The lender sent a revised Loan Estimate.", "We asked for the lower rate ourselves."]);
+  assert.deepEqual(withLenderReason(refund), {
+    ...refund,
+    answer: "Possible refund of $600.00 if the lender's change was not allowed or not sent on time.",
+    reasons: [...refund.reasons, LENDER_NOTE, BUYER_NOTE],
+  });
+  for (const [text, hit] of [
+    ["because we lowered the rate", true],
+    ["We asked for the lower rate ourselves.", true],
+    ["I asked for a bigger loan", true],
+    ["I requested a lower interest rate", true],
+    ["we decided to buy down the rate", true],
+    ["I switched to a 15-year loan", true],
+    ["we changed our down payment", true],
+    ["I increased the loan amount", true],
+    ["we wanted to close later so they moved the date at our request", true],
+    ["I asked for a lower fee", false],
+    ["I asked the lender why the rate changed", false],
+    ["we never asked for a lower rate", false],
+    ["I didn't change anything", false],
+    ["we did not ask for a different loan", false],
+    ["the lender changed the rate", false],
+    ["Can I ask for a lower rate?", false],
+    ["Should we switch to a 15-year loan?", false],
+    ["I changed my mind about the survey", false],
+    ["We asked for a refund", false],
+    ["We asked the lender for a lower rate", true],
+    ["My husband and I chose a lower rate", true],
+    ["we put more down", true],
+    ["Points rose since we bought down the rate", true],
+    ["I asked to change the loan amount", true],
+    ["We asked to delay the closing", true],
+    ["I noticed the fee increased at closing", false],
+    ["I see my points were raised at closing", false],
+    ["We decided to close on Tuesday", false],
+    ["I asked for a copy of the loan papers", false],
+    ["I wanted to ask about my loan", false],
+    ["I requested a refund at closing", false],
+    ["I asked for the loan papers", false],
+    ["We raised this with the loan officer", false],
+    ["I asked about the rate", false],
+    ["I asked for an explanation of why the rate went up", false],
+    ["Should I have asked for a lower rate?", false],
+    ["We changed our address before closing", false],
+    ["My rate increased", false],
+    ["I asked them for a copy showing the rate", false],
+    ["We have a 30-year loan", false],
+    ["I've asked for a lower rate", true],
+    ["We've changed our down payment", true],
+    ["I asked them to lower the rate", true],
+    ["We asked the lender to increase the loan amount", true],
+    ["We already asked for a lower rate", true],
+    ["I opted for a lower rate", true],
+    ["I decided to put less down", true],
+    ["We switched from a conventional loan to an FHA loan", true],
+    ["We asked to change the closing date", true],
+    ["I asked to reschedule the closing", true],
+    ["The rate was lowered at our request", true],
+    ["I asked for an accurate Loan Estimate", false],
+    ["I requested a separate itemized bill", false],
+    ["We switched to a separate title company", false],
+    ["I asked for a lower property tax rate", false],
+    ["I asked for a 1-year home warranty", false],
+    ["I asked for the reason my rate went up", false],
+    ["I asked for confirmation of the loan amount", false],
+    ["I asked the lender for help with my rate", false],
+    ["I changed lenders and kept my rate", false],
+    ["We changed nothing on the loan amount", false],
+    ["We put less than 20% down", false],
+    ["I borrowed more from my parents to close", false],
+    ["We asked to move the closing call to 3pm", false],
+    ["I don't think we changed the loan amount", false],
+    ["Would I have asked for a lower rate?", false],
+    ["The loan was not changed at my request", false],
+    ["The closing disclosure was emailed at my request", false],
+    ["I asked for a rate-sheet", false],
+    ["The appraiser came at my request", false],
+  ]) {
+    stubMessages([text]);
+    if (hit) {
+      assert.equal(withLenderReason(refund).answer,
+        "Possible refund of $600.00, unless a change you asked for raised these fees and the lender sent revised figures in time.", text);
+      assert.equal(withLenderReason(refund).reasons.at(-1), BUYER_NOTE, text);
+    } else {
+      assert.equal(withLenderReason(refund), refund, text);
+    }
+  }
+  const none = { answer: "No fee limit is exceeded by the figures entered.", owed_minor: 0, reasons: [] };
+  stubMessages(["We asked for the lower rate ourselves."]);
+  assert.equal(withLenderReason(none), none);
+  stubMessages([]);
+  assert.equal(withLenderReason(refund), refund);
+});
+
 test("the bill check keeps a possible refund conditional when the visitor cites a lender reason", async () => {
   const previousFetch = globalThis.fetch;
   const lines = [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "700" }];
@@ -1238,4 +1347,14 @@ test("a broker line follows the fee the visitor named", () => {
   notOwnBroker(line("Broker commission"));
   stubMessages(["My mortgage broker's fee went from $1,000 to $1,500, and my real estate broker commission went from $9,000 to $10,000."]);
   notOwnBroker(line("Broker commission"));
+});
+
+test("a paper nobody has sent names who has to send it, not the visitor", () => {
+  const task = { kind: "INSURANCE_BINDER", state: "INVITED", assignee_name: "Harborline Insurance", submission_count: 0 };
+  assert.deepEqual(withWaiting({ data: { tasks: [task] } }).waiting_for,
+    ["Harborline Insurance was asked for the insurance binder and has not sent it yet. It has to come from Harborline Insurance. This is a made-up sample case, so the person asking in this chat has nothing to send or do."]);
+  for (const tasks of [undefined, [], [{ ...task, submission_count: 1 }], [{ ...task, state: "CREATED" }], [{ ...task, state: "EXPIRED" }], [{ ...task, assignee_name: null }]]) {
+    const reply = { data: { tasks } };
+    assert.equal(withWaiting(reply), reply);
+  }
 });

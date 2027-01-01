@@ -128,3 +128,13 @@ test("the page loads the section, and no amount is written into it", async () =>
   assert.match(html, /<label for="try-check-text">/);
   assert.doesNotMatch(html + await file("try-check.js"), /\$\d/);
 });
+
+test("#try-check keeps its heading and starts with a closed details", async () => {
+  const html = await readFile(new URL("../../frontend/agent/index.html", import.meta.url), "utf8");
+  const section = html.match(/<section id="try-check"[\s\S]*?<\/section>/)?.[0] || "";
+  assert.match(section, /<h2 id="try-check-heading">See the check catch a mistake<\/h2>/);
+  assert.match(section, /<h2 id="try-check-heading">[\s\S]*<details>\s*<summary>Try a right and a wrong answer<\/summary>/);
+  assert.doesNotMatch(section, /<details[^>]*\sopen/);
+  const inside = section.match(/<details>[\s\S]*<\/details>/)?.[0] || "";
+  for (const id of ["text", "run", "status", "result"]) assert.ok(inside.includes(`id="try-check-${id}"`), id);
+});

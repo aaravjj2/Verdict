@@ -566,22 +566,37 @@ const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b(?:lender|bank|loan officer|
 // Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
 const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: been)?(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
 const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent in time, usually within 3 business days of the lender learning of it or locking the rate, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
+// 12 CFR 1026.19(e)(3)(iv)(C): a change the buyer asked for can reset the limit if a revised estimate was sent in time.
+// The buyer has to be the one acting, on the loan or the closing date: "I see the fee increased at closing" is not such a change.
+const LOAN_TERM = "(?<!\\b(?:why|how|about|cop(?:y|ies)|estimate|reason|help|nothing|lenders|debt|confirm\\w*|verif\\w*)\\b[^.?!]{0,25})(?:\\b(?<!(?:tax|insurance) )rate\\b(?![ -](?:sheet|quote|lock))"
+  + "|\\bloan (?:amount|size|term|type|program)\\b|\\b(?:bigger|larger|smaller|different|shorter|longer|FHA|VA|USDA|conventional|jumbo|fixed|adjustable) (?:loan|mortgage)\\b(?! estimate)"
+  + "|\\bdown ?payment\\b|\\b(?:10|15|20|25|30|40|fifteen|twenty|thirty)[- ]year\\b|\\bclosing date\\b)";
+const CHANGE = "(?:lower|raise|increase|reduce|change|switch|buy down)";
+const MOVE_CLOSING = "(?:close (?:later|earlier|sooner)|(?:delay|move|move up|postpone|reschedule|push|push back) (?:the |our |my )?closing\\b(?! (?:walk|call|meeting|appointment)))";
+const BUYER_CHANGE = new RegExp("(?<!(?:\\b(?:should|could|would|can|if|did|have|nor)|n['’]t think) )\\b(?:(?:I|we)(?:['’](?:ve|d))?|(?:my|our) (?:husband|wife|spouse|partner))(?: (?:have|had|just|then|also|later|both|actually|already|recently))* "
+  + `(?:(?:(?:asked(?: [^.?!,]{1,25})? for|requested|opted for|lowered|raised|increased|decreased|reduced|changed|adjusted|moved|switched(?: to| from)?|bought down|(?:decided|asked(?: [^.?!,]{1,25})?|wanted|chose) to ${CHANGE})\\b[^.?!,;]{0,25}?|(?:wanted|chose|took|picked) an? (?:lower|higher|different|shorter|longer) (?:interest )?)${LOAN_TERM}`
+  + `|borrowed more\\b(?! from)|(?:put|decided to put) (?:more|less) (?:money )?down\\b|(?:decided|asked(?: [^.?!,]{1,25})?|wanted|chose) to ${MOVE_CLOSING})`
+  + "|(?<!(?:\\bnot|\\bnever|n['’]t)\\b[^.?!]{0,40})\\b(?:changed|lowered|raised|increased|reduced|moved|delayed|postponed)\\b[^.?!]{0,30}\\bat (?:my|our) request\\b", "i");
+const BUYER_CHANGE_NOTE = "A change you asked for, such as a lower rate or a different loan amount, can raise the limit for the fees it raised. It counts only if the lender sent you the revised figures in time, usually within 3 business days of learning what you wanted changed, on a revised Loan Estimate or, close to closing, on the Closing Disclosure. Other fees keep their old limit. Ask the lender which fees your change raised and for a copy of the revised figures.";
 
 /**
- * When the visitor cites a lender reason or a revised Loan Estimate, a possible refund is only that if the change
- * was not allowed or not sent on time. The check cannot judge the reason, so the answer says so. Does nothing with
- * no document, like its neighbours.
+ * When the visitor cites a lender reason, a revised Loan Estimate, or a change they asked for, a possible refund
+ * is only that if the change was not allowed or not sent on time. The check cannot judge the reason, so the answer
+ * says so. Does nothing with no document, like its neighbours.
  */
 export function withLenderReason(result) {
   if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
   const said = visitorMessages();
   if (!said.length) return result;
   const named = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => LENDER_REASON.test(sentence.replace(DENIED_REASON, ""))));
-  if (!named) return result;
+  const asked = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => BUYER_CHANGE.test(sentence)));
+  if (!named && !asked) return result;
   const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
-  const answer = `Possible refund of ${money(result.owed_minor)} if the lender's change was not allowed or not sent on time.`
-    + (rest ? ` ${rest}` : "");
-  return { ...result, answer, reasons: [...result.reasons, LENDER_REASON_NOTE] };
+  const lead = named
+    ? `Possible refund of ${money(result.owed_minor)} if the lender's change was not allowed or not sent on time.`
+    : `Possible refund of ${money(result.owed_minor)}, unless a change you asked for raised these fees and the lender sent revised figures in time.`;
+  return { ...result, answer: lead + (rest ? ` ${rest}` : ""),
+    reasons: [...result.reasons, ...(named ? [LENDER_REASON_NOTE] : []), ...(asked ? [BUYER_CHANGE_NOTE] : [])] };
 }
 
 const SIGNING = /\b(?:sign(?:ed|ing)?|clos(?:e|es|ed|ing) (?:today|tomorrow|tonight|on|this|next|in|soon|already|yesterday|last)|already closed)\b/i;
@@ -609,6 +624,14 @@ export function withOwed(reply) {
   const shortfall = data?.amounts?.trid_cure_shortfall_minor ?? Number(/shortfall (\d+)/.exec(cure?.message || "")?.[1]);
   if (!(shortfall > 0)) return reply;
   return { ...reply, owed_to_buyer: `The lender still owes the buyer ${money(shortfall)}. Any recorded credit is already taken off.`, data };
+}
+
+/** Who still has to send a paper, in words: a model once told the visitor "nothing has been sent by you yet". */
+export function withWaiting(reply) {
+  const waiting = (Array.isArray(reply?.data?.tasks) ? reply.data.tasks : [])
+    .filter((task) => task?.state === "INVITED" && task.submission_count === 0 && task.assignee_name)
+    .map((task) => `${task.assignee_name} was asked for the ${String(task.kind).toLowerCase().replaceAll("_", " ")} and has not sent it yet. It has to come from ${task.assignee_name}. This is a made-up sample case, so the person asking in this chat has nothing to send or do.`);
+  return waiting.length ? { ...reply, waiting_for: waiting } : reply;
 }
 
 export class SiteActions {
@@ -694,7 +717,7 @@ export class SiteActions {
         execute: async (args) => {
           if (cap.method !== "POST") {
             notSampleCase();
-            return withDollars(withOwed(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)));
+            return withDollars(withWaiting(withOwed(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`))));
           }
           const other = otherLoan();
           if (other === "own") throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_loans" }).answer}`);

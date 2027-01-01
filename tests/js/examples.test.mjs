@@ -2,6 +2,7 @@
 // Run: node --test tests/js/examples.test.mjs
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { offerExamples } from "../../frontend/agent/examples.js";
@@ -47,14 +48,30 @@ test("a sample question never replaces other typed text", () => {
   }
 });
 
-test("more questions remain usable after the first two examples", () => {
+test("more questions remain usable after the first three examples", () => {
   const { input, buttons, send } = page({ needsKey: () => true });
-  offerExamples({ top: { manifest: { networks: [{ sample_queries: [...QUESTIONS, "What's missing?"] }] } } }, () => true);
-  const more = buttons.children[2];
+  offerExamples({ top: { manifest: { networks: [{ sample_queries: [...QUESTIONS, "What's missing?", "Who decides?"] }] } } }, () => true);
+  assert.equal(buttons.children.length, 4);
+  assert.equal(buttons.children[0].textContent, QUESTIONS[0]);
+  assert.equal(buttons.children[1].textContent, QUESTIONS[1]);
+  assert.equal(buttons.children[2].textContent, "What's missing?");
+  const more = buttons.children[3];
   assert.equal(more.children[0].textContent, "More questions");
   more.children[1].click();
-  assert.equal(input.value, "What's missing?");
+  assert.equal(input.value, "Who decides?");
   assert.equal(send.clicked, 0);
+});
+
+test("the first example is a question about the visitor's own bill, and three are shown", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../../frontend/agent/agent-manifest.json", import.meta.url), "utf8"));
+  const queries = manifest.networks[0].sample_queries;
+  assert.match(queries[0], /^My Loan Estimate .* my final bill /);
+  assert.doesNotMatch(queries[0], /SYN-DEMO-/);
+  const { buttons } = page({ needsKey: () => true });
+  offerExamples({ top: { manifest: { networks: [{ sample_queries: queries }] } } }, () => true);
+  assert.equal(buttons.children.filter((child) => child.type === "button").length, 3);
+  assert.equal(buttons.children[0].textContent, queries[0]);
+  assert.equal(buttons.children[3].children[0].textContent, "More questions");
 });
 
 test("an empty box or another sample still takes the sample; a ready chat still sends it", () => {
