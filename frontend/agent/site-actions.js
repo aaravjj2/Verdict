@@ -659,6 +659,38 @@ export function withCreditReason(result, args) {
     reasons: [...result.reasons, `The lender credit grew by ${money(grew)}. Look beside Lender Credits in Section J, on page 2 of the Closing Disclosure, for words that say the credit is for costs above the legal limit. That part already repays an overcharge. If nothing says so, ask the lender what the credit is for.`] };
 }
 
+// 12 CFR 1026.19(e)(3)(iv)(D): when the rate was not locked when the Loan Estimate was given, points, lender credits
+// and other charges that depend on the rate may change once it is locked, if revised figures were sent in time.
+const NOT_LOCKED = "(?:\\b(?:never|not)|n['’]t)(?: (?:yet|been|even|actually))*";
+const RATE_UNLOCKED = new RegExp(`\\brate\\b[^.?!,;]{0,12}${NOT_LOCKED} locked\\b`
+  + `|\\b(?:I|we|they|lender)\\b[^.?!,;]{0,12}${NOT_LOCKED} lock(?:ed)?(?: in)?(?: yet)?(?: (?:the|my|our|a) (?:interest |mortgage )?rate\\b| until\\b| when\\b|[.,;!]|$)`
+  + "|\\brate (?:was|is) (?:still )?(?:floating|unlocked)\\b|\\bfloat(?:ed|ing) (?:(?:the|my|our) )?(?:interest )?rate\\b|\\bunlocked (?:interest )?rate\\b"
+  + "|\\blocked(?: in)?(?: (?:the|my|our) (?:interest |mortgage )?rate)?(?: in)? (?:[^.?!,;\\s]+ ){0,3}after\\b[^.?!]{0,25}\\bestimate\\b", "i");
+const UNLOCKED_NOTE = "If your rate was not locked when you got the Loan Estimate, points and lender credits may change when it is locked. The lender must send the revised figures within 3 business days of the lock. Ask for the lock date and the revised figures. Fees that do not depend on the rate keep their old limit.";
+
+/**
+ * When the visitor says the rate was not locked, a rise in points or a short lender credit may be the lock itself.
+ * The check cannot see the lock date, so the answer says so. If a neighbour already changed the lead, that lead stays.
+ * Does nothing with no document, like its neighbours.
+ */
+export function withUnlockedReason(result, args) {
+  if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
+  const said = visitorMessages();
+  if (!said.length) return result;
+  const unlocked = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => RATE_UNLOCKED.test(sentence)));
+  if (!unlocked) return result;
+  const pointsRose = (Array.isArray(args?.lines) ? args.lines : []).some((line) => /\bpoints?\b/i.test(line?.name || "") && visitorRise(line) > 0);
+  if (!pointsRose && !(result.lender_credit_shortfall_minor > 0)) return result;
+  const reasons = result.reasons.includes(UNLOCKED_NOTE) ? result.reasons : [...result.reasons, UNLOCKED_NOTE];
+  const first = (result.answer.match(/^.*?[.?!](?:\s+|$)/) || [result.answer])[0].trim();
+  if (first !== `Possible refund of ${money(result.owed_minor)}.`) {
+    return reasons === result.reasons ? result : { ...result, reasons };
+  }
+  const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
+  const lead = `Possible refund of ${money(result.owed_minor)}, unless the points or lender credit changed because your rate was locked after the Loan Estimate and the lender sent revised figures in time.`;
+  return { ...result, answer: lead + (rest ? ` ${rest}` : ""), reasons };
+}
+
 const SIGNING = /\b(?:sign(?:ed|ing)?|clos(?:e|es|ed|ing) (?:today|tomorrow|tonight|on|this|next|in|soon|already|yesterday|last)|already closed)\b/i;
 const SIGNING_NOTE = "Signing first does not stop a refund. The lender can still put an overcharge right within 60 days after closing, and after that you can still ask in writing. It is simplest to ask before closing.";
 
@@ -823,7 +855,7 @@ export class SiteActions {
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          const done = withDollars(withSellerPromiseReason(withSigningReason(withLenderReason(withCreditReason(noted, checked)))));
+          const done = withDollars(withSellerPromiseReason(withSigningReason(withUnlockedReason(withLenderReason(withCreditReason(noted, checked)), checked))));
           const kept = Array.isArray(sent?.lines) ? sent.lines : [];
           const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
             .filter((line) => !kept.includes(line))
