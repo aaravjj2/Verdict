@@ -1412,6 +1412,8 @@ test("a seller's promise to pay a named fee is a contract matter, including when
     "The seller had to pay the transfer tax",
     "The seller agreed to pay my title insurance, why is it on my side?",
     "The seller agreed in writing to cover the survey",
+    "The seller's supposed to pay the title fee.",
+    "The seller agreed in the purchase contract to pay the title fee.",
     "The seller has to pay the transfer tax",
     "The seller said they'll pay the title insurance",
     "My builder said he would pay all closing costs if I used his lender",
@@ -1428,6 +1430,7 @@ test("a seller's promise to pay a named fee is a contract matter, including when
     "The seller was late to the survey",
     "The seller told me I would pay the transfer tax",
     "The seller refused, so I had to pay the survey",
+    "The seller's agent agreed to pay the home warranty.",
     "The seller wouldn't pay, so we agreed to pay the transfer tax",
     "the seller's agent was supposed to call me about the survey",
     "Is the seller supposed to pay the transfer tax?",
@@ -1466,7 +1469,7 @@ test("a seller's promise to pay a named fee is a contract matter, including when
 
 test("an expired Loan Estimate leaves a possible refund conditional", () => {
   const refund = { answer: "Possible refund of $200.00.", owed_minor: 20000, reasons: ["Processing fee rose."] };
-  for (const text of ["My Loan Estimate expired and now the processing fee is $700 instead of $500.", "They said the estimate had expired."]) {
+  for (const text of ["My Loan Estimate expired and now the processing fee is $700 instead of $500.", "They said the estimate had expired.", "After an expired LE, my origination fee rose."]) {
     stubMessages([text]);
     assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
   }

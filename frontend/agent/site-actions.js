@@ -299,8 +299,8 @@ const NAMED_FEE = new RegExp("\\b(?:title|settlement|escrow|transfer tax|recordi
 const CREDIT_NAME = /\b(?:credits?(?!\s+reports?\b)|concessions?|contributions?)\b/i;
 const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
 // The words between must not bring in a refusal or someone else: "the seller refused, so I agreed to pay the survey".
-const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?:(?!\\b(?:I|we|my|our|buyers?|so|but|not|never|refus\\w+)\\b|n['’]t\\b)[^.?!\\n]){0,40}?"
-  + "\\b(?:(?:agree[sd]?|promis(?:e|es|ed|ing))(?: in (?:the |our |my )?\\w+)? to|(?:was|were|is|are) (?:(?:supposed|meant|going) )?to|(?:has|have|had) to"
+const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?!['’]s? (?:\\w+ )?(?:agent|realtor|broker|attorney|lawyer))(?:(?!\\b(?:I|we|my|our|buyers?|so|but|not|never|refus\\w+)\\b|n['’]t\\b)[^.?!\\n]){0,40}?"
+  + "\\b(?:(?:agree[sd]?|promis(?:e|es|ed|ing))(?: in (?:the |our |my )?(?:\\w+ )?\\w+)? to|(?:was|were|is|are|(?<=['’])s) (?:(?:supposed|meant|going) )?to|(?:has|have|had) to"
   + "|(?:said|says|told (?:me|us)|agreed|promised)(?: that)? (?:he|she|they|it)(?: (?:would|will)|['’](?:d|ll))) (?:pay|cover)\\b", "i");
 const ASKED_PROMISE = /^\s*(?:is|are|was|were|do|does|did|can|could|should|would|will)\b/i;
 
@@ -595,7 +595,7 @@ export function withRoomLeftReason(result) {
     `The fees that may rise 10% together (${fees}) total ${money(total)}, ${money(limit - total)} below the ${money(limit)} limit.`] };
 }
 
-const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:loan )?estimate)";
+const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:(?:loan )?estimate|LE\\b))";
 const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
 // Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
 const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: been)?(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
