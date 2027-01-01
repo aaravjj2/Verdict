@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -931,7 +931,8 @@ test("only the visitor's own HELOC or reverse mortgage stops the fee check", () 
   }
   for (const said of ["I'm paying my HELOC off with this loan.", "This refinances my HELOC.", "I'm refinancing out of a HELOC into a fixed-rate loan.",
     "I'm refinancing my mortgage and my HELOC into one loan.", "Is this a HELOC? No, it's a home equity loan.", "My HELOC is being paid off.", "I'm not getting a HELOC, I'm getting a home equity loan.", "I don't have a HELOC, it's a home equity loan.", "It's a home equity loan, not a HELOC.",
-    "The payoff of my HELOC is $20,000.", "My appraisal went from $500 to $650.", "My home equity loan origination fee went up."]) {
+    "The payoff of my HELOC is $20,000.", "My appraisal went from $500 to $650.", "My home equity loan origination fee went up.",
+    "I'm not getting a new HELOC.", "I'm not taking out a new HELOC.", "I'm never getting a HELOC."]) {
     stubMessages([said]);
     assert.notEqual(otherLoan(), "own", said);
   }
@@ -945,14 +946,20 @@ test("a deal is read from ordinary wording, and can be taken back", () => {
     "I'll live in my rental property for 10 days a year.", "I live in Texas and I'm buying a rental property in Florida.",
     "It's a rental property, it isn't my primary home.", "I'm buying a rental property and I'll live there 10 days a year.",
     "I'm buying a rental property, not a cash purchase.", "It's a commercial mortgage, not a rental.", "It's a mobile home and I lease the lot: a leased lot.",
-    "It is not my primary residence, it is an investment property.", "I am renting the house out.", "We are buying a business-purpose loan building: a commercial building."]) {
+    "It is not my primary residence, it is an investment property.", "I am renting the house out.", "We are buying a business-purpose loan building: a commercial building.",
+    "I'm selling my rental property and buying another rental property.", "I live in a rental, and I'm buying a rental property.",
+    "It's not a cash purchase — actually I'm paying all cash.",
+    "I'm buying a 3-unit building.", "I'm buying a four family house.", "I'm purchasing a triplex.", "I'm buying a fourplex and I'll live in one of the units.",
+    "I'm buying a 6-unit rental property and I'll live in one unit.", "I'm buying a rental property, not a DSCR loan."]) {
     stubMessages([said]);
     assert.equal(otherDeal(), true, said);
   }
   for (const said of ["I live in a rental home now and I'm buying my first house.", "It's a rental property but I'll live in one of the units.",
     "I paid the home inspection in cash.", "This isn't a business loan.", "This isn't going to be a cash purchase.",
     "It's a rental property, but I plan to live there. Closing is in 10 days.", "I'm not paying all cash for the house.", "I'm not renting it out.",
-    "My mobile home is not in a park.", "I sold my investment property to buy this."]) {
+    "My mobile home is not in a park.", "I sold my investment property to buy this.",
+    "I'm not getting a business loan.", "I'm not getting a DSCR loan.", "I'm not taking out a commercial loan.", "I'm not refinancing a rental property.",
+    "A house for my family of four.", "I'm not buying a triplex.", "I'm buying a duplex, not a fourplex.", "I live in a triplex and I'm buying a house.", "I'm buying a condo in a 3-unit building.", "I'm buying a duplex.", "I'm refinancing a 3-unit building."]) {
     stubMessages([said]);
     assert.equal(otherDeal(), false, said);
   }
@@ -976,7 +983,8 @@ test("a sample case is not read for a visitor's own bill", () => {
   stubMessages(["My origination fee went from $1,500 to $2,100.", "Actually I will live there."]);
   assert.throws(() => notSampleCase(), /made up.*website_check_closing_bill/);
   for (const said of [["In my case, origination went from $1,000 to $1,500."], ["For example, my title fee jumped from $800 to $1,200."],
-    ["Show me a sample case.", "Check mine: origination went from $1,000 to $1,500."]]) {
+    ["Show me a sample case.", "Check mine: origination went from $1,000 to $1,500."],
+    ["My lender quoted $1,200, worst case $1,500."], ["In the case of my loan, the origination fee is $1,200."]]) {
     stubMessages(said);
     assert.throws(() => notSampleCase(), /made up/, said.at(-1));
   }
@@ -993,6 +1001,35 @@ test("a case reply says in words what the lender still owes", () => {
   for (const reply of [status(0), { data: { amounts: { trid_cure_shortfall_minor: 0 } } }, { data: { blocking_reasons: [] } }, {}, null]) {
     assert.equal(withOwed(reply), reply);
   }
+});
+
+test("someone about to sign is told that signing first does not stop a refund", () => {
+  const result = { owed_minor: 40000, answer: "Possible refund of $400.00.", reasons: ["Over the limit."] };
+  for (const said of [["I close tomorrow and my underwriting fee jumped from $700 to $1,100. Should I sign?"], ["My fee went from $700 to $1,100.", "What if I already signed?"]]) {
+    stubMessages(said);
+    assert.match(withSigningReason(result).reasons.at(-1), /does not stop a refund.*60 days after closing/);
+    assert.equal(withSigningReason({ ...result, owed_minor: 0 }).reasons.length, 1);
+  }
+  stubMessages(["My closing costs: underwriting went from $700 to $1,100."]);
+  assert.equal(withSigningReason(result), result);
+});
+
+test("a closing date is worked out only for someone who asked about one", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const dated = registered.find((d) => d.name === "check_closing_date");
+  stubMessages(["What is still missing on SYN-DEMO-0002, and what does the insurance company have to send?"]);
+  await assert.rejects(() => dated.execute({ sent: "Thursday" }), /did not ask about a closing date/);
+  stubMessages(["My Closing Disclosure came on Monday.", "And Friday?"]);
+  assert.match((await dated.execute({ arrived: "Monday" })).answer, /Thursday at the earliest/);
+  stubMessages([]);
+  assert.match((await dated.execute({ arrived: "Monday" })).answer, /Thursday at the earliest/);
 });
 
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
