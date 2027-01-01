@@ -133,7 +133,8 @@ export function withoutGuessedDate(args) {
 // A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
 const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|found (?:them|it|the|a|my|our|this))\b/i;
 const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
-const TITLE_FEE = /title|settlement|escrow/i;
+// Money put into an escrow account is not an escrow company's fee.
+const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushion|payment|balance))/i;
 
 /**
  * Refuse a check in which the model guessed who chose a company, so that it asks. A message with no amount in it is

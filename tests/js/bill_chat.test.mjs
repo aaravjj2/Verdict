@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
-import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
+import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
   type: "object",
@@ -588,4 +588,19 @@ test("the bill check keeps a possible refund conditional when the visitor cites 
   } finally {
     globalThis.fetch = previousFetch;
   }
+});
+
+test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
+  const args = (name) => ({ lines: [{ name, kind: "prepaid", estimate: "2000", final: "3600" }] });
+  stubMessages(["My escrow deposit went from $2,000 to $3,600. Is that legal?"]);
+  askWhoChose(args("Escrow deposit"));
+  askWhoChose(args("Initial escrow payment"));
+  stubMessages(["My escrow fee went from $2,000 to $3,600."]);
+  assert.throws(() => askWhoChose(args("Escrow fee")), /who chose the company/);
+});
+
+test("an amount the visitor typed without a dollar sign is theirs, not made up", () => {
+  const asked = (answer, question) => checkFigures(answer, new Map(), question);
+  assert.deepEqual(asked("The appraisal stayed at $550 and origination was $1,200.", "appraisal 550 to 550, origination 1,200 to 1,450").missing, []);
+  assert.deepEqual(asked("You are owed $2,027, $650 or $123.", "I close in 2027, rate 6.650%, form 12/123").missing.length, 3);
 });
