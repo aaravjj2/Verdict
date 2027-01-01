@@ -5,6 +5,7 @@
 // dollar amount and rate in what Verdict's server returned and says under the answer where it is from.
 
 import { describeRule, formatUsd } from "./guided.js";
+import { sellerPromisedFee, SELLER_PROMISE } from "./site-actions.js";
 
 const NAMES = Object.freeze({
   trid_cure_minor: "credit owed to the borrower",
@@ -600,7 +601,8 @@ export function watchFigures(engine, pageOrigin, messages) {
   new MutationObserver((changes) => {
     for (const bubble of changes.flatMap((change) => [...change.addedNodes])) {
       if (!answered || !bubble.isConnected || !bubble.matches?.(".ns-msg.bot:not(.ns-turn-status):not(.ns-consent)")) continue;
-      const question = [...messages.querySelectorAll(".ns-msg.user")].map((node) => node.textContent).join("\n");
+      const asked = [...messages.querySelectorAll(".ns-msg.user")];
+      const question = asked.map((node) => node.textContent).join("\n");
       const answer = [textOf(bubble), ...strings(answered.presentation)].join("\n");
       answered = null;
       // A sentence speaks of the cases it names, else of those the answer names, else of the case read last.
@@ -617,8 +619,20 @@ export function watchFigures(engine, pageOrigin, messages) {
         placed.after(sort);
         placed = sort;
       }
-      if (line) placed.after(line);
-      if (fees || line) messages.scrollTop = messages.scrollHeight;
+      if (line) {
+        placed.after(line);
+        placed = line;
+      }
+      // The newest message alone: a later turn that says nothing about the seller must not repeat this.
+      const newest = asked.at(-1)?.textContent || "";
+      let promise = null;
+      if (sellerPromisedFee([newest]) && !/\bcontract\b/i.test(answer)) {
+        promise = element("div", "figure-check");
+        promise.setAttribute("role", "status");
+        promise.append(element("p", "", SELLER_PROMISE));
+        placed.after(promise);
+      }
+      if (fees || line || promise) messages.scrollTop = messages.scrollHeight;
     }
   }).observe(messages, { childList: true });
 }

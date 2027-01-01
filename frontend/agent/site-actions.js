@@ -297,7 +297,7 @@ const SELLER_PAID_FEE = /\bsellers?\b[^.?!\n]{0,60}\b(?:pay(?:s|ing)?|paid|cover
 const NAMED_FEE = new RegExp("\\b(?:title|settlement|escrow|transfer tax|recording|survey|inspection|appraisal|warranty|commission|origination|underwriting|processing|(?:discount )?points|credit report|flood|notary|attorney|courier|deed|pest|termite|hoa|polic(?:y|ies))\\b"
   + "|\\b(?!(?:my|the|all|some|any|these|those|your|their|closing|of|other|lender)\\b)\\w+\\s+(?:fees?|tax(?:es)?)\\b", "i");
 const CREDIT_NAME = /\b(?:credits?(?!\s+reports?\b)|concessions?|contributions?)\b/i;
-const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
+export const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
 // The words between must not bring in a refusal or someone else: "the seller refused, so I agreed to pay the survey".
 const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?!['’]s? (?:\\w+ )?(?:agent|realtor|broker|attorney|lawyer))(?:(?!\\b(?:I|we|my|our|buyers?|so|but|not|never|refus\\w+)\\b|n['’]t\\b)[^.?!\\n]){0,40}?"
   + "\\b(?:(?:agree[sd]?|promis(?:e|es|ed|ing))(?: in (?:the |our |my )?(?:\\w+ )?\\w+)? to|(?:was|were|is|are|(?<=['’])s) (?:(?:supposed|meant|going) )?to|(?:has|have|had) to"
@@ -305,8 +305,8 @@ const SELLER_PROMISED = new RegExp("\\b(?:sellers?|builders?)\\b(?!['’]s? (?:\
 const ASKED_PROMISE = /^\s*(?:is|are|was|were|do|does|did|can|could|should|would|will)\b/i;
 
 /** Whether the visitor says the seller was to pay or cover a named fee. A credit, a refusal, a question, or the seller's agent doing something else is not that. */
-export function sellerPromisedFee() {
-  return visitorMessages().some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) =>
+export function sellerPromisedFee(said = visitorMessages()) {
+  return said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) =>
     SELLER_PROMISED.test(sentence) && (NAMED_FEE.test(sentence) || /\bclosing costs?\b/i.test(sentence)) && !ASKED_PROMISE.test(sentence)));
 }
 
@@ -427,6 +427,16 @@ export function notPrepaid(args) {
   const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => LOAN_INSURANCE.test(line?.name || "")
     && !/escrow|month/i.test(line.name) && ["prepaid", "optional", "own_choice"].includes(line.kind));
   if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is a required service the buyer could not shop for. Call the tool again at once with kind no_shop for it.`);
+}
+
+// Comment 37(g)(1)-1 and -3: a government charge based on the price or the loan amount is a transfer tax, which may not rise.
+const LOAN_TAX = /\b(?:transfer|mortgage|deed|registration|recordation|recording|intangibles?|stamp|documentary)(?: (?:registration|recording|recordation|stamp|privilege))? tax(?:es)?\b|\b(?:doc(?:umentary)?|revenue|tax) stamps?\b/i;
+
+/** A model once said that a mortgage registration tax has no limit. */
+export function notUnlimitedTax(args) {
+  const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => LOAN_TAX.test(line?.name || "")
+    && !/\b(?:services?|certificate|credit|and)\b|[&\/]/i.test(line.name) && line.kind !== "transfer_tax");
+  if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is a tax on the sale or the loan. It may not rise at all. Call the tool again at once with kind transfer_tax for it.`);
 }
 
 const RECORDING_FEE = /\b(?:recording|recordation)\b/i;
@@ -633,6 +643,22 @@ export function withLenderReason(result) {
     reasons: [...result.reasons, ...(named ? [LENDER_REASON_NOTE] : []), ...(asked ? [BUYER_CHANGE_NOTE] : [])] };
 }
 
+/**
+ * A lender credit that grew may be the lender's repair of the very overcharge found. A model once insisted that $300 was
+ * still owed beside a new $300 credit. The check cannot tell, so the answer says what to look for.
+ */
+export function withCreditReason(result, args) {
+  if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons) || holdsCredit(args?.cure_in_credit)) return result;
+  const amount = (value) => Math.abs(toMinor(String(value ?? "").replace(/^[−-]/, "") || "0"));
+  const grew = amount(args?.lender_credit_final) - amount(args?.lender_credit_estimate);
+  if (!(grew > 0)) return result;
+  const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
+  return { ...result, answer: `Possible refund of ${money(result.owed_minor)}, ${grew < result.owed_minor
+    ? `less any part of the added lender credit of ${money(grew)} that was given to repay it.`
+    : `unless the added lender credit of ${money(grew)} was given to repay it.`}${rest ? ` ${rest}` : ""}`,
+    reasons: [...result.reasons, `The lender credit grew by ${money(grew)}. Look beside Lender Credits in Section J, on page 2 of the Closing Disclosure, for words that say the credit is for costs above the legal limit. That part already repays an overcharge. If nothing says so, ask the lender what the credit is for.`] };
+}
+
 const SIGNING = /\b(?:sign(?:ed|ing)?|clos(?:e|es|ed|ing) (?:today|tomorrow|tonight|on|this|next|in|soon|already|yesterday|last)|already closed)\b/i;
 const SIGNING_NOTE = "Signing first does not stop a refund. The lender can still put an overcharge right within 60 days after closing, and after that you can still ask in writing. It is simplest to ask before closing.";
 
@@ -787,6 +813,7 @@ export class SiteActions {
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
+          notUnlimitedTax(withoutSeller);
           notRecording(withoutSeller);
           notOwnBroker(withoutSeller);
           notOptional(withoutSeller);
@@ -796,7 +823,7 @@ export class SiteActions {
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          const done = withDollars(withSellerPromiseReason(withSigningReason(withLenderReason(noted))));
+          const done = withDollars(withSellerPromiseReason(withSigningReason(withLenderReason(withCreditReason(noted, checked)))));
           const kept = Array.isArray(sent?.lines) ? sent.lines : [];
           const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
             .filter((line) => !kept.includes(line))
