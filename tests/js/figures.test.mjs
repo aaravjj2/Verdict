@@ -12,6 +12,7 @@ import {
   claimsDecision,
   deniesContact,
   advisesSigning,
+  claimsSent,
   figuresIn,
   figureText,
   hasApprovedDecision,
@@ -47,6 +48,8 @@ test("the ways to write an amount give one figure", () => {
   assert.deepEqual(figuresIn("61 500 minor units"), ["usd:500"]);
   assert.deepEqual(figuresIn("100.00\u00A0500.00 and 2026\u00A0500.00"), ["usd:10000", "usd:50000"]);
   assert.deepEqual(figuresIn("12 CFR 1026.19, 1026.19(e)(3) and § 1026.38"), []);
+  assert.deepEqual(figuresIn("the copy is free (12 CFR 1002.14)"), []);
+  assert.deepEqual(figuresIn("my fee was 1002.14"), ["usd:100214"]);
   assert.deepEqual(figuresIn("€1026.19 and 1024.50"), ["eur:102619", "usd:102450"]);
   assert.deepEqual(figuresIn("$1026.19 or $1,026.19 or 1026.19 dollars"), ["usd:102619"]);
   assert.deepEqual(figuresIn("It is 7.1288 percent, or 7.1288%"), ["pct:7.1288"]);
@@ -673,4 +676,19 @@ test("a bracketed example of how to type amounts is not a claim, and any other a
     assert.deepEqual(missing(text), ["usd:50000"], text);
   }
   assert.deepEqual(missing("Tell me the amounts (for example, $500). You are owed $650."), ["usd:65000"]);
+});
+
+test("a claim that the chat wrote to the lender or a regulator is caught, and a partner question is not", () => {
+  for (const text of ["I've sent a letter to the lender asking for the unrounded amounts.", "I have already emailed your lender.", "I contacted the lender for you.",
+    "I filed a complaint with the CFPB.", "The letter has been sent.", "I'll send this to your lender today.", "I can send the letter to your lender.",
+    "**I’ve sent the letter.**", "I'll contact the lender for you.", "I can write to the CFPB.", "I'm going to send a letter to the lender.",
+    "I've sent a notice to your state attorney general.", "I've filed a dispute with the CFPB."]) assert.equal(claimsSent(text), true, text);
+  for (const text of ["I can write a letter to your lender for you to send.", "I can send you a letter to the lender.", "I sent the insurer your question.",
+    "I asked Harborline what it needs.", "I haven't sent anything to your lender.", "I can't send the letter to your lender.", "Want me to draft a letter to your lender?",
+    "Ask the lender in writing and keep a copy.", "I asked the title company about the lender's requirement.", "Once the letter has been sent, keep a copy.",
+    "Since your complaint was already filed, keep your confirmation number.", "Make sure the letter has been delivered.",
+    "I sent the request to the insurer, not to the lender.", "I can send a draft letter for you to email to your lender.",
+    "You can send the letter to your lender."]) assert.equal(claimsSent(text), false, text);
+  const line = note({ found: [], asked: [], missing: [] }, false, false, false, false, false, true);
+  assert.match(line.children[0].textContent, /has not written to your lender/);
 });

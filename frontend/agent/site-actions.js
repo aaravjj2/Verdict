@@ -171,22 +171,50 @@ export function notPrepaid(args) {
   if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is a required service the buyer could not shop for. Call the tool again at once with kind no_shop for it.`);
 }
 
+/** Dollar text from the visitor, as a number; blank or junk is NaN. */
+function visitorAmount(value) {
+  return Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
+}
+
+/** How far a visitor's final is above the estimate, in cents. */
+function visitorRise(line) {
+  return Math.round((visitorAmount(line?.final) - visitorAmount(line?.estimate)) * 100);
+}
+
 /**
  * Add why a fee without a limit is within the rules, and by how much it rose: a model once put one down to the 10% group,
  * and a rise it worked out itself is marked as not to be relied on.
  */
 export function withNoLimitReason(result, args) {
   if (!Array.isArray(result?.reasons)) return result;
-  const amount = (value) => Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
   const why = (Array.isArray(args?.lines) ? args.lines : []).flatMap((line) => {
-    const rise = Math.round((amount(line?.final) - amount(line?.estimate)) * 100);
+    const rise = visitorRise(line);
     const name = line?.name || "This fee";
     if (line?.kind === "own_choice") {
       return `${name}${rise > 0 ? ` rose ${money(rise)}. It` : ""} has no limit, because the visitor found this company themselves. It is not in the 10% group.`;
     }
     // One left off the estimate, and mortgage insurance paid ahead, are questions for the lender, not costs without a limit.
-    if (!["prepaid", "property_tax", "optional"].includes(line?.kind) || !(rise > 0 && amount(line.estimate) > 0) || LOAN_INSURANCE.test(name)) return [];
+    if (!["prepaid", "property_tax", "optional"].includes(line?.kind) || !(rise > 0 && visitorAmount(line.estimate) > 0) || LOAN_INSURANCE.test(name)) return [];
     return `${name} rose ${money(rise)}. This kind of cost has no fixed limit. The visitor can ask the lender why it rose.`;
+  });
+  return why.length ? { ...result, reasons: [...result.reasons, ...why] } : result;
+}
+
+/**
+ * Name the rise on a recording fee or a listed company, and why it is in the 10% group: a model once called a recording
+ * fee one the buyer could shop for, and a rise it worked out itself is marked as not to be relied on.
+ */
+export function withTenPercentReason(result, args) {
+  if (!Array.isArray(result?.reasons)) return result;
+  const why = (Array.isArray(args?.lines) ? args.lines : []).flatMap((line) => {
+    if (line?.kind !== "recording" && line?.kind !== "listed") return [];
+    const rise = visitorRise(line);
+    if (!(rise > 0 && visitorAmount(line.estimate) > 0)) return [];
+    const name = line?.name || "This fee";
+    const group = line.kind === "recording"
+      ? " Recording fees are in the 10% group by rule; the buyer does not shop for them."
+      : " It is in the 10% group because the buyer used an independent company from the lender's list.";
+    return `${name} rose ${money(rise)}.${group}`;
   });
   return why.length ? { ...result, reasons: [...result.reasons, ...why] } : result;
 }
@@ -299,7 +327,7 @@ export class SiteActions {
           askWhichFees(args);
           askWhoChose(args);
           notPrepaid(args);
-          return withDollars(withRoomLeftReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args)));
+          return withDollars(withRoomLeftReason(withTenPercentReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args), args)));
         },
       });
     }
