@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -939,6 +939,54 @@ test("only the visitor's own HELOC or reverse mortgage stops the fee check", () 
   assert.equal(otherLoan(), "");
 });
 
+test("a deal is read from ordinary wording, and can be taken back", () => {
+  for (const said of ["We bought our $300,000 home with cash.", "I'm paying all cash.", "I paid cash for my house.", "I paid all cash for the condo.",
+    "It's a rental property. I'll live there for less than 14 days a year.", "It's a rental property. I won't live there more than 14 days a year.",
+    "I'll live in my rental property for 10 days a year.", "I live in Texas and I'm buying a rental property in Florida.",
+    "It's a rental property, it isn't my primary home.", "I'm buying a rental property and I'll live there 10 days a year.",
+    "I'm buying a rental property, not a cash purchase.", "It's a commercial mortgage, not a rental.", "It's a mobile home and I lease the lot: a leased lot.",
+    "It is not my primary residence, it is an investment property.", "I am renting the house out.", "We are buying a business-purpose loan building: a commercial building."]) {
+    stubMessages([said]);
+    assert.equal(otherDeal(), true, said);
+  }
+  for (const said of ["I live in a rental home now and I'm buying my first house.", "It's a rental property but I'll live in one of the units.",
+    "I paid the home inspection in cash.", "This isn't a business loan.", "I'm not paying all cash for the house.", "I'm not renting it out.",
+    "My mobile home is not in a park.", "I sold my investment property to buy this."]) {
+    stubMessages([said]);
+    assert.equal(otherDeal(), false, said);
+  }
+  stubMessages(["I'm a cash buyer.", "Sorry, I'm getting a mortgage. The appraisal went from $500 to $650."]);
+  assert.equal(otherDeal(), false);
+  stubMessages(["I'm buying a mobile home.", "There's no land, it's on a rented lot."]);
+  assert.equal(otherDeal(), true);
+  for (const said of ["Actually we're going to live there.", "Yes, more than 14 days.", "I'll stay there 20 days a year."]) {
+    stubMessages(["It's a rental property.", said]);
+    assert.equal(otherDeal(), false, said);
+  }
+  for (const said of ["I had no cash left for closing.", "It's a conventional loan, the appraisal went from $500 to $700.", "I won't live there."]) {
+    stubMessages(["It's a rental property.", said]);
+    assert.equal(otherDeal(), true, said);
+  }
+});
+
+test("a sample case is not read for a visitor's own bill", () => {
+  stubMessages(["My origination fee went from $1,500 to $2,100.", "Actually I will live there."]);
+  assert.throws(() => notSampleCase(), /made up.*website_check_closing_bill/);
+  for (const said of [["Why is SYN-DEMO-0001 on hold?"], ["Which cases are held?"], ["My fee went from $500 to $650.", "Now show me a sample case."], ["What is on hold?"]]) {
+    stubMessages(said);
+    notSampleCase();
+  }
+});
+
+test("a case reply says in words what the lender still owes", () => {
+  const status = (shortfall) => ({ data: { cure_credit_minor: 0, blocking_reasons: [{ rule_id: "TRID_CURE", message: `Required tolerance cure 61500; recorded credit 0; shortfall ${shortfall}` }] } });
+  assert.match(withOwed(status(61500)).owed_to_buyer, /still owes the buyer \$615\.00/);
+  assert.match(withOwed({ data: { amounts: { trid_cure_minor: 61500, trid_cure_shortfall_minor: 11500 } } }).owed_to_buyer, /\$115\.00/);
+  for (const reply of [status(0), { data: { amounts: { trid_cure_shortfall_minor: 0 } } }, { data: { blocking_reasons: [] } }, {}, null]) {
+    assert.equal(withOwed(reply), reply);
+  }
+});
+
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
   const args = (name) => ({ lines: [{ name, kind: "prepaid", estimate: "2000", final: "3600" }] });
   stubMessages(["My escrow deposit went from $2,000 to $3,600. Is that legal?"]);
@@ -1036,6 +1084,96 @@ test("a HELOC or reverse mortgage is outside the fee-limit check", async () => {
     assert.match((await ruled.execute({ topic: "fee_limits" })).answer, /may rise 10% together/);
     stubMessages(["I am paying off my HELOC with this loan. Which fees can go up?"]);
     assert.match((await ruled.execute({ topic: "fee_limits" })).answer, /may rise 10% together/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+const OTHER_DEALS = explainClosingRule({ topic: "other_deals" }).answer;
+
+test("a cash purchase, rental, business loan or mobile home without land is outside the fee-limit check", async () => {
+  for (const said of [
+    "I am buying a rental property as an investment and the origination fee went from $1,500 to $2,100.",
+    "The loan is for a mobile home in a park, no land. The origination fee went from $800 to $1,100.",
+    "I am buying the house in cash. The title company fee I had to use went from $900 to $1,200.",
+    "I am paying for the home with cash.",
+    "This is a cash purchase.",
+    "I am a cash buyer.",
+    "This is a business loan.",
+    "This is a commercial mortgage.",
+    "The loan is on a commercial property.",
+    "This is an investment property.",
+    "This is a DSCR loan.",
+    "I will rent it out.",
+    "The loan is for a manufactured home without land.",
+    "The loan is for a trailer home on a rented lot.",
+    "The loan is for a mobile home on a leased lot.",
+  ]) {
+    stubMessages([said]);
+    assert.equal(otherDeal(), true, said);
+  }
+  for (const said of [
+    "Cash to close went from $12,000 to $13,000.",
+    "This is a cash-out refinance.",
+    "I paid the appraisal in cash.",
+    "I don't have cash.",
+    "The lender has 3 business days.",
+    "This is not a rental.",
+    "I'm selling my rental property.",
+    "I'm moving out of my rental.",
+    "The loan is for a mobile home with land.",
+    "The loan is for a mobile home.",
+    "My origination fee went from $500 to $900.",
+  ]) {
+    stubMessages([said]);
+    assert.equal(otherDeal(), false, said);
+  }
+  stubMessages(["I am buying a rental property as an investment.", "I will live there."]);
+  assert.equal(otherDeal(), false, "live-in correction in a second message");
+  stubMessages(["I am buying a rental property as an investment.", "We'll live in it."]);
+  assert.equal(otherDeal(), false);
+  stubMessages(["I am buying a rental property as an investment.", "This is my primary home."]);
+  assert.equal(otherDeal(), false);
+  stubMessages(["I am buying the house in cash.", "I will live there."]);
+  assert.equal(otherDeal(), true, "living in it does not change a cash purchase");
+  stubMessages(["This is a business loan.", "I will live there."]);
+  assert.equal(otherDeal(), true, "living in it does not change a business loan");
+  stubMessages(["The loan is for a mobile home in a park, no land.", "I will live there."]);
+  assert.equal(otherDeal(), true, "living in it does not change a mobile home without land");
+
+  const previousFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    fetches += 1;
+    return Response.json({ owed_minor: 0, reasons: [] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const bill = registered.find((d) => d.name === "check_closing_bill");
+    const ruled = registered.find((d) => d.name === "explain_closing_rule");
+    const args = { lines: [{ name: "Origination fee", kind: "lender", estimate: "1500", final: "2100" }] };
+    stubMessages(["I am buying a rental property as an investment and the origination fee went from $1,500 to $2,100."]);
+    await assert.rejects(() => bill.execute(args), (error) => error.message === `Nothing was checked. Say: ${OTHER_DEALS}`);
+    assert.equal(fetches, 0);
+    stubMessages(["The loan is for a mobile home in a park, no land. The origination fee went from $800 to $1,100."]);
+    await assert.rejects(() => bill.execute({ lines: [{ name: "Origination fee", kind: "lender", estimate: "800", final: "1100" }] }),
+      (error) => error.message === `Nothing was checked. Say: ${OTHER_DEALS}`);
+    assert.equal(fetches, 0);
+    stubMessages(["I am buying the house in cash. The title company fee I had to use went from $900 to $1,200."]);
+    await assert.rejects(() => bill.execute({ lines: [{ name: "Title company fee", kind: "no_shop", estimate: "900", final: "1200" }] }),
+      (error) => error.message === `Nothing was checked. Say: ${OTHER_DEALS}` && !/who chose the company/.test(error.message));
+    assert.equal(fetches, 0);
+    stubMessages(["Which fees can go up on a cash purchase?"]);
+    assert.equal((await ruled.execute({ topic: "fee_limits" })).answer, OTHER_DEALS);
+    stubMessages(["I am buying a rental property as an investment.", "I will live there. Which fees can go up?"]);
+    assert.match((await ruled.execute({ topic: "fee_limits" })).answer, /may rise 10% together/);
+    stubMessages(["My origination fee went from $500 to $900."]);
+    await bill.execute({ lines: [{ name: "Origination fee", kind: "lender", estimate: "500", final: "900" }] });
+    assert.equal(fetches, 1);
   } finally {
     globalThis.fetch = previousFetch;
   }
