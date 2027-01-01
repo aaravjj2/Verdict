@@ -455,6 +455,12 @@ test("a fee the lender paid part of goes to the check page, and other fees are s
     "The lender paid nothing. The appraisal was $500 and is now $800.", "The lender paid $0 of my appraisal. It was $500 and is now $800.",
     "The lender paid no part of my appraisal. It was $500, now $800.", "The lender says the appraisal of $500 is now $650."]) passes([text]);
   passes([]);
+  for (const [text, name] of [["My appraisal went from $500 to $700. The lender paid $200 of the fee.", "Appraisal"],
+    ["My appraisal went from $500 to $700, and the lender paid 200 toward it.", "Appraisal"], ["My PMI went from $500 to $700, and the lender paid $200 of the PMI.", "PMI"],
+    ["The lender paid for the appraisal. It was $500 and is now $800.", "Appraisal"]]) refused([text], line(name));
+  const two = { lines: [line("Appraisal").lines[0], line("Credit report").lines[0]] };
+  refused(["My appraisal went from $500 to $700, and the lender paid $200 of the appraisal. My credit report went from $30 to $80, and the lender paid $50 of the credit report."], two);
+  refused(["The lender paid $200 of my appraisal, $500 before and $700 now.", "The lender paid $50 of my credit report, $30 before and $80 now."], two);
   // The other fee in the same message is checked, and the result says why one is missing.
   const both = { lines: [line("Appraisal").lines[0], { name: "Recording fee", kind: "recording", estimate: "100", final: "180" }] };
   for (const text of ["The lender paid $300 of my appraisal, which was $500 and is now $800. My recording fee went from $100 to $180.",
@@ -463,6 +469,9 @@ test("a fee the lender paid part of goes to the check page, and other fees are s
     const { args, note } = withoutLenderPaid(both);
     assert.deepEqual(args.lines.map((item) => item.name), ["Recording fee"], text);
     assert.match(note, /lender paid part of the appraisal, so it was not checked/);
+    const credited = withoutLenderPaid({ ...both, lender_credit_estimate: "2000", lender_credit_final: "1700" });
+    assert.deepEqual(Object.keys(credited.args), ["lines"], "the credit alone would look $300 short");
+    assert.match(credited.note, /lender credit was not checked either/);
   }
 });
 
