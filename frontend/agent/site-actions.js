@@ -134,7 +134,7 @@ export function withoutGuessedDate(args) {
 const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|found (?:them|it|the|a|my|our|this))\b/i;
 const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
 // Money put into an escrow account is not an escrow company's fee.
-const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushion|payment|balance))/i;
+const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushion|payment|balance|impound|shortage|waiver|tax|insurance))/i;
 
 /**
  * Refuse a check in which the model guessed who chose a company, so that it asks. A message with no amount in it is
@@ -337,7 +337,7 @@ export function withRoomLeftReason(result) {
 const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked)";
 const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
 // Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
-const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?|been))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
+const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: been)?(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
 const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent in time, usually within 3 business days of the lender learning of it or locking the rate, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
 
 /**

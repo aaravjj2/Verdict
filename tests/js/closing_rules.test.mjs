@@ -62,7 +62,7 @@ const KEY_FACTS = {
     /Saturdays count/,
     /Sundays and federal holidays do not/,
     /same lender/,
-    /new money beyond the old balance, any unpaid interest/,
+    /new money above the total of the old balance, any unpaid interest/,
     /second home or a rental/,
     /12 CFR 1026\.23/,
     /gives the last day/,
@@ -83,7 +83,7 @@ test("each topic returns its key facts", () => {
   assert.equal(explainClosingRule({ topic: "after_closing" }).answer,
     "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.");
   assert.equal(explainClosingRule({ topic: "cancel_after_signing" }).answer,
-    "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money beyond the old balance, any unpaid interest on it and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice gives the last day and says how to cancel. Do it in writing, and ask a lawyer if the deadline is close.");
+    "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money above the total of the old balance, any unpaid interest on it and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice gives the last day and says how to cancel. Do it in writing, and ask a lawyer if the deadline is close.");
   assert.equal(explainClosingRule({ topic: "photo_or_file" }).answer,
     "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.");
   for (const topic of TOPICS) {

@@ -71,7 +71,7 @@ export function figuresIn(text) {
 
 /** Amounts a visitor typed without a dollar sign: "appraisal 550, origination 1,200". Not years, dates, rates or codes. */
 function bareAmounts(text) {
-  return [...String(text || "").matchAll(/(?<![\w$.,/-])(?!20[23]\d(?!\d|,\d))(\d{1,3}(?:,\d{3})+|\d{3,6})(?![\w%/-]|[.,]\d|\s?(?:%|per ?cent\b))/g)]
+  return [...String(text || "").matchAll(/(?<![\w$.,/-])(?!(?:19|20)\d\d(?!\d|,\d))(\d{1,3}(?:,\d{3})+|\d{3,6})(?![\w%/-]|[.,]\d|\s?(?:%|per ?cent\b))/g)]
     .map(([, amount]) => cents(number(amount) * 100));
 }
 

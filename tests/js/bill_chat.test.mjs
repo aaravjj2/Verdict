@@ -523,7 +523,7 @@ test("a cited lender reason or revised estimate leaves a possible refund conditi
     "The bill is $700 without a new Loan Estimate. The estimate said $500.",
     "They didn't send a revised Loan Estimate. The appraisal was $500 and is now $700.",
     "They haven't sent a revised Loan Estimate.", "There wasn't a revised Loan Estimate.", "They never issued a revised Loan Estimate.",
-    "I've never seen a revised Loan Estimate.", "I didn't lock my rate.", "There was no rate lock.",
+    "I've never seen a revised Loan Estimate.", "I didn't lock my rate.", "I have not been given a revised Loan Estimate.", "There was no rate lock.",
     "My lender said nothing, so I'm asking because the appraisal went from $500 to $700."]) {
     stubMessages([text]);
     assert.equal(withLenderReason(refund), refund, text);
@@ -595,6 +595,7 @@ test("an escrow deposit is not an escrow company, so nobody is asked who chose i
   stubMessages(["My escrow deposit went from $2,000 to $3,600. Is that legal?"]);
   askWhoChose(args("Escrow deposit"));
   askWhoChose(args("Initial escrow payment"));
+  askWhoChose(args("Escrow impound"));
   stubMessages(["My escrow fee went from $2,000 to $3,600."]);
   assert.throws(() => askWhoChose(args("Escrow fee")), /who chose the company/);
 });
