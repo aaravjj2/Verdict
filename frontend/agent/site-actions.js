@@ -611,6 +611,14 @@ export function withOwed(reply) {
   return { ...reply, owed_to_buyer: `The lender still owes the buyer ${money(shortfall)}. Any recorded credit is already taken off.`, data };
 }
 
+/** Who still has to send a paper, in words: a model once told the visitor "nothing has been sent by you yet". */
+export function withWaiting(reply) {
+  const waiting = (Array.isArray(reply?.data?.tasks) ? reply.data.tasks : [])
+    .filter((task) => task?.state === "INVITED" && task.submission_count === 0 && task.assignee_name)
+    .map((task) => `${task.assignee_name} was asked for the ${String(task.kind).toLowerCase().replaceAll("_", " ")} and has not sent it yet. It has to come from ${task.assignee_name}, not from the person asking in this chat.`);
+  return waiting.length ? { ...reply, waiting_for: waiting } : reply;
+}
+
 export class SiteActions {
   /**
    * Fetch one public JSON resource from this origin.
@@ -694,7 +702,7 @@ export class SiteActions {
         execute: async (args) => {
           if (cap.method !== "POST") {
             notSampleCase();
-            return withDollars(withOwed(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`)));
+            return withDollars(withWaiting(withOwed(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`))));
           }
           const other = otherLoan();
           if (other === "own") throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_loans" }).answer}`);

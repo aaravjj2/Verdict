@@ -509,7 +509,8 @@ function start() {
       ...out.caveats]);
       list("sources", out.sources.map((s) => el("a", { href: s.url, textContent: s.title, rel: "noopener", target: "_blank" })));
       $("result").hidden = false;
-      $("answer").focus();
+      $("result").scrollIntoView({ block: "start" });
+      $("answer").focus({ preventScroll: true });
     } catch (error) {
       if (sent !== revision) return;
       $("status").textContent = error.name === "Error" ? error.message : "The server did not answer. Try again.";

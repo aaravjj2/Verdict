@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -1238,4 +1238,14 @@ test("a broker line follows the fee the visitor named", () => {
   notOwnBroker(line("Broker commission"));
   stubMessages(["My mortgage broker's fee went from $1,000 to $1,500, and my real estate broker commission went from $9,000 to $10,000."]);
   notOwnBroker(line("Broker commission"));
+});
+
+test("a paper nobody has sent names who has to send it, not the visitor", () => {
+  const task = { kind: "INSURANCE_BINDER", state: "INVITED", assignee_name: "Harborline Insurance", submission_count: 0 };
+  assert.deepEqual(withWaiting({ data: { tasks: [task] } }).waiting_for,
+    ["Harborline Insurance was asked for the insurance binder and has not sent it yet. It has to come from Harborline Insurance, not from the person asking in this chat."]);
+  for (const tasks of [undefined, [], [{ ...task, submission_count: 1 }], [{ ...task, state: "CREATED" }], [{ ...task, state: "EXPIRED" }], [{ ...task, assignee_name: null }]]) {
+    const reply = { data: { tasks } };
+    assert.equal(withWaiting(reply), reply);
+  }
 });

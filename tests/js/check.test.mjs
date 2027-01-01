@@ -12,12 +12,12 @@ const node = (tag) => ({
   adopt(nodes) { for (const n of nodes) { n.detach(); n.parent = this; this.children.push(n); } },
   detach() { if (this.parent) this.parent.children = this.parent.children.filter((n) => n !== this); },
   insertBefore(n, next) { n.detach(); n.parent = this; this.children.splice(this.children.indexOf(next), 0, n); },
-  scrollIntoView() { this.scrolled = true; },
+  scrollIntoView(options) { this.scrolled = true; this.scrollOptions = options; },
   remove() { this.detach(); this.isConnected = false; },
   closest(tag) { return this.tag === tag ? this : this.parent?.closest(tag) ?? null; },
   addEventListener(event, handler) { this[event] = handler; },
   dispatchEvent(event) { this[event?.type]?.(); },
-  focus() { document.activeElement = this; },
+  focus(options) { document.activeElement = this; this.focusOptions = options; },
   querySelectorAll(selector) {
     return this.children.flatMap((child) => {
       const hit = selector === child.tag || selector === `.${child.className}`
@@ -197,7 +197,10 @@ test("the example waits for fee kinds, uses the bill form and protects edits", a
     lender_credit_estimate: "", lender_credit_final: "", cure_in_credit: "", already_refunded: "", closing_date: EXAMPLE.closingDate,
   });
   assert.equal(ui.result.hidden, false);
+  assert.equal(ui.result.scrolled, true);
+  assert.deepEqual(ui.result.scrollOptions, { block: "start" });
   assert.equal(document.activeElement, ui.answer);
+  assert.equal(ui.answer.focusOptions?.preventScroll, true);
   assert.equal(ui.letter.value, out.letter);
   assert.match(ui.deadline.textContent, /by February 16, 2027,/);
   assert.equal(ui.remind.hidden, false);
@@ -605,6 +608,7 @@ test("a lender credit alone can be checked with no fee rows", async (t) => {
   assert.equal(sent[0].lender_credit_estimate, "2000");
   assert.equal(sent[0].lender_credit_final, "1500");
   assert.equal(ui.result.hidden, false);
+  assert.equal(ui.result.scrolled, true);
   assert.equal(ui.answer.textContent, "Possible refund of $500.00.");
   assert.equal(ui.letter.value, letter);
   assert.equal(ui["letter-box"].hidden, false);

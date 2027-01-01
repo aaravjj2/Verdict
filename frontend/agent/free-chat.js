@@ -65,7 +65,7 @@ export function offerFreeChat(needsKey, reload = () => location.reload()) {
     }
     const welcome = document.querySelector("#ns-msgs > .ns-msg.bot:first-child");
     if (welcome?.textContent.endsWith(badge.title)) {
-      welcome.textContent = "I can explain a held closing and what the lender owes. The people and loans are made up, and only people can change the file.";
+      welcome.textContent = "Tell me which fee went up, with the estimated and final amounts. I may ask who chose the company, because the federal limit can depend on it. I can also explain why a made-up sample closing is on hold.";
     }
     badge.classList.remove("error");
     badge.textContent = "Choose how to chat";

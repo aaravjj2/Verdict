@@ -68,12 +68,12 @@ export function offerExamples(engine, needsKey) {
     return button;
   });
   const list = document.querySelector("#example-buttons");
-  list.append(...buttons.slice(0, 2));
-  if (buttons.length > 2) {
+  list.append(...buttons.slice(0, 3));
+  if (buttons.length > 3) {
     const more = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = "More questions";
-    more.append(summary, ...buttons.slice(2));
+    more.append(summary, ...buttons.slice(3));
     list.append(more);
   }
   // Once something is asked, the note is out of date.

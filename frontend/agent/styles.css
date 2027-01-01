@@ -133,6 +133,7 @@ h1 {
 .overview { border-block: 1px solid var(--hair-2); }
 .overview summary { padding: 12px 0; cursor: pointer; color: var(--brass-2); }
 .overview[open] { padding-bottom: 16px; }
+#try-check details > summary { padding: 12px 0; cursor: pointer; color: var(--brass-2); }
 
 .facts {
   display: grid;
