@@ -329,7 +329,7 @@ const DENIED_ALL = [
   `\\b${SELF}${NOT_YET}\\s+(?:sen[dt]|request(?:ed)?|ma[dk]e)\\s+(?:anything|(?:an?y?\\s+)(?:requests?|questions?|messages?|contact))\\b(?!\\s+(?:to|of|from)\\s+you\\b)`,
   `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?\\s+(?:sent|requested|asked|contacted|made)\\s+(?:nothing|no\\s+(?:one|requests?|contact|${THIRD}))\\b`,
   `\\b${SELF}(?:['’]ve|\\s+have|\\s+has)?\\s+only\\s+read\\b.*\\bnothing\\s+${WAS}\\s+(?:\\w+,?\\s+(?:or\\s+)?){0,3}(?:requested|sent|asked)\\b(?!\\s+(?:to|of|from)\\s+you\\b)`,
-  `\\bnothing\\s+${WAS}\\s+(?:requested|sent|asked)\\s+(?:by\\s+${SELF}|(?:to|from|of)\\s+(?:any(?:one|body)|(?:an?y?\\s+|the\\s+)?${THIRD}))\\b`,
+  `\\bnothing\\s+${WAS}\\s+(?:requested|sent|asked)\\s+(?:by\\s+${SELF}|(?:to|from|of)\\s+(?:any(?:one|body)|them|(?:an?y?\\s+|the\\s+)?${THIRD}))\\b`,
   `\\bno\\s+requests?\\s+${WAS}\\s+(?:sent|made)\\s*(?:[.!,;]|$|to\\s+(?:an?y?\\s+|the\\s+)?${THIRD})`,
   `\\b(?:nobody|no\\s+(?:one|${THIRD})|none\\s+of\\s+the\\s+${THIRD})\\s+${WAS}\\s+${DONE_TO}\\b`,
 ].map((source) => new RegExp(source, "i"));
