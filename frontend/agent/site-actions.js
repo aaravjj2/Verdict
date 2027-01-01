@@ -53,7 +53,14 @@ const DATE_CHECK_ACTION = Object.freeze({
     additionalProperties: false,
   },
   timeoutMs: 20000,
-  execute: async (args) => closingDate(asVisitorSaid(args)),
+  execute: async (args) => {
+    // A model once worked out made-up dates for a question about a sample case.
+    const said = visitorMessages().join("\n"); // empty when another site calls this with no chat
+    if (said && !/\bclos(?:e|es|ed|ing)\b|disclosure|\bCD\b|\bsign|\bwait|\bcorrected\b/i.test(said)) {
+      throw new Error("No date was worked out: the visitor did not ask about a closing date. Answer the question they asked.");
+    }
+    return closingDate(asVisitorSaid(args));
+  },
 });
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
@@ -421,9 +428,9 @@ const DEAL_KINDS = Object.freeze({
   mobile: /\b(?:no land|without (?:the |any )?land|(?:in|home|trailer) (?:a )?park|(?:rented|leased) (?:lot|land))\b/i,
 });
 // Buying a rental building with three or more homes is business credit, lived in or not: comment 3(a)-5.
-const BIG_BUILDING = /\b(?:triplex|fourplex|quadplex|(?:three|four|five|[345])[- ](?:unit|family))\b/i;
+const BIG_BUILDING = /\b(?:triplex|fourplex|quadplex|(?:three|four|five|six|seven|eight|nine|ten|[3-9]|[1-9]\d)[- ](?:unit|family))\b/i;
 const MOBILE_HOME = /\b(?:mobile|manufactured|trailer) home\b/i;
-const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|our|for|in|really|be|being|going|to|buying|paying|get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|out|refinanc\w*|want(?:ing)?)){0,4}\s*$/i;
+const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|our|for|in|really|be|being|going|to|buying|purchasing|paying|get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|out|refinanc\w*|want(?:ing)?)){0,4}\s*$/i;
 // A rental they sell or live in now is not the home this loan is for.
 const ASIDE_BEFORE = /\b(?:sell(?:ing)?|sold|moving out of|(?<!\bwill |['’]ll )(?:live|living) in)(?:\s+(?:my|our|the|an?))?\s*$/i;
 const LIVE_IN = /\b(?:(?:I|we)(?:['’]ll| will)|(?:going|plan|planning|want) to)(?: also)? (?:live|move|stay|occupy)\b|\b(?:I|we) (?:also )?live (?:there|here|in it)\b|\b(?:my|our) (?:primary|main) (?:home|house|residence)\b|\b(?:more|longer) than (?:14|fourteen) days\b/i;
@@ -442,15 +449,19 @@ function dealAfter(known, message, index, messages) {
   let kind = known;
   for (const [key, pattern] of Object.entries(DEAL_KINDS)) {
     if (key === "mobile" && !messages.slice(0, index + 1).some((text) => MOBILE_HOME.test(text))) continue;
+    let named = false;
+    let denied = false;
     for (const found of message.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
       const before = message.slice(0, found.index);
-      if (DENIED_BEFORE.test(before)) kind = kind === key ? "" : kind;
-      else if (!ASIDE_BEFORE.test(before)) kind = key;
+      if (DENIED_BEFORE.test(before)) denied = true;
+      else if (!ASIDE_BEFORE.test(before)) named = true;
     }
+    if (named) kind = key;
+    else if (denied && kind === key) kind = "";
   }
   const building = message.match(BIG_BUILDING);
   if (building && /\b(?:buy|bought|purchas)/i.test(message) && !/\brefinanc/i.test(message)
-    && !ASIDE_BEFORE.test(message.slice(0, building.index)) && !/\b(?:condo|unit|apartment) in an? $/i.test(message.slice(0, building.index))) return "business";
+    && !ASIDE_BEFORE.test(message.slice(0, building.index)) && !DENIED_BEFORE.test(message.slice(0, building.index)) && !/\b(?:condo|unit|apartment) in an? $/i.test(message.slice(0, building.index))) return "business";
   if (kind === "rental" && livesIn(message)) return "";
   // A rental or mobile home can have a mortgage; a cash purchase cannot.
   const loan = message.match(/\b(?:have|got|getting|taking) a (?:home loan|mortgage|loan)\b/i);

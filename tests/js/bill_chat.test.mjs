@@ -949,7 +949,8 @@ test("a deal is read from ordinary wording, and can be taken back", () => {
     "It is not my primary residence, it is an investment property.", "I am renting the house out.", "We are buying a business-purpose loan building: a commercial building.",
     "I'm selling my rental property and buying another rental property.", "I live in a rental, and I'm buying a rental property.",
     "It's not a cash purchase — actually I'm paying all cash.",
-    "I'm buying a 3-unit building.", "I'm buying a four family house.", "I'm purchasing a triplex.", "I'm buying a fourplex and I'll live in one of the units."]) {
+    "I'm buying a 3-unit building.", "I'm buying a four family house.", "I'm purchasing a triplex.", "I'm buying a fourplex and I'll live in one of the units.",
+    "I'm buying a 6-unit rental property and I'll live in one unit.", "I'm buying a rental property, not a DSCR loan."]) {
     stubMessages([said]);
     assert.equal(otherDeal(), true, said);
   }
@@ -958,7 +959,7 @@ test("a deal is read from ordinary wording, and can be taken back", () => {
     "It's a rental property, but I plan to live there. Closing is in 10 days.", "I'm not paying all cash for the house.", "I'm not renting it out.",
     "My mobile home is not in a park.", "I sold my investment property to buy this.",
     "I'm not getting a business loan.", "I'm not getting a DSCR loan.", "I'm not taking out a commercial loan.", "I'm not refinancing a rental property.",
-    "A house for my family of four.", "I live in a triplex and I'm buying a house.", "I'm buying a condo in a 3-unit building.", "I'm buying a duplex.", "I'm refinancing a 3-unit building."]) {
+    "A house for my family of four.", "I'm not buying a triplex.", "I'm buying a duplex, not a fourplex.", "I live in a triplex and I'm buying a house.", "I'm buying a condo in a 3-unit building.", "I'm buying a duplex.", "I'm refinancing a 3-unit building."]) {
     stubMessages([said]);
     assert.equal(otherDeal(), false, said);
   }
@@ -1011,6 +1012,24 @@ test("someone about to sign is told that signing first does not stop a refund", 
   }
   stubMessages(["My closing costs: underwriting went from $700 to $1,100."]);
   assert.equal(withSigningReason(result), result);
+});
+
+test("a closing date is worked out only for someone who asked about one", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const dated = registered.find((d) => d.name === "check_closing_date");
+  stubMessages(["What is still missing on SYN-DEMO-0002, and what does the insurance company have to send?"]);
+  await assert.rejects(() => dated.execute({ sent: "Thursday" }), /did not ask about a closing date/);
+  stubMessages(["My Closing Disclosure came on Monday.", "And Friday?"]);
+  assert.match((await dated.execute({ arrived: "Monday" })).answer, /Thursday at the earliest/);
+  stubMessages([]);
+  assert.match((await dated.execute({ arrived: "Monday" })).answer, /Thursday at the earliest/);
 });
 
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
