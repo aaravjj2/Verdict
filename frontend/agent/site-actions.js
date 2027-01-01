@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -72,7 +72,8 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
           + "after_closing: whether it is too late after closing. "
           + "cancel_after_signing: whether they can cancel after signing. "
-          + "photo_or_file: whether this chat can read a photo or file.",
+          + "photo_or_file: whether this chat can read a photo or file. "
+          + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead.",
       },
     },
     required: ["topic"],
@@ -314,6 +315,19 @@ export function askWhichFees(args) {
 
 const LOAN_INSURANCE = /\bmortgage insurance\b|\b(?:uf)?mip\b|\bpmi\b|\b(?:funding|guarantee) fee\b/i;
 
+const LOAN_SERVICE = /\b(?:appraisal|credit report|flood (?:cert\w*|determination|monitoring)|courier|underwriting|origination|processing|tax service|verification|rate[ -]lock|lock extension|discount points?)\b/i;
+
+/** A model once filed a courier fee as optional, which has no limit, and missed a $300 refund. */
+export function notOptional(args) {
+  const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "optional" && LOAN_SERVICE.test(line.name || "")
+    && !/\b(?:hoa|association|seller)\b/i.test(line.name));
+  // The visitor may say that this fee was their choice, in a sentence that names it.
+  const chosen = (sentence) => /\boptional\b|(?:\bnot|n['’]t) requir/i.test(sentence.replace(/(?:\bnot|n['’]t) optional\b/gi, ""));
+  if (!wrong || visitorMessages().some((message) => message.toLowerCase().split(/(?<=[.?!])\s+|\n+/)
+    .some((sentence) => namedIn(wrong, sentence) && chosen(sentence)))) return;
+  throw new Error(`Nothing was checked: "${wrong.name}" is part of getting the loan, not an optional service. Call the tool again at once with kind lender if the lender charges it for its own work, or kind no_shop if another company does it.`);
+}
+
 /** Only property insurance has no limit. A model once filed upfront mortgage insurance with it, and missed a $500 refund. */
 export function notPrepaid(args) {
   const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => LOAN_INSURANCE.test(line?.name || "")
@@ -517,6 +531,7 @@ export class SiteActions {
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
+          notOptional(withoutSeller);
           const sent = withoutGuessedDate(checked);
           const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
