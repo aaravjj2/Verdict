@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -67,6 +67,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
         type: "string",
         enum: [...TOPICS],
         description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, a revised Loan Estimate, or a changed circumstance. "
+          + "other_loans: a home equity line of credit (HELOC) or a reverse mortgage, which these fee limits do not cover. A home equity loan paid out as one lump sum is covered. "
           + "interest_rate: whether the interest rate may change, or a rate lock. A new wait before closing is check_closing_date instead. "
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
           + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
@@ -80,7 +81,14 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
     additionalProperties: false,
   },
   timeoutMs: 20000,
-  execute: async (args) => explainRule(args),
+  execute: async (args) => {
+    const other = otherLoan();
+    if (args?.topic === "fee_limits" && other === "own") return explainClosingRule({ topic: "other_loans" });
+    if (args?.topic === "other_loans" && other === "aside") {
+      throw new Error("The visitor's new loan only pays off or replaces that one, so the fee limits cover it. Check the fees they gave with the bill check, or use topic fee_limits.");
+    }
+    return explainRule(args);
+  },
 });
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
@@ -132,7 +140,7 @@ export function withoutGuessedDate(args) {
 }
 
 // A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
-const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|(?:made|makes|forced|told|tells) (?:me|us) (?:to )?(?:use|go with)|(?<!(?:\b(?:do|did|not|never)|n['’]t) (?:(?:I|we) )?)(?:had|have) to use (?:them|their|that|this|the)|(?:lender|bank|broker) insist(?:s|ed)|found (?:them|it|the|a|my|our|this))\b/i;
+const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|(?:made|makes|forced) (?:me|us) (?:to )?(?:use|go with)|(?<!\b(?:never|not|no)\s)(?<!n['’]t\s)(?:told|tells) (?:me|us) (?:to )?(?:use|go with)|(?<!(?:\b(?:do|did|not|never|if)|n['’]t) (?:(?:I|we) )?)(?:had|have) to use (?:them|their|that|this|the)|(?:lender|bank|broker) insist(?:s|ed)|found (?:them|it|the|a|my|our|this))\b/i;
 const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
 // Money put into an escrow account is not an escrow company's fee.
 const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushion|payment|balance|impound|shortage|waiver|tax|insurance))/i;
@@ -140,12 +148,19 @@ const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushi
 const BROKER_FEE = /\bbroker(?:['’]?s)?\b/i;
 const OTHER_BROKER = /\b(?:real estate|realtor|realty|commission|agent|insurance)\b|\b(?:buyer|seller|listing)(?:['’]?s)?\s+broker/i;
 
+const REAL_ESTATE_FEE = /\b(?:real estate|realtor|realty)\b|\b(?:buyer|seller|listing)(?:['’]?s)?\s+broker/i;
+
 /** Whether this line is the mortgage broker's fee: by its own name, else by the visitor's last message about a broker. */
 function isMortgageBrokerFee(line) {
   const name = line?.name || "";
-  if (!BROKER_FEE.test(name) || /\bmortgage\b/i.test(name)) return BROKER_FEE.test(name);
-  const said = visitorMessages().filter((message) => BROKER_FEE.test(message)).at(-1) || "";
-  return !OTHER_BROKER.test(name) && (/\bmortgage broker/i.test(said) || !OTHER_BROKER.test(said));
+  if (!BROKER_FEE.test(name)) return false;
+  if (/\bmortgage\b/i.test(name)) return true;
+  if (REAL_ESTATE_FEE.test(name) || /\binsurance\b/i.test(name)) return false;
+  const said = visitorMessages().filter((message) => BROKER_FEE.test(message) || /\b(?:commission|real estate)\b/i.test(message)).at(-1) || "";
+  if (/\bmortgage broker(?:['’]?s)? (?:fee|commission|charge|compensation)/i.test(said)
+    && (!/\bcommission\b/i.test(name) || /\bmortgage broker(?:['’]?s)? commission/i.test(said))) return true;
+  if (/\bcommission\b/i.test(name) || REAL_ESTATE_FEE.test(said)) return false;
+  return /\bmortgage broker/i.test(said) || !OTHER_BROKER.test(said);
 }
 
 /**
@@ -371,6 +386,32 @@ export function notPrepaid(args) {
   if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is a required service the buyer could not shop for. Call the tool again at once with kind no_shop for it.`);
 }
 
+const RECORDING_FEE = /\b(?:recording|recordation)\b/i;
+const OTHER_RECORDING = /\b(?:tax(?:es)?|stamps?|services?)\b|e-?recording|electronic recording/i;
+
+/** A model once filed a county recording fee as a service with no allowed rise, and claimed a $60 refund. */
+export function notRecording(args) {
+  const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => RECORDING_FEE.test(line?.name || "")
+    && !OTHER_RECORDING.test(line.name) && line.kind !== "recording");
+  if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is what the county charges, which counts in the 10% group. Call the tool again at once with kind recording for it.`);
+}
+
+const OTHER_LOAN = "(?:helocs?|home equity lines?|reverse mortgages?|hecm)";
+const LOAN_TYPE = new RegExp(`\\b(?:${OTHER_LOAN}|home equity loan|purchase loan|first mortgage|conventional|fha|va loan|usda loan|refinanc\\w*)\\b`, "i");
+// Another loan than the one being closed: denied, old, or paid off by it. "Refinancing into a HELOC" is the loan itself.
+const LOAN_ASIDE = new RegExp(`(?:\\b(?:not|no|old|existing|never)|n['’]t)\\s+(?:(?:get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|open(?:ing)?|out|an?|my|our|the)\\s+){0,3}${OTHER_LOAN}\\b`
+  + `|\\b(?:pay(?:s|ing)?\\s+off|paid\\s+off|pay-?off(?:\\s+of)?|replac\\w+|subordinat\\w+|refinanc\\w*(?:\\s+out\\s+of)?)\\s+(?:(?:an?|my|our|the|this|old|existing|first|mortgage|loan|and)\\s+){0,5}${OTHER_LOAN}\\b(?!\\s+(?:fees?|costs?|closing|appraisal|application|origination))`
+  + `|\\bpay(?:s|ing)?\\s+(?:my|our|the|an?)\\s+${OTHER_LOAN}\\s+off\\b|\\b${OTHER_LOAN}\\s+(?:(?:is|was|gets?|getting|will|be|being)\\s+){0,3}(?:paid\\s+off|pay-?off)\\b`, "i");
+
+const NEW_OTHER_LOAN = new RegExp(`(?<!\\bnot\\s|n['’]t\\s)\\b(?:into|get|getting|opening|taking\\s+out)\\s+(?:(?:an?|another|new)\\s+){1,2}${OTHER_LOAN}\\b`, "i");
+
+/** What the last sentence that names a loan type says: "own" for the visitor's own HELOC or reverse mortgage, "aside" for one this loan only pays off. */
+export function otherLoan() {
+  const last = visitorMessages().flatMap((message) => message.split(/(?<=[.?!])\s+|\n+/)).filter((sentence) => LOAN_TYPE.test(sentence)).at(-1) || "";
+  if (!new RegExp(`\\b${OTHER_LOAN}\\b`, "i").test(last)) return "";
+  return LOAN_ASIDE.test(last) && !NEW_OTHER_LOAN.test(last) ? "aside" : "own";
+}
+
 /** Dollar text from the visitor, as a number; blank or junk is NaN. */
 function visitorAmount(value) {
   return Number(String(value ?? "").replace(/[$,\s]/g, "") || NaN);
@@ -562,11 +603,16 @@ export class SiteActions {
           if (cap.method !== "POST") {
             return withDollars(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`));
           }
+          const other = otherLoan();
+          if (other === "own") throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_loans" }).answer}`);
+          // A model once filed a refinance that pays off a HELOC as the HELOC.
+          if (other === "aside") args = { ...args, transaction_type: "closed_end" };
           const { args: withoutSeller, note: sellerNote } = withoutSellerCredit(args);
           askWhichFees(withoutSeller);
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
+          notRecording(withoutSeller);
           notOwnBroker(withoutSeller);
           notOptional(withoutSeller);
           const sent = withoutGuessedDate(checked);

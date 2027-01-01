@@ -121,6 +121,8 @@ function offerAnotherModel(box, button, choose) {
       withoutAi.hidden = false;
       messages.append(withoutAi); // under the failed answer, where the visitor is looking
       withoutAi.scrollIntoView({ block: "nearest" });
+      const status = box.querySelector("#free-chat-status");
+      if (status) status.textContent = "The free model did not answer. The bill check and the guided check still work.";
     }
     button.addEventListener("click", () => choose(profile.model));
   });
