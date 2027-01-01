@@ -571,7 +571,11 @@ export function watchFigures(engine, pageOrigin, messages) {
         }
         const args = plan[i]?.args;
         if (plan[i]?.entry?.name === "check_closing_bill" && Array.isArray(args?.lines) && args.lines.length) {
-          sorted = { lines: [...(sorted?.lines || []), ...args.lines], schema: plan[i].entry.inputSchema };
+          const skipped = new Set(Array.isArray(receipt.result?.not_checked) ? receipt.result.not_checked : []);
+          const kept = args.lines.filter((line) => !skipped.has(line?.name));
+          if (kept.length) {
+            sorted = { lines: [...(sorted?.lines || []), ...kept], schema: plan[i].entry.inputSchema };
+          }
         }
       }
     });
