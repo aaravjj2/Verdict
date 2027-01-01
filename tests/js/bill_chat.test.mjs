@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -1397,4 +1397,79 @@ test("a paper nobody has sent names who has to send it, not the visitor", () => 
     const reply = { data: { tasks } };
     assert.equal(withWaiting(reply), reply);
   }
+});
+
+const SELLER_PROMISE = "If the seller or builder agreed to pay a fee, that promise is in the purchase contract, not in the federal fee limits checked here. Show the contract to your real estate agent or the settlement company and ask them to move the fee to the seller's side, before closing if you can.";
+
+test("a seller's promise to pay a named fee is a contract matter, including when nothing is owed", () => {
+  for (const text of [
+    "The seller agreed to pay my title insurance but it is on my side of the final bill now, $900. It was $0 on the estimate.",
+    "Seller was supposed to cover the survey",
+    "the sellers promised to pay our transfer tax",
+    "The seller was going to pay the HOA transfer fee",
+    "The seller was to pay for the survey",
+    "The seller said they would cover the title insurance",
+    "The seller had to pay the transfer tax",
+    "The seller agreed to pay my title insurance, why is it on my side?",
+    "The seller agreed in writing to cover the survey",
+    "The seller has to pay the transfer tax",
+    "The seller said they'll pay the title insurance",
+    "My builder said he would pay all closing costs if I used his lender",
+    "The seller agreed to pay the title insurance, which wasn't supposed to be on my side.",
+  ]) {
+    stubMessages([text]);
+    assert.equal(sellerPromisedFee(), true, text);
+  }
+  for (const text of [
+    "the seller paid $500 toward closing",
+    "the seller did not agree to pay anything",
+    "The seller was not going to pay the survey",
+    "The seller never said they would pay the title insurance",
+    "The seller was late to the survey",
+    "The seller told me I would pay the transfer tax",
+    "The seller refused, so I had to pay the survey",
+    "The seller wouldn't pay, so we agreed to pay the transfer tax",
+    "the seller's agent was supposed to call me about the survey",
+    "Is the seller supposed to pay the transfer tax?",
+  ]) {
+    stubMessages([text]);
+    assert.equal(sellerPromisedFee(), false, text);
+  }
+  const refund = { owed_minor: 90000, answer: "Possible refund of $900.00.", reasons: ["Title insurance was $0.00 and is now $900.00."] };
+  const none = { owed_minor: 0, answer: "No fee limit is exceeded by the figures entered.", reasons: ["Checked."] };
+  stubMessages(["The seller agreed to pay my title insurance but it is on my side of the final bill now, $900. It was $0 on the estimate."]);
+  assert.deepEqual(withSellerPromiseReason(refund).reasons, [...refund.reasons, SELLER_PROMISE]);
+  assert.deepEqual(withSellerPromiseReason(none).reasons, [...none.reasons, SELLER_PROMISE]);
+  const withCredit = { ...none, reasons: [...none.reasons, SELLER_NOTE] };
+  assert.deepEqual(withSellerPromiseReason(withCredit).reasons, [...withCredit.reasons, SELLER_PROMISE],
+    "the credit note and the promised fee each help the buyer");
+  stubMessages(["My title fee was $800 and is now $1,200."]);
+  assert.equal(withSellerPromiseReason(refund), refund);
+  const title = { lines: [{ name: "Title insurance", kind: "no_shop", estimate: "0", final: "900" }] };
+  stubMessages(["The seller agreed to pay my title insurance but it is on my side of the final bill now, $900. It was $0 on the estimate."]);
+  assert.throws(() => askWhoChose(title), (error) => /who chose the company/.test(error.message)
+    && error.message.endsWith(`Also tell the visitor: "${SELLER_PROMISE}"`));
+  stubMessages(["My title fee was $800 and is now $1,200."]);
+  assert.throws(() => askWhoChose({ lines: [{ name: "Title fee", kind: "no_shop", estimate: "800", final: "1200" }] }),
+    (error) => /who chose the company/.test(error.message) && !error.message.includes(SELLER_PROMISE));
+  const previous = globalThis.document;
+  delete globalThis.document;
+  try {
+    assert.equal(sellerPromisedFee(), false);
+    assert.equal(withSellerPromiseReason(refund), refund);
+    askWhoChose(title);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("an expired Loan Estimate leaves a possible refund conditional", () => {
+  const refund = { answer: "Possible refund of $200.00.", owed_minor: 20000, reasons: ["Processing fee rose."] };
+  for (const text of ["My Loan Estimate expired and now the processing fee is $700 instead of $500.", "They said the estimate had expired."]) {
+    stubMessages([text]);
+    assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
+  }
+  stubMessages(["My Loan Estimate has not expired."]);
+  assert.equal(withLenderReason(refund), refund);
 });
