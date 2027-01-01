@@ -422,7 +422,7 @@ class Script:
         task = TASK_ID.search(t.request)
         if not task or submit not in t.tools:
             fields = find(t.last(requirements), "fields") or {}
-            return say("; ".join(f"{name} ({'required' if field.get('required') else 'optional'}): {field.get('description')}"
+            return say("; ".join(f"{name} ({'required' if field.get('required') else 'required when the binder is bound' if field.get('required_when') else 'optional'}): {field.get('description')}"
                                  for name, field in fields.items()) + " Nothing was submitted.")
         done = t.done(submit)
         if not done:
