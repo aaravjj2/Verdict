@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate, withoutLenderPaid } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -489,4 +489,96 @@ test("a title fee sent without its name is still asked about", () => {
   assert.throws(() => askWhoChose(unnamed), /lender's list/);
   stubMessages(["My home warranty went from $900 to $1,300."]);
   askWhoChose(unnamed);
+});
+
+const LENDER_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent within 3 business days of the lender learning of it, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
+
+test("a cited lender reason or revised estimate leaves a possible refund conditional", () => {
+  const refund = {
+    answer: "Possible refund of $200.00.",
+    owed: "$200.00",
+    owed_minor: 20000,
+    reasons: ["Appraisal went from $500.00 to $700.00, $200.00 above the no-increase limit."],
+  };
+  const revised = "My lender sent a revised Loan Estimate two weeks ago with the appraisal at $700. The first one said $500 and the bill says $700.";
+  const circumstance = "The lender says the underwriting fee went up because of a changed circumstance, $995 to $1,390";
+  stubMessages([revised]);
+  assert.deepEqual(withLenderReason(refund), {
+    ...refund,
+    answer: "Possible refund of $200.00 if the lender's change was not allowed or not sent on time.",
+    reasons: [...refund.reasons, LENDER_NOTE],
+  });
+  stubMessages([circumstance]);
+  const underwriting = { ...refund, answer: "Possible refund of $395.00.", owed: "$395.00", owed_minor: 39500,
+    reasons: ["Underwriting went from $995.00 to $1,390.00, $395.00 above the no-increase limit."] };
+  assert.equal(withLenderReason(underwriting).answer,
+    "Possible refund of $395.00 if the lender's change was not allowed or not sent on time.");
+  assert.equal(withLenderReason(underwriting).reasons.at(-1), LENDER_NOTE);
+  const rounding = { ...refund, answer: "Possible refund of $200.00. That is small enough to be rounding on the Loan Estimate: ask for the unrounded figures first." };
+  stubMessages(["They sent a new LE after a rate lock."]);
+  assert.equal(withLenderReason(rounding).answer,
+    "Possible refund of $200.00 if the lender's change was not allowed or not sent on time. That is small enough to be rounding on the Loan Estimate: ask for the unrounded figures first.");
+  for (const text of ["They never sent a revised Loan Estimate. The appraisal was $500 and is now $700.",
+    "There was no changed circumstance. The appraisal was $500 and is now $700.",
+    "The bill is $700 without a new Loan Estimate. The estimate said $500.",
+    "They didn't send a revised Loan Estimate. The appraisal was $500 and is now $700."]) {
+    stubMessages([text]);
+    assert.equal(withLenderReason(refund), refund, text);
+  }
+  stubMessages(["My appraisal went from $500 to $700."]);
+  assert.equal(withLenderReason(refund), refund);
+  for (const text of ["My points went from $500 to $700 because I locked my rate.", "They sent a revised le. It was $500 and is now $700.",
+    "The lender never told me why but sent a new Loan Estimate. $500, now $700."]) {
+    stubMessages([text]);
+    assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
+  }
+  const none = { answer: "No fee limit is exceeded by the figures entered.", owed_minor: 0, reasons: [] };
+  stubMessages([revised]);
+  assert.equal(withLenderReason(none), none);
+  const previous = globalThis.document;
+  delete globalThis.document;
+  try {
+    assert.equal(withLenderReason(refund), refund);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("the bill check keeps a possible refund conditional when the visitor cites a lender reason", async () => {
+  const previousFetch = globalThis.fetch;
+  const lines = [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "700" }];
+  const body = {
+    answer: "Possible refund of $200.00.",
+    owed: "$200.00",
+    owed_minor: 20000,
+    reasons: ["Appraisal went from $500.00 to $700.00, $200.00 above the no-increase limit."],
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    return Response.json(body);
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    stubMessages(["My lender sent a revised Loan Estimate two weeks ago with the appraisal at $700. The first one said $500 and the bill says $700."]);
+    const cited = await registered[0].execute({ lines });
+    assert.equal(cited.answer, "Possible refund of $200.00 if the lender's change was not allowed or not sent on time.");
+    assert.equal(cited.reasons.at(-1), LENDER_NOTE);
+    stubMessages(["The lender says the underwriting fee went up because of a changed circumstance, $995 to $1,390"]);
+    const said = await registered[0].execute({ lines: [{ name: "Underwriting", kind: "lender", estimate: "995", final: "1390" }] });
+    assert.match(said.answer, /if the lender's change was not allowed or not sent on time/);
+    stubMessages(["My appraisal went from $500 to $700."]);
+    const plain = await registered[0].execute({ lines });
+    assert.equal(plain.answer, "Possible refund of $200.00.");
+    assert.deepEqual(plain.reasons, body.reasons);
+    stubMessages(["They never sent a revised Loan Estimate. The appraisal was $500 and is now $700."]);
+    const denied = await registered[0].execute({ lines });
+    assert.equal(denied.answer, "Possible refund of $200.00.");
+    assert.deepEqual(denied.reasons, body.reasons);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });

@@ -54,12 +54,38 @@ const KEY_FACTS = {
     /as short as one year/,
     /ask a lawyer soon/,
   ],
+  cancel_after_signing: [
+    /loan to buy the home/,
+    /no right to cancel after you sign/,
+    /refinance of the home you live in/,
+    /midnight of the third business day/,
+    /Saturdays count/,
+    /Sundays and federal holidays do not/,
+    /same lender/,
+    /new money beyond the old balance/,
+    /second home or a rental/,
+    /12 CFR 1026\.23/,
+    /do it in writing/,
+    /ask a lawyer if the deadline is close/,
+  ],
+  photo_or_file: [
+    /cannot open photos or files/,
+    /\/check\//,
+    /PDF files from your lender/,
+    /does not read photos or scans/,
+    /type each fee that changed here/,
+    /without names, addresses or account numbers/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file"]);
   assert.equal(explainClosingRule({ topic: "after_closing" }).answer,
     "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.");
+  assert.equal(explainClosingRule({ topic: "cancel_after_signing" }).answer,
+    "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money beyond the old balance and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice says how to cancel; do it in writing, and ask a lawyer if the deadline is close.");
+  assert.equal(explainClosingRule({ topic: "photo_or_file" }).answer,
+    "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -76,7 +102,9 @@ test("an unknown topic is refused and names the topics", () => {
         && /interest_rate/.test(error.message)
         && /appraisal_copy/.test(error.message)
         && /complaint/.test(error.message)
-        && /after_closing/.test(error.message),
+        && /after_closing/.test(error.message)
+        && /cancel_after_signing/.test(error.message)
+        && /photo_or_file/.test(error.message),
     );
   }
 });
@@ -107,7 +135,11 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.match(result.answer, /consumerfinance\.gov\/complaint/);
     const after = await ruled.execute({ topic: "after_closing" });
     assert.match(after.answer, /It is not too late to ask/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing/);
+    const cancel = await ruled.execute({ topic: "cancel_after_signing" });
+    assert.match(cancel.answer, /no right to cancel after you sign/);
+    const photo = await ruled.execute({ topic: "photo_or_file" });
+    assert.match(photo.answer, /cannot open photos or files/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;
@@ -117,6 +149,7 @@ test("explain_closing_rule makes no fetch", async () => {
 test("the closing desk instructions send too-late questions to the rule and treat a missing credit as 0", async () => {
   const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
   assert.match(hocon, /whether it is too late after closing/);
+  assert.match(hocon, /cancelling after signing, a photo or file/);
   assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\./);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);

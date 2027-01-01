@@ -58,7 +58,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a revised Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -70,7 +70,9 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "interest_rate: whether the interest rate may change, or a rate lock. A new wait before closing is check_closing_date instead. "
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
           + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
-          + "after_closing: whether it is too late after closing.",
+          + "after_closing: whether it is too late after closing. "
+          + "cancel_after_signing: whether they can cancel after signing. "
+          + "photo_or_file: whether this chat can read a photo or file.",
       },
     },
     required: ["topic"],
@@ -331,6 +333,29 @@ export function withRoomLeftReason(result) {
     `The fees that may rise 10% together (${fees}) total ${money(total)}, ${money(limit - total)} below the ${money(limit)} limit.`] };
 }
 
+const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:loan estimates?|LE\\b))";
+const LENDER_REASON = new RegExp(`\\b${REVISION}|\\block(?:ed|ing)?(?: in)? (?:(?:my|the|our|an?) )?(?:interest )?rate\\b|\\brate[ -]lock|\\blender (?:says|said|told|claims)\\b.*\\b(?:because|due to)\\b`, "i");
+// Only a denial of the change itself counts: "never told me why, but sent a revised estimate" is still a revision.
+const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never (?:sent|gave|got|received|had|saw)|(?:did(?:n['’]t| not)|never did) (?:send|give|get|receive|have|see))(?: (?:me|us))?(?: (?:an?|any|the))? ${REVISION}`, "i");
+const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent within 3 business days of the lender learning of it, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
+
+/**
+ * When the visitor cites a lender reason or a revised Loan Estimate, a possible refund is only that if the change
+ * was not allowed or not sent on time. The check cannot judge the reason, so the answer says so. Does nothing with
+ * no document, like its neighbours.
+ */
+export function withLenderReason(result) {
+  if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
+  const said = visitorMessages();
+  if (!said.length) return result;
+  const named = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => LENDER_REASON.test(sentence) && !DENIED_REASON.test(sentence)));
+  if (!named) return result;
+  const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
+  const answer = `Possible refund of ${money(result.owed_minor)} if the lender's change was not allowed or not sent on time.`
+    + (rest ? ` ${rest}` : "");
+  return { ...result, answer, reasons: [...result.reasons, LENDER_REASON_NOTE] };
+}
+
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
 export function withDollars(value) {
   if (Array.isArray(value)) return value.map(withDollars);
@@ -430,7 +455,8 @@ export class SiteActions {
           notPrepaid(args);
           const result = withRoomLeftReason(withTenPercentReason(withNoLimitReason(
             await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked));
-          return withDollars(note && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, note] } : result);
+          const noted = note && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, note] } : result;
+          return withDollars(withLenderReason(noted));
         },
       });
     }

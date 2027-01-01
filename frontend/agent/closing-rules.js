@@ -1,7 +1,7 @@
 // Fixed answers for the public closing desk, in this browser only.
 // Each topic is a rule the chat used to carry in its instructions.
 
-export const TOPICS = Object.freeze(["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing"]);
+export const TOPICS = Object.freeze(["fee_limits", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file"]);
 
 const ANSWERS = Object.freeze({
   fee_limits: "Under 12 CFR 1026.19, some fees may not rise. These are the lender's, broker's and affiliates' fees, transfer taxes, and required services you could not shop for, such as the appraisal, the credit report and upfront mortgage insurance. "
@@ -14,12 +14,14 @@ const ANSWERS = Object.freeze({
   appraisal_copy: "When the home secures the main loan, a refinance included, the lender must give you a copy of every appraisal and other written valuation promptly when it is finished, or three business days before closing if that is sooner, unless you agreed to get it at closing. It may charge for the appraisal but not charge for the copy (12 CFR 1002.14). Ask the lender in writing.",
   complaint: "You can complain at any time to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Your state attorney general or banking regulator may also take it. Ask the lender in writing too, and keep a copy.",
   after_closing: "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.",
+  cancel_after_signing: "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money beyond the old balance and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice says how to cancel; do it in writing, and ask a lawyer if the deadline is close.",
+  photo_or_file: "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.",
 });
 
 /**
  * Return the fixed answer for one closing-rule topic.
  *
- * :param topic: fee_limits, interest_rate, appraisal_copy, complaint or after_closing.
+ * :param topic: fee_limits, interest_rate, appraisal_copy, complaint, after_closing, cancel_after_signing or photo_or_file.
  * :return: { answer } with the text for that topic.
  */
 export function explainClosingRule({ topic } = {}) {
