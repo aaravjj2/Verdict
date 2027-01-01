@@ -222,7 +222,7 @@ test("each changed value answers with and without a day", () => {
 
   for (const [changed, WAIT] of Object.entries(WAITS)) {
     const noDay = closingDate({ changed }, QUIET);
-    assert.equal(noDay.answer, `${WAIT} Ask the visitor which day the corrected form came.`);
+    assert.equal(noDay.answer, `${changed === "apr" ? `That depends on whether the APR became inaccurate, not on whether the change was allowed. ${WAIT} If it is still accurate, there is no new wait.` : WAIT} Which day did the corrected form come?`);
     assert.equal(noDay.source, "12 CFR 1026.19(f)(2)(ii)");
     assert.equal("in_time" in noDay, false);
 

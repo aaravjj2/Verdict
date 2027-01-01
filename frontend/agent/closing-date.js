@@ -318,7 +318,11 @@ export function closingDate({ arrived, closing, sent, changed } = {}, today = lo
   const hasSent = given(sent);
   if (!hasArrived && !hasSent) {
     if (NEW_WAIT.has(change)) {
-      return { answer: `${NEW_WAIT.get(change)} Ask the visitor which day the corrected form came.`, source: CORRECTED_WAIT };
+      // Read out as written, so it is addressed to the buyer. A model once said an allowed reason avoids the wait.
+      const answer = change === "apr"
+        ? `That depends on whether the APR became inaccurate, not on whether the change was allowed. ${NEW_WAIT.get(change)} If it is still accurate, there is no new wait.`
+        : NEW_WAIT.get(change);
+      return { answer: `${answer} Which day did the corrected form come?`, source: CORRECTED_WAIT };
     }
     ask("The day the Closing Disclosure came is missing. Ask the visitor which weekday or date it arrived or was sent.");
   }

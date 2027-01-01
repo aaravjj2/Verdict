@@ -76,7 +76,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
     additionalProperties: false,
   },
   timeoutMs: 20000,
-  execute: async (args) => explainClosingRule(args),
+  execute: async (args) => explainRule(args),
 });
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
@@ -145,14 +145,39 @@ export function askWhoChose(args) {
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
 }
 
+/**
+ * The fixed answer, unless the visitor's last message needs a check instead. The free model asked for amounts it had
+ * just been given, and took a title fee for the 10% group without asking who chose the company.
+ */
+export function explainRule(args) {
+  const messages = visitorMessages();
+  const said = messages.at(-1) || "";
+  const amounts = (said.match(/\$\s?\d/g) || []).length > 1;
+  const check = "If the visitor gave a fee's estimated and final amount, call website_check_closing_bill with them now; for a title or settlement fee, first ask who chose the company, unless they said.";
+  // Once per message, so a message that asks two things still gets its rule on the next call.
+  const turn = `${messages.length} ${args?.topic} ${said}`;
+  const steer = (text) => {
+    if (steered === turn) return;
+    steered = turn;
+    throw new Error(`${text} If that does not fit the question or is done, call this tool again for the rule.`);
+  };
+  if (args?.topic === "fee_limits" && amounts) steer(check);
+  if (args?.topic === "complaint" && amounts) steer(`${check} Give its result first, then also say: "${explainClosingRule(args).answer}"`);
+  if (args?.topic === "interest_rate" && /\bAPR\b/i.test(said) && /\bwait|\b(?:new|corrected|revised) closing disclosure\b/i.test(said)) {
+    steer("Call website_check_closing_date instead, with changed apr: it says whether there is a new wait.");
+  }
+  return explainClosingRule(args);
+}
+let steered = "";
+
 const CREDIT_WORD = /(?<!\b(?:good|bad|great|poor|tax)[\s-]+)\b(?:credit(?:s|ed|ing)?|rebates?)\b(?![\s/-]+(?:reports?|scores?|cards?|checks?|unions?|history|pulls?|inquir\w+|monitoring|bureaus?|debit)\b)/i;
 const TOTAL_NAME = /^(?:(?:my|the|total|final|estimated) )*(?:cash (?:needed |due )?to close|closing costs?|loan costs?|other costs?|down ?payment|loan amount|monthly payment)(?: \([a-z]\))?$/i;
 const ASK_FEES = "Ask which fees went up, with the estimated and final amount of each.";
 // "seller credit", "the seller is giving me a $5,000 credit", "credit from the seller". A comma, "and" or a lender ends the search.
 const SELLER_CREDIT = /\bsellers?\b(?:(?!\b(?:and|but|lender|bank|broker)\b)(?:[^.,;?!\n]|[.,](?=\d))){0,60}?\b(?:credits?|concessions?|contributions?)\b|\b(?:credits?|concessions?|contributions?)[ (–-]{1,3}(?:(?:from|by) (?:the |my |our |a )?)?sellers?\b/gi;
 const SELLER_PAYS = /\bsellers?\b[^.?!\n]{0,40}\b(?:pay|pays|paying|paid|cover\w*|giv\w+|gave|promis\w+)\b/i;
-const SELLER_REFUSAL = "Nothing was checked: a seller credit comes from the purchase contract and is not covered by the lender's fee limits. "
-  + "Tell the visitor to compare it with the contract and, before closing, ask the settlement agent and their real estate agent why it differs. "
+const SELLER_REFUSAL = "Nothing was checked. Say: \"A seller credit comes from the purchase contract and is not covered by the lender's fee limits. "
+  + "Compare it with your contract and, before closing, ask the settlement agent and your real estate agent why it differs.\" "
   + "If they also gave fees or a lender credit, call the tool again with those alone.";
 
 /** Whether a typed credit is a real amount. "0" and "" are not. */

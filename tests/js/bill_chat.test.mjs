@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notPrepaid, SiteActions, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withoutGuessedDate } from "../../frontend/agent/site-actions.js";
 import { sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -240,10 +240,10 @@ test("a seller credit is refused by line name or when passed as a lender credit"
   const line = (name) => ({ lines: [{ name, kind: "lender", estimate: "5000", final: "3000" }] });
   stubMessages(["My seller credit was $5,000 and is now $3,000."]);
   for (const name of ["Seller credit", "seller credits", "Seller concession", "seller contribution", "Seller's credit", "Credit from the seller", "Seller payment", "Seller-paid closing cost credit"]) {
-    assert.throws(() => askWhichFees(line(name)), /Nothing was checked: a seller credit comes from the purchase contract/, name);
+    assert.throws(() => askWhichFees(line(name)), /Nothing was checked\. Say: "A seller credit comes from the purchase contract/, name);
   }
   assert.throws(() => askWhichFees(seller), /not covered by the lender's fee limits/);
-  assert.throws(() => askWhichFees(seller), /compare it with the contract/);
+  assert.throws(() => askWhichFees(seller), /Compare it with your contract/);
   assert.throws(() => askWhichFees(seller), /before closing, ask the settlement agent/);
   assert.throws(() => askWhichFees(seller), /call the tool again with those alone/);
   for (const text of ["The seller agreed to pay $5,000, now $3,000.", "A credit from the seller went from $5,000 to $3,000.",
@@ -418,4 +418,21 @@ test("upfront mortgage insurance and funding fees are not filed with homeowner's
     notPrepaid(line(name, "no_shop"));
   }
   for (const name of ["Homeowner's insurance", "Mortgage insurance escrow", "Mortgage insurance premium (2 months)"]) notPrepaid(line(name, "prepaid"));
+});
+
+test("a rule question that holds amounts or an APR wait is sent to the check that answers it", () => {
+  stubMessages(["My title insurance went from $900 to $1,300. Is there a limit?"]);
+  assert.throws(() => explainRule({ topic: "fee_limits" }), /website_check_closing_bill.*who chose the company/);
+  assert.match(explainRule({ topic: "fee_limits" }).answer, /may rise 10% together/, "the second call in one message gets the rule");
+  stubMessages(["My recording fee went from $100 to $180. Where do I complain?"]);
+  assert.throws(() => explainRule({ topic: "complaint" }), /website_check_closing_bill.*consumerfinance\.gov\/complaint/);
+  assert.match(explainRule({ topic: "complaint" }).answer, /consumerfinance/);
+  stubMessages(["My APR changed on the new Closing Disclosure. Do I have to wait again?"]);
+  assert.throws(() => explainRule({ topic: "interest_rate" }), /website_check_closing_date/);
+  stubMessages(["My new Loan Estimate shows a higher interest rate and APR. Is that allowed?"]);
+  assert.match(explainRule({ topic: "interest_rate" }).answer, /locked/);
+  stubMessages(["My appraisal went from $500 to $650.", "Which fees can go up?"]);
+  assert.match(explainRule({ topic: "fee_limits" }).answer, /may rise 10% together/);
+  stubMessages(["My interest rate went up. Is that allowed?"]);
+  assert.match(explainRule({ topic: "interest_rate" }).answer, /locked/);
 });
