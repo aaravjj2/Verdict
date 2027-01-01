@@ -692,6 +692,10 @@ test("a lender credit tied to one named fee goes to the check page, and other fe
     "a $150 lender credit on the appraisal",
     "a $150 lender credit to cover the appraisal",
     "I got a $150 lender credit for the appraisal and my appraisal went from $500 to $650.",
+    "I got a $150 lender credit for my appraisal, do I still get a refund?",
+    "My lender gave me a $150 credit for my appraisal and my credit report went from $30 to $50.",
+    "I got a $150 lender credit for my appraisal, and a $500 seller credit for closing costs.",
+    "I got a $150 credit from my lender for the appraisal.",
   ];
   for (const text of tied) {
     refused(text);
@@ -707,6 +711,10 @@ test("a lender credit tied to one named fee goes to the check page, and other fe
     "a $150 seller credit for my appraisal. The appraisal went from $500 to $650.",
     "My lender credit on the final bill is $1,500 instead of $2,000 and my appraisal went from $500 to $650.",
     "My lender credit for closing costs dropped, and my appraisal went from $500 to $650.",
+    "My lender credit on the final bill is $1,500, and I paid $650 for my appraisal.",
+    "My estimate for the appraisal was $500, but my lender credit dropped.",
+    "I got no lender credit for my appraisal. My appraisal went from $500 to $650.",
+    "My lender credit for my appraisal is $0.", "My lender credit for my appraisal went from $150 to $0.",
   ];
   for (const text of left) {
     passes(text);
@@ -715,6 +723,7 @@ test("a lender credit tied to one named fee goes to the check page, and other fe
   }
   passes("my lender charged $50 for my credit report", { lines: [report] });
   passes("my lender charged $50 for my credit report. My recording fee went from $100 to $180.", { lines: [report, recording] });
+  refused("My lender credit for the appraisal and recording fee is $150.", beside);
   const dropped = {
     lines: [appraisal],
     lender_credit_estimate: "2000",

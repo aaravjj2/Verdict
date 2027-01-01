@@ -155,16 +155,18 @@ const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b[1-9]\\d+\\b|\\b(?:part|portio
 const LENDER_PAID_PART = new RegExp(`\\blender(?:['’]s)?\\s+(?:(?:has|have|had|is|was|also|already|only|will|did|agreed\\s+to)\\s+){0,2}(?:pa(?:y|id|ys|ying)|cover(?:s|ed|ing)?|contribut(?:e|es|ed|ing))\\b(?!\\s+no\\b)[^.?!\\n]{0,60}?${PART}`
   + `|${PART}[^.?!\\n]{0,60}?\\b(?:paid|covered)\\s+by\\s+(?:the|my|our)\\s+lender\\b`, "i");
 // A lender credit tied to one named fee is the lender paying part of that fee: "lender credit of $150 for my appraisal".
-const LENDER_CREDIT_TIED = /\blender(?:['’]s)?\s+credits?\b|\blender\b[^.?!\n]{0,50}?\bcredited\b|\blender\b[^.?!\n]{0,40}?\bgave\b[^.?!\n]{0,40}?\bcredits?\b|\bcredits?\b[^.?!\n]{0,20}?\b(?:from|by)\s+(?:the|my|our)\s+lender\b/i;
-const CREDIT_FOR_FEE = /\b(?:for|towards?|against|on|to\s+cover)\b/i;
-const CREDIT_TIED_SKIP = /\b(?:cures?|refund(?:s|ed)?|legal limits?|credit[\s/-]*reports?|credit[\s/-]*scores?)\b|\bsellers?\b[^.]*\bcredits?\b|\bcredits?\b[^.]*\bsellers?\b/i;
+const LENDER_CREDIT = /\blender(?:['’]s)?\s+credits?\b|\blender\b.*?\b(?:credited|g[ai]ves?\b.*?\bcredits?)\b|\bcredits?\b.*?\b(?:from|by)\s+(?:the|my|our)\s+lender\b/;
+const NEW_CLAUSE = /,\s+|;|\b(?:but|while|however)\b|\band\b(?=[^,;]*\b(?:went|rose|jumped|increased)\b)/;
+// A cure is counted by the check itself, and a credit that is zero or was never given pays for nothing.
+const NO_SHARE = /\bsellers?\b|\bcures?\b|\brefund|\blegal limits?\b|\b(?:no|not|never|without|zero)\b|n['’]t\b|\$\s?0+(?:\.0+)?(?![\d.,]*\d)|\b(?:removed|gone|disappeared|cancell?ed)\b/;
 
-/** Fees this sentence ties a lender credit to. Same sentence only: a neighbour is not read for this pattern. */
-function lenderCreditTiedFees(lines, sentence) {
-  if (!LENDER_CREDIT_TIED.test(sentence) || !CREDIT_FOR_FEE.test(sentence) || CREDIT_TIED_SKIP.test(sentence)) return [];
-  // Only what follows "for" counts, up to the next statement: in "my lender credit on the bill is $1,500 and my appraisal went up" the credit is not for the appraisal.
-  const toward = sentence.split(CREDIT_FOR_FEE).slice(1)
-    .map((part) => part.split(/[,;]|\b(?:is|was|went|rose|fell|dropped|instead|but|while)\b|\band\b(?=[^,;]*\b(?:is|was|went|rose|increased)\b)/)[0]).join(" ");
+/** The fees a sentence ties a lender credit to, read clause by clause: the words after "for", up to the next statement. */
+function lenderCreditedFees(lines, sentence) {
+  if (/\b(?:cures?|legal limits?)\b/.test(sentence)) return [];
+  const toward = sentence.replace(/\bcredit[\s-]*(?:reports?|scores?)\b/g, "report").split(NEW_CLAUSE)
+    .filter((clause) => LENDER_CREDIT.test(clause) && !NO_SHARE.test(clause))
+    .map((clause) => clause.slice(clause.indexOf("credit")).split(/\b(?:for|towards?|against|on|to cover)\b/).slice(1).join(" ")
+      .split(/\b(?:is|was|went|rose|fell|dropped|instead)\b/)[0]).join(" ");
   return lines.filter((line) => namedIn(line, toward));
 }
 
@@ -188,7 +190,7 @@ export function withoutLenderPaid(args) {
         for (const line of lines) if (near.includes(line) || !line?.name || visitorAmount(line.lender_paid) > 0) aside.add(line);
         return;
       }
-      for (const line of lenderCreditTiedFees(lines, sentence)) aside.add(line);
+      for (const line of lenderCreditedFees(lines, sentence)) aside.add(line);
     });
   }
   if (!aside.size) return { args, note: "" };
