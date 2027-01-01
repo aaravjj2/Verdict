@@ -304,6 +304,21 @@ test("a seller credit is set aside when another fee or a lender credit is left",
   assert.deepEqual(credited.args, { lines: [appraisal] });
   assert.equal(credited.note, SELLER_NOTE);
   assert.throws(() => withoutSellerCredit({ lines: [{ name: "Seller-paid title insurance", kind: "no_shop", estimate: "0", final: "1400" }, appraisal] }), /under its own name/);
+  const payment = { name: "Seller payment", kind: "lender", estimate: "0", final: "1400" };
+  for (const [text, lines] of [
+    ["My seller promised to pay my title insurance but it is on my bill, $1,400. The estimate said $0. My appraisal went from $500 to $650.", [payment, appraisal]],
+    ["My lender pulled my credit report. My seller promised to pay my title insurance but it is on my bill, $1,400.", [payment]],
+    ["The seller promised to pay my credit report fee, $75, but it is on my bill.", [{ ...payment, name: "Seller-paid credit report fee" }, appraisal]],
+    ["The seller promised to pay my underwriting.", [{ ...payment, name: "Seller-paid underwriting" }, appraisal]]]) {
+    stubMessages([text]);
+    assert.throws(() => withoutSellerCredit({ lines }), /under its own name/, text);
+  }
+  stubMessages(["The seller promised to pay my title insurance, $1,400. The seller also gives me $3,000."]);
+  assert.equal(withoutSellerCredit({ lines: [sellerLine, { ...payment, name: "Title insurance" }] }).note, SELLER_NOTE, "the fee is already there");
+  for (const text of ["The seller is paying $3,000 of my closing costs. My appraisal went from $500 to $650.", "The seller agreed to cover $3,000 of my fees."]) {
+    stubMessages([text]);
+    assert.throws(() => withoutSellerCredit({ lines: [sellerLine] }), /purchase contract/, text);
+  }
   const kept = { lines: [appraisal] };
   assert.deepEqual(withoutSellerCredit(kept), { args: kept, note: "" });
   stubMessages(["My seller credit was $5,000 and is now $3,000."]);

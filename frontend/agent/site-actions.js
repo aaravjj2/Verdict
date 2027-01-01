@@ -237,8 +237,9 @@ const SELLER_NOTE = "A seller credit comes from the purchase contract and is not
 const SELLER_FEE = "Nothing was checked: a fee the seller was to pay but that is on the visitor's bill is that fee, not a seller credit. "
   + "Call the tool again at once with the fee under its own name, what the Loan Estimate showed (0 if it was not there) and what is on the bill.";
 const SELLER_PAID_FEE = /\bsellers?\b[^.?!\n]{0,60}\b(?:pay(?:s|ing)?|paid|cover(?:s|ed|ing)?|promis(?:e|es|ed|ing))\b/i;
-const NAMED_FEE = /\b(?:title|settlement|escrow|transfer tax|recording|survey|inspection|appraisal|warranty|commission)\b|\b\w+\s+(?:fees?|tax(?:es)?)\b/i;
-const CREDIT_NAME = /\b(?:credits?|concessions?|contributions?)\b/i;
+const NAMED_FEE = new RegExp("\\b(?:title|settlement|escrow|transfer tax|recording|survey|inspection|appraisal|warranty|commission|origination|underwriting|processing|(?:discount )?points|credit report|flood|notary|attorney|courier|deed|pest|termite|hoa|polic(?:y|ies))\\b"
+  + "|\\b(?!(?:my|the|all|some|any|these|those|your|their|closing|of|other|lender)\\b)\\w+\\s+(?:fees?|tax(?:es)?)\\b", "i");
+const CREDIT_NAME = /\b(?:credits?(?!\s+reports?\b)|concessions?|contributions?)\b/i;
 
 /** Whether a typed credit is a real amount. "0" and "" are not. */
 function holdsCredit(value) {
@@ -276,12 +277,14 @@ export function withoutSellerCredit(args) {
   }
   // "Seller-paid title insurance" on the visitor's bill is that fee, and dropping it would hide a refund.
   const fee = (name) => NAMED_FEE.test(name) && !CREDIT_NAME.test(name);
-  const wasFee = lines.some((line) => !rest.includes(line) && fee(line.name));
   const leftLines = Array.isArray(next?.lines) ? next.lines : [];
+  const wasFee = lines.some((line) => !rest.includes(line) && fee(line.name))
+    || said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => SELLER_PAID_FEE.test(sentence) && fee(sentence)
+      && !leftLines.some((line) => namedIn(line, sentence.toLowerCase()))));
   if (!wasFee && (leftLines.length || holdsCredit(next?.lender_credit_estimate) || holdsCredit(next?.lender_credit_final))) {
     return { args: next, note: SELLER_NOTE };
   }
-  if (wasFee || (SELLER_PAID_FEE.test(text) && fee(text))) {
+  if (wasFee) {
     throw new Error(SELLER_FEE + (TITLE_FEE.test(text)
       ? " For a title or settlement fee, first ask who chose the company, unless they said." : ""));
   }
