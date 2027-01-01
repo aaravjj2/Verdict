@@ -132,10 +132,21 @@ export function withoutGuessedDate(args) {
 }
 
 // A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
-const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|found (?:them|it|the|a|my|our|this))\b/i;
+const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|(?:made|makes|forced|told|tells) (?:me|us) (?:to )?(?:use|go with)|(?<!(?:\b(?:do|did|not|never)|n['’]t) (?:(?:I|we) )?)(?:had|have) to use (?:them|their|that|this|the)|(?:lender|bank|broker) insist(?:s|ed)|found (?:them|it|the|a|my|our|this))\b/i;
 const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
 // Money put into an escrow account is not an escrow company's fee.
 const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushion|payment|balance|impound|shortage|waiver|tax|insurance))/i;
+// A mortgage broker's fee may not rise, whoever found the broker. A real estate or insurance broker is someone else.
+const BROKER_FEE = /\bbroker(?:['’]?s)?\b/i;
+const OTHER_BROKER = /\b(?:real estate|realtor|realty|commission|agent|insurance)\b|\b(?:buyer|seller|listing)(?:['’]?s)?\s+broker/i;
+
+/** Whether this line is the mortgage broker's fee: by its own name, else by the visitor's last message about a broker. */
+function isMortgageBrokerFee(line) {
+  const name = line?.name || "";
+  if (!BROKER_FEE.test(name) || /\bmortgage\b/i.test(name)) return BROKER_FEE.test(name);
+  const said = visitorMessages().filter((message) => BROKER_FEE.test(message)).at(-1) || "";
+  return !OTHER_BROKER.test(name) && (/\bmortgage broker/i.test(said) || !OTHER_BROKER.test(said));
+}
 
 /**
  * Refuse a check in which the model guessed who chose a company, so that it asks. A message with no amount in it is
@@ -144,8 +155,9 @@ const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushi
 export function askWhoChose(args) {
   const latest = visitorMessages().slice(-2);
   // A model once left the name out and filed a title fee as optional, so an unnamed line goes by the visitor's words.
-  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed"
-    || TITLE_FEE.test(line?.name || latest.at(-1) || ""));
+  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => !isMortgageBrokerFee(line)
+    && (line?.kind === "own_choice" || line?.kind === "listed"
+    || TITLE_FEE.test(line?.name || latest.at(-1) || "")));
   if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
   throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
@@ -344,6 +356,12 @@ export function notOptional(args) {
   if (!wrong || visitorMessages().some((message) => message.toLowerCase().split(/(?<=[.?!])\s+|\n+/)
     .some((sentence) => namedIn(wrong, sentence) && chosen(sentence)))) return;
   throw new Error(`Nothing was checked: "${wrong.name}" is part of getting the loan, not an optional service. Call the tool again at once with kind lender if the lender charges it for its own work, or kind no_shop if another company does it.`);
+}
+
+/** The mortgage broker's fee has a zero limit. Filed as the visitor's own choice, a rise would look allowed. */
+export function notOwnBroker(args) {
+  const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => isMortgageBrokerFee(line) && !["affiliate", "lender", "no_shop"].includes(line.kind));
+  if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is the mortgage broker's fee. Call the tool again at once with kind affiliate for it.`);
 }
 
 /** Only property insurance has no limit. A model once filed upfront mortgage insurance with it, and missed a $500 refund. */
@@ -549,6 +567,7 @@ export class SiteActions {
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
+          notOwnBroker(withoutSeller);
           notOptional(withoutSeller);
           const sent = withoutGuessedDate(checked);
           const result = withRoomLeftReason(withTransferTaxReason(withTenPercentReason(withNoLimitReason(

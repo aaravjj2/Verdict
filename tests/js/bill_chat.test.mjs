@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notOptional, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhichFees, asVisitorSaid, explainRule, namesDate, notOptional, notOwnBroker, notPrepaid, SiteActions, withLenderReason, withNoLimitReason, withRoomLeftReason, withTenPercentReason, withTransferTaxReason, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
 const SCHEMA = {
@@ -846,6 +846,47 @@ test("the bill check keeps a possible refund conditional when the visitor cites 
     assert.deepEqual(denied.reasons, body.reasons);
   } finally {
     globalThis.fetch = previousFetch;
+  }
+});
+
+test("a mortgage broker fee is not asked who chose the company", () => {
+  const line = (name, kind = "own_choice") => ({ lines: [{ name, kind, estimate: "500", final: "800" }] });
+  stubMessages(["My broker fee went from $500 to $800."]);
+  for (const name of ["broker fee", "Broker fee", "mortgage broker fee", "Mortgage broker fee", "mortgage broker's fee"]) {
+    askWhoChose(line(name));
+    askWhoChose(line(name, "listed"));
+  }
+  stubMessages(["My real estate broker commission went from $5,000 to $6,000."]);
+  assert.throws(() => askWhoChose(line("real estate broker commission")), /who chose the company/);
+  stubMessages(["My title fee was $800 and is now $1,200."]);
+  assert.throws(() => askWhoChose(line("Title fee", "no_shop")), /who chose the company/);
+});
+
+test("a mortgage broker fee is never filed as a fee without a limit", () => {
+  const line = (name, kind) => ({ lines: [{ name, kind, estimate: "3000", final: "3600" }] });
+  stubMessages(["My broker fee went from $3,000 to $3,600."]);
+  for (const kind of ["own_choice", "optional", "listed"]) assert.throws(() => notOwnBroker(line("Broker fee", kind)), /kind affiliate/);
+  for (const kind of ["affiliate", "lender"]) notOwnBroker(line("Mortgage broker fee", kind));
+  for (const message of ["My real estate broker fee went from $3,000 to $3,600.", "My buyer's broker fee went from $3,000 to $3,600."]) {
+    stubMessages([message]);
+    notOwnBroker(line("Broker fee", "optional"));
+    assert.throws(() => notOwnBroker(line("Mortgage broker fee", "optional")), /kind affiliate/);
+  }
+  stubMessages(["My real estate broker fee went up.", "My broker fee went from $3,000 to $3,600."]);
+  assert.throws(() => notOwnBroker(line("Broker fee", "optional")), /kind affiliate/);
+  stubMessages(["My mortgage broker fee went from $3,000 to $3,600. My agent's commission fell."]);
+  assert.throws(() => notOwnBroker(line("Broker fee", "optional")), /kind affiliate/);
+});
+
+test("a company the lender made the visitor use is an answer to who chose it", () => {
+  const args = { lines: [{ name: "Title courier fee", kind: "no_shop", estimate: "0", final: "125" }] };
+  for (const said of ["the lender made me use", "I had to use that", "my lender insisted on"]) {
+    stubMessages([`They added a $125 courier fee from the title company ${said}.`]);
+    askWhoChose(args);
+  }
+  for (const said of [".", ". Do I have to use them?", ". I didn't have to use them.", ". I had to use my savings."]) {
+    stubMessages([`They added a $125 courier fee from the title company${said}`]);
+    assert.throws(() => askWhoChose(args), /who chose the company/, said);
   }
 });
 
