@@ -425,6 +425,8 @@ test("a rule question that holds amounts or an APR wait is sent to the check tha
   assert.throws(() => explainRule({ topic: "fee_limits" }), /website_check_closing_bill.*who chose the company/);
   assert.match(explainRule({ topic: "fee_limits" }).answer, /may rise 10% together/, "the second call in one message gets the rule");
   stubMessages(["My recording fee went from $100 to $180. Where do I complain?"]);
+  assert.throws(() => explainRule({ topic: "complaint" }), (error) => !/who chose/.test(error.message));
+  stubMessages(["My recording fee went from $100 to $180. Where do I complain now?"]);
   assert.throws(() => explainRule({ topic: "complaint" }), /website_check_closing_bill.*consumerfinance\.gov\/complaint/);
   assert.match(explainRule({ topic: "complaint" }).answer, /consumerfinance/);
   stubMessages(["My APR changed on the new Closing Disclosure. Do I have to wait again?"]);
@@ -435,4 +437,12 @@ test("a rule question that holds amounts or an APR wait is sent to the check tha
   assert.match(explainRule({ topic: "fee_limits" }).answer, /may rise 10% together/);
   stubMessages(["My interest rate went up. Is that allowed?"]);
   assert.match(explainRule({ topic: "interest_rate" }).answer, /locked/);
+});
+
+test("a title fee sent without its name is still asked about", () => {
+  const unnamed = { lines: [{ kind: "optional", estimate: "900", final: "1300" }] };
+  stubMessages(["My title insurance went from $900 to $1,300. Is there a limit?"]);
+  assert.throws(() => askWhoChose(unnamed), /lender's list/);
+  stubMessages(["My home warranty went from $900 to $1,300."]);
+  askWhoChose(unnamed);
 });

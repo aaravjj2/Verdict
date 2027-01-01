@@ -137,9 +137,10 @@ const TITLE_FEE = /title|settlement|escrow/i;
  * taken as the visitor's answer, so nobody is asked twice.
  */
 export function askWhoChose(args) {
-  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed"
-    || TITLE_FEE.test(line?.name || ""));
   const latest = visitorMessages().slice(-2);
+  // A model once left the name out and filed a title fee as optional, so an unnamed line goes by the visitor's words.
+  const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => line?.kind === "own_choice" || line?.kind === "listed"
+    || TITLE_FEE.test(line?.name || latest.at(-1) || ""));
   if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
   throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`);
@@ -153,7 +154,8 @@ export function explainRule(args) {
   const messages = visitorMessages();
   const said = messages.at(-1) || "";
   const amounts = (said.match(/\$\s?\d/g) || []).length > 1;
-  const check = "If the visitor gave a fee's estimated and final amount, call website_check_closing_bill with them now; for a title or settlement fee, first ask who chose the company, unless they said.";
+  const check = "If the visitor gave a fee's estimated and final amount, call website_check_closing_bill with them now, each line with its name."
+    + (TITLE_FEE.test(said) ? " For the title or settlement fee, first ask who chose the company, unless they said." : "");
   // Once per message, so a message that asks two things still gets its rule on the next call.
   const turn = `${messages.length} ${args?.topic} ${said}`;
   const steer = (text) => {
