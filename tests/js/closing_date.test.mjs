@@ -31,7 +31,7 @@ test("every arrival weekday uses the three-business-day table", () => {
     if (arrived === "Thursday") {
       assert.equal(late.in_time, false);
       assert.equal(late.answer,
-        "No. A Closing Disclosure that came on Thursday allows closing on Monday at the earliest, or later if a federal holiday falls in between.");
+        "No. A Closing Disclosure that came on Thursday allows closing on Monday at the earliest, or later if a federal holiday falls in between. You must have it at least three business days before closing.");
     }
 
     const onTime = closingDate({ arrived, closing: earliest }, QUIET);
@@ -51,7 +51,7 @@ test("a Thursday 31 December 2026 disclosure cannot close before Tuesday 5 Janua
   assert.equal(result.earliest_closing, "Tuesday, January 5, 2027");
   assert.equal(result.source, SOURCE);
   assert.equal(result.answer,
-    "No, closing on Saturday, January 2, 2027 is too soon. A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count.");
+    "No, closing on Saturday, January 2, 2027 is too soon. A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count. You must have it at least three business days before closing.");
   assert.equal(closingDate({ arrived: "2026-12-31" }, TODAY).answer,
     "A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count.");
   assert.equal(closingDate({ arrived: "31 Dec 2026", closing: "2027-01-05" }, TODAY).in_time, true);

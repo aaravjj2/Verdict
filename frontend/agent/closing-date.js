@@ -233,6 +233,9 @@ function count(startMs, mailed) {
 
 const daysUntil = (weekday, from) => (weekday - from + 7) % 7 || 7;
 
+/** A model once gave the reason as one full business day. */
+const THREE_DAYS = " You must have it at least three business days before closing.";
+
 /** Weekdays hide holidays, so every such day within a week of today is counted by date, and one that differs is named. */
 function weekdayAnswer(start, closing, today, mailed, lead) {
   const received = mailed ? WEEKDAY_EARLIEST[start] : start;
@@ -259,7 +262,7 @@ function weekdayAnswer(start, closing, today, mailed, lead) {
   // A mailed form needs about a week, so say which day was meant.
   const no = mailed ? `No, the first ${WEEKDAYS[closing]} after it was sent is too soon` : "No";
   const yes = gap === 7 ? `Yes, if you mean the ${WEEKDAYS[closing]} a week later` : "Yes";
-  return { ...result, answer: `${in_time ? yes : no}. ${body}`, in_time };
+  return { ...result, answer: `${in_time ? yes : no}. ${body}${in_time ? "" : THREE_DAYS}`, in_time };
 }
 
 function dateAnswer(startMs, closingMs, mailed, lead) {
@@ -275,7 +278,7 @@ function dateAnswer(startMs, closingMs, mailed, lead) {
     ask(`The closing day is before the Closing Disclosure ${mailed ? "was sent" : "arrived"}. Ask the visitor to check both days.`);
   }
   const in_time = closingMs >= earliestMs;
-  return { ...result, answer: `${in_time ? "Yes" : "No"}, closing on ${formatDate(closingMs)} is ${in_time ? "allowed" : "too soon"}. ${sentence}`, in_time };
+  return { ...result, answer: `${in_time ? "Yes" : "No"}, closing on ${formatDate(closingMs)} is ${in_time ? "allowed" : "too soon"}. ${sentence}${in_time ? "" : THREE_DAYS}`, in_time };
 }
 
 /** Today where the visitor is, as a UTC date. */

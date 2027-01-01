@@ -401,11 +401,11 @@ export function notRecording(args) {
 const OTHER_LOAN = "(?:helocs?|home equity lines?|reverse mortgages?|hecm)";
 const LOAN_TYPE = new RegExp(`\\b(?:${OTHER_LOAN}|home equity loan|purchase loan|first mortgage|conventional|fha|va loan|usda loan|refinanc\\w*)\\b`, "i");
 // Another loan than the one being closed: denied, old, or paid off by it. "Refinancing into a HELOC" is the loan itself.
-const LOAN_ASIDE = new RegExp(`(?:\\b(?:not|no|old|existing|never)|n['’]t)\\s+(?:(?:get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|open(?:ing)?|out|an?|my|our|the)\\s+){0,3}${OTHER_LOAN}\\b`
+const LOAN_ASIDE = new RegExp(`(?:\\b(?:not|no|old|existing|never)|n['’]t)\\s+(?:(?:get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|open(?:ing)?|out|an?|another|new|my|our|the)\\s+){0,4}${OTHER_LOAN}\\b`
   + `|\\b(?:pay(?:s|ing)?\\s+off|paid\\s+off|pay-?off(?:\\s+of)?|replac\\w+|subordinat\\w+|refinanc\\w*(?:\\s+out\\s+of)?)\\s+(?:(?:an?|my|our|the|this|old|existing|first|mortgage|loan|and)\\s+){0,5}${OTHER_LOAN}\\b(?!\\s+(?:fees?|costs?|closing|appraisal|application|origination))`
   + `|\\bpay(?:s|ing)?\\s+(?:my|our|the|an?)\\s+${OTHER_LOAN}\\s+off\\b|\\b${OTHER_LOAN}\\s+(?:(?:is|was|gets?|getting|will|be|being)\\s+){0,3}(?:paid\\s+off|pay-?off)\\b`, "i");
 
-const NEW_OTHER_LOAN = new RegExp(`(?<!\\bnot\\s|n['’]t\\s)\\b(?:into|get|getting|opening|taking\\s+out)\\s+(?:(?:an?|another|new)\\s+){1,2}${OTHER_LOAN}\\b`, "i");
+const NEW_OTHER_LOAN = new RegExp(`(?<!\\b(?:not|never)\\s|n['’]t\\s)\\b(?:into|get|getting|opening|taking\\s+out)\\s+(?:(?:an?|another|new)\\s+){1,2}${OTHER_LOAN}\\b`, "i");
 
 /** What the last sentence that names a loan type says: "own" for the visitor's own HELOC or reverse mortgage, "aside" for one this loan only pays off. */
 export function otherLoan() {
@@ -420,8 +420,10 @@ const DEAL_KINDS = Object.freeze({
   rental: /\b(?:rental|investment) (?:property|home|house|condo|unit|loan)\b|\brental\b(?=[.,;!?]|$)|\bdscr loan\b|\brent(?:ing)? (?:it|(?:the|this) (?:house|home|condo|property|place)) out\b/i,
   mobile: /\b(?:no land|without (?:the |any )?land|(?:in|home|trailer) (?:a )?park|(?:rented|leased) (?:lot|land))\b/i,
 });
+// Buying a rental building with three or more homes is business credit, lived in or not: comment 3(a)-5.
+const BIG_BUILDING = /\b(?:triplex|fourplex|quadplex|(?:three|four|five|[345])[- ](?:unit|family))\b/i;
 const MOBILE_HOME = /\b(?:mobile|manufactured|trailer) home\b/i;
-const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|our|for|in|really|be|being|going|to|buying|paying)){0,4}\s*$/i;
+const DENIED_BEFORE = /(?:\b(?:not|no|never)|n['’]t)(?:\s+(?:an?|the|my|our|for|in|really|be|being|going|to|buying|paying|get(?:ting)?|hav(?:e|ing)|tak(?:e|ing)|out|refinanc\w*|want(?:ing)?)){0,4}\s*$/i;
 // A rental they sell or live in now is not the home this loan is for.
 const ASIDE_BEFORE = /\b(?:sell(?:ing)?|sold|moving out of|(?<!\bwill |['’]ll )(?:live|living) in)(?:\s+(?:my|our|the|an?))?\s*$/i;
 const LIVE_IN = /\b(?:(?:I|we)(?:['’]ll| will)|(?:going|plan|planning|want) to)(?: also)? (?:live|move|stay|occupy)\b|\b(?:I|we) (?:also )?live (?:there|here|in it)\b|\b(?:my|our) (?:primary|main) (?:home|house|residence)\b|\b(?:more|longer) than (?:14|fourteen) days\b/i;
@@ -439,12 +441,16 @@ function livesIn(message) {
 function dealAfter(known, message, index, messages) {
   let kind = known;
   for (const [key, pattern] of Object.entries(DEAL_KINDS)) {
-    const found = message.match(pattern);
-    if (!found || (key === "mobile" && !messages.slice(0, index + 1).some((text) => MOBILE_HOME.test(text)))) continue;
-    const before = message.slice(0, found.index);
-    if (DENIED_BEFORE.test(before)) kind = kind === key ? "" : kind;
-    else if (!ASIDE_BEFORE.test(before)) kind = key;
+    if (key === "mobile" && !messages.slice(0, index + 1).some((text) => MOBILE_HOME.test(text))) continue;
+    for (const found of message.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+      const before = message.slice(0, found.index);
+      if (DENIED_BEFORE.test(before)) kind = kind === key ? "" : kind;
+      else if (!ASIDE_BEFORE.test(before)) kind = key;
+    }
   }
+  const building = message.match(BIG_BUILDING);
+  if (building && /\b(?:buy|bought|purchas)/i.test(message) && !/\brefinanc/i.test(message)
+    && !ASIDE_BEFORE.test(message.slice(0, building.index)) && !/\b(?:condo|unit|apartment) in an? $/i.test(message.slice(0, building.index))) return "business";
   if (kind === "rental" && livesIn(message)) return "";
   // A rental or mobile home can have a mortgage; a cash purchase cannot.
   const loan = message.match(/\b(?:have|got|getting|taking) a (?:home loan|mortgage|loan)\b/i);
@@ -457,7 +463,7 @@ export function otherDeal() {
   return visitorMessages().reduce(dealAfter, "") !== "";
 }
 
-const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any) )?|\b(?:just in|my|our) )\bcases?\b/i;
+const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any|the|either) )?|\b(?:just in|my|our|worst|best) )\bcases?\b/i;
 
 /** A model once read a made-up case for a visitor's own bill and told them they were owed its $615. */
 export function notSampleCase() {
@@ -565,6 +571,15 @@ export function withLenderReason(result) {
   const answer = `Possible refund of ${money(result.owed_minor)} if the lender's change was not allowed or not sent on time.`
     + (rest ? ` ${rest}` : "");
   return { ...result, answer, reasons: [...result.reasons, LENDER_REASON_NOTE] };
+}
+
+const SIGNING = /\b(?:sign(?:ed|ing)?|clos(?:e|es|ed|ing) (?:today|tomorrow|tonight|on|this|next|in|soon|already|yesterday|last)|already closed)\b/i;
+const SIGNING_NOTE = "Signing first does not stop a refund. The lender can still put an overcharge right within 60 days after closing, and after that you can still ask in writing. It is simplest to ask before closing.";
+
+/** A model once told a visitor who closes tomorrow that they may lose the refund by closing first. */
+export function withSigningReason(result) {
+  if (!(result?.owed_minor > 0) || !Array.isArray(result?.reasons) || !visitorMessages().slice(-2).some((message) => SIGNING.test(message))) return result;
+  return { ...result, reasons: [...result.reasons, SIGNING_NOTE] };
 }
 
 /** The same result with each amount in cents also written in dollars: a model once turned 12000 into $12.00. */
@@ -688,7 +703,7 @@ export class SiteActions {
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          const done = withDollars(withLenderReason(noted));
+          const done = withDollars(withSigningReason(withLenderReason(noted)));
           const kept = Array.isArray(sent?.lines) ? sent.lines : [];
           const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
             .filter((line) => !kept.includes(line))

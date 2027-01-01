@@ -423,7 +423,7 @@ TASK_REQUIREMENTS = {
         "binder_status": {"type": "string", "required": True, "enum": ["BOUND", "EXCEPTION", "PENDING", "CANCELLED"],
                           "description": "Binder state reported by the insurer."},
         "coverage_amount_minor": {"type": "integer", "required": False, "description": "Dwelling coverage in cents. Required when BOUND."},
-        "annual_premium_minor": {"type": "integer", "required": False, "description": "Annual premium in cents."},
+        "annual_premium_minor": {"type": "integer", "required": False, "description": "Annual premium in cents. Always optional."},
         "effective_date": {"type": "string", "required": False, "description": "Policy effective date, YYYY-MM-DD. Required when BOUND."},
         "open_exception": {"type": "string|null", "required": False, "description": "Open underwriting exception code, or null if none."},
     },
