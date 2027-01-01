@@ -150,49 +150,39 @@ export function askWhoChose(args) {
 const PART = "(?:\\$\\s?(?!0+(?:\\.0+)?\\b)\\d|\\b(?:part|portion|half|some)\\b)";
 const LENDER_PAID_PART = new RegExp(`\\blender(?:['’]s)?\\s+(?:(?:has|have|had|is|was|also|already|only|will|did|agreed\\s+to)\\s+){0,2}(?:pa(?:y|id|ys|ying)|cover(?:s|ed|ing)?|contribut(?:e|es|ed|ing))\\b(?!\\s+no\\b)[^.?!\\n]{0,60}?${PART}`
   + `|${PART}[^.?!\\n]{0,60}?\\b(?:paid|covered)\\s+by\\s+(?:the|my|our)\\s+lender\\b`, "i");
-let askedShare = { text: "", at: 0 };
 
 /**
- * Refuse a check until the visitor has been asked whose share the final amount is, when the lender paid part of a fee: a
- * model once gave a $300 refund on an $800 fee of which the buyer may have paid only the estimated $500. The message
- * after the question is the answer, so nobody is asked twice.
+ * Set aside the fees the lender paid part of, and send the visitor to the check page, which has a box for that part. Only
+ * the buyer's own part counts, and neither the model nor a pattern could tell it reliably from a message: one wrong
+ * reading turns "nothing owed" into a refund. The other fees are still checked.
+ *
+ * :return: The arguments without those fees, and the sentence to add to the result, or "" when there are none.
  */
-export function askLenderPaid(args) {
-  const messages = visitorMessages();
-  const text = messages.findLast((message) => LENDER_PAID_PART.test(message));
-  if (!text) return args;
-  if (askedShare.text === text && messages.length > askedShare.at) {
-    return messages.length === askedShare.at + 1 ? withShares(args, text, messages.at(-1)) : args;
+export function withoutLenderPaid(args) {
+  const text = visitorMessages().findLast((message) => LENDER_PAID_PART.test(message));
+  if (!text) return { args, note: "" };
+  const said = text.toLowerCase();
+  const shared = (line) => !line?.name || visitorAmount(line.lender_paid) > 0 || line.name.toLowerCase().split(/\W+/)
+    .some((word) => word.length > 3 && !/^(?:fees?|cost|charge|lender)$/.test(word) && paidPart(said).includes(word));
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  const aside = lines.filter(shared);
+  if (!aside.length) return { args, note: "" };
+  const names = aside.map((line) => line.name ? `the ${line.name.toLowerCase()}` : "this fee").join(" and ");
+  const note = `Your lender paid part of ${names}, so it was not checked here: only the part you pay yourself counts toward the limit. `
+    + "On the bill check page (/check/), enter what you pay as the final amount and the lender's part under Lender paid, or upload both forms.";
+  const rest = lines.filter((line) => !shared(line));
+  if (!rest.length && !holdsCredit(args.lender_credit_estimate) && !holdsCredit(args.lender_credit_final)) {
+    throw new Error(`Nothing was checked. Say only: "${note}" Give no refund and no amounts for it, and do not work out the two parts.`);
   }
-  askedShare = { text, at: messages.length };
-  throw new Error("Nothing was checked: the visitor said the lender paid part of a fee. Do not guess or give a result. "
-    + "Ask them now: is the final amount the whole price, or only what you pay yourself? After their answer, call again with the same amounts.");
+  return { args: { ...args, lines: rest }, note };
 }
 
-const dollarsIn = (text) => (text.match(/\$\s?[\d,]+(?:\.\d+)?/g) || []).map(visitorAmount).filter((amount) => amount > 0);
-
-/** Put the buyer's and the lender's part in the line from the visitor's answer: a model got this wrong in both directions. */
-function withShares(args, text, answer) {
-  const mine = /\bmy (?:own )?(?:part|share|portion|cost)\b|\bI(?:['’]m| am)? (?:\w+ )?(?:pay|paid|paying|owe)\b|\bpay myself\b|\bout of pocket\b/i.test(answer);
-  const whole = /\b(?:whole|total|full|entire|altogether|includ\w+)\b/i.test(answer);
-  const not = /\bnot\b|n['’]t\b/i.test(answer);
-  if (!mine && !whole) {
-    throw new Error("Nothing was checked: the answer does not say whose part the final amount is. Say that the result depends on it, give none, and ask the visitor to look at the Paid by Others column for that fee.");
-  }
-  const buyerOnly = mine !== (not && mine !== whole); // "not the whole price" is the buyer's part, "not what I pay" is the whole price
-  const lines = Array.isArray(args?.lines) ? args.lines : [];
-  const line = lines.find((item) => visitorAmount(item?.lender_paid) > 0)
-    || lines.find((item) => item?.name && text.toLowerCase().includes(item.name.toLowerCase().split(" ")[0])) || (lines.length === 1 ? lines[0] : null);
-  // The phrase ends or starts at the "$" of the lender's amount, so read on from there. "Part of" names no amount.
-  const phrase = LENDER_PAID_PART.exec(text);
-  const at = phrase[0].indexOf("$");
-  const paid = at < 0 ? visitorAmount(line?.lender_paid) : dollarsIn(text.slice(phrase.index + at))[0];
-  const final = Math.max(...(dollarsIn(answer).length ? dollarsIn(answer) : dollarsIn(text)));
-  if (!line || !(paid > 0) || !(final > 0) || (!buyerOnly && final < paid)) {
-    throw new Error("Nothing was checked: the lender's part or the final amount is missing. Ask the visitor how much the lender paid and how much they pay themselves.");
-  }
-  const share = { ...line, final: String(buyerOnly ? final : Math.round((final - paid) * 100) / 100), lender_paid: String(paid) };
-  return { ...args, lines: lines.map((item) => (item === line ? share : item)) };
+/** The sentence that says the lender paid, with the one before it and the one after, where the fee's name can be. */
+function paidPart(said) {
+  const sentences = said.split(/(?<=[.?!])\s+|\n+/);
+  const at = sentences.findIndex((sentence) => LENDER_PAID_PART.test(sentence));
+  const fee = /\b(?:of|for|on|towards?)\s+(?:the|my|our|your|an?)\s+\w+/.test(sentences[at]);
+  return fee ? sentences[at] : sentences.slice(Math.max(at - 1, 0), at + 2).join(" ");
 }
 
 /**
@@ -429,9 +419,11 @@ export class SiteActions {
           }
           askWhichFees(args);
           askWhoChose(args);
-          args = askLenderPaid(args);
+          const { args: checked, note } = withoutLenderPaid(args);
           notPrepaid(args);
-          return withDollars(withRoomLeftReason(withTenPercentReason(withNoLimitReason(await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(args)), args), args)));
+          const result = withRoomLeftReason(withTenPercentReason(withNoLimitReason(
+            await SiteActions.request("/v1/public/bill-check", withoutGuessedDate(checked)), checked), checked));
+          return withDollars(note && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, note] } : result);
         },
       });
     }
