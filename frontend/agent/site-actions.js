@@ -333,11 +333,11 @@ export function withRoomLeftReason(result) {
     `The fees that may rise 10% together (${fees}) total ${money(total)}, ${money(limit - total)} below the ${money(limit)} limit.`] };
 }
 
-const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:loan estimates?|LE\\b))";
-const LENDER_REASON = new RegExp(`\\b${REVISION}|\\block(?:ed|ing)?(?: in)? (?:(?:my|the|our|an?) )?(?:interest )?rate\\b|\\brate[ -]lock|\\blender (?:says|said|told|claims)\\b.*\\b(?:because|due to)\\b`, "i");
-// Only a denial of the change itself counts: "never told me why, but sent a revised estimate" is still a revision.
-const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never (?:sent|gave|got|received|had|saw)|(?:did(?:n['’]t| not)|never did) (?:send|give|get|receive|have|see))(?: (?:me|us))?(?: (?:an?|any|the))? ${REVISION}`, "i");
-const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent within 3 business days of the lender learning of it, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
+const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked)";
+const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
+// Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
+const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?|been))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
+const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent in time, usually within 3 business days of the lender learning of it or locking the rate, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
 
 /**
  * When the visitor cites a lender reason or a revised Loan Estimate, a possible refund is only that if the change
@@ -348,7 +348,7 @@ export function withLenderReason(result) {
   if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
   const said = visitorMessages();
   if (!said.length) return result;
-  const named = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => LENDER_REASON.test(sentence) && !DENIED_REASON.test(sentence)));
+  const named = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => LENDER_REASON.test(sentence.replace(DENIED_REASON, ""))));
   if (!named) return result;
   const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
   const answer = `Possible refund of ${money(result.owed_minor)} if the lender's change was not allowed or not sent on time.`

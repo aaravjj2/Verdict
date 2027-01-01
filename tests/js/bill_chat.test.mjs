@@ -491,7 +491,7 @@ test("a title fee sent without its name is still asked about", () => {
   askWhoChose(unnamed);
 });
 
-const LENDER_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent within 3 business days of the lender learning of it, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
+const LENDER_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent in time, usually within 3 business days of the lender learning of it or locking the rate, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
 
 test("a cited lender reason or revised estimate leaves a possible refund conditional", () => {
   const refund = {
@@ -521,14 +521,21 @@ test("a cited lender reason or revised estimate leaves a possible refund conditi
   for (const text of ["They never sent a revised Loan Estimate. The appraisal was $500 and is now $700.",
     "There was no changed circumstance. The appraisal was $500 and is now $700.",
     "The bill is $700 without a new Loan Estimate. The estimate said $500.",
-    "They didn't send a revised Loan Estimate. The appraisal was $500 and is now $700."]) {
+    "They didn't send a revised Loan Estimate. The appraisal was $500 and is now $700.",
+    "They haven't sent a revised Loan Estimate.", "There wasn't a revised Loan Estimate.", "They never issued a revised Loan Estimate.",
+    "I've never seen a revised Loan Estimate.", "I didn't lock my rate.", "There was no rate lock.",
+    "My lender said nothing, so I'm asking because the appraisal went from $500 to $700."]) {
     stubMessages([text]);
     assert.equal(withLenderReason(refund), refund, text);
   }
   stubMessages(["My appraisal went from $500 to $700."]);
   assert.equal(withLenderReason(refund), refund);
   for (const text of ["My points went from $500 to $700 because I locked my rate.", "They sent a revised le. It was $500 and is now $700.",
-    "The lender never told me why but sent a new Loan Estimate. $500, now $700."]) {
+    "The lender never told me why but sent a new Loan Estimate. $500, now $700.",
+    "No change of circumstances, they just sent a revised Loan Estimate.", "No revised Loan Estimate, we just locked in my rate.",
+    "They didn't send a revised Loan Estimate until the day before closing.", "They sent a revised estimate yesterday.",
+    "My rate was locked and the fee went up.", "I locked in a 6.5% rate.",
+    "The lender's loan officer said it went up because my credit score dropped."]) {
     stubMessages([text]);
     assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
   }
