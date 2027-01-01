@@ -24,10 +24,12 @@ test("a bill from the check page reaches the check as sly_data, and only finding
   await SiteActions.registerActions({ register: (d) => registered.push(d) });
   const action = registered.find((d) => d.name === "check_closing_bill");
   const dated = registered.find((d) => d.name === "check_closing_date");
+  const ruled = registered.find((d) => d.name === "explain_closing_rule");
   assert.equal(stored.size, 1, "kept for the reload the free chat does");
   assert.deepEqual(action.inputSchema, { type: "object", properties: {}, additionalProperties: false });
   assert.deepEqual(action.slyData, { reads: ["private_bill"] });
   assert.equal(dated.effect, "read");
+  assert.equal(ruled.effect, "read");
   assert.equal(dated.inputSchema.required, undefined);
   assert.ok(dated.inputSchema.properties.sent);
   assert.ok(dated.inputSchema.properties.changed);

@@ -86,7 +86,8 @@
       "get_audit_summary",
       "get_review_authorization_status",
       "check_closing_bill",
-      "check_closing_date"
+      "check_closing_date",
+      "explain_closing_rule"
     ]
   }
 }

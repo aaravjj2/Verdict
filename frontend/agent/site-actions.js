@@ -6,7 +6,7 @@
 // supplies the descriptions and schemas, so nothing about the capabilities is copied here, and
 // the allowlist below rejects anything that is not one of the capabilities listed. All are reads;
 // check_closing_bill is a POST only so that a person's figures stay out of addresses and logs.
-// check_closing_date is worked out in this browser and makes no request.
+// check_closing_date and explain_closing_rule are worked out in this browser and make no request.
 // There is no write, approval, partner or model call in this module.
 
 /** The public capabilities this site may register. Anything else is ignored. */
@@ -22,10 +22,12 @@ export const READ_CAPABILITIES = Object.freeze([
 /** The one capability that takes a person's own figures instead of a demo case. */
 import { money, toMinor } from "../lib/format.js";
 import { closingDate } from "./closing-date.js";
+import { explainClosingRule, TOPICS } from "./closing-rules.js";
 import { findingsOnly, privateBill } from "./private-bill.js";
 
 export const BILL_CHECK = "check_closing_bill";
 export const DATE_CHECK = "check_closing_date";
+export const RULE_EXPLAIN = "explain_closing_rule";
 
 const ALLOWED = new Set([...READ_CAPABILITIES, BILL_CHECK]);
 
@@ -52,6 +54,30 @@ const DATE_CHECK_ACTION = Object.freeze({
   },
   timeoutMs: 20000,
   execute: async (args) => closingDate(asVisitorSaid(args)),
+});
+
+const RULE_EXPLAIN_ACTION = Object.freeze({
+  name: RULE_EXPLAIN,
+  description: "Give the rule in plain words when they ask about fee limits, the interest rate or APR, a copy of the appraisal, where to complain, or privacy. Read only.",
+  effect: "read",
+  inputSchema: {
+    type: "object",
+    properties: {
+      topic: {
+        type: "string",
+        enum: [...TOPICS],
+        description: "fee_limits: which fees may rise, may not rise, may rise 10% together, have no limit, or a revised Loan Estimate. "
+          + "interest_rate: whether the interest rate or APR may change, a rate lock, or a new wait after the APR became inaccurate. "
+          + "appraisal_copy: a copy of the appraisal or another written valuation. "
+          + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
+          + "privacy: privacy, safety, or what happens to the numbers they type.",
+      },
+    },
+    required: ["topic"],
+    additionalProperties: false,
+  },
+  timeoutMs: 20000,
+  execute: async (args) => explainClosingRule(args),
 });
 
 /** Same-origin API root in a browser; empty in non-browser tests that stub fetch. */
@@ -332,6 +358,7 @@ export class SiteActions {
       });
     }
     actions.register(DATE_CHECK_ACTION);
+    actions.register(RULE_EXPLAIN_ACTION);
   }
 }
 
