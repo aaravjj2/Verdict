@@ -1544,6 +1544,43 @@ test("an expired Loan Estimate leaves a possible refund conditional", () => {
   assert.equal(withLenderReason(refund), refund);
 });
 
+test("a later Loan Estimate from the same lender leaves a possible refund conditional", () => {
+  const refund = { answer: "Possible refund of $300.00.", owed_minor: 30000, reasons: ["Processing fee rose."] };
+  for (const text of [
+    "I got two loan estimates. The first said processing $500, the second said $800, and the final is $800.",
+    "I got 2 LEs. Processing was $500, then $800.",
+    "I have both loan estimates. The first processing fee was $500 and the later one was $800.",
+    "They sent three loan estimates, and processing moved from $500 to $800.",
+    "I got another loan estimate with processing at $800.",
+    "They sent a corrected loan estimate. Processing is now $800.",
+    "They reissued the loan estimate with processing at $800.",
+    "The latest loan estimate shows processing at $800.",
+    "I got two loan estimates. The second one said processing was $800.",
+    "I have 2 LEs. The second one said $800.",
+    "My lender reissued my Loan Estimate with a higher fee.",
+    "They sent a 2nd LE with processing at $800.",
+  ]) {
+    stubMessages([text]);
+    assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
+    assert.equal(withLenderReason(refund).reasons.at(-1), LENDER_NOTE, text);
+  }
+  for (const text of [
+    "I got two loan estimates from different lenders. The first said processing $500, the second said $800.",
+    "I have two loan estimates, one from each of the two lenders I asked.",
+    "I got two Loan Estimates from separate lenders.",
+    "I compared loan estimates from two banks. One said $500 and one said $800.",
+    "Another lender gave me a loan estimate with processing at $800.",
+    "I only got one loan estimate. Processing went from $500 to $800.",
+    "I never got another loan estimate. Processing went from $500 to $800.",
+    "I never got two loan estimates. Processing went from $500 to $800.",
+    "The second one said processing was $800.",
+    "My appraisal went from $500 to $800.",
+  ]) {
+    stubMessages([text]);
+    assert.equal(withLenderReason(refund), refund, text);
+  }
+});
+
 test("a finding's sentence reaches the model in dollars, with the amount over the cap", () => {
   for (const [cents, dollars] of [
     ["Zero-tolerance increases total 49500 minor units", "Zero-tolerance increases total $495.00"],
@@ -1801,4 +1838,23 @@ test("a fee the visitor never saw before is not sent with its final amount as th
   assert.throws(told("The flood certification, $25, wasn't on my Loan Estimate.", [loan, flood]), /"Flood certification"/);
   delete globalThis.document;
   assert.doesNotThrow(() => notSameAsNew({ lines: [condo] }));
+});
+
+test("a fixed rate turned adjustable is a changed loan product, which starts a new wait by itself", () => {
+  for (const [said, product] of [
+    ["My closing is in 4 days and my lender just changed the loan from fixed to adjustable. Can we still close?", true],
+    ["They switched us from a 30-year fixed to a 5/1 ARM. Does closing have to wait?", true],
+    ["The corrected form shows an adjustable rate turned into a fixed rate. Will it delay closing?", true],
+    ["The new form added a balloon payment. Do we have to wait to close?", true],
+    ["I have a fixed rate. We need to sign papers at the bank. Can we close Friday?", false],
+    ["They changed the loan from conventional to FHA. Can we still close?", false],
+    ["My rate is fixed and closing moved to Friday.", false],
+  ]) {
+    stubMessages([said]);
+    for (const changed of ["unknown", "other", "apr", undefined]) {
+      assert.equal(asVisitorSaid({ changed }).changed === "product", product, `${said} / ${changed}`);
+    }
+    if (product) assert.throws(() => explainRule({ topic: "interest_rate" }), /changed product/, said);
+    else assert.doesNotThrow(() => explainRule({ topic: "interest_rate" }), said);
+  }
 });
