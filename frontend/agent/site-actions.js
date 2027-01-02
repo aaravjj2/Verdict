@@ -203,7 +203,7 @@ export function askWhoChose(args) {
   const latest = visitorMessages().slice(-2);
   // A model once left the name out and filed a title fee as optional, so an unnamed line goes by the visitor's words.
   const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => !isMortgageBrokerFee(line)
-    && !isAccountCost(line?.name || latest.at(-1) || "")
+    && !isAccountCost(line?.name)
     && (line?.kind === "own_choice" || line?.kind === "listed"
     || isTitleFee(line?.name || latest.at(-1) || "")));
   if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
@@ -349,7 +349,7 @@ const CREDIT_SUM = String.raw`\$\s*(?!0+(?:\.0+)?\b)\d[\d,]*(?:\.\d+)?`;
 const LENDER_SIDE = String.raw`(?:(?:my|our|the)\s+)?(?:lender|bank|they)`;
 const GIVEN_CREDIT = new RegExp(
   String.raw`\b${LENDER_SIDE}\b[^.?!]{0,40}\b(?:gave|gives|given|credited)\b[^.?!]{0,25}?(${CREDIT_SUM})[^.?!]{0,20}\bcredits?\b`
-  + String.raw`|\b${LENDER_SIDE}\b[^.?!]{0,20}\bcredited\b[^.?!]{0,12}(?:me|us)?\s*(${CREDIT_SUM})`
+  + String.raw`|\b${LENDER_SIDE}\b[^.?!]{0,20}\bcredited\b\s*(?:me\s+|us\s+)?(?:with\s+|back\s+)?(${CREDIT_SUM})(?!\s+(?:earnest|deposit))`
   + String.raw`|\b(?:there (?:is|was)|(?:i|we) (?:got|have|had|received))\b[^.?!]{0,20}(?:a |an )?(${CREDIT_SUM})\s+lender\s+credits?\b`
   + String.raw`|\bcredits?\s+of\s+(${CREDIT_SUM})\s+from\s+(?:the |my |our )?(?:lender|bank)\b`
   + String.raw`|(${CREDIT_SUM})\s+lender\s+credits?\b`
@@ -368,6 +368,10 @@ const FOR_THE_CURE = /\b(?:increase|overcharge[ds]?|excess|tolerance|cure|over (
 // A credit on the estimate, or one that changed, is not what the lender gave in the end.
 const CREDIT_ELSEWHERE = /\b(?:went|dropped|fell|shrank|reduced|cut|instead of|no longer|now (?:it|there|only|nothing|zero))\b|\b(?:estimate|LE)\b(?![^.?!]*\b(?:closing disclosure|final|CD)\b)/i;
 
+// Any sign that the money did not come, or was taken away again, in any message: then the visitor's words are left to the model.
+const NOT_IN_HAND = /\b(?:never|not|nowhere|nothing|blank|removed?|took|taken|takes?|leaves?|left|revers\w*|cancel\w*|missing|gone|still waiting|haven['’]?t|hasn['’]?t|didn['’]?t|isn['’]?t|wasn['’]?t|doesn['’]?t)\b/i;
+const ABOUT_MONEY = /\b(?:credit(?:s|ed)?(?![\s-]*(?:report|score|card))|refund(?:s|ed)?|money|it|them|that)\b/i;
+
 /** The dollar amount and the plain figure the visitor tied to a credit or refund. */
 function tiedAmount(found) {
   const raw = (found || []).slice(1).find(Boolean);
@@ -384,7 +388,7 @@ function tiedAmount(found) {
 function givenCredit(sentence) {
   const said = sentence.replace(/\bcredit[\s-]*(?:reports?|scores?|cards?)\b/gi, "report");
   // A fee that "went from $900 to $1,200" in the same sentence says nothing about the credit.
-  const aboutCredit = said.split(/,?\s+(?:and|but|because|so)\s+/i).filter((clause) => /\bcredit/i.test(clause) || !/\bfrom\s+\$/i.test(clause)).join(" and ");
+  const aboutCredit = said.split(/,?\s+(?:and|but|because|so)\s+/i).filter((clause) => /\bcredit/i.test(clause) || /^(?:then |later )?(?:it|this|that|they)\b/i.test(clause) || !/\bfrom\s+\$/i.test(clause)).join(" and ");
   if (CREDIT_NOT_GIVEN.test(said) || CREDIT_ELSEWHERE.test(aboutCredit) || (/\bsellers?\b/i.test(said) && !/\blender\b/i.test(said))) return null;
   const amount = tiedAmount(said.match(GIVEN_CREDIT));
   return amount ? { ...amount, cure: FOR_THE_CURE.test(said) } : null;
@@ -407,6 +411,7 @@ export function askForCredit(args) {
   let refund = null;
   for (const message of said) {
     for (const sentence of message.split(/(?<=[.?!])\s+|\n+/)) {
+      if (NOT_IN_HAND.test(sentence) && ABOUT_MONEY.test(sentence)) return;
       credit = givenCredit(sentence) || credit;
       refund = givenRefund(sentence) || refund;
     }
@@ -655,7 +660,7 @@ export function otherDeal() {
   return visitorMessages().reduce(dealAfter, "") !== "";
 }
 
-const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any|the|either) )?|\b(?:just in|my|our|worst|best) )\bcases?\b/i;
+const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any|the|either) )?|\b(?:that|this|it)(?:['’]s| is) (?:not )?the |\b(?:just in|my|our|worst|best) )\bcases?\b/i;
 
 const OWN_CLOSING = /\b(?:my|mine|our|ours)\b|\bowe(?:s)?\s+(?:me|us)\b/i;
 

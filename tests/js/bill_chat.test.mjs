@@ -1931,6 +1931,14 @@ test("a lender credit or refund the visitor already got is refused when the call
     "My lender gave me a $300 credit on the Loan Estimate. Underwriting went from $900 to $1,200.",
     "The $300 lender credit dropped to nothing. Underwriting went from $900 to $1,200.",
     "My lender gave me a $300 credit, now it is $100.",
+    "They credited my $2,000 earnest money deposit on the Closing Disclosure.",
+    "They credited $2,000 earnest money on the Closing Disclosure.",
+    "My Loan Estimate had a $1,200 lender credit, and my Closing Disclosure leaves it off.",
+    "My lender gave me a $1,000 credit, but it dropped from $1,000 to $200.",
+    "My lender never credited me $500.",
+    "My lender gave me a $500 credit at first. They removed it before closing.",
+    "My lender said they already refunded $400, but the money never showed up.",
+    "The lender refunded me $300. Then they took it back.",
     "Underwriting went from $900 to $1,200.",
   ]) passes(text);
   stubMessages(["My lender gave me a $1,200 credit. Underwriting went from $900 to $1,500."]);
@@ -2001,6 +2009,7 @@ test("a visitor's own closing is not read from a sample case, even with no amoun
     "The bill is mine.",
     "What do they owe me on my loan?",
   ]) own(said);
+  own("My lender raised my appraisal fee from $500 to $900. If that's the case, am I owed a refund?");
   stubMessages(["My origination fee went from $1,500 to $2,100."]);
   assert.throws(() => notSampleCase(), /website_check_closing_bill with the amounts they already gave/);
   for (const said of [
