@@ -2390,3 +2390,37 @@ test("a form that has not arrived or been opened is counted from the day it was 
   stubMessages(["They emailed the closing disclosure and I got it January 6. Closing is January 11."]);
   assert.equal(asVisitorSaid({ arrived: "January 6", closing: "January 11" }).arrived, "January 6");
 });
+
+test("Antigravity's round 55 sentences: other waivers, cash to close, corrected forms and the cancel deadline", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const tool = (name) => registered.find((item) => item.name === name);
+  const date = async (said, args) => { stubMessages([said]); return (await tool("check_closing_date").execute(args)).answer; };
+  const jan4 = { arrived: "January 4, 2027" };
+  assert.match(await date("We got an escrow waiver, our CD came Jan 4, can we close Jan 6?", { ...jan4, closing: "January 6, 2027" }), /^No, .*January 7/);
+  assert.match(await date("We signed a waiver of the fee before closing. The CD came Jan 4.", jan4), /January 7/);
+  assert.match(await date("I'm doing a cash-out refinance and bringing cash to close. When is my earliest closing? Got the CD Jan 4.", jan4), /January 7/);
+  assert.match(await date("When do we bring funds to close on our refinance? We got the CD Jan 4.", jan4), /January 7/);
+  assert.match(await date("When can I get my cash out on my refinance?", {}), /only after that time has passed/);
+  assert.match(await date("Can I waive the 3-day right to cancel after signing?", {}), /You can waive this right only/);
+  for (const not of ["it hasn't been received yet", "it has not been delivered yet", "I haven't signed it yet"]) {
+    assert.match(await date(`They emailed the CD on January 4, and ${not}. When can we close?`, jan4), /January 11/, not);
+  }
+  assert.match(await date("They emailed the CD on January 4, and I opened it the same day. When can we close?", jan4), /January 7/);
+  assert.doesNotMatch(await date("I got the first CD Monday and my wife got the corrected CD Wednesday. When can we close?", jan4), /earlier day counts/);
+  assert.doesNotMatch(await date("My wife and I got our CD Monday and we had our closing set for Friday.", jan4), /earlier day counts/);
+  assert.match(await date("I got the Closing Disclosure on Jan 4 and my wife got the Closing Disclosure on Jan 6. When can we close?", jan4), /earlier day counts/);
+  const paid = /^If you sign a refinance of the home you live in on Friday, January 15, 2027 .* midnight at the end of Wednesday, January 20, 2027\..*Martin Luther King Jr\. Day/;
+  const asked = "My refinance closes Friday January 15, 2027. When do I get the money?";
+  assert.match(await date(asked, { closing: "January 15" }), paid);
+  assert.match((await tool("explain_closing_rule").execute({ topic: "cancel_after_signing" })).answer, paid);
+  stubMessages(["I never got a closing disclosure and closing is tomorrow morning."]);
+  assert.equal(asVisitorSaid({}).closing, "tomorrow");
+  assert.match((await tool("check_closing_date").execute({ closing: "tomorrow morning" })).answer, /^No, .* too soon if you do not have/);
+});

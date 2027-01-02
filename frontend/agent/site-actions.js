@@ -21,7 +21,7 @@ export const READ_CAPABILITIES = Object.freeze([
 
 /** The one capability that takes a person's own figures instead of a demo case. */
 import { money, toMinor } from "../lib/format.js";
-import { closingDate } from "./closing-date.js";
+import { cancelDeadline, closingDate } from "./closing-date.js";
 import { explainClosingRule, TOPICS } from "./closing-rules.js";
 import { findingsOnly, privateBill } from "./private-bill.js";
 
@@ -58,12 +58,8 @@ const DATE_CHECK_ACTION = Object.freeze({
     const said = visitorMessages().join("\n"); // empty when another site calls this with no chat
     // The newest message alone: one question about waiving must not answer every later one.
     const newest = visitorMessages().at(-1) || "";
-    if (/\b(?:waiv\w*|skip|sign away|give up)\b[^.?!]{0,40}\b(?:wait\w*|(?:three|3)[- ](?:business[- ])?days?|clos\w+)\b|(?<!\b(?:escrow|appraisal|fee|inspection) )\bwaiver\b(?! of (?:the |my )?(?:\w+ )?(?:fee|escrow|appraisal|inspection))/i.test(newest)) {
-      return explainClosingRule({ topic: "closing_wait" });
-    }
-    if (asksWhenPaidAfterRefinance(newest)) {
-      return explainClosingRule({ topic: "cancel_after_signing" });
-    }
+    if (asksToWaiveWait(newest)) return explainClosingRule({ topic: "closing_wait" });
+    if (asksWhenPaidAfterRefinance(newest) || RIGHT_TO_CANCEL.test(newest)) return explainCancel(newest);
     if (said && !/\bclos(?:e|es|ed|ing)\b|disclosure|\bCD\b|\bsign|\bwait|\bcorrected\b/i.test(said)) {
       throw new Error("No date was worked out: the visitor did not ask about a closing date. Answer the question they asked.");
     }
@@ -110,6 +106,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
     if (args?.topic === "other_loans" && other === "aside") {
       throw new Error("The visitor's new loan only pays off or replaces that one, so the fee limits cover it. Check the fees they gave with the bill check, or use topic fee_limits.");
     }
+    if (args?.topic === "cancel_after_signing") return explainCancel(visitorMessages().at(-1) || "");
     return explainRule(args);
   },
 });
@@ -143,9 +140,9 @@ function visitorMessages() {
 
 const CORRECTED = /\b(?:correct|chang|new|revis|updat|amend|another|second|again|re-?(?:issued?|disclos|sen[dt])|apr\b|prepayment)/i;
 const SENT = /\b(?:sent|send|mail|e-?mail|post)(?:ed|s)?\b/i;
-const CAME = /\b(?:got|gotten|received?|came|come|arrived?|handed|delivered|picked up|signed)\b/i;
-const HELD = /\b(?:have|had)\s+(?:it|them|(?:the|my|our)\s+(?:new\s+)?(?:closing\s+disclosure|disclosure|form|cd|papers?))\b/i;
-const NOT_RECEIPT = /\b(?:never|not|(?:have|has|had|do|does|did)n['’]?t|(?:have|has|had|do|does|did)\s+not)\s+(?:yet\s+)?(?:got|gotten|get|have|had|received?|seen|opened|came|come|arrived?)\b|\b(?:have|has|had)\s+not\b/gi;
+const CAME = /\b(?:got|gotten|received?|came|come|arrived?|handed|delivered|picked up|signed|opened|read|downloaded|saw)\b/i;
+const HELD = /\b(?:have|had)\s+(?:it|them|(?:the|my|our|a)\s+(?:(?:new|corrected|updated|revised|copy of the)\s+)?(?:closing\s+disclosure|disclosure|form|cd|papers?))\b/i;
+const NOT_RECEIPT = /\b(?:never|not|(?:have|has|had|do|does|did)n['’]?t|(?:have|has|had|do|does|did)\s+not)\s+(?:yet\s+)?(?:been\s+)?(?:actually\s+)?(?:got|gotten|get|have|had|received?|seen|see|open(?:ed)?|came|come|arrived?|delivered|signed|read|downloaded|handed)\b|\b(?:have|has|had)\s+not\b/gi;
 
 /** have, had and get count as receipt only as possession or a past got, never when negated or used as auxiliaries. */
 function receiptSaid(said) {
@@ -153,21 +150,39 @@ function receiptSaid(said) {
   return CAME.test(text) || HELD.test(text);
 }
 
-const WEEKDAY_OR_DATE = "(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|(?:january|february|march|april|may|june|july|august|september|october|november|december)\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}|\\d{4}-\\d{1,2}-\\d{1,2})";
-const GOT_ON = new RegExp(`\\b(?:got|gotten|received|have|had|came|arrived)\\b[^.?!]{0,24}\\b(${WEEKDAY_OR_DATE})\\b`, "gi");
+const WEEKDAY_OR_DATE = "(?:(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}|\\d{4}-\\d{1,2}-\\d{1,2})";
+const GOT_ON = new RegExp(`\\b(?:got|gotten|received|came|arrived)\\b(?:(?!\\bclos(?:e|ing)\\b(?!\\s+disclosure))[^.?!]){0,34}?\\b(${WEEKDAY_OR_DATE})\\b`, "gi");
 
-/** Two borrowers who got the form on different days, not one person's receipt alone. */
+/** Two borrowers who got the same form on different days. A corrected form is a second form, not a second borrower. */
 function twoReceiptDays(said) {
-  if (!/\b(?:wife|husband|spouse|partner|co-?borrower|other borrower)\b/i.test(said)) return false;
-  const days = [...String(said).matchAll(GOT_ON)].map((found) => found[1].toLowerCase());
+  if (!/\b(?:wife|husband|spouse|partner|co-?borrower|other borrower)\b/i.test(said) || CORRECTED.test(said)) return false;
+  const days = [...String(said).replace(NOT_RECEIPT, " ").matchAll(GOT_ON)].map((found) => found[1].toLowerCase());
   return new Set(days).size >= 2;
 }
 
-/** When they get the money after a refinance, not a fee refund. */
+const OTHER_WAIVER = /\b(?:escrow|appraisal|fee|inspection)\s+waiver\b|\bwaiv\w*\s+(?:of\s+)?(?:(?:the|my|our|an?|any)\s+)?(?:\w+\s+)?(?:fees?|escrow|appraisal|inspection)\b/gi;
+const RIGHT_TO_CANCEL = /\bright (?:to cancel|of rescission)\b|\brescission\b|\brescind\b/i;
+
+/** Waiving the wait before closing, not a fee, escrow or the right to cancel. */
+function asksToWaiveWait(said) {
+  const text = said.replace(OTHER_WAIVER, " ");
+  return !RIGHT_TO_CANCEL.test(text)
+    && /\b(?:waiv\w*|skip|sign away|give up)\b[^.?!,]{0,40}\b(?:wait\w*|(?:three|3)[- ](?:business[- ])?days?|clos\w+)\b|\bwaiver\b/i.test(text);
+}
+
+/** When they get the money after a refinance, not a fee refund, a closing day or cash they bring. */
 function asksWhenPaidAfterRefinance(said) {
-  return /\bwhen\b/i.test(said) && /\b(?:refinanc\w*|cash[- ]out)\b/i.test(said)
-    && (/\b(?:money|funds|proceeds)\b/i.test(said) || /\bcash\b(?![- ]out)/i.test(said))
-    && !/\brefund\b|\bwhen\b[^.?!]{0,15}\bclose\b/i.test(said);
+  return /\b(?:refinanc\w*|cash[- ]out)\b/i.test(said)
+    && /\bwhen\b[^.?!]{0,30}\b(?:get|receive|paid|pays?|have|see|released|disbursed?|sent)\b/i.test(said)
+    && /\b(?:money|funds|proceeds|paid|pays? out)\b|\bcash\b(?!-out| out refi)/i.test(said)
+    && !/\brefund\b|\bwhen (?:can|could|may|do|will|should) (?:i|we) (?:close|sign)\b|\b(?:cash|funds|money) (?:to|for|at) clos/i.test(said);
+}
+
+/** The right to cancel, with its last day worked out when they name the day they sign a refinance. */
+function explainCancel(said) {
+  const rule = explainClosingRule({ topic: "cancel_after_signing" });
+  const deadline = /\b(?:refinanc\w*|cash[- ]out)\b/i.test(said) && /\b(?:sign|clos)/i.test(said) ? cancelDeadline(said) : "";
+  return deadline ? { ...rule, answer: `${deadline}${rule.answer}` } : rule;
 }
 
 // The loan product of 12 CFR 1026.37(a)(10): fixed or adjustable, and a balloon or interest-only part. Not the loan's length, or FHA.
@@ -180,10 +195,11 @@ export function asVisitorSaid({ arrived, sent, closing, changed } = {}) {
   const said = visitorMessages().slice(-2).join("\n");
   if (!said) return { arrived, sent, closing, changed };
   const onlySent = arrived && SENT.test(said) && !receiptSaid(said);
+  const day = closing || said.match(/\bclos(?:e|es|ing)\b[^.?!]{0,20}\b(today|tomorrow)\b/i)?.[1];
   // The product alone starts a new wait, whatever else changed. A model once named only the APR.
   const product = PRODUCT_CHANGED.test(said);
   const told = product ? "product" : changed === "unknown" && /\bAPR\b/i.test(said) ? "apr" : changed;
-  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? sent || arrived : sent, closing, changed: product || CORRECTED.test(said) ? told : undefined };
+  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? sent || arrived : sent, closing: day, changed: product || CORRECTED.test(said) ? told : undefined };
 }
 
 /** Drop a closing_date the visitor never gave. */

@@ -281,3 +281,9 @@ test("a mailed form and a closing day inside the week after it is a plain no", (
 test("a closing day that has passed is asked about, not called too soon", () => {
   assert.throws(() => closingDate({ closing: "December 20, 2026" }, new Date(Date.UTC(2027, 0, 2))), /has passed/);
 });
+
+test("the last day to send counts days as the rule does, and says when it has passed", () => {
+  const today = new Date(Date.UTC(2027, 0, 2));
+  assert.match(closingDate({ closing: "January 25, 2027" }, today).answer, /by Thursday, January 21, 2027\..*sent by Monday, January 18, 2027/);
+  assert.match(closingDate({ closing: "January 8, 2027" }, today).answer, /by Tuesday, January 5, 2027\. It is too late to count on mail or email alone/);
+});
