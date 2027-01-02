@@ -326,7 +326,8 @@ function lastDayAnswer(closingMs, today, lead) {
 }
 
 const ANY_DAY = new RegExp(`\\b(?:(?:${MONTH_WORD})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{4}-\\d{1,2}-\\d{1,2}|today|tomorrow|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "gi");
-const ALREADY_SIGNED = /(?<!\b(?:not|never|be|once|after|when|until|if)(?: (?:yet|we|i|we have|i have|it is))? |n['’]?t (?:yet )?)\b(?:signed|closed)\b/i;
+// "We signed Friday", not "we haven't signed", "once we have signed" or "it will be signed".
+const ALREADY_SIGNED = /(?<!\b(?:once|until|if|before) )\b(?:i|we)\s+(?:(?:just|already|both)\s+)?(?:signed|closed)\b|(?<!\b(?:once|until|if|before|when|after) )\b(?:i|we)(?:\s+have|['’]ve)\s+(?:(?:just|already|both)\s+)?(?:signed|closed)\b|\brefi(?:nance)?\s+(?:just\s+)?closed\b/i;
 const PAY_AFTER = " The lender can pay the money to you after that.";
 
 /** Latest such weekday on or before today. A planned closing still uses the next one. */
@@ -367,7 +368,9 @@ export function cancelDeadline(said, today = localToday()) {
 export function cancelPaidFrom(said, today = localToday()) {
   const when = cancelWhen(said, today);
   if (!when) return "";
-  return `The lender can pay you from ${formatDate(when.last + DAY_MS)}, the day after your right to cancel ends.`;
+  const from = when.last + DAY_MS;
+  const shut = parts(from).weekday === 0 || holidayName(from) ? " Banks are closed that day, so it may come on the next open day." : "";
+  return `If you have not cancelled, the lender can pay you from ${formatDate(from)}, the day after your right to cancel ${when.last < utcMidnight(today) ? "ended" : "ends"}.${shut}`;
 }
 
 /** Today where the visitor is, as a UTC date. */

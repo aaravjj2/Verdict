@@ -2416,7 +2416,7 @@ test("Antigravity's round 55 sentences: other waivers, cash to close, corrected 
   assert.doesNotMatch(await date("I got the first CD Monday and my wife got the corrected CD Wednesday. When can we close?", jan4), /earlier day counts/);
   assert.doesNotMatch(await date("My wife and I got our CD Monday and we had our closing set for Friday.", jan4), /earlier day counts/);
   assert.match(await date("I got the Closing Disclosure on Jan 4 and my wife got the Closing Disclosure on Jan 6. When can we close?", jan4), /earlier day counts/);
-  const paid = /^The lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends\. Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 and have the notice and the loan disclosures by then\. Martin Luther King Jr\. Day does not count\. For a loan to buy the home/;
+  const paid = /^If you have not cancelled, the lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends\. Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 and have the notice and the loan disclosures by then\. Martin Luther King Jr\. Day does not count\. For a loan to buy the home/;
   const asked = "My refinance closes Friday January 15, 2027. When do I get the money?";
   const paidAnswer = await date(asked, { closing: "January 15" });
   assert.match(paidAnswer, paid);
@@ -2452,7 +2452,7 @@ test("a signed refinance names the last day from that signing, and a payout ques
   }
   stubMessages(["My refinance closes Friday January 15, 2027. When do I get the money?"]);
   const paid = (await tool("check_closing_date").execute({ closing: "January 15" })).answer;
-  assert.match(paid, /^The lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends\./);
+  assert.match(paid, /^If you have not cancelled, the lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends\./);
   assert.match(paid, /Your last day to cancel is Wednesday, January 20, 2027/);
   assert.doesNotMatch(paid, /The lender can pay the money to you after that/);
   stubMessages(["When do I get my money after a refinance?"]);
@@ -2466,4 +2466,15 @@ test("a year the visitor never typed is dropped, and one they typed is kept", ()
   }
   stubMessages(["We closed January 8, 2026. I got the disclosure 1/5/26."]);
   assert.equal(asVisitorSaid({ closing: "January 8, 2026" }).closing, "January 8, 2026");
+});
+
+test("owner's title insurance is optional unless the lender requires it, so nobody is asked who chose it", () => {
+  const args = (kind) => ({ lines: [{ name: "Owner's title insurance", kind, estimate: "900", final: "1150" }] });
+  stubMessages(["Owner's title insurance went from $900 to $1,150. Is that allowed?"]);
+  askWhoChose(args("optional"));
+  assert.throws(() => askWhoChose(args("listed")), /again at once with kind optional/);
+  stubMessages(["My lender requires owner's title insurance. It went from $900 to $1,150."]);
+  askWhoChose(args("no_shop"));
+  stubMessages(["Lender's title insurance went from $900 to $1,150."]);
+  assert.throws(() => askWhoChose({ lines: [{ name: "Lender's title insurance", kind: "listed", estimate: "900", final: "1150" }] }), /who chose the company/);
 });

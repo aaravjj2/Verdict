@@ -250,7 +250,7 @@ const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
 const WHO_MAY = /\b(?:only (?:one|person|someone|(?:a |an? )?(?:separate )?(?:human|person|people|approver)s?)|(?:human|person)(?: approver)?)\b[^.!?;]{0,40}\b(?:can|may|could)\b/i;
 
 // "After the cancellation period passes, the lender can disburse the funds" is the refinance rule, not a release.
-const CANCEL_PERIOD = /\bafter\b[^.!?;]{0,40}\b(?:cancell?ation|rescission|cancel)\b[^.!?;]{0,60}\b(?:can|may|will)\b/i;
+const CANCEL_PERIOD = /^(?=.*\b(?:after|until)\b)(?=.*\b(?:cancell?ation|rescission|cancel)\b).*\b(?:can|may|will)\b/i;
 
 /**
  * Whether an answer claims an approval or release that the records read in this chat do not back.
@@ -468,18 +468,21 @@ export function deniesContact(answer, asked) {
       || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
 }
 
+const MONEY_SENT = "(?:(?:earnest )?money|funds|cash|(?:down )?payment|deposit|closing costs?|balance|\\$\\s?\\d[\\d,.]*k?|\\d[\\d,]{3,}|\\d+k)\\b";
 const WIRE_INSTRUCTIONS = new RegExp([
-  "\\bwir(?:e|ing)\\b(?! (?:transfer )?fees?\\b)[^.?!]{0,30}\\b(?:instructions?|details|info(?:rmation)?|money|funds|cash|(?:down )?payment|deposit|\\$?\\d[\\d,]{3,})",
-  "\\b(?:new|changed?|updated?|different)\\b[^.?!]{0,20}\\b(?:bank|account|payment|wir(?:e|ing))\\s+(?:account|numbers?|details|instructions?|info(?:rmation)?)\\b",
-  "\\bwhere (?:to|do (?:i|we)|should (?:i|we)|can (?:i|we)) (?:wire|send (?:the |my |our )?(?:money|funds|cash|down payment|deposit))\\b",
-  "\\b(?:send|make|do)\\s+(?:the|a|my|our) wire\\b(?! (?:transfer )?fees?\\b)",
-  "\\b(?:e-?mail|text|message|call)(?:ed|s)?\\b[^.?!]{0,60}\\b(?:send|transfer|pay|wire)\\b[^.?!]{0,20}\\b(?:money|funds|cash|down payment|deposit)\\b",
+  `\\bwir(?:e|ed|ing)\\b(?! (?:\\w+ )?fees?\\b)[^.?!]{0,30}(?:\\b(?:instructions?|details|info(?:rmation)?)\\b|(?<![\\w$])${MONEY_SENT})`,
+  "\\b(?:new|changed?|updated?|different)\\b[^.?!]{0,20}\\b(?:bank|account|routing|payment|ACH|wir(?:e|ing))\\s+(?:account|numbers?|details|instructions?)\\b",
+  `\\bwhere (?:to|do (?:i|we)|should (?:i|we)|can (?:i|we)) (?:wire|send (?:the |my |our )?${MONEY_SENT})`,
+  "\\b(?:send|make|do)\\s+(?:the|a|my|our) wire\\b(?! (?:\\w+ )?fees?\\b)",
+  `\\b(?:e-?mail|text|message|call)(?:ed|s)?\\b[^.?!]{0,60}\\b(?:send|transfer|pay|wire)\\b[^.?!]{0,20}(?<![\\w$])${MONEY_SENT}`,
 ].join("|"), "i");
-const WIRE_NOTE = "Before you send money: call the title company on a number you got in person or from its own website, never one from an email.";
+// The lender paying out, or money the visitor wants back, is not the visitor sending money.
+const PAID_TO_THEM = /\blender\s+(?:(?:will|would|can|could|did|has|have|already)\s+)*(?:wires?|wired|sends?|sent|pays?|paid)\b|\bmoney back\b|\brefund/i;
+const WIRE_NOTE = "Before you send money: call the title company on a number you got in person or from its own website, never one from an email, text or call. If you already sent it, call your bank at once.";
 
 /** Whether the newest message is about wiring or sending money on instructions, not a wire fee or a lender payout. */
 export function asksWireInstructions(said) {
-  return WIRE_INSTRUCTIONS.test(String(said || ""));
+  return String(said || "").split(/(?<=[.?!])\s+|\n+/).some((sentence) => WIRE_INSTRUCTIONS.test(sentence) && !PAID_TO_THEM.test(sentence));
 }
 
 const SIGN = "sign(?:ing)?\\b(?!\\s+(?:in|up|for)\\b)";

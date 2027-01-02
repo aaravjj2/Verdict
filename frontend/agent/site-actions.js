@@ -276,6 +276,11 @@ export function askWhoChose(args) {
     && (line?.kind === "own_choice" || line?.kind === "listed"
     || isTitleFee(line?.name || latest.at(-1) || "")));
   if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
+  // An owner's policy the lender does not require has no limit, whoever chose the company.
+  if (/\bowner/i.test(guessed.name || "") && !/\blender\b[^.?!]{0,20}\b(?:requir|ma[dk]e|insist)/i.test(latest.join("\n"))) {
+    if (guessed.kind === "optional") return;
+    throw new Error("Nothing was checked: owner's title insurance is optional unless the lender requires it, and the visitor has not said so. Call the tool again at once with kind optional. Ask nothing.");
+  }
   throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`
     + " Do not mention kinds to the visitor. After the answer: required or picked by the lender is kind no_shop, on the lender's list is listed, found it themselves is own_choice."

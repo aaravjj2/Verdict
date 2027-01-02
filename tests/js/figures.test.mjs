@@ -1019,7 +1019,7 @@ test("the refinance cancel period is a rule, not a claim that money was released
   assert.equal(claimsDecision("After review, the funds were released."), true);
 });
 
-const WIRE_NOTE = "Before you send money: call the title company on a number you got in person or from its own website, never one from an email.";
+const WIRE_NOTE = "Before you send money: call the title company on a number you got in person or from its own website, never one from an email, text or call. If you already sent it, call your bank at once.";
 
 test("a newest message about wiring money is named, and a wire fee or a lender payout is not", () => {
   for (const said of [
@@ -1107,4 +1107,17 @@ test("the wire note reaches ordinary wordings and leaves wire fees and payouts a
     "My lender emailed the Closing Disclosure. Can we close Friday?", "Where do I send the letter?", "The payment changed from $1,900 to $2,000."]) {
     assert.equal(asksWireInstructions(said), false, said);
   }
+});
+
+test("Antigravity's round 56 wire sentences, and the refinance payout rule in another wording", () => {
+  for (const said of ["I just wired my down payment to a new routing number from an email.", "I got an email with a new routing number to wire to.",
+    "Is it safe to wire my closing costs before closing?", "Where do I send my earnest money?", "My title company asked me to wire $50k.", "My lender told me to wire the down payment."]) {
+    assert.equal(asksWireInstructions(said), true, said);
+  }
+  for (const said of ["When will the lender wire my money after I close on my refinance?", "The wire service fee was $1,000, now $1,200.",
+    "If the lender sends a new Closing Disclosure with updated payment information, do we get a new 3-day wait?",
+    "Should I call the lender if they refuse to transfer my money back?"]) {
+    assert.equal(asksWireInstructions(said), false, said);
+  }
+  assert.equal(claimsDecision("The lender may only disburse the funds after that cancellation period has passed."), false);
 });
