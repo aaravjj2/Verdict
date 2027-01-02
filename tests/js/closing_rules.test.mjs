@@ -64,6 +64,7 @@ const KEY_FACTS = {
     /midnight of the third business day/,
     /Saturdays count/,
     /Sundays and federal holidays do not/,
+    /On such a refinance the lender pays the money to you only after that time has passed/,
     /same lender/,
     /new money above the total of the old balance, any unpaid interest/,
     /second home or a rental/,
@@ -115,10 +116,25 @@ const KEY_FACTS = {
     /estimated and final amount/,
     /\/check\//,
   ],
+  closing_wait: [
+    /at least three business days before closing/,
+    /Every day counts except Sundays and federal holidays/,
+    /New Year's Day and Martin Luther King Jr\. Day/,
+    /Saturdays count/,
+    /A lender cannot waive the wait for you/,
+    /foreclosure sale/,
+    /dated letter of your own/,
+    /signed by everyone who owes the loan/,
+    /printed form is not allowed/,
+    /12 CFR 1026\.19\(f\)\(1\)\(iv\)/,
+    /the form may go to either one/,
+    /each person who can cancel must get it/,
+    /12 CFR 1026\.17\(d\)/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait"]);
   assert.equal(explainClosingRule({ topic: "other_loans" }).answer,
     "These fee limits and this check do not cover a home equity line of credit (HELOC) or a reverse mortgage. For a HELOC, if a disclosed term changes before the line is opened and you decide not to open it because of that, the lender must refund all the fees you paid for the application, except when only the index moved (12 CFR 1026.40(g)). Most reverse mortgages come with a Good Faith Estimate that has its own limits (12 CFR 1024.7), which Verdict does not check. Ask the lender in writing why the fee rose. A home equity loan paid out as one lump sum is different: this check covers it.");
   assert.equal(explainClosingRule({ topic: "other_deals" }).answer,
@@ -126,7 +142,9 @@ test("each topic returns its key facts", () => {
   assert.equal(explainClosingRule({ topic: "after_closing" }).answer,
     "It is not too late to ask. Under 12 CFR 1026.19(f)(2)(v) a lender that went over a limit can put it right by refunding the extra and sending a corrected Closing Disclosure within 60 days after closing. After that, you can still ask the lender in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year, so ask a lawyer soon if the amount matters to you.");
   assert.equal(explainClosingRule({ topic: "cancel_after_signing" }).answer,
-    "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money above the total of the old balance, any unpaid interest on it and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice gives the last day and says how to cancel. Do it in writing, and ask a lawyer if the deadline is close.");
+    "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. On such a refinance the lender pays the money to you only after that time has passed. You can waive this right only for a real personal financial emergency, in a dated letter of your own that everyone who can cancel signs. If you refinance with the same lender, it covers only new money above the total of the old balance, any unpaid interest on it and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice gives the last day and says how to cancel. Do it in writing, and ask a lawyer if the deadline is close.");
+  assert.equal(explainClosingRule({ topic: "closing_wait" }).answer,
+    "You must have the Closing Disclosure at least three business days before closing. Every day counts except Sundays and federal holidays such as New Year's Day and Martin Luther King Jr. Day, so Saturdays count. A lender cannot waive the wait for you. You can waive it only after you have the form, for a real personal financial emergency such as a foreclosure sale, in a dated letter of your own that describes it, says you waive or change the wait, and is signed by everyone who owes the loan; a printed form is not allowed (12 CFR 1026.19(f)(1)(iv)). If two people borrow to buy a home, the form may go to either one. If you refinance the home you live in, each person who can cancel must get it (12 CFR 1026.17(d)).");
   assert.equal(explainClosingRule({ topic: "photo_or_file" }).answer,
     "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.");
   assert.equal(explainClosingRule({ topic: "fee_before_estimate" }).answer,
@@ -155,7 +173,8 @@ test("an unknown topic is refused and names the topics", () => {
         && /fee_before_estimate/.test(error.message)
         && /other_loans/.test(error.message)
         && /other_deals/.test(error.message)
-        && /section_j/.test(error.message),
+        && /section_j/.test(error.message)
+        && /closing_wait/.test(error.message),
     );
   }
 });
@@ -198,7 +217,9 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.match(deals.answer, /do not cover a cash purchase, a business loan/);
     const section = await ruled.execute({ topic: "section_j" });
     assert.equal(section.answer, "Section J is Total Closing Costs, on page 2 of both forms. Its Lender Credits line is what the lender gives you toward your costs. If part of it repays fees that went over the legal limit, the Closing Disclosure must say so there, with the amount (12 CFR 1026.38(h)(3)). The form does not show money the lender still owes you. To find that, give each fee that rose here, with its estimated and final amount, or upload both forms on the bill check page (/check/).");
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j/);
+    const wait = await ruled.execute({ topic: "closing_wait" });
+    assert.match(wait.answer, /A lender cannot waive the wait for you/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j.*closing_wait/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;

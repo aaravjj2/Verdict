@@ -186,7 +186,7 @@ function given(value) {
 }
 
 function parseWhen(text, today, role, near = today) {
-  const said = String(text ?? "").trim();
+  const said = String(text ?? "").trim().replace(/(?<=\S)\s+(?:in the )?(?:morning|afternoon|evening|night)$/i, "");
   if (!said) {
     ask(role === "arrived"
       ? "The day the Closing Disclosure came is missing. Ask the visitor which weekday or date it arrived."
@@ -265,12 +265,20 @@ function weekdayAnswer(start, closing, today, mailed, lead) {
   return { ...result, answer: `${in_time ? yes : no}. ${body}${in_time ? "" : THREE_DAYS}`, in_time };
 }
 
+function saturdayInWait(receivedMs, earliestMs) {
+  for (let ms = receivedMs + DAY_MS; ms <= earliestMs; ms += DAY_MS) {
+    if (parts(ms).weekday === 6) return true;
+  }
+  return false;
+}
+
 function dateAnswer(startMs, closingMs, mailed, lead) {
   const { received, earliest: earliestMs, holidays } = count(startMs, mailed);
   const earliest = formatDate(earliestMs);
   const how = mailed ? `mailed or emailed on ${formatDate(startMs)} counts as received on ${formatDate(received)} and` : `that came on ${formatDate(startMs)}`;
   let sentence = `${lead}A Closing Disclosure ${how} allows closing on ${earliest} at the earliest.`;
   if (holidays.length) sentence += ` ${doNotCount(holidays)}.`;
+  if (saturdayInWait(received, earliestMs)) sentence += " Saturdays count.";
   if (mailed) sentence += SOONER;
   const result = { earliest_closing: earliest };
   if (closingMs == null) return { ...result, answer: sentence };
@@ -279,6 +287,55 @@ function dateAnswer(startMs, closingMs, mailed, lead) {
   }
   const in_time = closingMs >= earliestMs;
   return { ...result, answer: `${in_time ? "Yes" : "No"}, closing on ${formatDate(closingMs)} is ${in_time ? "allowed" : "too soon"}. ${sentence}${in_time ? "" : THREE_DAYS}`, in_time };
+}
+
+/** Latest day that still lets count() close on or before the closing day. */
+function lastDay(closingMs, mailed) {
+  let cursor = closingMs;
+  for (let step = 0; step < 21; step += 1) {
+    cursor -= DAY_MS;
+    const result = count(cursor, mailed);
+    if (result.earliest <= closingMs) return { ms: cursor, holidays: result.holidays };
+  }
+  ask("I could not work out the last day for that closing. Ask the visitor for a real closing date.");
+}
+
+function closingDayMs(close, today) {
+  if (close.kind === "date") return close.ms;
+  return utcMidnight(today) + daysUntil(close.weekday, parts(utcMidnight(today)).weekday) * DAY_MS;
+}
+
+function lastDayAnswer(closingMs, today, lead) {
+  const arrived = lastDay(closingMs, false);
+  const sent = lastDay(closingMs, true);
+  const holidays = [...new Set([...arrived.holidays, ...sent.holidays])];
+  const latest_arrival = formatDate(arrived.ms);
+  let answer = `${lead}To close on ${formatDate(closingMs)}, you must have the Closing Disclosure by ${latest_arrival}. ${sent.ms < utcMidnight(today)
+    ? "It is too late to count on mail or email alone: you would need to show that you got it by then."
+    : `If it is mailed or emailed and you cannot show when it came, it must be sent by ${formatDate(sent.ms)}.`}`;
+  if (holidays.length) answer += ` ${doNotCount(holidays)}.`;
+  const result = { latest_arrival };
+  if (arrived.ms >= utcMidnight(today)) return { ...result, answer };
+  const todayMs = utcMidnight(today);
+  const soon = dateAnswer(todayMs, null, false, "");
+  return {
+    ...result,
+    earliest_closing: soon.earliest_closing,
+    answer: `No, closing on ${formatDate(closingMs)} is too soon if you do not have the Closing Disclosure yet. ${lead}${soon.answer}`,
+  };
+}
+
+const ANY_DAY = new RegExp(`\\b(?:(?:${MONTH_WORD})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{4}-\\d{1,2}-\\d{1,2}|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "gi");
+
+/** When the right to cancel a refinance ends, from the one signing day the visitor named. Empty when it is not clear. */
+export function cancelDeadline(said, today = localToday()) {
+  let days = String(said || "").match(ANY_DAY) || [];
+  const dates = days.filter((day) => /\d/.test(day));
+  if (dates.length) days = dates; // "Friday January 15" is one day
+  if (days.length !== 1) return "";
+  const signing = closingDayMs(parseWhen(days[0], today, "closing"), today);
+  const { earliest: last, holidays } = count(signing, false);
+  return `Your last day to cancel is ${formatDate(last)}, until midnight, if you sign a refinance of the home you live in on ${formatDate(signing)} and have the notice and the loan disclosures by then. The lender can pay the money to you after that.${holidays.length ? ` ${doNotCount(holidays)}.` : ""} `;
 }
 
 /** Today where the visitor is, as a UTC date. */
@@ -320,6 +377,15 @@ export function closingDate({ arrived, closing, sent, changed } = {}, today = lo
   const hasArrived = given(arrived);
   const hasSent = given(sent);
   if (!hasArrived && !hasSent) {
+    if (given(closing)) {
+      const close = parseWhen(closing, today, "closing");
+      const closingMs = closingDayMs(close, today);
+      if (closingMs < utcMidnight(today)) ask("That closing day has passed. Ask the visitor whether they have closed, and which day the Closing Disclosure came.");
+      const newWait = NEW_WAIT.has(change);
+      const lead = newWait ? `${NEW_WAIT.get(change)} ` : "";
+      const source = newWait ? CORRECTED_WAIT : SOURCE;
+      return { ...lastDayAnswer(closingMs, today, lead), source };
+    }
     if (NEW_WAIT.has(change)) {
       // Read out as written, so it is addressed to the buyer. A model once said an allowed reason avoids the wait.
       const answer = change === "apr"

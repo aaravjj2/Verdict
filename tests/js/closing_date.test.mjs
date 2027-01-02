@@ -51,9 +51,9 @@ test("a Thursday 31 December 2026 disclosure cannot close before Tuesday 5 Janua
   assert.equal(result.earliest_closing, "Tuesday, January 5, 2027");
   assert.equal(result.source, SOURCE);
   assert.equal(result.answer,
-    "No, closing on Saturday, January 2, 2027 is too soon. A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count. You must have it at least three business days before closing.");
+    "No, closing on Saturday, January 2, 2027 is too soon. A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count. Saturdays count. You must have it at least three business days before closing.");
   assert.equal(closingDate({ arrived: "2026-12-31" }, TODAY).answer,
-    "A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count.");
+    "A Closing Disclosure that came on Thursday, December 31, 2026 allows closing on Tuesday, January 5, 2027 at the earliest. New Year's Day does not count. Saturdays count.");
   assert.equal(closingDate({ arrived: "31 Dec 2026", closing: "2027-01-05" }, TODAY).in_time, true);
 });
 
@@ -195,7 +195,31 @@ test("arrived wins over sent", () => {
 
 test("neither arrived nor sent asks for the day", () => {
   assert.throws(() => closingDate({}, TODAY), /missing.*Ask the visitor/i);
-  assert.throws(() => closingDate({ closing: "Monday" }, TODAY), /missing.*Ask the visitor/i);
+});
+
+test("a closing day with no arrival or sent day names the last day to have or send the form", () => {
+  const result = closingDate({ closing: "January 19, 2027" }, TODAY);
+  assert.equal(result.latest_arrival, "Thursday, January 14, 2027");
+  assert.equal(result.source, SOURCE);
+  assert.equal(result.answer,
+    "To close on Tuesday, January 19, 2027, you must have the Closing Disclosure by Thursday, January 14, 2027. If it is mailed or emailed and you cannot show when it came, it must be sent by Monday, January 11, 2027. Martin Luther King Jr. Day does not count.");
+  const weekday = closingDate({ closing: "Tuesday" }, TODAY);
+  assert.equal(weekday.latest_arrival, "Friday, January 1, 2027");
+  assert.match(weekday.answer, /^To close on Tuesday, January 5, 2027, you must have the Closing Disclosure by Friday, January 1, 2027\./);
+  const late = closingDate({ closing: "January 19, 2027" }, new Date("2027-01-16T15:00:00Z"));
+  assert.equal(late.latest_arrival, "Thursday, January 14, 2027");
+  assert.match(late.answer, /^No, closing on Tuesday, January 19, 2027 is too soon if you do not have the Closing Disclosure yet\./);
+  assert.match(late.answer, /came on Saturday, January 16, 2027 allows closing on/);
+  const wait = closingDate({ closing: "January 19, 2027", changed: "product" }, TODAY);
+  assert.equal(wait.source, "12 CFR 1026.19(f)(2)(ii)");
+  assert.equal(wait.answer, `A changed loan product starts a new three-day wait. ${result.answer}`);
+  assert.throws(() => closingDate({ closing: "soon" }, TODAY), /could not read the closing day/i);
+});
+
+test("a Saturday in the wait is named once, and a wait with no Saturday is not", () => {
+  assert.match(closingDate({ arrived: "July 2, 2026", closing: "July 6, 2026" }, TODAY).answer, /Saturdays count\./);
+  assert.equal(closingDate({ arrived: "July 2, 2026", closing: "July 6, 2026" }, TODAY).answer.match(/Saturdays count\./g).length, 1);
+  assert.doesNotMatch(closingDate({ arrived: "January 4, 2027", closing: "January 8, 2027" }, TODAY).answer, /Saturdays count/);
 });
 
 const OFF = "the APR became inaccurate (usually by more than 1/8 of a percentage point)";
@@ -252,4 +276,14 @@ test("a mailed form and a closing day inside the week after it is a plain no", (
   assert.match(closingDate({ sent: "Monday", closing: "Monday" }, TODAY).answer, /^That depends on the dates\. .*December 28, 2026, the earliest is Tuesday, January 5, 2027/);
   assert.throws(() => closingDate({ sent: "January 13, 2027", closing: "January 11, 2027" }, TODAY), /before the Closing Disclosure was sent/);
   assert.equal(closingDate({ sent: "Monday", changed: "apr" }, QUIET).source, "12 CFR 1026.19(f)(1)(iii) and 12 CFR 1026.19(f)(2)(ii)");
+});
+
+test("a closing day that has passed is asked about, not called too soon", () => {
+  assert.throws(() => closingDate({ closing: "December 20, 2026" }, new Date(Date.UTC(2027, 0, 2))), /has passed/);
+});
+
+test("the last day to send counts days as the rule does, and says when it has passed", () => {
+  const today = new Date(Date.UTC(2027, 0, 2));
+  assert.match(closingDate({ closing: "January 25, 2027" }, today).answer, /by Thursday, January 21, 2027\..*sent by Monday, January 18, 2027/);
+  assert.match(closingDate({ closing: "January 8, 2027" }, today).answer, /by Tuesday, January 5, 2027\. It is too late to count on mail or email alone/);
 });

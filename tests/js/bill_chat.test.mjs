@@ -601,6 +601,28 @@ test("the closing day check follows the visitor's words on what was sent and wha
   }
 });
 
+test("have, had and get are not receipt when negated or used as auxiliaries", () => {
+  const emailed = { arrived: "January 6", closing: "January 11" };
+  for (const text of [
+    "They emailed the closing disclosure on Wednesday January 6. I have not opened it. Closing is Monday January 11. Is that ok?",
+    "They emailed it Wednesday. I haven't seen it. Closing Monday.",
+    "They emailed it Wednesday. We have not received it. Closing Monday.",
+    "They emailed it Wednesday. I never got it. Closing Monday.",
+    "They emailed it Wednesday. Do I have to wait? Closing Monday.",
+    "They emailed it Wednesday. Can I get it sooner? Closing Monday.",
+    "They emailed it Wednesday. When will I get it? Closing Monday.",
+  ]) {
+    stubMessages([text]);
+    assert.deepEqual(asVisitorSaid(emailed), { arrived: undefined, sent: "January 6", closing: "January 11", changed: undefined }, text);
+  }
+  for (const text of ["They emailed it Monday. I have it.", "They emailed it Monday. I had it on Monday.",
+    "They emailed it Monday. I got it Monday.", "They emailed it Monday. We received it.",
+    "They emailed Monday, I got it Tuesday."]) {
+    stubMessages([text]);
+    assert.equal(asVisitorSaid({ arrived: "Tuesday" }).arrived, "Tuesday", text);
+  }
+});
+
 test("upfront mortgage insurance and funding fees are not filed with homeowner's insurance", () => {
   const line = (name, kind) => ({ lines: [{ name, kind, estimate: "3000", final: "3500" }] });
   for (const name of ["Upfront Mortgage Insurance", "UFMIP", "FHA MIP", "VA funding fee", "USDA guarantee fee"]) {
@@ -1155,6 +1177,57 @@ test("a closing date is worked out only for someone who asked about one", async 
   assert.match((await dated.execute({ arrived: "Monday" })).answer, /Thursday at the earliest/);
   stubMessages([]);
   assert.match((await dated.execute({ arrived: "Monday" })).answer, /Thursday at the earliest/);
+});
+
+test("an emailed form with no sign of receipt is counted from the day it was sent", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const dated = registered.find((d) => d.name === "check_closing_date");
+  stubMessages(["They emailed the closing disclosure on Wednesday January 6. I have not opened it. Closing is Monday January 11. Is that ok?"]);
+  const result = await dated.execute({ arrived: "January 6, 2027", closing: "January 11, 2027" });
+  assert.equal(result.in_time, false);
+  assert.match(result.answer, /too soon/);
+  assert.match(result.answer, /mailed or emailed on Wednesday, January 6, 2027/);
+});
+
+test("waiving the wait, refinance payout timing, and two receipt days use the fixed answers", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const dated = registered.find((d) => d.name === "check_closing_date");
+  const wait = explainClosingRule({ topic: "closing_wait" });
+  const cancel = explainClosingRule({ topic: "cancel_after_signing" });
+  for (const text of ["Can I waive the three days?", "Is there a waiver?", "Can we skip the wait?", "Can I sign away the three days?"]) {
+    stubMessages([text]);
+    assert.deepEqual(await dated.execute({ arrived: "Monday", closing: "Thursday" }), wait, text);
+  }
+  for (const text of ["When do I get my money after a refinance?", "When do I get the funds after a cash-out?",
+    "When do I get my cash after a refinance?", "When do I get the proceeds after a refinance?"]) {
+    stubMessages([text]);
+    assert.deepEqual(await dated.execute({}), cancel, text);
+  }
+  stubMessages(["When do I get my refund after a refinance?"]);
+  await assert.rejects(() => dated.execute({ arrived: "Monday" }), /did not ask about a closing date/);
+  stubMessages(["I got it Friday and my wife got it Saturday. Can we close Wednesday?"]);
+  const both = await dated.execute({ arrived: "Friday", closing: "Wednesday" });
+  assert.match(both.answer, / If this is a refinance of the home you live in, count from the later day\. If you are buying, the earlier day counts\.$/);
+  stubMessages(["I got it Friday. Can we close Wednesday?"]);
+  const one = await dated.execute({ arrived: "Friday", closing: "Wednesday" });
+  assert.doesNotMatch(one.answer, /count from the later day/);
+  stubMessages(["I got it January 6 and my wife got it January 7. Can we close January 12?"]);
+  const dates = await dated.execute({ arrived: "January 6, 2027", closing: "January 12, 2027" });
+  assert.match(dates.answer, /count from the later day/);
 });
 
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
@@ -2284,4 +2357,79 @@ test("a visitor who asks about a company they named is not asked who chose it", 
     stubMessages([said]);
     assert.doesNotThrow(() => askWhoChose({ lines: [{ name: "Title", kind: "listed", estimate: "1200", final: "1600" }] }), said);
   }
+});
+
+test("one question about waiving does not answer the next, and waiving a fee is not waiving the wait", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const check = registered.find((item) => item.name === "check_closing_date");
+  const ask = async (said, args) => { stubMessages([].concat(said)); return (await check.execute(args)).answer; };
+  assert.match(await ask("My lender wants me to waive the three day wait so we can close tomorrow. Can I?", {}), /real personal financial emergency/);
+  const arrived = { arrived: "January 8", closing: "January 12" };
+  assert.match(await ask(["Can I waive the wait?", "I got the disclosure January 8. Closing is January 12."], arrived), /allowed|too soon/);
+  assert.match(await ask("I signed an escrow waiver. I got the disclosure January 8. Is January 12 fine for closing?", arrived), /allowed|too soon/);
+  assert.match(await ask("When can I close my cash-out refinance and get the money? I got the disclosure January 8.", { arrived: "January 8" }), /January 1[1-3]/);
+  assert.match(await ask("They will waive the appraisal fee. I got the disclosure January 8. Is January 12 fine for closing?", arrived), /allowed|too soon/);
+  stubMessages(["They emailed the closing disclosure on Wednesday January 6. I have not opened it. Closing is Monday January 11. Is that ok?"]);
+  for (const args of [{ arrived: "January 6" }, { sent: "January 6" }, { arrived: "January 6", sent: "January 6" }]) {
+    assert.deepEqual(asVisitorSaid({ ...args, closing: "January 11" }), { arrived: undefined, sent: "January 6", closing: "January 11", changed: undefined });
+  }
+});
+
+test("a form that has not arrived or been opened is counted from the day it was sent", () => {
+  for (const not of ["It hasn't arrived.", "I havent opened it.", "It never came.", "I did not get it yet."]) {
+    stubMessages([`They emailed the closing disclosure on January 6. ${not} Closing is January 11.`]);
+    assert.equal(asVisitorSaid({ arrived: "January 6", closing: "January 11" }).sent, "January 6", not);
+  }
+  stubMessages(["They emailed the closing disclosure and I got it January 6. Closing is January 11."]);
+  assert.equal(asVisitorSaid({ arrived: "January 6", closing: "January 11" }).arrived, "January 6");
+});
+
+test("Antigravity's round 55 sentences: other waivers, cash to close, corrected forms and the cancel deadline", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const tool = (name) => registered.find((item) => item.name === name);
+  const date = async (said, args) => { stubMessages([said]); return (await tool("check_closing_date").execute(args)).answer; };
+  const jan4 = { arrived: "January 4, 2027" };
+  assert.match(await date("We got an escrow waiver, our CD came Jan 4, can we close Jan 6?", { ...jan4, closing: "January 6, 2027" }), /^No, .*January 7/);
+  assert.match(await date("We signed a waiver of the fee before closing. The CD came Jan 4.", jan4), /January 7/);
+  assert.match(await date("I'm doing a cash-out refinance and bringing cash to close. When is my earliest closing? Got the CD Jan 4.", jan4), /January 7/);
+  assert.match(await date("When do we bring funds to close on our refinance? We got the CD Jan 4.", jan4), /January 7/);
+  assert.match(await date("When can I get my cash out on my refinance?", {}), /only after that time has passed/);
+  assert.match(await date("Can I waive the 3-day right to cancel after signing?", {}), /You can waive this right only/);
+  for (const not of ["it hasn't been received yet", "it has not been delivered yet", "I haven't signed it yet"]) {
+    assert.match(await date(`They emailed the CD on January 4, and ${not}. When can we close?`, jan4), /January 11/, not);
+  }
+  assert.match(await date("They emailed the CD on January 4, and I opened it the same day. When can we close?", jan4), /January 7/);
+  assert.doesNotMatch(await date("I got the first CD Monday and my wife got the corrected CD Wednesday. When can we close?", jan4), /earlier day counts/);
+  assert.doesNotMatch(await date("My wife and I got our CD Monday and we had our closing set for Friday.", jan4), /earlier day counts/);
+  assert.match(await date("I got the Closing Disclosure on Jan 4 and my wife got the Closing Disclosure on Jan 6. When can we close?", jan4), /earlier day counts/);
+  const paid = /^Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 .*Martin Luther King Jr\. Day/;
+  const asked = "My refinance closes Friday January 15, 2027. When do I get the money?";
+  assert.match(await date(asked, { closing: "January 15" }), paid);
+  assert.match((await tool("explain_closing_rule").execute({ topic: "cancel_after_signing" })).answer, paid);
+  stubMessages(["I never got a closing disclosure and closing is tomorrow morning."]);
+  assert.equal(asVisitorSaid({}).closing, "tomorrow");
+  assert.match((await tool("check_closing_date").execute({ closing: "tomorrow morning" })).answer, /^No, .* too soon if you do not have/);
+});
+
+test("a year the visitor never typed is dropped, and one they typed is kept", () => {
+  stubMessages(["We close January 8. When is the latest day they can email the closing disclosure?"]);
+  for (const [day, want] of [["January 8, 2026", "January 8"], ["January 8 2026", "January 8"], ["2026-01-08", "01/08"], ["1/8/2026", "1/8"], ["Friday", "Friday"]]) {
+    assert.equal(asVisitorSaid({ closing: day }).closing, want);
+  }
+  stubMessages(["We closed January 8, 2026. I got the disclosure 1/5/26."]);
+  assert.equal(asVisitorSaid({ closing: "January 8, 2026" }).closing, "January 8, 2026");
 });
