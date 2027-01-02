@@ -1773,9 +1773,16 @@ test("a fee the visitor never saw before is not sent with its final amount as th
     "They want $350 for a condo questionnaire. I had never seen this fee before.",
     "The condo questionnaire fee, $350, is missing from my estimate",
     ["The condo questionnaire fee is $350, never saw it before.", "It is the lender who asked for it."],
+    "There was no condo questionnaire fee on my Loan Estimate. Now it is $350.",
+    "The $350 condo questionnaire fee wasn't on my original Loan Estimate.",
+    "The $350 condo questionnaire fee didn't show up until closing.",
+    "They left the $350 condo questionnaire fee off my Loan Estimate.",
   ]) assert.throws(told(said), /its estimate is 0\. Call the tool again at once with estimate 0/, String(said));
   for (const said of [
     "The condo questionnaire fee is $350 on both forms.",
+    "The $350 condo questionnaire fee didn't change from the Loan Estimate.",
+    "The $350 condo questionnaire fee isn't a new fee, it was on the LE.",
+    "Our house is brand new. Can you check my $350 condo questionnaire fee?",
     "The condo questionnaire fee is $350. I have not seen the Loan Estimate in a while.",
     "My condo questionnaire fee was $350 and stayed $350. Is that fine?",
     "I am buying a new condo and the questionnaire fee is $350, the same as on the estimate.",
@@ -1787,6 +1794,11 @@ test("a fee the visitor never saw before is not sent with its final amount as th
   assert.throws(told("The appraisal is $500 on both. The courier fee of $80 is new.", [appraisal, courier]), /"Courier fee"/);
   assert.throws(told("The appraisal is $500 on both. They also charge a courier fee of $80. Never saw it before.", [appraisal, courier]), /"Courier fee"/);
   assert.doesNotThrow(told("The appraisal is $500 on both. The courier fee of $80 is new.", [appraisal, { ...courier, estimate: "0" }]));
+  const flood = { name: "Flood certification", kind: "no_shop", estimate: "25", final: "25" };
+  const loan = { name: "Loan origination fee", kind: "lender", estimate: "900", final: "900" };
+  assert.throws(told("The origination fee is $900 on both forms and the flood certification for $25 is new.", [loan, flood]), /"Flood certification"/);
+  assert.throws(told("Flood certification $25 is new and the origination fee is $900 on both forms.", [loan, flood]), /"Flood certification"/);
+  assert.throws(told("The flood certification, $25, wasn't on my Loan Estimate.", [loan, flood]), /"Flood certification"/);
   delete globalThis.document;
   assert.doesNotThrow(() => notSameAsNew({ lines: [condo] }));
 });

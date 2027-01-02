@@ -422,10 +422,16 @@ export function notOwnBroker(args) {
   if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is the mortgage broker's fee. Call the tool again at once with kind affiliate for it.`);
 }
 
-const ON_ESTIMATE = "(?:on|in) (?:the|my|our|any|either) (?:\\w+ )?(?:estimate|LE)\\b";
-const NEW_FEE = new RegExp(`(?:\\b(?:not|never|nowhere|missing|absent)|n['’]?t)\\b[^.?!,;]{0,25}\\b(?:${ON_ESTIMATE}|from (?:the|my|our) (?:\\w+ )?(?:estimate|LE)\\b)`
-  + "|\\b(?:never|not|didn['’]?t|haven['’]?t|hadn['’]?t) (?:saw|seen?|heard? (?:of|about)|told (?:me|us) about)\\b[^.?!,;]{0,25}\\b(?:before|until (?:now|today|closing|the closing disclosure))\\b"
-  + "|\\bnever (?:saw|seen|heard of) (?:it|this|that)(?: (?:fee|charge))?\\s*(?:[.!,;]|$)|\\b(?:brand[ -])?new (?:fee|charge)\\b|\\b(?:is|was) (?:brand )?new\\b(?! \\w)|\\bout of nowhere\\b", "i");
+const THE_ESTIMATE = "(?:the|my|our|any|either) (?:\\w+ ){0,2}(?:estimate|LE)\\b";
+const ON_ESTIMATE = `(?:on|in) ${THE_ESTIMATE}`;
+// "Did not change from the estimate" and "no increase on the estimate" are about a fee that was there.
+const GAP_WORDS = "(?:(?!chang|increas|differ|went|mov)[^.?!,;]){0,25}";
+const NEW_FEE = new RegExp(`(?:\\b(?:no|not|never|nowhere|missing|absent)|n['’]?t)\\b${GAP_WORDS}\\b${ON_ESTIMATE}`
+  + `|\\b(?:missing|absent) from ${THE_ESTIMATE}|\\bleft\\b[^.?!,;]{0,50}\\b(?:off|out of) ${THE_ESTIMATE}`
+  + "|\\b(?:never|not|(?:did|have|had)n['’]?t) (?:saw|seen?|heard? (?:of|about)|told (?:me|us) about|show(?:ed|n)? up|appear(?:ed)?)\\b[^.?!,;]{0,25}\\b(?:before|until (?:now|today|closing|the closing disclosure))\\b"
+  + "|\\bnever (?:saw|seen|heard of) (?:it|this|that)(?: (?:fee|charge))?\\s*(?:[.!,;]|$)|(?<!\\bnot an? |n['’]?t an? )\\b(?:brand[ -])?new (?:fee|charge)\\b|\\bout of nowhere\\b", "i");
+// Counts only in words that name the fee: "our house is brand new" is not about one.
+const IS_NEW = /(?<!\b(?:not|never) )\b(?:is|was) (?:brand[ -])?new\b(?! (?!and\b|but\b)\w)/i;
 const ON_BOTH = new RegExp(`\\b(?:on both|same (?:amount|on|as)|(?<!\\b(?:not|never)\\s)(?:was|is|it['’]s) (?:also )?${ON_ESTIMATE})`, "i");
 
 /**
@@ -437,10 +443,10 @@ export function notSameAsNew(args) {
   const isNew = new Map();
   for (const message of visitorMessages()) {
     let before = lines;
-    for (const sentence of message.split(/(?<=[.?!])\s+|\n+/)) {
-      const named = lines.filter((line) => namedIn(line, sentence.toLowerCase()));
+    for (const sentence of message.split(/(?<=[.?!;])\s+|\n+|,?\s+(?:and|but|while)\s+(?=(?:the|my|our|an?)\b)/i)) {
+      const named = lines.filter((line) => namedIn(line, sentence.toLowerCase().replace(/\bloan estimate/g, "estimate")));
       const about = named.length ? named : lines.length === 1 ? lines : before;
-      if (NEW_FEE.test(sentence)) about.forEach((line) => isNew.set(line, true));
+      if (NEW_FEE.test(sentence) || (named.length && IS_NEW.test(sentence))) about.forEach((line) => isNew.set(line, true));
       else if (ON_BOTH.test(sentence)) about.forEach((line) => isNew.set(line, false));
       before = named.length ? named : before === lines ? [] : before;
     }
