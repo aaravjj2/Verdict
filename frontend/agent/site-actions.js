@@ -56,10 +56,22 @@ const DATE_CHECK_ACTION = Object.freeze({
   execute: async (args) => {
     // A model once worked out made-up dates for a question about a sample case.
     const said = visitorMessages().join("\n"); // empty when another site calls this with no chat
+    // The newest message alone: one question about waiving must not answer every later one.
+    const newest = visitorMessages().at(-1) || "";
+    if (/\b(?:waiv\w*|skip|sign away|give up)\b[^.?!]{0,40}\b(?:wait\w*|(?:three|3)[- ](?:business[- ])?days?|clos\w+)\b|(?<!\b(?:escrow|appraisal|fee|inspection) )\bwaiver\b(?! of (?:the |my )?(?:\w+ )?(?:fee|escrow|appraisal|inspection))/i.test(newest)) {
+      return explainClosingRule({ topic: "closing_wait" });
+    }
+    if (asksWhenPaidAfterRefinance(newest)) {
+      return explainClosingRule({ topic: "cancel_after_signing" });
+    }
     if (said && !/\bclos(?:e|es|ed|ing)\b|disclosure|\bCD\b|\bsign|\bwait|\bcorrected\b/i.test(said)) {
       throw new Error("No date was worked out: the visitor did not ask about a closing date. Answer the question they asked.");
     }
-    return closingDate(asVisitorSaid(args));
+    const result = closingDate(asVisitorSaid(args));
+    if (twoReceiptDays(visitorMessages().slice(-2).join("\n")) && typeof result?.answer === "string") {
+      return { ...result, answer: `${result.answer} If this is a refinance of the home you live in, count from the later day. If you are buying, the earlier day counts.` };
+    }
+    return result;
   },
 });
 
@@ -83,7 +95,8 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "cancel_after_signing: whether they can cancel after signing. "
           + "photo_or_file: whether this chat can read a photo or file. "
           + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead. "
-          + "section_j: what Section J or the Lender Credits line means, or where the form shows what the lender owes or repaid.",
+          + "section_j: what Section J or the Lender Credits line means, or where the form shows what the lender owes or repaid. "
+          + "closing_wait: the three-business-day wait in general, which days count, waiving it, or two borrowers who got the form on different days.",
       },
     },
     required: ["topic"],
@@ -130,7 +143,32 @@ function visitorMessages() {
 
 const CORRECTED = /\b(?:correct|chang|new|revis|updat|amend|another|second|again|re-?(?:issued?|disclos|sen[dt])|apr\b|prepayment)/i;
 const SENT = /\b(?:sent|send|mail|e-?mail|post)(?:ed|s)?\b/i;
-const CAME = /\b(?:got|gotten|get|received?|came|come|arrived?|handed|delivered|have|had|picked up|signed)\b/i;
+const CAME = /\b(?:got|gotten|received?|came|come|arrived?|handed|delivered|picked up|signed)\b/i;
+const HELD = /\b(?:have|had)\s+(?:it|them|(?:the|my|our)\s+(?:new\s+)?(?:closing\s+disclosure|disclosure|form|cd|papers?))\b/i;
+const NOT_RECEIPT = /\b(?:never|not|(?:have|has|had|do|does|did)n['’]?t|(?:have|has|had|do|does|did)\s+not)\s+(?:yet\s+)?(?:got|gotten|get|have|had|received?|seen|opened|came|come|arrived?)\b|\b(?:have|has|had)\s+not\b/gi;
+
+/** have, had and get count as receipt only as possession or a past got, never when negated or used as auxiliaries. */
+function receiptSaid(said) {
+  const text = String(said || "").replace(NOT_RECEIPT, " ");
+  return CAME.test(text) || HELD.test(text);
+}
+
+const WEEKDAY_OR_DATE = "(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|(?:january|february|march|april|may|june|july|august|september|october|november|december)\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2}|\\d{4}-\\d{1,2}-\\d{1,2})";
+const GOT_ON = new RegExp(`\\b(?:got|gotten|received|have|had|came|arrived)\\b[^.?!]{0,24}\\b(${WEEKDAY_OR_DATE})\\b`, "gi");
+
+/** Two borrowers who got the form on different days, not one person's receipt alone. */
+function twoReceiptDays(said) {
+  if (!/\b(?:wife|husband|spouse|partner|co-?borrower|other borrower)\b/i.test(said)) return false;
+  const days = [...String(said).matchAll(GOT_ON)].map((found) => found[1].toLowerCase());
+  return new Set(days).size >= 2;
+}
+
+/** When they get the money after a refinance, not a fee refund. */
+function asksWhenPaidAfterRefinance(said) {
+  return /\bwhen\b/i.test(said) && /\b(?:refinanc\w*|cash[- ]out)\b/i.test(said)
+    && (/\b(?:money|funds|proceeds)\b/i.test(said) || /\bcash\b(?![- ]out)/i.test(said))
+    && !/\brefund\b|\bwhen\b[^.?!]{0,15}\bclose\b/i.test(said);
+}
 
 // The loan product of 12 CFR 1026.37(a)(10): fixed or adjustable, and a balloon or interest-only part. Not the loan's length, or FHA.
 const VARIABLE = "(?:adjustable|variable|ARM|interest[- ]only)";
@@ -141,11 +179,11 @@ const PRODUCT_CHANGED = new RegExp(`\\bfixed\\b[^.?!]{0,25}\\b(?:to|into)\\b[^.?
 export function asVisitorSaid({ arrived, sent, closing, changed } = {}) {
   const said = visitorMessages().slice(-2).join("\n");
   if (!said) return { arrived, sent, closing, changed };
-  const onlySent = arrived && !sent && SENT.test(said) && !CAME.test(said);
+  const onlySent = arrived && SENT.test(said) && !receiptSaid(said);
   // The product alone starts a new wait, whatever else changed. A model once named only the APR.
   const product = PRODUCT_CHANGED.test(said);
   const told = product ? "product" : changed === "unknown" && /\bAPR\b/i.test(said) ? "apr" : changed;
-  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? arrived : sent, closing, changed: product || CORRECTED.test(said) ? told : undefined };
+  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? sent || arrived : sent, closing, changed: product || CORRECTED.test(said) ? told : undefined };
 }
 
 /** Drop a closing_date the visitor never gave. */
