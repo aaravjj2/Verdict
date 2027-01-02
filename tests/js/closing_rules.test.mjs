@@ -106,10 +106,19 @@ const KEY_FACTS = {
     /Compare the final bill with the price you were quoted in writing/,
     /also live in the home you rent out, for more than 14 days/,
   ],
+  section_j: [
+    /Section J is Total Closing Costs/,
+    /page 2 of both forms/,
+    /Lender Credits line/,
+    /12 CFR 1026\.38\(h\)\(3\)/,
+    /does not show money the lender still owes you/,
+    /estimated and final amount/,
+    /\/check\//,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j"]);
   assert.equal(explainClosingRule({ topic: "other_loans" }).answer,
     "These fee limits and this check do not cover a home equity line of credit (HELOC) or a reverse mortgage. For a HELOC, if a disclosed term changes before the line is opened and you decide not to open it because of that, the lender must refund all the fees you paid for the application, except when only the index moved (12 CFR 1026.40(g)). Most reverse mortgages come with a Good Faith Estimate that has its own limits (12 CFR 1024.7), which Verdict does not check. Ask the lender in writing why the fee rose. A home equity loan paid out as one lump sum is different: this check covers it.");
   assert.equal(explainClosingRule({ topic: "other_deals" }).answer,
@@ -122,6 +131,8 @@ test("each topic returns its key facts", () => {
     "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.");
   assert.equal(explainClosingRule({ topic: "fee_before_estimate" }).answer,
     "Before you have the Loan Estimate and have said that you want to go ahead, nobody may charge you a fee for the mortgage application, with one exception: a reasonable fee for getting your credit report (12 CFR 1026.19(e)(2)(i)). So an application, appraisal or processing fee should wait. The lender must send the Loan Estimate within 3 business days of receiving your application. If you were charged too early, ask the lender in writing to return it.");
+  assert.equal(explainClosingRule({ topic: "section_j" }).answer,
+    "Section J is Total Closing Costs, on page 2 of both forms. Its Lender Credits line is what the lender gives you toward your costs. If part of it repays fees that went over the legal limit, the Closing Disclosure must say so there, with the amount (12 CFR 1026.38(h)(3)). The form does not show money the lender still owes you. To find that, give each fee that rose here, with its estimated and final amount, or upload both forms on the bill check page (/check/).");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -143,7 +154,8 @@ test("an unknown topic is refused and names the topics", () => {
         && /photo_or_file/.test(error.message)
         && /fee_before_estimate/.test(error.message)
         && /other_loans/.test(error.message)
-        && /other_deals/.test(error.message),
+        && /other_deals/.test(error.message)
+        && /section_j/.test(error.message),
     );
   }
 });
@@ -184,7 +196,9 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.match(other.answer, /do not cover a home equity line of credit \(HELOC\) or a reverse mortgage/);
     const deals = await ruled.execute({ topic: "other_deals" });
     assert.match(deals.answer, /do not cover a cash purchase, a business loan/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate/);
+    const section = await ruled.execute({ topic: "section_j" });
+    assert.equal(section.answer, "Section J is Total Closing Costs, on page 2 of both forms. Its Lender Credits line is what the lender gives you toward your costs. If part of it repays fees that went over the legal limit, the Closing Disclosure must say so there, with the amount (12 CFR 1026.38(h)(3)). The form does not show money the lender still owes you. To find that, give each fee that rose here, with its estimated and final amount, or upload both forms on the bill check page (/check/).");
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;

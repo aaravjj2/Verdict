@@ -1,7 +1,7 @@
 // Fixed answers for the public closing desk, in this browser only.
 // Each topic is a rule the chat used to carry in its instructions.
 
-export const TOPICS = Object.freeze(["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate"]);
+export const TOPICS = Object.freeze(["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j"]);
 
 const ANSWERS = Object.freeze({
   fee_limits: "Under 12 CFR 1026.19, some fees may not rise. These are the lender's, broker's and affiliates' fees, transfer taxes, and required services you could not shop for, such as the appraisal, the credit report and upfront mortgage insurance. "
@@ -20,12 +20,13 @@ const ANSWERS = Object.freeze({
   cancel_after_signing: "For a loan to buy the home, federal law gives no right to cancel after you sign. For a refinance of the home you live in, you can usually cancel until midnight of the third business day after the latest of three things: signing, getting the notice of your right to cancel, and getting the required loan disclosures. Saturdays count; Sundays and federal holidays do not. If you refinance with the same lender, it covers only new money above the total of the old balance, any unpaid interest on it and the refinance costs. It does not cover a second home or a rental (12 CFR 1026.23). The notice gives the last day and says how to cancel. Do it in writing, and ask a lawyer if the deadline is close.",
   photo_or_file: "This chat cannot open photos or files. The bill check page (/check/) reads the Loan Estimate and Closing Disclosure as PDF files from your lender. It does not read photos or scans. You can also type each fee that changed here, with its estimated and final amount, without names, addresses or account numbers.",
   fee_before_estimate: "Before you have the Loan Estimate and have said that you want to go ahead, nobody may charge you a fee for the mortgage application, with one exception: a reasonable fee for getting your credit report (12 CFR 1026.19(e)(2)(i)). So an application, appraisal or processing fee should wait. The lender must send the Loan Estimate within 3 business days of receiving your application. If you were charged too early, ask the lender in writing to return it.",
+  section_j: "Section J is Total Closing Costs, on page 2 of both forms. Its Lender Credits line is what the lender gives you toward your costs. If part of it repays fees that went over the legal limit, the Closing Disclosure must say so there, with the amount (12 CFR 1026.38(h)(3)). The form does not show money the lender still owes you. To find that, give each fee that rose here, with its estimated and final amount, or upload both forms on the bill check page (/check/).",
 });
 
 /**
  * Return the fixed answer for one closing-rule topic.
  *
- * :param topic: fee_limits, other_loans, other_deals, interest_rate, appraisal_copy, complaint, after_closing, cancel_after_signing, photo_or_file or fee_before_estimate.
+ * :param topic: fee_limits, other_loans, other_deals, interest_rate, appraisal_copy, complaint, after_closing, cancel_after_signing, photo_or_file, fee_before_estimate or section_j.
  * :return: { answer } with the text for that topic.
  */
 export function explainClosingRule({ topic } = {}) {

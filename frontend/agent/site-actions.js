@@ -82,7 +82,8 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "after_closing: whether it is too late after closing. "
           + "cancel_after_signing: whether they can cancel after signing. "
           + "photo_or_file: whether this chat can read a photo or file. "
-          + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead.",
+          + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead. "
+          + "section_j: what Section J or the Lender Credits line means, or where the form shows what the lender owes or repaid.",
       },
     },
     required: ["topic"],
@@ -158,8 +159,23 @@ export function withoutGuessedDate(args) {
 // A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
 const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|(?:made|makes|forced) (?:me|us) (?:to )?(?:use|go with)|(?<!\b(?:never|not|no)\s)(?<!n['’]t\s)(?:told|tells) (?:me|us) (?:to )?(?:use|go with)|(?<!(?:\b(?:do|did|not|never|if)|n['’]t) (?:(?:I|we) )?)(?:had|have) to use (?:them|their|that|this|the)|(?:lender|bank|broker) insist(?:s|ed)|found (?:them|it|the|a|my|our|this))\b/i;
 const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
-// Money put into an escrow account is not an escrow company's fee.
+// Money put into an escrow account is not an escrow company's fee. Taxes, dues, insurance premiums, reserves and accounts are not either, even when the word comes before escrow.
+const ACCOUNT_COST = /\b(?:tax(?:es)?|dues|premiums?|reserves?|accounts?)\b|\b(?:homeowners?|hazard|property|mortgage|flood)(?:['’]s)?\s+insurance\b|\binsurance\s+escrow\b|\bescrow\s+(?:deposit|account|reserve|cushion|payment|balance|impound|shortage|waiver)\b|\binitial\s+escrow\b/i;
 const TITLE_FEE = /title|settlement|escrow(?!\s+(?:deposit|account|reserve|cushion|payment|balance|impound|shortage|waiver|tax|insurance))/i;
+
+/** Whether the text is a title or escrow company fee, not taxes, dues, a premium, a reserve or an account. */
+function isTitleFee(text) {
+  const said = String(text || "");
+  if (!said) return false;
+  if (isAccountCost(said)) return false;
+  return TITLE_FEE.test(said);
+}
+
+/** Whether the line is taxes, dues, an insurance premium, a reserve or an account, not a company fee. */
+function isAccountCost(text) {
+  const said = String(text || "");
+  return ACCOUNT_COST.test(said) && !/\b(?:title|settlement)\b/i.test(said) && !/\bescrow(?:\s+company)?\s+fee\b/i.test(said);
+}
 // A mortgage broker's fee may not rise, whoever found the broker. A real estate or insurance broker is someone else.
 const BROKER_FEE = /\bbroker(?:['’]?s)?\b/i;
 const OTHER_BROKER = /\b(?:real estate|realtor|realty|commission|agent|insurance)\b|\b(?:buyer|seller|listing)(?:['’]?s)?\s+broker/i;
@@ -187,8 +203,9 @@ export function askWhoChose(args) {
   const latest = visitorMessages().slice(-2);
   // A model once left the name out and filed a title fee as optional, so an unnamed line goes by the visitor's words.
   const guessed = (Array.isArray(args?.lines) ? args.lines : []).find((line) => !isMortgageBrokerFee(line)
+    && !isAccountCost(line?.name || latest.at(-1) || "")
     && (line?.kind === "own_choice" || line?.kind === "listed"
-    || TITLE_FEE.test(line?.name || latest.at(-1) || "")));
+    || isTitleFee(line?.name || latest.at(-1) || "")));
   if (!guessed || !latest.length || !AMOUNT.test(latest.at(-1)) || WHO_CHOSE.test(latest.join("\n"))) return;
   throw new Error("Nothing was checked: the visitor has not said who chose the company. Do not guess or give a result. Ask them now: "
     + `for "${guessed.name || "this fee"}", did the lender require that company, was it on the lender's list, or did you find it yourself?`
@@ -268,7 +285,7 @@ export function explainRule(args) {
   const said = messages.at(-1) || "";
   const amounts = (said.match(/\$\s?\d/g) || []).length > 1;
   const check = "If the visitor gave a fee's estimated and final amount, call website_check_closing_bill with them now, each line with its name."
-    + (TITLE_FEE.test(said) ? " For the title or settlement fee, first ask who chose the company, unless they said." : "");
+    + (isTitleFee(said) ? " For the title or settlement fee, first ask who chose the company, unless they said." : "");
   // Once per message, so a message that asks two things still gets its rule on the next call.
   const turn = `${messages.length} ${args?.topic} ${said}`;
   const steer = (text) => {
@@ -328,6 +345,82 @@ function holdsCredit(value) {
   return !Number.isFinite(minor) || minor !== 0;
 }
 
+const CREDIT_SUM = String.raw`\$\s*(?!0+(?:\.0+)?\b)\d[\d,]*(?:\.\d+)?`;
+const LENDER_SIDE = String.raw`(?:(?:my|our|the)\s+)?(?:lender|bank|they)`;
+const GIVEN_CREDIT = new RegExp(
+  String.raw`\b${LENDER_SIDE}\b[^.?!]{0,40}\b(?:gave|gives|given|credited)\b[^.?!]{0,25}?(${CREDIT_SUM})[^.?!]{0,20}\bcredits?\b`
+  + String.raw`|\b${LENDER_SIDE}\b[^.?!]{0,20}\bcredited\b[^.?!]{0,12}(?:me|us)?\s*(${CREDIT_SUM})`
+  + String.raw`|\b(?:there (?:is|was)|(?:i|we) (?:got|have|had|received))\b[^.?!]{0,20}(?:a |an )?(${CREDIT_SUM})\s+lender\s+credits?\b`
+  + String.raw`|\bcredits?\s+of\s+(${CREDIT_SUM})\s+from\s+(?:the |my |our )?(?:lender|bank)\b`
+  + String.raw`|(${CREDIT_SUM})\s+lender\s+credits?\b`
+  + String.raw`|\blender\s+credits?\s+(?:of\s+)?(${CREDIT_SUM})`
+  + String.raw`|\b(?:gave|given|credited)\b[^.?!]{0,20}\bcredits?\s+of\s+(${CREDIT_SUM})`,
+  "i");
+const GIVEN_REFUND = new RegExp(
+  String.raw`\b${LENDER_SIDE}\b[^.?!]{0,30}\b(?:already\s+)?refunded\b[^.?!]{0,15}(?:me\s+|us\s+)?(${CREDIT_SUM})`
+  + String.raw`|\b(?:i|we)\s+got\s+(${CREDIT_SUM})\s+back\s+from\s+(?:the |my |our )?(?:lender|bank)\b`
+  + String.raw`|\b${LENDER_SIDE}\s+paid\s+(?:me|us)\s+back\s+(${CREDIT_SUM})`
+  + String.raw`|\balready\s+refunded\s+(?:me\s+|us\s+)?(${CREDIT_SUM})`,
+  "i");
+const CREDIT_NOT_GIVEN = /\b(?:credit[\s-]*(?:reports?|scores?|cards?)|seller(?:['’]s)?\s+credits?|credits?\s+from\s+(?:the\s+)?sellers?|tax\s+credits?|promis(?:e|es|ed|ing)|offer(?:s|ed|ing)?|will(?:\s+be)?\s+(?:give|given|credit)|removed|gone|missing)\b|\$\s*0+(?:\.0+)?(?![\d.,]*\d)/i;
+const REFUND_NOT_PAID = /^\s*(?:can|could|should|would|will|how|do|does|did|may)\b|\b(?:never|not|no)\b[^.?!]{0,30}\b(?:refund(?:ed)?|paid\s+(?:me|us)\s+back|got\b[^.?!]{0,20}\bback)\b|n['’]t\b[^.?!]{0,30}\b(?:refund(?:ed)?|paid\s+(?:me|us)\s+back)/i;
+const FOR_THE_CURE = /\b(?:increase|overcharge[ds]?|excess|tolerance|cure|over (?:the )?(?:legal |fee )?limits?|(?:to|that) fix(?:es)?)\b/i;
+// A credit on the estimate, or one that changed, is not what the lender gave in the end.
+const CREDIT_ELSEWHERE = /\b(?:went|dropped|fell|shrank|reduced|cut|instead of|no longer|now (?:it|there|only|nothing|zero))\b|\b(?:estimate|LE)\b(?![^.?!]*\b(?:closing disclosure|final|CD)\b)/i;
+
+/** The dollar amount and the plain figure the visitor tied to a credit or refund. */
+function tiedAmount(found) {
+  const raw = (found || []).slice(1).find(Boolean);
+  if (!raw) return null;
+  const digits = raw.replace(/[$,\s]/g, "");
+  if (!digits || Number(digits) === 0) return null;
+  const [whole, frac] = digits.split(".");
+  const shown = `$${Number(whole).toLocaleString("en-US")}${frac && !/^0+$/.test(frac) ? `.${frac}` : ""}`;
+  const plain = frac && !/^0+$/.test(frac) ? `${Number(whole)}.${frac}` : String(Number(whole));
+  return { shown, plain };
+}
+
+/** A credit the lender already gave, with the amount tied to it. */
+function givenCredit(sentence) {
+  const said = sentence.replace(/\bcredit[\s-]*(?:reports?|scores?|cards?)\b/gi, "report");
+  // A fee that "went from $900 to $1,200" in the same sentence says nothing about the credit.
+  const aboutCredit = said.split(/,?\s+(?:and|but|because|so)\s+/i).filter((clause) => /\bcredit/i.test(clause) || !/\bfrom\s+\$/i.test(clause)).join(" and ");
+  if (CREDIT_NOT_GIVEN.test(said) || CREDIT_ELSEWHERE.test(aboutCredit) || (/\bsellers?\b/i.test(said) && !/\blender\b/i.test(said))) return null;
+  const amount = tiedAmount(said.match(GIVEN_CREDIT));
+  return amount ? { ...amount, cure: FOR_THE_CURE.test(said) } : null;
+}
+
+/** A refund the lender already paid, with the amount tied to it. */
+function givenRefund(sentence) {
+  if (REFUND_NOT_PAID.test(sentence) || /\bsellers?\b/i.test(sentence)) return null;
+  return tiedAmount(sentence.match(GIVEN_REFUND));
+}
+
+/**
+ * Refuse a check that leaves out a credit or refund the visitor says the lender already gave. A model once checked
+ * without that $300 credit and told the buyer they were still owed it.
+ */
+export function askForCredit(args) {
+  const said = visitorMessages();
+  if (!said.length) return;
+  let credit = null;
+  let refund = null;
+  for (const message of said) {
+    for (const sentence of message.split(/(?<=[.?!])\s+|\n+/)) {
+      credit = givenCredit(sentence) || credit;
+      refund = givenRefund(sentence) || refund;
+    }
+  }
+  // A final credit of 0 or an estimated credit in the call is a credit that shrank: that is the refund itself, so it stays.
+  const typed = [args?.lender_credit_final, args?.lender_credit_estimate, args?.cure_in_credit].some((value) => String(value ?? "").trim());
+  if (credit && !typed) {
+    throw new Error(`Nothing was checked: the visitor says the lender gave a credit of ${credit.shown}, and the call leaves it out. Call the tool again at once with lender_credit_final ${credit.plain}${credit.cure ? ` and cure_in_credit ${credit.plain}` : ""}.`);
+  }
+  if (refund && !holdsCredit(args?.already_refunded)) {
+    throw new Error(`Nothing was checked: the visitor says the lender gave a refund of ${refund.shown}, and the call leaves it out. Call the tool again at once with already_refunded ${refund.plain}.`);
+  }
+}
+
 /** Whether the visitor named only a seller credit, so a typed lender credit is that seller credit. */
 function sellerCreditOnly(args, text) {
   const lenderCreditGiven = holdsCredit(args?.lender_credit_estimate) || holdsCredit(args?.lender_credit_final);
@@ -364,7 +457,7 @@ export function withoutSellerCredit(args) {
     return { args: next, note: SELLER_NOTE };
   }
   if (wasFee) {
-    throw new Error(SELLER_FEE + (TITLE_FEE.test(text)
+    throw new Error(SELLER_FEE + (isTitleFee(text)
       ? " For a title or settlement fee, first ask who chose the company, unless they said." : ""));
   }
   throw new Error(SELLER_REFUSAL);
@@ -564,14 +657,23 @@ export function otherDeal() {
 
 const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any|the|either) )?|\b(?:just in|my|our|worst|best) )\bcases?\b/i;
 
+const OWN_CLOSING = /\b(?:my|mine|our|ours)\b|\bowe(?:s)?\s+(?:me|us)\b/i;
+
 /** A model once read a made-up case for a visitor's own bill and told them they were owed its $615. */
 export function notSampleCase() {
-  const about = visitorMessages().reduce((known, message) => {
+  const said = visitorMessages();
+  const about = said.reduce((known, message) => {
     if (SAMPLE_WORD.test(message)) return "sample";
-    return AMOUNT.test(message) && (!known || /\b(?:my|mine|our|ours)\b/i.test(message)) ? "own" : known;
+    if (AMOUNT.test(message) && (!known || /\b(?:my|mine|our|ours)\b/i.test(message))) return "own";
+    // While no message has named a sample case, words about the visitor's own closing count even with no amount.
+    if (known !== "sample" && OWN_CLOSING.test(message)) return "own";
+    return known;
   }, "");
   if (about !== "own") return;
-  throw new Error("Nothing was read: the visitor asked about their own closing, and the sample cases are made up. Call website_check_closing_bill with the amounts they already gave.");
+  const next = said.some((message) => AMOUNT.test(message))
+    ? "Call website_check_closing_bill with the amounts they already gave."
+    : "If they ask about a rule or a form, call website_explain_closing_rule. Else ask which fees rose, with the estimated and final amount of each.";
+  throw new Error(`Nothing was read: the visitor asked about their own closing, and the sample cases are made up. ${next}`);
 }
 
 /** Dollar text from the visitor, as a number; blank or junk is NaN. */
@@ -916,6 +1018,7 @@ export class SiteActions {
           notSameAsNew(withoutSeller);
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
+          if (!note) askForCredit(checked);
           notPrepaid(withoutSeller);
           notUnlimitedTax(withoutSeller);
           notRecording(withoutSeller);

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notSameAsNew, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, withUnlockedReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askForCredit, askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notSameAsNew, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, withUnlockedReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -1857,4 +1857,180 @@ test("a fixed rate turned adjustable is a changed loan product, which starts a n
     if (product) assert.throws(() => explainRule({ topic: "interest_rate" }), /changed product/, said);
     else assert.doesNotThrow(() => explainRule({ topic: "interest_rate" }), said);
   }
+});
+
+test("a lender credit or refund the visitor already got is refused when the call leaves it out", () => {
+  const bare = { lines: [{ name: "Underwriting", kind: "lender", estimate: "900", final: "1200" }] };
+  const credit = (text, args = bare) => {
+    stubMessages([text]);
+    assert.throws(() => askForCredit(args), /lender gave a credit of \$300.*lender_credit_final 300/, text);
+  };
+  const refund = (text, args = bare) => {
+    stubMessages([text]);
+    assert.throws(() => askForCredit(args), /lender gave a refund of \$300.*already_refunded 300/, text);
+  };
+  const passes = (text, args = bare) => {
+    stubMessages([text]);
+    askForCredit(args);
+  };
+  for (const text of [
+    "My lender gave me a $300 credit on the closing disclosure for the increase. Underwriting went from $900 to $1,200. Do they still owe me?",
+    "My lender gave me a $300 credit. Underwriting went from $900 to $1,200.",
+    "There is a $300 lender credit. Underwriting went from $900 to $1,200.",
+    "They credited me $300. Underwriting went from $900 to $1,200.",
+    "A credit of $300 from the lender. Underwriting went from $900 to $1,200.",
+    "$300 lender credit on the closing disclosure. Underwriting went from $900 to $1,200.",
+    "Underwriting went from $900 to $1,200, and my lender gave me a $300 credit.",
+  ]) credit(text);
+  stubMessages(["My lender gave me a $300 credit on the closing disclosure for the increase. Underwriting went from $900 to $1,200. Do they still owe me?"]);
+  assert.throws(() => askForCredit(bare), (error) => error.message
+    === "Nothing was checked: the visitor says the lender gave a credit of $300, and the call leaves it out. Call the tool again at once with lender_credit_final 300 and cure_in_credit 300.");
+  for (const text of [
+    "My lender gave me a $300 credit for the overcharge. Underwriting went from $900 to $1,200.",
+    "There is a $300 lender credit for going over the limit. Underwriting went from $900 to $1,200.",
+    "They credited me $300 to fix it. Underwriting went from $900 to $1,200.",
+  ]) {
+    stubMessages([text]);
+    assert.throws(() => askForCredit(bare), /lender_credit_final 300 and cure_in_credit 300/, text);
+  }
+  stubMessages(["My lender gave me a $300 credit. Underwriting went from $900 to $1,200."]);
+  assert.throws(() => askForCredit(bare), (error) => error.message
+    === "Nothing was checked: the visitor says the lender gave a credit of $300, and the call leaves it out. Call the tool again at once with lender_credit_final 300.");
+  askForCredit({ ...bare, lender_credit_final: "300" });
+  askForCredit({ ...bare, cure_in_credit: "300" });
+  askForCredit({ ...bare, lender_credit_estimate: "300", lender_credit_final: "0" });
+  askForCredit({ ...bare, lender_credit_final: "0" });
+  askForCredit({ ...bare, lender_credit_final: "$300.00" });
+  for (const text of [
+    "The lender already refunded $300. Underwriting went from $900 to $1,200.",
+    "They refunded me $300. Underwriting went from $900 to $1,200.",
+    "I got $300 back from the lender. Underwriting went from $900 to $1,200.",
+    "They paid me back $300. Underwriting went from $900 to $1,200.",
+  ]) refund(text);
+  stubMessages(["The lender already refunded $300. Underwriting went from $900 to $1,200."]);
+  assert.throws(() => askForCredit(bare), (error) => error.message
+    === "Nothing was checked: the visitor says the lender gave a refund of $300, and the call leaves it out. Call the tool again at once with already_refunded 300.");
+  askForCredit({ ...bare, already_refunded: "300" });
+  for (const text of [
+    "My credit report fee went from $30 to $50.",
+    "My credit score dropped. Underwriting went from $900 to $1,200.",
+    "I paid with a credit card. Underwriting went from $900 to $1,200.",
+    "The seller gave me a $300 credit. Underwriting went from $900 to $1,200.",
+    "I have a $300 tax credit. Underwriting went from $900 to $1,200.",
+    "My lender gave me a $0 credit. Underwriting went from $900 to $1,200.",
+    "My lender promised me a $300 credit. Underwriting went from $900 to $1,200.",
+    "They offered a $300 lender credit. Underwriting went from $900 to $1,200.",
+    "The lender will give me a $300 credit. Underwriting went from $900 to $1,200.",
+    "The $300 lender credit was removed. Underwriting went from $900 to $1,200.",
+    "The $300 lender credit is gone. Underwriting went from $900 to $1,200.",
+    "The $300 lender credit is missing. Underwriting went from $900 to $1,200.",
+    "Can I get a $300 refund? Underwriting went from $900 to $1,200.",
+    "Should they refund me $300? Underwriting went from $900 to $1,200.",
+    "How do I get $300 back? Underwriting went from $900 to $1,200.",
+    "They never refunded me $300. Underwriting went from $900 to $1,200.",
+    "My lender gave me a $300 credit on the Loan Estimate. Underwriting went from $900 to $1,200.",
+    "The $300 lender credit dropped to nothing. Underwriting went from $900 to $1,200.",
+    "My lender gave me a $300 credit, now it is $100.",
+    "Underwriting went from $900 to $1,200.",
+  ]) passes(text);
+  stubMessages(["My lender gave me a $1,200 credit. Underwriting went from $900 to $1,500."]);
+  assert.throws(() => askForCredit(bare), /credit of \$1,200.*lender_credit_final 1200/);
+  const previous = globalThis.document;
+  delete globalThis.document;
+  try {
+    askForCredit(bare);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("the bill check refuses a call that leaves out a credit the lender already gave", async () => {
+  const previousFetch = globalThis.fetch;
+  const posted = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    posted.push(JSON.parse(init.body));
+    return Response.json({ owed_minor: 0, reasons: ["Checked."] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const lines = [{ name: "Underwriting", kind: "lender", estimate: "900", final: "1200" }];
+    stubMessages(["My lender gave me a $300 credit on the closing disclosure for the increase. Underwriting went from $900 to $1,200. Do they still owe me?"]);
+    await assert.rejects(() => registered[0].execute({ lines }), /lender_credit_final 300 and cure_in_credit 300/);
+    assert.deepEqual(posted, []);
+    const kept = await registered[0].execute({ lines, lender_credit_final: "300", cure_in_credit: "300" });
+    assert.deepEqual(posted, [{ lines, lender_credit_final: "300", cure_in_credit: "300" }]);
+    assert.equal(kept.reasons[0], "Checked.");
+    posted.length = 0;
+    stubMessages(["The lender paid $300 of my appraisal. It was $500 and is now $800. My recording fee went from $100 to $180. There is a $300 lender credit."]);
+    const aside = await registered[0].execute({
+      lines: [
+        { name: "Appraisal", kind: "no_shop", estimate: "500", final: "800" },
+        { name: "Recording fee", kind: "recording", estimate: "100", final: "180" },
+      ],
+    });
+    assert.deepEqual(posted, [{ lines: [{ name: "Recording fee", kind: "recording", estimate: "100", final: "180" }] }]);
+    assert.match(aside.reasons.at(-1), /lender paid part of the appraisal/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a visitor's own closing is not read from a sample case, even with no amount", () => {
+  const own = (said) => {
+    stubMessages([].concat(said));
+    assert.throws(() => notSampleCase(), /made up/, String(said));
+  };
+  const sample = (said) => {
+    stubMessages([].concat(said));
+    notSampleCase();
+  };
+  stubMessages(["What does Section J mean and where do I see what the lender owes me?"]);
+  assert.throws(() => notSampleCase(), (error) => error.message
+    === "Nothing was read: the visitor asked about their own closing, and the sample cases are made up. If they ask about a rule or a form, call website_explain_closing_rule. Else ask which fees rose, with the estimated and final amount of each.");
+  assert.doesNotMatch((() => { try { notSampleCase(); } catch (error) { return error.message; } })(), /amounts they already gave/);
+  for (const said of [
+    "What does the lender owe me?",
+    "Where do I see what they owe us?",
+    "Is this my closing disclosure?",
+    "These are our fees.",
+    "The bill is mine.",
+    "What do they owe me on my loan?",
+  ]) own(said);
+  stubMessages(["My origination fee went from $1,500 to $2,100."]);
+  assert.throws(() => notSampleCase(), /website_check_closing_bill with the amounts they already gave/);
+  for (const said of [
+    "Why is SYN-DEMO-0001 on hold, and what does the lender owe the buyer?",
+    "show me a sample case",
+    "Can you show me why it is on hold?",
+    ["Why is SYN-DEMO-0001 on hold?", "What does the lender owe the buyer?"],
+    ["Show me a sample case.", "Can you show me why it is on hold?"],
+    "What is on hold?",
+    "Which cases are held?",
+  ]) sample(said);
+});
+
+test("taxes, dues, premiums, reserves and accounts are not asked who chose the company", () => {
+  const line = (name, kind = "prepaid") => ({ lines: [{ name, kind, estimate: "300", final: "600" }] });
+  stubMessages(["HOA dues went from $300 to $600, and property taxes escrow from $1,000 to $2,400."]);
+  for (const name of ["Property taxes escrow", "property taxes escrow", "Homeowners insurance escrow", "tax escrow",
+    "Tax escrow", "Initial escrow payment", "HOA dues", "Property tax", "Homeowner's insurance premium",
+    "Insurance premium", "Escrow reserve", "Escrow account", "County taxes"]) {
+    askWhoChose(line(name));
+    askWhoChose(line(name, "listed"));
+    askWhoChose(line(name, "own_choice"));
+  }
+  askWhoChose({ lines: [{ kind: "prepaid", estimate: "1000", final: "2400" }] });
+  stubMessages(["My escrow fee went from $2,000 to $3,600."]);
+  for (const name of ["Escrow fee", "escrow company fee", "Title insurance", "title and escrow", "Settlement fee", "Title fee"]) {
+    assert.throws(() => askWhoChose(line(name, "no_shop")), /who chose the company/, name);
+  }
+  stubMessages(["My title insurance went from $900 to $1,300."]);
+  assert.throws(() => askWhoChose(line("Title insurance", "listed")), /who chose the company/);
+  stubMessages(["My settlement fee went from $500 to $900."]);
+  assert.throws(() => askWhoChose(line("Settlement fee", "own_choice")), /who chose the company/);
 });
