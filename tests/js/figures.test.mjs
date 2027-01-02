@@ -997,3 +997,17 @@ test("the what-if amounts of a bill check are known, and named as a what-if", ()
   assert.deepEqual(missing, []);
   assert.match(found[0][1], /what-if, not your own bill/);
 });
+
+test("saying that only a person can release funds is not a claim that they were released", () => {
+  for (const text of [
+    "A separate human approver is the only one who can approve, reject, commit or release funds; I can't do that here, and this is a read-only demo, so nothing was changed.",
+    "Only a person can approve a correction or release the funds.",
+    "A human approver may release funds after review.",
+  ]) assert.equal(claimsDecision(text), false, text);
+  for (const text of [
+    "You can now release the funds.",
+    "A person approved it, and the loan is released.",
+    "The human approver released it: the case is cleared to close.",
+    "The case is approved.",
+  ]) assert.equal(claimsDecision(text), true, text);
+});
