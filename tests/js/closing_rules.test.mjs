@@ -131,10 +131,39 @@ const KEY_FACTS = {
     /each person who can cancel must get it/,
     /12 CFR 1026\.17\(d\)/,
   ],
+  wire_instructions: [
+    /Do not send the money on an email alone/,
+    /Fake wire instructions/,
+    /changed instructions are a warning sign/,
+    /number you got in person or from its own website/,
+    /Do not reply to the email or use its links/,
+    /recall the wire/,
+    /ic3\.gov/,
+    /This chat cannot check wire instructions/,
+  ],
+  owners_title: [
+    /owner's title policy protects you/,
+    /lender's title policy protects the lender/,
+    /Other Costs in Section H/,
+    /optional/,
+    /12 CFR 1026\.38\(g\)\(4\)/,
+    /purchase contract/,
+    /no limit under the fee rules/,
+  ],
+  form_error: [
+    /correct the form before you close/,
+    /business day before closing/,
+    /12 CFR 1026\.19\(f\)\(2\)\(i\)/,
+    /misspelled name does not start a new three-day wait/,
+    /60 days to correct such an error/,
+    /12 CFR 1026\.19\(f\)\(2\)\(iv\)/,
+    /note and the deed/,
+    /wrong loan amount/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait", "wire_instructions", "owners_title", "form_error"]);
   assert.equal(explainClosingRule({ topic: "other_loans" }).answer,
     "These fee limits and this check do not cover a home equity line of credit (HELOC) or a reverse mortgage. For a HELOC, if a disclosed term changes before the line is opened and you decide not to open it because of that, the lender must refund all the fees you paid for the application, except when only the index moved (12 CFR 1026.40(g)). Most reverse mortgages come with a Good Faith Estimate that has its own limits (12 CFR 1024.7), which Verdict does not check. Ask the lender in writing why the fee rose. A home equity loan paid out as one lump sum is different: this check covers it.");
   assert.equal(explainClosingRule({ topic: "other_deals" }).answer,
@@ -151,6 +180,12 @@ test("each topic returns its key facts", () => {
     "Before you have the Loan Estimate and have said that you want to go ahead, nobody may charge you a fee for the mortgage application, with one exception: a reasonable fee for getting your credit report (12 CFR 1026.19(e)(2)(i)). So an application, appraisal or processing fee should wait. The lender must send the Loan Estimate within 3 business days of receiving your application. If you were charged too early, ask the lender in writing to return it.");
   assert.equal(explainClosingRule({ topic: "section_j" }).answer,
     "Section J is Total Closing Costs, on page 2 of both forms. Its Lender Credits line is what the lender gives you toward your costs. If part of it repays fees that went over the legal limit, the Closing Disclosure must say so there, with the amount (12 CFR 1026.38(h)(3)). The form does not show money the lender still owes you. To find that, give each fee that rose here, with its estimated and final amount, or upload both forms on the bill check page (/check/).");
+  assert.equal(explainClosingRule({ topic: "wire_instructions" }).answer,
+    "Do not send the money on an email alone. Fake wire instructions that look like they come from the title company are a common fraud at closing, and changed instructions are a warning sign. Call the title company on a number you got in person or from its own website, not from the email or an earlier email thread, and ask them to read the account details to you. Do not reply to the email or use its links. If you already sent money, call your bank at once and ask it to recall the wire, then report it at ic3.gov. This chat cannot check wire instructions.");
+  assert.equal(explainClosingRule({ topic: "owners_title" }).answer,
+    "An owner's title policy protects you; the lender's title policy protects the lender. Lenders usually require only the lender's policy. If yours does not require the owner's policy, the Closing Disclosure lists it under Other Costs in Section H with the word optional (12 CFR 1026.38(g)(4)). Your purchase contract may still require it or say who pays for it, so read that first. Without it, a later claim against your ownership is yours to pay for. Ask the title company what it covers and what it costs to leave it out. This fee has no limit under the fee rules.");
+  assert.equal(explainClosingRule({ topic: "form_error" }).answer,
+    "Ask the lender and the settlement agent in writing to correct the form before you close, and say exactly what is wrong. You can ask to see the corrected Closing Disclosure the business day before closing, and you must have it by closing (12 CFR 1026.19(f)(2)(i)). A misspelled name does not start a new three-day wait, and after closing the lender has 60 days to correct such an error (12 CFR 1026.19(f)(2)(iv)). Check that your name is also right on the note and the deed. A wrong loan amount is more serious: compare it with your Loan Estimate and ask the lender to explain it in writing before you sign.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -174,7 +209,10 @@ test("an unknown topic is refused and names the topics", () => {
         && /other_loans/.test(error.message)
         && /other_deals/.test(error.message)
         && /section_j/.test(error.message)
-        && /closing_wait/.test(error.message),
+        && /closing_wait/.test(error.message)
+        && /wire_instructions/.test(error.message)
+        && /owners_title/.test(error.message)
+        && /form_error/.test(error.message),
     );
   }
 });
@@ -219,7 +257,13 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.equal(section.answer, "Section J is Total Closing Costs, on page 2 of both forms. Its Lender Credits line is what the lender gives you toward your costs. If part of it repays fees that went over the legal limit, the Closing Disclosure must say so there, with the amount (12 CFR 1026.38(h)(3)). The form does not show money the lender still owes you. To find that, give each fee that rose here, with its estimated and final amount, or upload both forms on the bill check page (/check/).");
     const wait = await ruled.execute({ topic: "closing_wait" });
     assert.match(wait.answer, /A lender cannot waive the wait for you/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j.*closing_wait/);
+    const wire = await ruled.execute({ topic: "wire_instructions" });
+    assert.match(wire.answer, /This chat cannot check wire instructions/);
+    const owners = await ruled.execute({ topic: "owners_title" });
+    assert.match(owners.answer, /owner's title policy protects you/);
+    const form = await ruled.execute({ topic: "form_error" });
+    assert.match(form.answer, /misspelled name does not start a new three-day wait/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j.*closing_wait.*wire_instructions.*owners_title.*form_error/);
     assert.equal(fetches, 0);
   } finally {
     globalThis.fetch = previousFetch;
@@ -229,11 +273,11 @@ test("explain_closing_rule makes no fetch", async () => {
 test("the closing desk instructions send too-late questions to the rule and treat a missing credit as 0", async () => {
   const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
   assert.match(hocon, /whether it is too late after closing/);
-  assert.match(hocon, /cancelling after signing, whether you can read or check a photo or file/);
+  assert.match(hocon, /cancelling after signing, an email or call about wiring money, whether they must buy owner's title insurance, a mistake on the form such as a wrong name or loan amount, whether you can read or check a photo or file/);
   assert.match(hocon, /a fee charged before the Loan Estimate,/);
   assert.match(hocon, /fee limits without amounts, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land,/);
   assert.match(hocon, /except for those loans and deals/);
-  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that is new, never seen before or not on the Loan Estimate has estimate 0, never the final amount, and the one amount given for it is the final: ask for neither amount and call the tool/);
+  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that is new, never seen or mentioned before \(nobody told them\) or not on the Loan Estimate has estimate 0, never the final amount, and the one amount given for it is the final: ask for neither amount and call the tool/);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);
   assert.doesNotMatch(partner, /"/);

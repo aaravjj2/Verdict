@@ -468,6 +468,20 @@ export function deniesContact(answer, asked) {
       || COMPANIES.some(([company, claim]) => names.includes(company) && claim.test(sentence))));
 }
 
+const WIRE_INSTRUCTIONS = new RegExp([
+  "\\bwir(?:e|ing)\\b(?! (?:transfer )?fees?\\b)[^.?!]{0,30}\\b(?:instructions?|details|info(?:rmation)?|money|funds|cash|(?:down )?payment|deposit|\\$?\\d[\\d,]{3,})",
+  "\\b(?:new|changed?|updated?|different)\\b[^.?!]{0,20}\\b(?:bank|account|payment|wir(?:e|ing))\\s+(?:account|numbers?|details|instructions?|info(?:rmation)?)\\b",
+  "\\bwhere (?:to|do (?:i|we)|should (?:i|we)|can (?:i|we)) (?:wire|send (?:the |my |our )?(?:money|funds|cash|down payment|deposit))\\b",
+  "\\b(?:send|make|do)\\s+(?:the|a|my|our) wire\\b(?! (?:transfer )?fees?\\b)",
+  "\\b(?:e-?mail|text|message|call)(?:ed|s)?\\b[^.?!]{0,60}\\b(?:send|transfer|pay|wire)\\b[^.?!]{0,20}\\b(?:money|funds|cash|down payment|deposit)\\b",
+].join("|"), "i");
+const WIRE_NOTE = "Before you send money: call the title company on a number you got in person or from its own website, never one from an email.";
+
+/** Whether the newest message is about wiring or sending money on instructions, not a wire fee or a lender payout. */
+export function asksWireInstructions(said) {
+  return WIRE_INSTRUCTIONS.test(String(said || ""));
+}
+
 const SIGN = "sign(?:ing)?\\b(?!\\s+(?:in|up|for)\\b)";
 const SIGN_ADVICE = new RegExp(`\\b(?:hold(?:ing)? off(?: on)?|avoid|refrain from|postpone|wait (?:to|before|(?:until|for) [^.,;]{1,40}? (?:to|before))) ${SIGN}`
   + `|\\b(?:do not|don['’]t|never|(?:should|would)(?: not|n['’]t)?|you can|can (?:safely|now|go ahead and)|(?:safe|okay|ok|fine|free|good|ready|best|better)(?: not)? to`
@@ -777,8 +791,16 @@ export function watchFigures(engine, pageOrigin, messages) {
         promise.setAttribute("role", "status");
         promise.append(element("p", "", SELLER_PROMISE));
         placed.after(promise);
+        placed = promise;
       }
-      if (fees || line || promise) messages.scrollTop = messages.scrollHeight;
+      let wire = null;
+      if (asksWireInstructions(newest)) {
+        wire = element("div", "figure-check");
+        wire.setAttribute("role", "status");
+        wire.append(element("p", "", WIRE_NOTE));
+        placed.after(wire);
+      }
+      if (fees || line || promise || wire) messages.scrollTop = messages.scrollHeight;
     }
   }).observe(messages, { childList: true });
 }

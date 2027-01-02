@@ -21,7 +21,7 @@ export const READ_CAPABILITIES = Object.freeze([
 
 /** The one capability that takes a person's own figures instead of a demo case. */
 import { money, toMinor } from "../lib/format.js";
-import { cancelDeadline, closingDate } from "./closing-date.js";
+import { cancelDeadline, cancelPaidFrom, closingDate } from "./closing-date.js";
 import { explainClosingRule, TOPICS } from "./closing-rules.js";
 import { findingsOnly, privateBill } from "./private-bill.js";
 
@@ -73,7 +73,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, wire instructions, whether owner's title insurance is needed, a mistake on the form, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -92,7 +92,10 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "photo_or_file: whether this chat can read a photo or file. "
           + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead. "
           + "section_j: what Section J or the Lender Credits line means, or where the form shows what the lender owes or repaid. "
-          + "closing_wait: the three-business-day wait in general, which days count, waiving it, or two borrowers who got the form on different days.",
+          + "closing_wait: the three-business-day wait in general, which days count, waiving it, or two borrowers who got the form on different days. "
+          + "wire_instructions: an email, text or call about wiring money, a down payment or closing funds, or changed payment details. "
+          + "owners_title: whether they must buy owner's title insurance, or what it is for. Not whether its price may rise; that is the bill check. "
+          + "form_error: a mistake on the Closing Disclosure, such as a misspelled name, a wrong address or a wrong loan amount. Not a fee that went up.",
       },
     },
     required: ["topic"],
@@ -182,7 +185,10 @@ function asksWhenPaidAfterRefinance(said) {
 function explainCancel(said) {
   const rule = explainClosingRule({ topic: "cancel_after_signing" });
   const deadline = /\b(?:refinanc\w*|cash[- ]out)\b/i.test(said) && /\b(?:sign|clos)/i.test(said) ? cancelDeadline(said) : "";
-  return deadline ? { ...rule, answer: `${deadline}${rule.answer}` } : rule;
+  if (!deadline) return rule;
+  if (!asksWhenPaidAfterRefinance(said)) return { ...rule, answer: `${deadline}${rule.answer}` };
+  const rest = deadline.replace(" The lender can pay the money to you after that.", "");
+  return { ...rule, answer: `${cancelPaidFrom(said)} ${rest}${rule.answer}` };
 }
 
 // The loan product of 12 CFR 1026.37(a)(10): fixed or adjustable, and a balloon or interest-only part. Not the loan's length, or FHA.
