@@ -424,7 +424,7 @@ TASK_REQUIREMENTS = {
                           "description": "Binder state reported by the insurer."},
         "coverage_amount_minor": {"type": "integer", "required": False, "required_when": {"binder_status": "BOUND"},
                                   "description": "Dwelling coverage in cents. Must be sent when the binder is bound; not needed otherwise."},
-        "annual_premium_minor": {"type": "integer", "required": False, "description": "Annual premium in cents. Always optional."},
+        "annual_premium_minor": {"type": "integer", "required": False, "description": "Annual premium in cents. Optional: a binder can be sent without it, bound or not."},
         "effective_date": {"type": "string", "required": False, "required_when": {"binder_status": "BOUND"},
                            "description": "Policy effective date, YYYY-MM-DD. Must be sent when the binder is bound; not needed otherwise."},
         "open_exception": {"type": "string|null", "required": False, "description": "Open underwriting exception code, or null if none."},
