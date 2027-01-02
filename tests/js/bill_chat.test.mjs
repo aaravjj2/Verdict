@@ -1897,9 +1897,14 @@ test("a lender credit or refund the visitor already got is refused when the call
   assert.throws(() => askForCredit(bare), (error) => error.message
     === "Nothing was checked: the visitor says the lender gave a credit of $300, and the call leaves it out. Call the tool again at once with lender_credit_final 300.");
   askForCredit({ ...bare, lender_credit_final: "300" });
+  stubMessages(["Underwriting went from $900 to $1,200. My lender gave me a $300 credit on the closing disclosure to fix it."]);
+  assert.throws(() => askForCredit({ ...bare, lender_credit_final: "300" }), /same figures and cure_in_credit 300/);
+  askForCredit({ ...bare, lender_credit_final: "300", cure_in_credit: "300" });
+  askForCredit({ ...bare, lender_credit_final: "800" });
   askForCredit({ ...bare, cure_in_credit: "300" });
   askForCredit({ ...bare, lender_credit_estimate: "300", lender_credit_final: "0" });
   askForCredit({ ...bare, lender_credit_final: "0" });
+  stubMessages(["My lender gave me a $300 credit. Underwriting went from $900 to $1,200."]);
   askForCredit({ ...bare, lender_credit_final: "$300.00" });
   for (const text of [
     "The lender already refunded $300. Underwriting went from $900 to $1,200.",

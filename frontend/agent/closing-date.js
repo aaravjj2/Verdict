@@ -327,7 +327,7 @@ export function closingDate({ arrived, closing, sent, changed } = {}, today = lo
         : NEW_WAIT.get(change);
       return { answer: `${answer} Which day did the corrected form come?`, source: CORRECTED_WAIT };
     }
-    ask("The day the Closing Disclosure came is missing. Ask the visitor which weekday or date it arrived or was sent.");
+    ask("The day the Closing Disclosure came is missing. Say first: \"You can close on the third business day after the day it reaches you. Saturdays count; Sundays and federal holidays do not. If it was mailed or emailed and you cannot show when it came, it counts as received three business days after it was sent.\" Then ask the visitor which weekday or date it arrived or was sent.");
   }
   const mailed = !hasArrived;
   const start = mailed ? parseWhen(sent, today, "sent") : parseWhen(arrived, today, "arrived");

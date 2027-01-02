@@ -349,7 +349,7 @@ const CREDIT_SUM = String.raw`\$\s*(?!0+(?:\.0+)?\b)\d[\d,]*(?:\.\d+)?`;
 const LENDER_SIDE = String.raw`(?:(?:my|our|the)\s+)?(?:lender|bank|they)`;
 const GIVEN_CREDIT = new RegExp(
   String.raw`\b${LENDER_SIDE}\b[^.?!]{0,40}\b(?:gave|gives|given|credited)\b[^.?!]{0,25}?(${CREDIT_SUM})[^.?!]{0,20}\bcredits?\b`
-  + String.raw`|\b${LENDER_SIDE}\b[^.?!]{0,20}\bcredited\b\s*(?:me\s+|us\s+)?(?:with\s+|back\s+)?(${CREDIT_SUM})(?!\s+(?:earnest|deposit))`
+  + String.raw`|\b${LENDER_SIDE}\b[^.?!]{0,20}\bcredited\b\s*(?:me\s+|us\s+)?(?:with\s+|back\s+)?(${CREDIT_SUM})(?![\d,.]*\d|\s+(?:earnest|deposit))`
   + String.raw`|\b(?:there (?:is|was)|(?:i|we) (?:got|have|had|received))\b[^.?!]{0,20}(?:a |an )?(${CREDIT_SUM})\s+lender\s+credits?\b`
   + String.raw`|\bcredits?\s+of\s+(${CREDIT_SUM})\s+from\s+(?:the |my |our )?(?:lender|bank)\b`
   + String.raw`|(${CREDIT_SUM})\s+lender\s+credits?\b`
@@ -420,6 +420,10 @@ export function askForCredit(args) {
   const typed = [args?.lender_credit_final, args?.lender_credit_estimate, args?.cure_in_credit].some((value) => String(value ?? "").trim());
   if (credit && !typed) {
     throw new Error(`Nothing was checked: the visitor says the lender gave a credit of ${credit.shown}, and the call leaves it out. Call the tool again at once with lender_credit_final ${credit.plain}${credit.cure ? ` and cure_in_credit ${credit.plain}` : ""}.`);
+  }
+  // The visitor says what the credit was for, so it repays the fee: a model once still opened with "you are owed $300".
+  if (credit?.cure && !holdsCredit(args?.cure_in_credit) && visitorAmount(args?.lender_credit_final) === Number(credit.plain)) {
+    throw new Error(`Nothing was checked: the visitor says the ${credit.shown} credit was given for the increase. Call the tool again at once with the same figures and cure_in_credit ${credit.plain}.`);
   }
   if (refund && !holdsCredit(args?.already_refunded)) {
     throw new Error(`Nothing was checked: the visitor says the lender gave a refund of ${refund.shown}, and the call leaves it out. Call the tool again at once with already_refunded ${refund.plain}.`);
