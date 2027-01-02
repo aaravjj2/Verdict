@@ -864,6 +864,7 @@ test("a difference or bill-check sum the visitor can work out is not missing", (
     ["The recording fee was $100 to $140.", "The recording fee rose $40.", "usd:4000"],
     ["My cash to close went from $41,000 to $46,500.", "No refund is owed for the $5,500 increase.", "usd:550000"],
     ["It was $1,200 on the Loan Estimate and $1,500 on the Closing Disclosure.", "That is a $300 difference.", "usd:30000"],
+    ["The seller agreed to pay $5,000 of my closing costs and the closing disclosure only shows $3,000.", "The $2,000 difference means the credit is smaller than promised.", "usd:200000"],
     ["My title fee was $800 and is now $1,200.", "That is a $400 rise.", "usd:40000"],
     ["The appraisal was $500 on the estimate and $650 on the final.", "The appraisal rose $150.", "usd:15000"],
     ["The final is $1,050 instead of $1,000.", "Title insurance is $50 higher.", "usd:5000"],

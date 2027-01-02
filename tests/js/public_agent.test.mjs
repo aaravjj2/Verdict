@@ -181,7 +181,7 @@ test("site-actions registers only the six read capabilities and executes scoped 
         changed: {
           type: "string",
           enum: ["apr", "product", "prepayment_penalty", "other", "unknown"],
-          description: "Only when a corrected form is mentioned. unknown if they did not say what changed. other for fees, dates, names or cash to close.",
+          description: "Only when a corrected form or a changed loan is mentioned. product for fixed to adjustable or the reverse, or an added balloon or interest-only part. unknown if they did not say what changed. other for fees, dates, names or cash to close.",
         },
       },
       additionalProperties: false,
