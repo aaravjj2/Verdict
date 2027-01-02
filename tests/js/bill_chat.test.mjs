@@ -1230,6 +1230,59 @@ test("waiving the wait, refinance payout timing, and two receipt days use the fi
   assert.match(dates.answer, /count from the later day/);
 });
 
+const ESCROW_DEPOSIT = explainClosingRule({ topic: "escrow_deposit" }).answer;
+
+test("an escrow deposit with one amount and no estimate is the cushion rule, not a bill check", async () => {
+  const previousFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    fetches += 1;
+    return Response.json({ owed_minor: 0, reasons: [] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const bill = registered.find((d) => d.name === "check_closing_bill");
+    const prepaid = { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2400", final: "2400" }] };
+    const rule = `Nothing was checked. Say: ${ESCROW_DEPOSIT}`;
+    for (const said of [
+      "My escrow account needs a $2,400 deposit at closing. Is that too much?",
+      "My impound account needs a $2,400 deposit at closing. Is that too much?",
+      "Is my escrow deposit of $2,400 too high?",
+      "The impound deposit is $2400. Is that too much?",
+    ]) {
+      stubMessages([said]);
+      await assert.rejects(() => bill.execute(prepaid), (error) => error.message === rule, said);
+      assert.equal(fetches, 0, said);
+    }
+    for (const [said, args] of [
+      ["My escrow deposit went from $2,000 to $3,600", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2000", final: "3600" }] }],
+      ["My escrow deposit went from $2,000 to $3,600. Is that legal?", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2000", final: "3600" }] }],
+      ["My escrow account needs a $2,400 deposit at closing. Is that too much?", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2400", final: "2400" }, { name: "Homeowner's insurance", kind: "prepaid", estimate: "1200", final: "1200" }] }],
+      ["My escrow account needs a $2,400 deposit at closing. Is that too much?", { lines: [{ name: "Escrow deposit", kind: "property_tax", estimate: "2400", final: "2400" }] }],
+      ["The estimate showed an escrow deposit of $2,400. Is that too much?", prepaid],
+      ["My escrow deposit was $2,400. Is that too much?", prepaid],
+      ["My escrow deposit is up. It is $2,400.", prepaid],
+      ["My escrow deposit increased to $2,400.", prepaid],
+      ["My escrow deposit is more than $2,400?", prepaid],
+      ["The escrow deposit is not on the form. They want $2,400.", prepaid],
+      ["There is a new escrow deposit of $2,400.", prepaid],
+      ["My escrow fee is $2,400. Is that too much?", prepaid],
+      ["My origination fee is $2,400.", { lines: [{ name: "Origination fee", kind: "lender", estimate: "2400", final: "2400" }] }],
+    ]) {
+      stubMessages([said]);
+      const before = fetches;
+      await bill.execute(args);
+      assert.equal(fetches, before + 1, said);
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
   const args = (name) => ({ lines: [{ name, kind: "prepaid", estimate: "2000", final: "3600" }] });
   stubMessages(["My escrow deposit went from $2,000 to $3,600. Is that legal?"]);

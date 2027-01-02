@@ -99,6 +99,8 @@ export function rememberFigures(ledger, result) {
   const hasData = result && typeof result === "object" && "data" in result;
   // check_closing_bill returns its fields at the top level instead of wrapping them in data.
   const isBill = !hasData && result && typeof result === "object" && Number.isSafeInteger(result.owed_minor);
+  // check_closing_date and explain_closing_rule return { answer } with no data and no owed_minor.
+  const isSpoken = !hasData && !isBill && result && typeof result === "object" && typeof result.answer === "string";
   const caseRef = result?.case_ref || "Verdict";
   const add = (figure, kind, meaning) => {
     if (!ledger.has(figure)) ledger.set(figure, new Map());
@@ -130,6 +132,9 @@ export function rememberFigures(ledger, result) {
       }
     }
   };
+  if (isSpoken) {
+    for (const figure of figuresIn(result.answer)) add(figure, "names", "the closing rule");
+  }
   walk(hasData ? result.data : isBill ? result : undefined);
 }
 
