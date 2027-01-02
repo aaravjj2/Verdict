@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import {
   checkFigures,
   claimsBuyerOwes,
@@ -989,6 +990,77 @@ test("the page treats a worked-out increase as checked, and still warns about a 
   const total = await answer("That is a total increase of $90.");
   assert.doesNotMatch(total, /Do not rely on \$90\.00/);
   assert.match(total, /\$90\.00: worked out from your amounts, not from a record/);
+});
+
+test("percentages in a closing-rule answer count as read, and a figure the answer does not hold is still flagged", () => {
+  const pmi = new Map();
+  rememberFigures(pmi, explainClosingRule({ topic: "pmi" }));
+  const asked = checkFigures("You can ask at 80%, and it must end at 78%.", pmi);
+  assert.deepEqual(asked.missing, []);
+  assert.deepEqual(asked.found.map(([figure]) => figure), ["pct:80", "pct:78"]);
+  assert.equal(asked.found[0][1], "the closing rule in Verdict");
+  assert.deepEqual(checkFigures("It ends at 75%.", pmi).missing, ["pct:75"]);
+
+  const penalty = new Map();
+  rememberFigures(penalty, explainClosingRule({ topic: "prepayment_penalty" }));
+  assert.deepEqual(checkFigures("It may be at most 2% in the first two years and 1% in the third.", penalty).missing, []);
+  assert.deepEqual(checkFigures("It may be 3%.", penalty).missing, ["pct:3"]);
+
+  const empty = new Map();
+  rememberFigures(empty, { data: null, answer: explainClosingRule({ topic: "pmi" }).answer });
+  assert.equal(empty.size, 0);
+  rememberFigures(empty, { owed_minor: 0, answer: "Possible refund of $0.00. Also 80%." });
+  assert.equal(empty.has("pct:80"), false);
+});
+
+test("the page treats a rule answer's percentages as read after explain_closing_rule", async () => {
+  const made = [];
+  const node = () => ({
+    children: [], className: "", textContent: "",
+    append(...more) { this.children.push(...more); },
+    setAttribute(key, value) { this[key] = value; },
+  });
+  const texts = (item) => [item.textContent, ...(item.children || []).flatMap(texts)].filter(Boolean).join(" ");
+  globalThis.document = { createElement: node, querySelectorAll: () => [] };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+  let result = explainClosingRule({ topic: "pmi" });
+  const engine = {
+    actions: { execute: async () => [{ status: "succeeded", result }] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  watchFigures(engine, "https://page.test", { querySelectorAll: () => [], scrollTop: 0, scrollHeight: 40 });
+  const answer = async (text) => {
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => {
+        made.push(line);
+        line.after = (next) => made.push(next);
+      },
+    }] }]);
+    return made.length > before ? texts(made.at(-1)) : "";
+  };
+  const read = () => engine.actions.execute([{ entry: { base: "https://page.test", name: "explain_closing_rule" } }]);
+
+  await read();
+  const known = await answer("You can ask the servicer to cancel it at 80%, and it ends at 78%.");
+  assert.doesNotMatch(known, /not in any record this chat has read/);
+  assert.match(known, /80%/);
+  const invented = await answer("It ends at 75%.");
+  assert.match(invented, /Do not rely on 75%/);
+  assert.match(invented, /not in any record this chat has read/);
+
+  result = explainClosingRule({ topic: "prepayment_penalty" });
+  await read();
+  const caps = await answer("Where it is allowed it is at most 2% and then 1%.");
+  assert.doesNotMatch(caps, /not in any record this chat has read/);
+  engine.resetHistory();
+  const afterReset = await answer("You can ask at 80%.");
+  assert.match(afterReset, /not in any record this chat has read/);
 });
 
 test("the what-if amounts of a bill check are known, and named as a what-if", () => {

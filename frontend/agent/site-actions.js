@@ -73,7 +73,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, when a refinance or cash-out pays the money, whether this chat can read a photo or file, wire instructions, whether owner's title insurance is needed, a mistake on the form, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, when a refinance or cash-out pays the money, whether this chat can read a photo or file, wire instructions, whether owner's title insurance is needed, a mistake on the form, whether the lender can still refuse the loan, an escrow deposit that seems too high, a prepayment penalty, a higher monthly payment, when mortgage insurance ends, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -95,7 +95,12 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "closing_wait: the three-business-day wait in general, which days count, waiving it, or two borrowers who got the form on different days. "
           + "wire_instructions: an email, text or call about wiring money, a down payment or closing funds, or changed payment details. "
           + "owners_title: whether they must buy owner's title insurance, or what it is for. Not whether its price may rise; that is the bill check. "
-          + "form_error: a mistake on the Closing Disclosure, such as a misspelled name, a wrong address or a wrong loan amount. Not a fee that went up.",
+          + "form_error: a mistake on the Closing Disclosure, such as a misspelled name, a wrong address or a wrong loan amount. Not a fee that went up. "
+          + "lender_backs_out: whether the lender can still refuse, cancel or delay the loan before closing. "
+          + "escrow_deposit: whether the deposit into the escrow or impound account at closing is too much. Not a deposit that differs from the estimate; that is the bill check. "
+          + "prepayment_penalty: a prepayment penalty on the form, whether one is allowed, or how large it may be. "
+          + "monthly_payment: why the monthly payment went up or whether it may. "
+          + "pmi: when private mortgage insurance can be cancelled or ends.",
       },
     },
     required: ["topic"],
@@ -749,6 +754,22 @@ export function otherDeal() {
   return visitorMessages().reduce(dealAfter, "") !== "";
 }
 
+// Words that say there is an earlier amount to compare with. "From my lender" and "more than allowed" do not.
+const COMPARED = /\bestimat|\bLE\b|\boriginal|\bprevious|\bbefore it was\b|\b(?:went|rose|jumped|gone|changed|increased|raised|up) (?:up |by |from |to )|\b(?:went|rose|jumped|increased|doubled|tripled)\b|\b(?:higher|lower|more|less) (?:on|than) (?:the|my|our|they|what)\b|(?:\bnot|n['’]?t|\bnever) (?:\w+ )?(?:listed|shown|mentioned|there|on)\b|\bnew (?:fee|charge|line)\b/i;
+// A price or loan amount said in passing is not a second deposit.
+const DEPOSIT_AMOUNT = /(?:\$\s*\d[\d,]*(?:\.\d+)?|(?<![\w$.,/-])(?:\d{1,3}(?:,\d{3})+|\d{3,6}))(?![\d,]*\s*(?:house|home|condo|loan|mortgage|purchase|price))/gi;
+
+/** One escrow deposit with nothing to compare it with: the cushion rule, not "within the limits". */
+function escrowDepositAlone(args) {
+  const said = visitorMessages().slice(-2);
+  const newest = said.at(-1) || "";
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  return lines.length === 1 && lines[0]?.kind === "prepaid" && /\b(?:escrow|impound)\b(?! (?:fees?|compan\w+|agents?|officers?)\b)/i.test(newest)
+    && /\b(?:too (?:much|high|big)|allowed|legal|normal|right|ok(?:ay)?|fair|reasonable|limit)\b/i.test(newest)
+    && !COMPARED.test(said.join("\n")) && (newest.match(DEPOSIT_AMOUNT) || []).length === 1
+    && !(said.length > 1 && /\b(?:escrow|impound)\b/i.test(said[0]) && AMOUNT.test(said[0]));
+}
+
 const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any|the|either) )?|\b(?:that|this|it)(?:['’]s| is) (?:not )?the |\b(?:just in|my|our|worst|best) )\bcases?\b/i;
 
 const OWN_CLOSING = /\b(?:my|mine|our|ours)\b|\bowe(?:s)?\s+(?:me|us)\b/i;
@@ -1220,6 +1241,7 @@ export class SiteActions {
           const other = otherLoan();
           if (other === "own") throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_loans" }).answer}`);
           if (otherDeal()) throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_deals" }).answer}`);
+          if (escrowDepositAlone(args)) throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "escrow_deposit" }).answer}`);
           // A model once filed a refinance that pays off a HELOC as the HELOC.
           if (other === "aside") args = { ...args, transaction_type: "closed_end" };
           const { args: withoutSeller, note: sellerNote } = withoutSellerCredit(args);

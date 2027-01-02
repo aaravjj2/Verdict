@@ -160,10 +160,54 @@ const KEY_FACTS = {
     /note and the deed/,
     /wrong loan amount/,
   ],
+  lender_backs_out: [
+    /lender can still turn the loan down until it closes/,
+    /credit, job, debts or the home's value changed/,
+    /approval or commitment letter/,
+    /in writing within 30 days/,
+    /12 CFR 1002\.9/,
+    /financing deadline that protects your deposit/,
+    /avoid new debts and big purchases/,
+  ],
+  escrow_deposit: [
+    /fee limits do not cover an escrow deposit/,
+    /cushion of at most one sixth/,
+    /about two months, or less if your state or your loan papers say so/,
+    /12 CFR 1024\.17\(c\)/,
+    /cannot tell from the deposit alone/,
+    /Section G of the Closing Disclosure/,
+    /initial escrow account statement/,
+  ],
+  prepayment_penalty: [
+    /ask the lender in writing, before you sign/,
+    /Page 1 of both forms/,
+    /new three-business-day wait starts/,
+    /12 CFR 1026\.19\(f\)\(2\)\(ii\)/,
+    /at most 2% of the balance/,
+    /1% in the third/,
+    /12 CFR 1026\.43\(g\)/,
+  ],
+  monthly_payment: [
+    /fee limits do not cover the monthly payment/,
+    /interest rate, the loan amount, the loan term or type, property tax/,
+    /Projected Payments on page 1 of both forms/,
+    /principal and interest, mortgage insurance, and estimated escrow/,
+    /ask the lender why in writing before you sign/,
+    /which tax or insurance bill it used/,
+  ],
+  pmi: [
+    /private mortgage insurance that you pay on a loan for the single-family home you live in/,
+    /80% of the home's original value/,
+    /lower of the price and the appraisal/,
+    /78%/,
+    /12 U\.S\.C\. 4901 and 4902/,
+    /FHA insurance, insurance the lender pays and loans marked high risk follow other rules/,
+    /or the appraisal used for a refinance/,
+  ],
 };
 
 test("each topic returns its key facts", () => {
-  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait", "wire_instructions", "owners_title", "form_error"]);
+  assert.deepEqual([...TOPICS], ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait", "wire_instructions", "owners_title", "form_error", "lender_backs_out", "escrow_deposit", "prepayment_penalty", "monthly_payment", "pmi"]);
   assert.equal(explainClosingRule({ topic: "other_loans" }).answer,
     "These fee limits and this check do not cover a home equity line of credit (HELOC) or a reverse mortgage. For a HELOC, if a disclosed term changes before the line is opened and you decide not to open it because of that, the lender must refund all the fees you paid for the application, except when only the index moved (12 CFR 1026.40(g)). Most reverse mortgages come with a Good Faith Estimate that has its own limits (12 CFR 1024.7), which Verdict does not check. Ask the lender in writing why the fee rose. A home equity loan paid out as one lump sum is different: this check covers it.");
   assert.equal(explainClosingRule({ topic: "other_deals" }).answer,
@@ -186,6 +230,16 @@ test("each topic returns its key facts", () => {
     "An owner's title policy protects you; the lender's title policy protects the lender. Lenders usually require only the lender's policy. If yours does not require the owner's policy, the Closing Disclosure lists it under Other Costs in Section H with the word optional (12 CFR 1026.38(g)(4)). Your purchase contract may still require it or say who pays for it, so read that first. Without it, a later claim against your ownership is yours to pay for. Ask the title company what it covers and what it costs to leave it out. If the lender does not require it, this fee has no limit under the fee rules.");
   assert.equal(explainClosingRule({ topic: "form_error" }).answer,
     "Ask the lender and the settlement agent in writing to correct the form before you close, and say exactly what is wrong. You can ask to see the corrected Closing Disclosure the business day before closing, and you must have it by closing (12 CFR 1026.19(f)(2)(i)). A misspelled name does not start a new three-day wait, and after closing the lender has 60 days to correct such an error (12 CFR 1026.19(f)(2)(iv)). Check that your name is also right on the note and the deed. A wrong loan amount is more serious: compare it with your Loan Estimate and ask the lender to explain it in writing before you sign.");
+  assert.equal(explainClosingRule({ topic: "lender_backs_out" }).answer,
+    "Yes, a lender can still turn the loan down until it closes, for example if your credit, job, debts or the home's value changed, or a condition in your approval was not met. An approval or commitment letter usually lists those conditions. If the lender turns you down, it must tell you in writing within 30 days and give the reasons or say that you can ask for them (12 CFR 1002.9). Ask today what changed and whether it can be fixed. Tell your real estate agent or lawyer at once: your purchase contract may have a financing deadline that protects your deposit. Until you close, avoid new debts and big purchases.");
+  assert.equal(explainClosingRule({ topic: "escrow_deposit" }).answer,
+    "The fee limits do not cover an escrow deposit, but another rule does. At closing the lender may collect enough that, with your monthly payments, the next tax and insurance bills are paid on time, plus a cushion of at most one sixth of a year's escrow payments, about two months, or less if your state or your loan papers say so (12 CFR 1024.17(c)). This chat cannot tell from the deposit alone whether yours is too high. Section G of the Closing Disclosure shows the months collected for each item and an aggregate adjustment that lowers the total. Ask the lender for the initial escrow account statement and check the cushion on it.");
+  assert.equal(explainClosingRule({ topic: "prepayment_penalty" }).answer,
+    "Do not ignore it: ask the lender in writing, before you sign, why it is there. Page 1 of both forms says whether the loan has a prepayment penalty, so compare them. If it was added after your first Closing Disclosure, a new three-business-day wait starts (12 CFR 1026.19(f)(2)(ii)). Most home loans may not have one. Where it is allowed, it ends after three years, is at most 2% of the balance you prepay in the first two years and 1% in the third, and the lender must also have offered you a loan without one (12 CFR 1026.43(g)). Check that the note you sign says the same as the corrected form.");
+  assert.equal(explainClosingRule({ topic: "monthly_payment" }).answer,
+    "The fee limits do not cover the monthly payment. It can go up because the interest rate, the loan amount, the loan term or type, property tax, homeowner's insurance or mortgage insurance changed. Compare Projected Payments on page 1 of both forms line by line: principal and interest, mortgage insurance, and estimated escrow. If principal and interest went up, the rate, the loan amount, the term or the type of loan changed, so ask the lender why in writing before you sign. If only escrow went up, ask which tax or insurance bill it used.");
+  assert.equal(explainClosingRule({ topic: "pmi" }).answer,
+    "For private mortgage insurance that you pay on a loan for the single-family home you live in, you can ask the servicer in writing to cancel it when the balance reaches 80% of the home's original value, which is the lower of the price and the appraisal when you bought it, or the appraisal used for a refinance. You must be up to date, have a good payment history, and may have to show that the value has not fallen and that there is no second loan or other lien. It must end by itself when the balance is first scheduled to reach 78%, if you are up to date (12 U.S.C. 4901 and 4902). FHA insurance, insurance the lender pays and loans marked high risk follow other rules.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);
@@ -212,7 +266,12 @@ test("an unknown topic is refused and names the topics", () => {
         && /closing_wait/.test(error.message)
         && /wire_instructions/.test(error.message)
         && /owners_title/.test(error.message)
-        && /form_error/.test(error.message),
+        && /form_error/.test(error.message)
+        && /lender_backs_out/.test(error.message)
+        && /escrow_deposit/.test(error.message)
+        && /prepayment_penalty/.test(error.message)
+        && /monthly_payment/.test(error.message)
+        && /pmi/.test(error.message),
     );
   }
 });
@@ -263,8 +322,44 @@ test("explain_closing_rule makes no fetch", async () => {
     assert.match(owners.answer, /owner's title policy protects you/);
     const form = await ruled.execute({ topic: "form_error" });
     assert.match(form.answer, /misspelled name does not start a new three-day wait/);
-    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j.*closing_wait.*wire_instructions.*owners_title.*form_error/);
+    const backs = await ruled.execute({ topic: "lender_backs_out" });
+    assert.match(backs.answer, /lender can still turn the loan down until it closes/);
+    const escrow = await ruled.execute({ topic: "escrow_deposit" });
+    assert.match(escrow.answer, /fee limits do not cover an escrow deposit/);
+    const penalty = await ruled.execute({ topic: "prepayment_penalty" });
+    assert.match(penalty.answer, /at most 2% of the balance/);
+    const payment = await ruled.execute({ topic: "monthly_payment" });
+    assert.match(payment.answer, /fee limits do not cover the monthly payment/);
+    const pmi = await ruled.execute({ topic: "pmi" });
+    assert.match(pmi.answer, /80% of the home's original value/);
+    await assert.rejects(() => ruled.execute({ topic: "nope" }), /fee_limits.*other_loans.*other_deals.*interest_rate.*appraisal_copy.*complaint.*after_closing.*cancel_after_signing.*photo_or_file.*fee_before_estimate.*section_j.*closing_wait.*wire_instructions.*owners_title.*form_error.*lender_backs_out.*escrow_deposit.*prepayment_penalty.*monthly_payment.*pmi/);
     assert.equal(fetches, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("the five new topics are named on the explain_closing_rule action", async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    throw new Error("explain_closing_rule must not fetch");
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const ruled = registered.find((d) => d.name === "explain_closing_rule");
+    assert.match(ruled.description, /whether the lender can still refuse the loan, an escrow deposit that seems too high, a prepayment penalty, a higher monthly payment, when mortgage insurance ends/);
+    for (const line of [
+      "lender_backs_out: whether the lender can still refuse, cancel or delay the loan before closing.",
+      "escrow_deposit: whether the deposit into the escrow or impound account at closing is too much. Not a deposit that differs from the estimate; that is the bill check.",
+      "prepayment_penalty: a prepayment penalty on the form, whether one is allowed, or how large it may be.",
+      "monthly_payment: why the monthly payment went up or whether it may.",
+      "pmi: when private mortgage insurance can be cancelled or ends.",
+    ]) {
+      assert.match(ruled.inputSchema.properties.topic.description, new RegExp(line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    }
+    assert.deepEqual(ruled.inputSchema.properties.topic.enum.slice(-5), ["lender_backs_out", "escrow_deposit", "prepayment_penalty", "monthly_payment", "pmi"]);
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -272,11 +367,14 @@ test("explain_closing_rule makes no fetch", async () => {
 
 test("the closing desk instructions send too-late questions to the rule and treat a missing credit as 0", async () => {
   const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
-  assert.match(hocon, /whether it is too late after closing/);
-  assert.match(hocon, /cancelling after signing, when a refinance or cash-out pays the money, an email, text or call about wiring money, whether they must buy owner's title insurance, a mistake on the form such as a wrong name or loan amount, whether you can read or check a photo or file/);
-  assert.match(hocon, /a fee charged before the Loan Estimate,/);
-  assert.match(hocon, /fee limits without amounts, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land,/);
-  assert.match(hocon, /except for those loans and deals/);
+  assert.match(hocon, /For any other question about the rules, the buyer's rights or a step before or after closing, .*call website_explain_closing_rule at once and give its answer in its words/);
+  assert.match(hocon, /except for a HELOC, a reverse mortgage, a cash purchase or another deal the limits do not cover/);
+  // The instructions no longer list the topics, so the tool's own description must.
+  const actions = await readFile(new URL("../../frontend/agent/site-actions.js", import.meta.url), "utf8");
+  for (const topic of TOPICS) assert.match(actions, new RegExp(`"${topic}: `), topic);
+  for (const words of ["whether it is too late after closing", "a HELOC or reverse mortgage", "a cash purchase", "a fee charged before the Loan Estimate", "wire instructions", "a mistake on the form"]) {
+    assert.ok(actions.includes(words), words);
+  }
   assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that is new, never seen or mentioned before \(nobody told them\) or not on the Loan Estimate has estimate 0, never the final amount, and the one amount given for it is the final: ask for neither amount and call the tool/);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);

@@ -1230,6 +1230,70 @@ test("waiving the wait, refinance payout timing, and two receipt days use the fi
   assert.match(dates.answer, /count from the later day/);
 });
 
+const ESCROW_DEPOSIT = explainClosingRule({ topic: "escrow_deposit" }).answer;
+
+test("an escrow deposit with one amount and no estimate is the cushion rule, not a bill check", async () => {
+  const previousFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    fetches += 1;
+    return Response.json({ owed_minor: 0, reasons: [] });
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const bill = registered.find((d) => d.name === "check_closing_bill");
+    const prepaid = { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2400", final: "2400" }] };
+    const rule = `Nothing was checked. Say: ${ESCROW_DEPOSIT}`;
+    for (const said of [
+      "My escrow account needs a $2,400 deposit at closing. Is that too much?",
+      "My impound account needs a $2,400 deposit at closing. Is that too much?",
+      "Is my escrow deposit of $2,400 too high?",
+      "The impound deposit is $2400. Is that too much?",
+      "My escrow deposit was $2,400. Is that too much?",
+      "Is a $3,200 escrow deposit more than allowed?",
+      "My lender is setting up an escrow account with a $3,200 deposit. Is that too much?",
+      "I got a Closing Disclosure from my lender with a $3,200 escrow deposit. Is that allowed?",
+      "My lender wants a $3,200 escrow deposit on my new home. Is that too much?",
+      "Is a $3,200 initial escrow payment at closing too high?",
+      "On my $400,000 house, is a $3,200 escrow deposit too high?",
+      "Is a 3,200 dollar escrow deposit too high?",
+    ]) {
+      stubMessages([said]);
+      await assert.rejects(() => bill.execute(prepaid), (error) => error.message === rule, said);
+      assert.equal(fetches, 0, said);
+    }
+    for (const [said, args] of [
+      ["My escrow deposit went from $2,000 to $3,600", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2000", final: "3600" }] }],
+      ["My escrow deposit went from $2,000 to $3,600. Is that legal?", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2000", final: "3600" }] }],
+      ["My escrow account needs a $2,400 deposit at closing. Is that too much?", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2400", final: "2400" }, { name: "Homeowner's insurance", kind: "prepaid", estimate: "1200", final: "1200" }] }],
+      ["My escrow account needs a $2,400 deposit at closing. Is that too much?", { lines: [{ name: "Escrow deposit", kind: "property_tax", estimate: "2400", final: "2400" }] }],
+      ["The estimate showed an escrow deposit of $2,400. Is that too much?", prepaid],
+      ["My escrow deposit is $2,400 higher on the CD than on the LE. Is that allowed?", prepaid],
+      ["My escrow deposit wasn't listed on the LE and now it's $2,400. Is that allowed?", { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "0", final: "2400" }] }],
+      ["On the LE the escrow deposit is 2000, on the CD it is $2,800. Is that ok?", prepaid],
+      ["My escrow deposit jumped to $2,400. Is that legal?", prepaid],
+      ["My escrow deposit is up. It is $2,400.", prepaid],
+      ["My escrow deposit increased to $2,400.", prepaid],
+      ["My escrow deposit is more than $2,400?", prepaid],
+      ["The escrow deposit is not on the form. They want $2,400.", prepaid],
+      ["There is a new escrow deposit of $2,400.", prepaid],
+      ["My escrow fee is $2,400. Is that too much?", prepaid],
+      ["My origination fee is $2,400.", { lines: [{ name: "Origination fee", kind: "lender", estimate: "2400", final: "2400" }] }],
+    ]) {
+      stubMessages([said]);
+      const before = fetches;
+      await bill.execute(args);
+      assert.equal(fetches, before + 1, said);
+    }
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
 test("an escrow deposit is not an escrow company, so nobody is asked who chose it", () => {
   const args = (name) => ({ lines: [{ name, kind: "prepaid", estimate: "2000", final: "3600" }] });
   stubMessages(["My escrow deposit went from $2,000 to $3,600. Is that legal?"]);
@@ -2492,4 +2556,29 @@ test("money already wired starts with the bank, and a question beforehand does n
   const ask = async (said) => { stubMessages([said]); return (await rule.execute({ topic: "wire_instructions" })).answer; };
   for (const said of ["I just wired my down payment to a new routing number from an email. What now?", "We've already sent the money."]) assert.match(await ask(said), /^Call your bank now/, said);
   assert.match(await ask("They sent new wire instructions. Should I send it?"), /^Do not send the money on an email alone/);
+});
+
+test("an escrow deposit given after the estimate, or on a rental, is not the lone deposit", async () => {
+  const previousFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    fetches += 1;
+    return Response.json({ owed_minor: 0, reasons: [] });
+  };
+  const registered = [];
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const bill = registered.find((d) => d.name === "check_closing_bill");
+    const args = { lines: [{ name: "Escrow deposit", kind: "prepaid", estimate: "2400", final: "3100" }] };
+    stubMessages(["My first form showed $2,400 for the escrow deposit.", "Now the escrow deposit is $3,100. Is that allowed?"]);
+    await bill.execute(args);
+    assert.equal(fetches, 1);
+    stubMessages(["Is a $3,200 escrow deposit on my rental property too high? I will only rent it out."]);
+    await assert.rejects(() => bill.execute(args), (error) => /Nothing was checked/.test(error.message) && !/cushion/.test(error.message));
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });
