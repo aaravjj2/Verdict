@@ -273,7 +273,7 @@ test("explain_closing_rule makes no fetch", async () => {
 test("the closing desk instructions send too-late questions to the rule and treat a missing credit as 0", async () => {
   const hocon = await readFile(new URL("../../frontend/agent/verdict_closing_desk.hocon", import.meta.url), "utf8");
   assert.match(hocon, /whether it is too late after closing/);
-  assert.match(hocon, /cancelling after signing, an email, text or call about wiring money, whether they must buy owner's title insurance, a mistake on the form such as a wrong name or loan amount, whether you can read or check a photo or file/);
+  assert.match(hocon, /cancelling after signing, when a refinance or cash-out pays the money, an email, text or call about wiring money, whether they must buy owner's title insurance, a mistake on the form such as a wrong name or loan amount, whether you can read or check a photo or file/);
   assert.match(hocon, /a fee charged before the Loan Estimate,/);
   assert.match(hocon, /fee limits without amounts, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land,/);
   assert.match(hocon, /except for those loans and deals/);

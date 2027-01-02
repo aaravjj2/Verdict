@@ -73,7 +73,7 @@ const DATE_CHECK_ACTION = Object.freeze({
 
 const RULE_EXPLAIN_ACTION = Object.freeze({
   name: RULE_EXPLAIN,
-  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, whether this chat can read a photo or file, wire instructions, whether owner's title insurance is needed, a mistake on the form, or a lender that refuses or does not answer. Read only.",
+  description: "Give the rule in plain words when they ask about fee limits, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land, a revised Loan Estimate, a fee charged before the Loan Estimate, a changed interest rate, a copy of the appraisal, where to complain, whether it is too late after closing, cancelling after signing, when a refinance or cash-out pays the money, whether this chat can read a photo or file, wire instructions, whether owner's title insurance is needed, a mistake on the form, or a lender that refuses or does not answer. Read only.",
   effect: "read",
   inputSchema: {
     type: "object",
@@ -88,7 +88,7 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
           + "appraisal_copy: a copy of the appraisal or another written valuation. "
           + "complaint: where to complain, or what to do when the lender refuses or does not answer. "
           + "after_closing: whether it is too late after closing. "
-          + "cancel_after_signing: whether they can cancel after signing. "
+          + "cancel_after_signing: whether they can cancel after signing, or when the lender pays the money after a refinance or cash-out. "
           + "photo_or_file: whether this chat can read a photo or file. "
           + "fee_before_estimate: whether a fee may be charged before the Loan Estimate or before they agree to go ahead. "
           + "section_j: what Section J or the Lender Credits line means, or where the form shows what the lender owes or repaid. "
