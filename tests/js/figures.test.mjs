@@ -1120,4 +1120,5 @@ test("Antigravity's round 56 wire sentences, and the refinance payout rule in an
     assert.equal(asksWireInstructions(said), false, said);
   }
   assert.equal(claimsDecision("The lender may only disburse the funds after that cancellation period has passed."), false);
+  assert.equal(claimsDecision("The last day to cancel is January 20, and the lender can disburse the funds the following day."), false);
 });

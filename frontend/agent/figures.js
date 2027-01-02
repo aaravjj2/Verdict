@@ -250,7 +250,7 @@ const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
 const WHO_MAY = /\b(?:only (?:one|person|someone|(?:a |an? )?(?:separate )?(?:human|person|people|approver)s?)|(?:human|person)(?: approver)?)\b[^.!?;]{0,40}\b(?:can|may|could)\b/i;
 
 // "After the cancellation period passes, the lender can disburse the funds" is the refinance rule, not a release.
-const CANCEL_PERIOD = /^(?=.*\b(?:after|until)\b)(?=.*\b(?:cancell?ation|rescission|cancel)\b).*\b(?:can|may|will)\b/i;
+const CANCEL_PERIOD = /^(?=.*\b(?:cancell?ation|rescission|cancel)\b).*\b(?:can|may|will)\b/i;
 
 /**
  * Whether an answer claims an approval or release that the records read in this chat do not back.

@@ -2416,7 +2416,7 @@ test("Antigravity's round 55 sentences: other waivers, cash to close, corrected 
   assert.doesNotMatch(await date("I got the first CD Monday and my wife got the corrected CD Wednesday. When can we close?", jan4), /earlier day counts/);
   assert.doesNotMatch(await date("My wife and I got our CD Monday and we had our closing set for Friday.", jan4), /earlier day counts/);
   assert.match(await date("I got the Closing Disclosure on Jan 4 and my wife got the Closing Disclosure on Jan 6. When can we close?", jan4), /earlier day counts/);
-  const paid = /^If you have not cancelled, the lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends\. Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 and have the notice and the loan disclosures by then\. Martin Luther King Jr\. Day does not count\. For a loan to buy the home/;
+  const paid = /^If you have not cancelled, the lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends\. Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 and have the notice and the loan disclosures by then\. Martin Luther King Jr\. Day does not count\. Saturdays count\./;
   const asked = "My refinance closes Friday January 15, 2027. When do I get the money?";
   const paidAnswer = await date(asked, { closing: "January 15" });
   assert.match(paidAnswer, paid);
@@ -2477,4 +2477,19 @@ test("owner's title insurance is optional unless the lender requires it, so nobo
   askWhoChose(args("no_shop"));
   stubMessages(["Lender's title insurance went from $900 to $1,150."]);
   assert.throws(() => askWhoChose({ lines: [{ name: "Lender's title insurance", kind: "listed", estimate: "900", final: "1150" }] }), /who chose the company/);
+});
+
+test("money already wired starts with the bank, and a question beforehand does not", async () => {
+  const registered = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ items: [] });
+  try {
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  const rule = registered.find((item) => item.name === "explain_closing_rule");
+  const ask = async (said) => { stubMessages([said]); return (await rule.execute({ topic: "wire_instructions" })).answer; };
+  for (const said of ["I just wired my down payment to a new routing number from an email. What now?", "We've already sent the money."]) assert.match(await ask(said), /^Call your bank now/, said);
+  assert.match(await ask("They sent new wire instructions. Should I send it?"), /^Do not send the money on an email alone/);
 });

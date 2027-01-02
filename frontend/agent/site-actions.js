@@ -110,7 +110,12 @@ const RULE_EXPLAIN_ACTION = Object.freeze({
       throw new Error("The visitor's new loan only pays off or replaces that one, so the fee limits cover it. Check the fees they gave with the bill check, or use topic fee_limits.");
     }
     if (args?.topic === "cancel_after_signing") return explainCancel(visitorMessages().at(-1) || "");
-    return explainRule(args);
+    const rule = explainRule(args);
+    // Money already sent: the bank comes first.
+    if (args?.topic === "wire_instructions" && /\b(?:i|we)(?:['’]ve| have)?\s+(?:(?:just|already)\s+)?(?:wired|sent|transferred|paid)\b/i.test(visitorMessages().at(-1) || "")) {
+      return { ...rule, answer: `Call your bank now and ask it to recall the wire. Then report it at ic3.gov and call the title company on a number from its own website. ${rule.answer}` };
+    }
+    return rule;
   },
 });
 
@@ -188,7 +193,8 @@ function explainCancel(said) {
   if (!deadline) return rule;
   if (!asksWhenPaidAfterRefinance(said)) return { ...rule, answer: `${deadline}${rule.answer}` };
   const rest = deadline.replace(" The lender can pay the money to you after that.", "");
-  return { ...rule, answer: `${cancelPaidFrom(said)} ${rest}${rule.answer}` };
+  // Short on purpose: given the whole rule, a model added that Saturdays do not count and that a cash-out pays at once.
+  return { ...rule, answer: `${cancelPaidFrom(said)} ${rest}Saturdays count. A cash-out refinance of the home you live in has the same wait; a loan to buy a home, or on a second home or a rental, does not (12 CFR 1026.23).` };
 }
 
 // The loan product of 12 CFR 1026.37(a)(10): fixed or adjustable, and a balloon or interest-only part. Not the loan's length, or FHA.
