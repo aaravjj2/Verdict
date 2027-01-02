@@ -172,7 +172,7 @@ const KEY_FACTS = {
   escrow_deposit: [
     /fee limits do not cover an escrow deposit/,
     /cushion of at most one sixth/,
-    /about two months/,
+    /about two months, or less if your state or your loan papers say so/,
     /12 CFR 1024\.17\(c\)/,
     /cannot tell from the deposit alone/,
     /Section G of the Closing Disclosure/,
@@ -189,19 +189,20 @@ const KEY_FACTS = {
   ],
   monthly_payment: [
     /fee limits do not cover the monthly payment/,
-    /interest rate, the loan amount, property tax/,
+    /interest rate, the loan amount, the loan term or type, property tax/,
     /Projected Payments on page 1 of both forms/,
     /principal and interest, mortgage insurance, and estimated escrow/,
     /ask the lender why in writing before you sign/,
     /which tax or insurance bill it used/,
   ],
   pmi: [
-    /private mortgage insurance on a loan for your own home/,
+    /private mortgage insurance that you pay on a loan for the single-family home you live in/,
     /80% of the home's original value/,
     /lower of the price and the appraisal/,
     /78%/,
     /12 U\.S\.C\. 4901 and 4902/,
-    /FHA mortgage insurance follows other rules/,
+    /FHA insurance, insurance the lender pays and loans marked high risk follow other rules/,
+    /or the appraisal used for a refinance/,
   ],
 };
 
@@ -232,13 +233,13 @@ test("each topic returns its key facts", () => {
   assert.equal(explainClosingRule({ topic: "lender_backs_out" }).answer,
     "Yes, a lender can still turn the loan down until it closes, for example if your credit, job, debts or the home's value changed, or a condition in your approval was not met. An approval or commitment letter usually lists those conditions. If the lender turns you down, it must tell you in writing within 30 days and give the reasons or say that you can ask for them (12 CFR 1002.9). Ask today what changed and whether it can be fixed. Tell your real estate agent or lawyer at once: your purchase contract may have a financing deadline that protects your deposit. Until you close, avoid new debts and big purchases.");
   assert.equal(explainClosingRule({ topic: "escrow_deposit" }).answer,
-    "The fee limits do not cover an escrow deposit, but another rule does. At closing the lender may collect enough to pay the next tax and insurance bills on time, plus a cushion of at most one sixth of a year's escrow payments, which is about two months (12 CFR 1024.17(c)). This chat cannot tell from the deposit alone whether yours is too high. Section G of the Closing Disclosure shows the months collected for each item. Ask the lender for the initial escrow account statement and check the cushion on it.");
+    "The fee limits do not cover an escrow deposit, but another rule does. At closing the lender may collect enough that, with your monthly payments, the next tax and insurance bills are paid on time, plus a cushion of at most one sixth of a year's escrow payments, about two months, or less if your state or your loan papers say so (12 CFR 1024.17(c)). This chat cannot tell from the deposit alone whether yours is too high. Section G of the Closing Disclosure shows the months collected for each item and an aggregate adjustment that lowers the total. Ask the lender for the initial escrow account statement and check the cushion on it.");
   assert.equal(explainClosingRule({ topic: "prepayment_penalty" }).answer,
     "Do not ignore it: ask the lender in writing, before you sign, why it is there. Page 1 of both forms says whether the loan has a prepayment penalty, so compare them. If it was added after your first Closing Disclosure, a new three-business-day wait starts (12 CFR 1026.19(f)(2)(ii)). Most home loans may not have one. Where it is allowed, it ends after three years, is at most 2% of the balance you prepay in the first two years and 1% in the third, and the lender must also have offered you a loan without one (12 CFR 1026.43(g)). Check that the note you sign says the same as the corrected form.");
   assert.equal(explainClosingRule({ topic: "monthly_payment" }).answer,
-    "The fee limits do not cover the monthly payment. It can go up because the interest rate, the loan amount, property tax, homeowner's insurance or mortgage insurance changed. Compare Projected Payments on page 1 of both forms line by line: principal and interest, mortgage insurance, and estimated escrow. If principal and interest went up, the rate or the loan amount changed, so ask the lender why in writing before you sign. If only escrow went up, ask which tax or insurance bill it used.");
+    "The fee limits do not cover the monthly payment. It can go up because the interest rate, the loan amount, the loan term or type, property tax, homeowner's insurance or mortgage insurance changed. Compare Projected Payments on page 1 of both forms line by line: principal and interest, mortgage insurance, and estimated escrow. If principal and interest went up, the rate, the loan amount, the term or the type of loan changed, so ask the lender why in writing before you sign. If only escrow went up, ask which tax or insurance bill it used.");
   assert.equal(explainClosingRule({ topic: "pmi" }).answer,
-    "For private mortgage insurance on a loan for your own home, you can ask the servicer in writing to cancel it when the balance reaches 80% of the home's original value, which is the lower of the price and the appraisal at purchase. You need a good payment history and may have to show that the value has not fallen and that there is no second loan. It must end by itself when the balance is first scheduled to reach 78%, if you are up to date (12 U.S.C. 4901 and 4902). FHA mortgage insurance follows other rules.");
+    "For private mortgage insurance that you pay on a loan for the single-family home you live in, you can ask the servicer in writing to cancel it when the balance reaches 80% of the home's original value, which is the lower of the price and the appraisal when you bought it, or the appraisal used for a refinance. You must be up to date, have a good payment history, and may have to show that the value has not fallen and that there is no second loan or other lien. It must end by itself when the balance is first scheduled to reach 78%, if you are up to date (12 U.S.C. 4901 and 4902). FHA insurance, insurance the lender pays and loans marked high risk follow other rules.");
   for (const topic of TOPICS) {
     const result = explainClosingRule({ topic });
     assert.deepEqual(Object.keys(result), ["answer"]);

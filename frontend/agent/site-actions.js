@@ -754,20 +754,20 @@ export function otherDeal() {
   return visitorMessages().reduce(dealAfter, "") !== "";
 }
 
-// One amount and no estimate: the cushion rule, not a comparison. "went from" is the bill check.
-const ESCROW_OR_IMPOUND = /\b(?:escrow|impound)\b/i;
-const DEPOSIT_OR_ACCOUNT = /\b(?:deposits?|accounts?)\b/i;
-const NAMES_ESTIMATE = /\b(?:estimate|was|went|from|up|increased|new)\b|\bmore than\b|\bnot on\b/i;
-const DOLLAR_AMOUNT = /\$\s*\d[\d,]*(?:\.\d+)?/g;
+// Words that say there is an earlier amount to compare with. "From my lender" and "more than allowed" do not.
+const COMPARED = /\bestimat|\bLE\b|\boriginal|\bprevious|\bbefore it was\b|\b(?:went|rose|jumped|gone|changed|increased|raised|up) (?:up |by |from |to )|\b(?:went|rose|jumped|increased|doubled|tripled)\b|\b(?:higher|lower|more|less) (?:on|than) (?:the|my|our|they|what)\b|(?:\bnot|n['’]?t|\bnever) (?:\w+ )?(?:listed|shown|mentioned|there|on)\b|\bnew (?:fee|charge|line)\b/i;
+// A price or loan amount said in passing is not a second deposit.
+const DEPOSIT_AMOUNT = /(?:\$\s*\d[\d,]*(?:\.\d+)?|(?<![\w$.,/-])(?:\d{1,3}(?:,\d{3})+|\d{3,6}))(?![\d,]*\s*(?:house|home|condo|loan|mortgage|purchase|price))/gi;
 
-/** Whether the newest message asks if one escrow or impound deposit is too much, with no estimate to compare. */
+/** One escrow deposit with nothing to compare it with: the cushion rule, not "within the limits". */
 function escrowDepositAlone(args) {
-  const newest = visitorMessages().at(-1) || "";
+  const said = visitorMessages().slice(-2);
+  const newest = said.at(-1) || "";
   const lines = Array.isArray(args?.lines) ? args.lines : [];
-  if (lines.length !== 1 || lines[0]?.kind !== "prepaid") return false;
-  if (!ESCROW_OR_IMPOUND.test(newest) || !DEPOSIT_OR_ACCOUNT.test(newest)) return false;
-  if ((newest.match(DOLLAR_AMOUNT) || []).length !== 1) return false;
-  return !NAMES_ESTIMATE.test(newest);
+  return lines.length === 1 && lines[0]?.kind === "prepaid" && /\b(?:escrow|impound)\b(?! (?:fees?|compan\w+|agents?|officers?)\b)/i.test(newest)
+    && /\b(?:too (?:much|high|big)|allowed|legal|normal|right|ok(?:ay)?|fair|reasonable|limit)\b/i.test(newest)
+    && !COMPARED.test(said.join("\n")) && (newest.match(DEPOSIT_AMOUNT) || []).length === 1
+    && !(said.length > 1 && /\b(?:escrow|impound)\b/i.test(said[0]) && AMOUNT.test(said[0]));
 }
 
 const SAMPLE_WORD = /\bsyn\b|\bdemo|\bsample|(?<!\bin (?:(?:my|our|this|that|any|the|either) )?|\b(?:that|this|it)(?:['’]s| is) (?:not )?the |\b(?:just in|my|our|worst|best) )\bcases?\b/i;
@@ -1238,12 +1238,10 @@ export class SiteActions {
             notSampleCase();
             return withDollars(withWaiting(withOwed(await SiteActions.request(`/v1/public/cases/${encodeURIComponent(args.case_ref)}/${encodeURIComponent(cap.name)}`))));
           }
-          if (escrowDepositAlone(args)) {
-            throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "escrow_deposit" }).answer}`);
-          }
           const other = otherLoan();
           if (other === "own") throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_loans" }).answer}`);
           if (otherDeal()) throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "other_deals" }).answer}`);
+          if (escrowDepositAlone(args)) throw new Error(`Nothing was checked. Say: ${explainClosingRule({ topic: "escrow_deposit" }).answer}`);
           // A model once filed a refinance that pays off a HELOC as the HELOC.
           if (other === "aside") args = { ...args, transaction_type: "closed_end" };
           const { args: withoutSeller, note: sellerNote } = withoutSellerCredit(args);

@@ -133,7 +133,8 @@ export function rememberFigures(ledger, result) {
     }
   };
   if (isSpoken) {
-    for (const figure of figuresIn(result.answer)) add(figure, "names", "the closing rule");
+    // Percentages only: an amount in a bill answer must still come from the check.
+    for (const figure of figuresIn(result.answer)) if (figure.startsWith("pct:")) add(figure, "names", "the closing rule");
   }
   walk(hasData ? result.data : isBill ? result : undefined);
 }
