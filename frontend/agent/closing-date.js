@@ -325,17 +325,52 @@ function lastDayAnswer(closingMs, today, lead) {
   };
 }
 
-const ANY_DAY = new RegExp(`\\b(?:(?:${MONTH_WORD})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{4}-\\d{1,2}-\\d{1,2}|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "gi");
+const ANY_DAY = new RegExp(`\\b(?:(?:${MONTH_WORD})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{4}-\\d{1,2}-\\d{1,2}|today|tomorrow|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b`, "gi");
+// "We signed Friday", not "we haven't signed", "once we have signed" or "it will be signed".
+const ALREADY_SIGNED = /(?<!\b(?:once|until|if|before) )\b(?:i|we)\s+(?:(?:just|already|both)\s+)?(?:signed|closed)\b|(?<!\b(?:once|until|if|before|when|after) )\b(?:i|we)(?:\s+have|['’]ve)\s+(?:(?:just|already|both)\s+)?(?:signed|closed)\b|\brefi(?:nance)?\s+(?:just\s+)?closed\b/i;
+const PAY_AFTER = " The lender can pay the money to you after that.";
 
-/** When the right to cancel a refinance ends, from the one signing day the visitor named. Empty when it is not clear. */
-export function cancelDeadline(said, today = localToday()) {
+/** Latest such weekday on or before today. A planned closing still uses the next one. */
+function signedDayMs(close, today) {
+  if (close.kind === "date") return close.ms;
+  const todayMs = utcMidnight(today);
+  return todayMs - ((parts(todayMs).weekday - close.weekday + 7) % 7) * DAY_MS;
+}
+
+/** The one signing day in the visitor's words, or null when it is not clear. */
+function cancelWhen(said, today) {
   let days = String(said || "").match(ANY_DAY) || [];
   const dates = days.filter((day) => /\d/.test(day));
   if (dates.length) days = dates; // "Friday January 15" is one day
-  if (days.length !== 1) return "";
-  const signing = closingDayMs(parseWhen(days[0], today, "closing"), today);
+  if (days.length !== 1) return null;
+  const parsed = parseWhen(days[0], today, "closing");
+  const before = ALREADY_SIGNED.test(said);
+  const signing = before ? signedDayMs(parsed, today) : closingDayMs(parsed, today);
+  const signed = before && signing <= utcMidnight(today);
   const { earliest: last, holidays } = count(signing, false);
-  return `Your last day to cancel is ${formatDate(last)}, until midnight, if you sign a refinance of the home you live in on ${formatDate(signing)} and have the notice and the loan disclosures by then. The lender can pay the money to you after that.${holidays.length ? ` ${doNotCount(holidays)}.` : ""} `;
+  return { signing, last, holidays, signed };
+}
+
+/** When the right to cancel a refinance ends, from the one signing day the visitor named. Empty when it is not clear. */
+export function cancelDeadline(said, today = localToday()) {
+  const when = cancelWhen(said, today);
+  if (!when) return "";
+  const { signing, last, holidays, signed } = when;
+  const holiday = holidays.length ? ` ${doNotCount(holidays)}.` : "";
+  if (signed) {
+    const verb = last < utcMidnight(today) ? "was" : "is";
+    return `Your last day to cancel ${verb} ${formatDate(last)}, until midnight, because you signed on ${formatDate(signing)}. That is for a refinance of the home you live in, if you had the notice and the loan disclosures by then.${holiday} `;
+  }
+  return `Your last day to cancel is ${formatDate(last)}, until midnight, if you sign a refinance of the home you live in on ${formatDate(signing)} and have the notice and the loan disclosures by then.${PAY_AFTER}${holiday} `;
+}
+
+/** The calendar day after the last day to cancel, named even on a Sunday or federal holiday. Empty when there is no deadline. */
+export function cancelPaidFrom(said, today = localToday()) {
+  const when = cancelWhen(said, today);
+  if (!when) return "";
+  const from = when.last + DAY_MS;
+  const shut = parts(from).weekday === 0 || holidayName(from) ? " Banks are closed that day, so it may come on the next open day." : "";
+  return `If you have not cancelled, the lender can pay you from ${formatDate(from)}, the day after your right to cancel ${when.last < utcMidnight(today) ? "ended" : "ends"}.${shut}`;
 }
 
 /** Today where the visitor is, as a UTC date. */

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { closingDate, SOURCE } from "../../frontend/agent/closing-date.js";
+import { cancelDeadline, cancelPaidFrom, closingDate, SOURCE } from "../../frontend/agent/closing-date.js";
 
 const QUIET = new Date("2026-08-12T15:00:00Z"); // no holiday near
 const TODAY = new Date("2026-12-31T15:00:00Z");
@@ -286,4 +286,56 @@ test("the last day to send counts days as the rule does, and says when it has pa
   const today = new Date(Date.UTC(2027, 0, 2));
   assert.match(closingDate({ closing: "January 25, 2027" }, today).answer, /by Thursday, January 21, 2027\..*sent by Monday, January 18, 2027/);
   assert.match(closingDate({ closing: "January 8, 2027" }, today).answer, /by Tuesday, January 5, 2027\. It is too late to count on mail or email alone/);
+});
+
+test("a signed or closed refinance uses the latest such day, and a planned signing keeps the future sentence", () => {
+  const today = new Date(Date.UTC(2027, 0, 2)); // Saturday
+  const signedToday = "Your last day to cancel is Wednesday, January 6, 2027, until midnight, because you signed on Saturday, January 2, 2027. That is for a refinance of the home you live in, if you had the notice and the loan disclosures by then. ";
+  for (const said of ["we signed our refinance today", "we signed our refinance on Saturday, January 2, 2027"]) {
+    assert.equal(cancelDeadline(said, today), signedToday, said);
+  }
+  for (const [said, signing, last] of [
+    ["I signed Friday", "Friday, January 1, 2027", "Tuesday, January 5, 2027"],
+    ["we closed yesterday", "Friday, January 1, 2027", "Tuesday, January 5, 2027"],
+    ["we signed our refinance on Saturday", "Saturday, January 2, 2027", "Wednesday, January 6, 2027"],
+  ]) {
+    assert.equal(cancelDeadline(said, today),
+      `Your last day to cancel is ${last}, until midnight, because you signed on ${signing}. That is for a refinance of the home you live in, if you had the notice and the loan disclosures by then. `,
+      said);
+  }
+  assert.equal(cancelDeadline("we signed our refinance on December 28, 2026", today),
+    "Your last day to cancel was Thursday, December 31, 2026, until midnight, because you signed on Monday, December 28, 2026. That is for a refinance of the home you live in, if you had the notice and the loan disclosures by then. ");
+  assert.equal(cancelDeadline("My refinance closes Friday January 15, 2027", today),
+    "Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 and have the notice and the loan disclosures by then. The lender can pay the money to you after that. Martin Luther King Jr. Day does not count. ");
+  assert.match(cancelDeadline("we will sign our refinance Friday", today),
+    /^Your last day to cancel is Tuesday, January 12, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 8, 2027 /);
+  assert.equal(cancelDeadline("When do I get the money after a refinance?", today), "");
+  assert.equal(cancelPaidFrom("My refinance closes Friday January 15, 2027", today),
+    "If you have not cancelled, the lender can pay you from Thursday, January 21, 2027, the day after your right to cancel ends.");
+  assert.equal(cancelPaidFrom("we signed our refinance on Wednesday, January 6, 2027", today),
+    "If you have not cancelled, the lender can pay you from Sunday, January 10, 2027, the day after your right to cancel ends. Banks are closed that day, so it may come on the next open day.");
+  assert.equal(cancelPaidFrom("we will sign our refinance on Tuesday, June 30, 2026", new Date(Date.UTC(2026, 5, 29))),
+    "If you have not cancelled, the lender can pay you from Saturday, July 4, 2026, the day after your right to cancel ends. Banks are closed that day, so it may come on the next open day.");
+});
+
+test("only a signing that has happened is called one", () => {
+  const today = new Date(Date.UTC(2027, 0, 2));
+  for (const said of ["We have not signed our refinance. We sign January 15.", "We haven't signed yet, signing is January 15.", "The refinance will be signed January 15.",
+    "Can I cancel once we have signed the refinance on January 15?", "We signed the refinance application. Closing is January 15."]) {
+    assert.match(cancelDeadline(said, today), /if you sign a refinance .* on Friday, January 15, 2027/, said);
+  }
+  assert.match(cancelDeadline("We signed our refinance on Thursday.", today), /^Your last day to cancel is Tuesday, January 5, 2027, until midnight, because you signed on Thursday, December 31, 2026/);
+});
+
+test("Antigravity's round 56 signing sentences read the day the visitor means", () => {
+  const today = new Date(Date.UTC(2027, 0, 2));
+  for (const [said, want] of [
+    ["After I closed on Monday, can I still cancel my refinance?", /^Your last day to cancel was Thursday, December 31, 2026/],
+    ["When we signed on Friday, when did our right to cancel our refinance end?", /^Your last day to cancel is Tuesday, January 5, 2027/],
+    ["We haven't signed or closed our refinance yet; if we sign Monday, when can we cancel?", /is Thursday, January 7, 2027, until midnight, if you sign/],
+    ["Once it's signed on Monday, when is the last day to cancel my refinance?", /is Thursday, January 7, 2027, until midnight, if you sign/],
+    ["When we've signed on Monday, when can we cancel the refinance?", /is Thursday, January 7, 2027, until midnight, if you sign/],
+  ]) assert.match(cancelDeadline(said, today), want, said);
+  assert.match(cancelPaidFrom("If I sign my refinance on January 13, when can the lender pay me?", today), /from Sunday, January 17, 2027, .* ends\. Banks are closed that day/);
+  assert.match(cancelPaidFrom("I signed my refinance on Monday, when can the lender pay me?", today), /^If you have not cancelled, .*January 1, 2027, .* ended\./);
 });

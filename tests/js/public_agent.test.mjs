@@ -190,9 +190,13 @@ test("site-actions registers only the six read capabilities and executes scoped 
     const ruled = registered.find((a) => a.name === "explain_closing_rule");
     assert.equal(ruled.effect, "read");
     assert.deepEqual(ruled.inputSchema.required, ["topic"]);
-    assert.deepEqual(ruled.inputSchema.properties.topic.enum, ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait"]);
+    assert.deepEqual(ruled.inputSchema.properties.topic.enum, ["fee_limits", "other_loans", "other_deals", "interest_rate", "appraisal_copy", "complaint", "after_closing", "cancel_after_signing", "photo_or_file", "fee_before_estimate", "section_j", "closing_wait", "wire_instructions", "owners_title", "form_error"]);
+    assert.match(ruled.description, /wire instructions, whether owner's title insurance is needed, a mistake on the form/);
     assert.match(ruled.inputSchema.properties.topic.description, /section_j: what Section J or the Lender Credits line means, or where the form shows what the lender owes or repaid/);
     assert.match(ruled.inputSchema.properties.topic.description, /closing_wait: the three-business-day wait in general, which days count, waiving it, or two borrowers who got the form on different days/);
+    assert.match(ruled.inputSchema.properties.topic.description, /wire_instructions: an email, text or call about wiring money, a down payment or closing funds, or changed payment details/);
+    assert.match(ruled.inputSchema.properties.topic.description, /owners_title: whether they must buy owner's title insurance, or what it is for. Not whether its price may rise; that is the bill check/);
+    assert.match(ruled.inputSchema.properties.topic.description, /form_error: a mistake on the Closing Disclosure, such as a misspelled name, a wrong address or a wrong loan amount. Not a fee that went up/);
     assert.match((await ruled.execute({ topic: "complaint" })).answer, /consumerfinance/);
     const urls = calls.filter((c) => !c.url.endsWith("/v1/public/capabilities")).map((c) => c.url);
     assert.deepEqual(urls, EXPECTED_CAPABILITIES.map((n) => `http://127.0.0.1:8100/v1/public/cases/SYN-DEMO-0001/${n}`));

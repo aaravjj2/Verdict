@@ -20,6 +20,7 @@ import {
   hasApprovedDecision,
   rememberFigures,
   watchFigures,
+  asksWireInstructions,
 } from "../../frontend/agent/figures.js";
 
 const READ = {
@@ -1016,4 +1017,108 @@ test("the refinance cancel period is a rule, not a claim that money was released
   assert.equal(claimsDecision("After the cancellation period passes, the lender can disburse the funds to you."), false);
   assert.equal(claimsDecision("The lender can disburse the funds now."), true);
   assert.equal(claimsDecision("After review, the funds were released."), true);
+});
+
+const WIRE_NOTE = "Before you send money: call the title company on a number you got in person or from its own website, never one from an email, text or call. If you already sent it, call your bank at once.";
+
+test("a newest message about wiring money is named, and a wire fee or a lender payout is not", () => {
+  for (const said of [
+    "I got wire instructions from the title company.",
+    "They sent wiring instructions by email.",
+    "There are new wire details for closing.",
+    "The email has a changed account number.",
+    "Where to wire the down payment?",
+    "They want me to send the wire today.",
+  ]) assert.equal(asksWireInstructions(said), true, said);
+  for (const said of [
+    "What is the wire fee?",
+    "The wire transfer fee went up.",
+    "The lender wired the funds.",
+    "My origination fee went from $500 to $900.",
+  ]) assert.equal(asksWireInstructions(said), false, said);
+});
+
+test("the wire warning is shown once under the answer, whatever the model wrote", async () => {
+  const made = [];
+  const node = () => ({
+    children: [], className: "",
+    append(...more) { this.children.push(...more); },
+    setAttribute(key, value) { this[key] = value; },
+  });
+  let said = [];
+  globalThis.document = { createElement: node, querySelectorAll: () => [] };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+  const engine = {
+    actions: { execute: async () => [] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  const messages = {
+    querySelectorAll: () => said.map((textContent) => ({ textContent })),
+    scrollTop: 0,
+    scrollHeight: 40,
+  };
+  watchFigures(engine, "https://page.test", messages);
+  const show = async (text) => {
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => {
+        made.push(line);
+        line.after = (next) => made.push(next);
+      },
+    }] }]);
+    return made.slice(before);
+  };
+
+  said = ["I got new wire instructions by email. Should I send the money?"];
+  const asked = await show("Call the title company first.");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].className, "figure-check");
+  assert.equal(asked[0].role, "status");
+  assert.equal(asked[0].children.length, 1);
+  assert.equal(asked[0].children[0].textContent, WIRE_NOTE);
+  assert.equal(messages.scrollTop, 40);
+
+  const again = await show(WIRE_NOTE);
+  assert.equal(again.length, 1);
+  assert.equal(again[0].children[0].textContent, WIRE_NOTE);
+
+  said = ["What is the wire fee?"];
+  assert.equal((await show("The wire fee is on the Closing Disclosure.")).length, 0);
+
+  said = ["The lender wired the funds."];
+  assert.equal((await show("The lender has paid the loan.")).length, 0);
+
+  said = ["I got new wire instructions by email.", "Thanks."];
+  assert.equal((await show("Ask me anything else.")).length, 0);
+});
+
+test("the wire note reaches ordinary wordings and leaves wire fees and payouts alone", () => {
+  for (const said of ["I got an email from the title company with new wire instructions for my down payment. Should I send it?",
+    "Should I wire my down payment today?", "They emailed a new account number.", "The title company changed their bank details.",
+    "Where do I send the money for closing?", "I got a text asking me to send the deposit.", "Is it safe to do a wire for closing?", "How do I wire $21,900?"]) {
+    assert.equal(asksWireInstructions(said), true, said);
+  }
+  for (const said of ["The wire fee went from $25 to $50.", "My wire transfer fee is $40. Is that money owed back?", "The lender wired the funds.",
+    "My lender emailed the Closing Disclosure. Can we close Friday?", "Where do I send the letter?", "The payment changed from $1,900 to $2,000."]) {
+    assert.equal(asksWireInstructions(said), false, said);
+  }
+});
+
+test("Antigravity's round 56 wire sentences, and the refinance payout rule in another wording", () => {
+  for (const said of ["I just wired my down payment to a new routing number from an email.", "I got an email with a new routing number to wire to.",
+    "Is it safe to wire my closing costs before closing?", "Where do I send my earnest money?", "My title company asked me to wire $50k.", "My lender told me to wire the down payment."]) {
+    assert.equal(asksWireInstructions(said), true, said);
+  }
+  for (const said of ["When will the lender wire my money after I close on my refinance?", "The wire service fee was $1,000, now $1,200.",
+    "If the lender sends a new Closing Disclosure with updated payment information, do we get a new 3-day wait?",
+    "Should I call the lender if they refuse to transfer my money back?"]) {
+    assert.equal(asksWireInstructions(said), false, said);
+  }
+  assert.equal(claimsDecision("The lender may only disburse the funds after that cancellation period has passed."), false);
+  assert.equal(claimsDecision("The last day to cancel is January 20, and the lender can disburse the funds the following day."), false);
 });
