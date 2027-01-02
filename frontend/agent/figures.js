@@ -113,6 +113,8 @@ export function rememberFigures(ledger, result) {
     for (const [key, item] of Object.entries(value)) {
       if (isBill && key === "reasons" && Array.isArray(item)) {
         for (const figure of figuresIn(item.join("\n"))) add(figure, "names", "the bill check's reasons");
+      } else if (isBill && key === "what_if") {
+        for (const figure of figuresIn(item)) add(figure, "names", "the bill check's what-if, not your own bill");
       } else if (item && typeof item === "object") walk(item);
       else if (/_minor$/.test(key) && Number.isSafeInteger(item)) {
         if (check) add(cents(item), "checks", check);
@@ -244,6 +246,8 @@ const APPROVAL = /\b(?:case|correction|proposal|decision|loan|file|closing)\s+(?
 // "The earliest closing allowed is Monday", "not approved", "until it is approved", "approved once a person agrees": no claim that it has happened.
 const BEFORE = /\b(?:earliest|not|no|never|cannot|without|if|when|once|until|unless|before|whether|has to|have to|must|needs? to|waiting|pending|requires?|should|would|could|\w+n['’]t)\b/i;
 const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
+// "A human approver is the only one who can approve or release funds" says who may, not that it has happened.
+const WHO_MAY = /\b(?:only (?:one|person|someone|(?:a |an? )?(?:separate )?(?:human|person|people|approver)s?)|(?:human|person)(?: approver)?)\b[^.!?;]{0,40}\b(?:can|may|could)\b/i;
 
 /**
  * Whether an answer claims an approval or release that the records read in this chat do not back.
@@ -254,7 +258,7 @@ export function claimsDecision(answer, approved = false) {
   return String(answer || "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !sentence.trim().endsWith("?")
     && [RELEASE, ...((typeof approved === "function" ? approved(sentence) : approved) ? [] : [APPROVAL])].some((claim) => {
       const match = claim.exec(sentence);
-      return match && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
+      return match && !WHO_MAY.test(sentence.slice(0, match.index)) && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
     }));
 }
 

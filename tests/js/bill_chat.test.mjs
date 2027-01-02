@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askForCredit, askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notSameAsNew, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, withUnlockedReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askForCredit, askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notSameAsNew, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, withUnlockedReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit, withRenamedReason, withLateReason, withNoLetterReason, withWhatIf, closedLongAgo } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -531,7 +531,8 @@ test("the bill check names recording and listed rises whether the 10% group is o
     const within = await registered[0].execute({ lines });
     assert.equal(within.reasons[1], recordingWhy);
     assert.equal(within.reasons[2], listedWhy);
-    assert.match(within.reasons.at(-1), /below the \$550\.00 limit/);
+    assert.match(within.reasons.join(" "), /below the \$550\.00 limit/);
+    assert.equal(within.reasons.at(-1), "There is no letter to send, because these figures show nothing still owed.");
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -579,7 +580,8 @@ test("the bill check refuses guessed credits and adds the 10% room left", async 
     assert.deepEqual(posted, []);
     stubMessages(["My recording fee went from $1,100 to $1,200."]);
     const result = await registered[0].execute({ lines: [{ name: "Recording", kind: "recording", estimate: "1100", final: "1200" }] });
-    assert.match(result.reasons.at(-1), /total \$1,200\.00, \$10\.00 below the \$1,210\.00 limit/);
+    assert.match(result.reasons.join(" "), /total \$1,200\.00, \$10\.00 below the \$1,210\.00 limit/);
+    assert.equal(result.reasons.at(-1), "There is no letter to send, because these figures show nothing still owed.");
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -1991,7 +1993,7 @@ test("the bill check refuses a call that leaves out a credit the lender already 
       ],
     });
     assert.deepEqual(posted, [{ lines: [{ name: "Recording fee", kind: "recording", estimate: "100", final: "180" }] }]);
-    assert.match(aside.reasons.at(-1), /lender paid part of the appraisal/);
+    assert.match(aside.reasons.join(" "), /lender paid part of the appraisal/);
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -2051,4 +2053,235 @@ test("taxes, dues, premiums, reserves and accounts are not asked who chose the c
   assert.throws(() => askWhoChose(line("Title insurance", "listed")), /who chose the company/);
   stubMessages(["My settlement fee went from $500 to $900."]);
   assert.throws(() => askWhoChose(line("Settlement fee", "own_choice")), /who chose the company/);
+});
+
+const RENAMED_WHY = (extra, before = "$600.00") => `If it is the same service under a new name, ${extra === "$0.00" ? `nothing is owed for it, because it is not above the old estimate of ${before}` : `only ${extra} is owed for it, the part above the old estimate of ${before}`}. If it is a different service, the new fee counts in full. Ask the lender whether it replaced the old one.`;
+const LATE_NOTE = "The 60 days in which a lender can put an overcharge right by itself have passed. You can still ask for the money in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year from closing, so ask a lawyer soon if the amount matters to you.";
+const NO_LETTER = "There is no letter to send, because these figures show nothing still owed.";
+const SIGNING_NOTE = "Signing first does not stop a refund. The lender can still put an overcharge right within 60 days after closing, and after that you can still ask in writing. It is simplest to ask before closing.";
+
+test("a dropped fee and a new fee of about the same amount may be the same service renamed", () => {
+  const refund = {
+    answer: "Possible refund of $600.00.",
+    owed: "$600.00",
+    owed_minor: 60000,
+    reasons: ["Valuation fee was $0.00 and is now $600.00."],
+  };
+  const appraisal = { name: "Appraisal fee", kind: "lender", estimate: "600", final: "0" };
+  const valuation = { name: "Valuation fee", kind: "no_shop", estimate: "0", final: "600" };
+  const told = withRenamedReason(refund, { lines: [appraisal, valuation] });
+  assert.equal(told.answer, "Possible refund of $600.00, unless the valuation fee is the appraisal fee under a new name.");
+  assert.equal(told.reasons.at(-1), RENAMED_WHY("$0.00"));
+  assert.equal(withRenamedReason(refund, { lines: [{ ...appraisal, name: "Appraisal" }, { ...valuation, name: "Valuation", estimate: "" }] }).answer,
+    "Possible refund of $600.00, unless the valuation fee is the appraisal fee under a new name.");
+  assert.equal(withRenamedReason(refund, { lines: [appraisal, { ...valuation, final: "750" }] }).reasons.at(-1), RENAMED_WHY("$150.00"));
+  const several = withRenamedReason(refund, { lines: [
+    appraisal,
+    { name: "Survey", kind: "listed", estimate: "200", final: "0" },
+    { name: "Valuation fee", kind: "affiliate", estimate: "", final: "610" },
+    { name: "Courier fee", kind: "lender", estimate: "0", final: "80" },
+  ] });
+  assert.match(several.answer, /unless the valuation fee is the appraisal fee under a new name/);
+  assert.equal(several.reasons.at(-1), RENAMED_WHY("$10.00"));
+  for (const lines of [
+    [appraisal, { ...valuation, kind: "own_choice" }],
+    [{ ...appraisal, kind: "optional" }, valuation],
+    [{ ...appraisal, final: "" }, valuation],
+    [{ ...appraisal, estimate: "0" }, valuation],
+    [appraisal, { ...valuation, estimate: "50" }],
+    [appraisal, { ...valuation, final: "0" }],
+    [appraisal],
+  ]) {
+    assert.equal(withRenamedReason(refund, { lines }), refund, JSON.stringify(lines));
+  }
+  const none = { answer: "No fee limit is exceeded by the figures entered.", owed_minor: 0, reasons: [] };
+  assert.equal(withRenamedReason(none, { lines: [appraisal, valuation] }), none);
+  const changed = { ...refund, answer: "Possible refund of $600.00 if the lender's change was not allowed or not sent on time." };
+  assert.deepEqual(withRenamedReason(changed, { lines: [appraisal, valuation] }), {
+    ...changed, reasons: [...changed.reasons, RENAMED_WHY("$0.00")],
+  });
+});
+
+test("closing more than 60 days ago adds the late-repair reason and not the signing note", () => {
+  const refund = { owed_minor: 40000, answer: "Possible refund of $400.00.", reasons: ["Over the limit."] };
+  const late = (said) => {
+    stubMessages([].concat(said));
+    const signed = withSigningReason(refund);
+    const told = withLateReason(signed);
+    assert.equal(told.reasons.at(-1), LATE_NOTE, String(said));
+    assert.equal(told.reasons.includes(SIGNING_NOTE), false, String(said));
+  };
+  const soon = (said) => {
+    stubMessages([].concat(said));
+    assert.equal(withLateReason(refund), refund, String(said));
+  };
+  for (const said of [
+    "We closed 8 months ago. The appraisal went from $500 to $900.",
+    "It has been 3 months since closing. Origination went from $1,000 to $1,400.",
+    "We closed 90 days ago. The appraisal went from $500 to $900.",
+    "We closed a year ago. The credit report fee went from $30 to $80.",
+    "Closing was 8 months ago and the appraisal is now $900, was $500.",
+  ]) late(said);
+  late("We closed in March 2024. The appraisal went from $500 to $900.");
+  for (const said of [
+    "We closed 3 weeks ago. The appraisal went from $500 to $900.",
+    "We closed last month. The appraisal went from $500 to $900.",
+    "We are closing in 2 months. The appraisal went from $500 to $900.",
+    "The lender closed my case 3 months ago. The appraisal went from $500 to $900.",
+    "I applied 8 months ago. The appraisal went from $500 to $900.",
+    "We closed 60 days ago. The appraisal went from $500 to $900.",
+    "My appraisal went from $500 to $900.",
+  ]) soon(said);
+  stubMessages(["We closed 8 months ago and I already signed. The appraisal went from $500 to $900."]);
+  assert.equal(withSigningReason(refund), refund);
+  assert.equal(withLateReason(withSigningReason(refund)).reasons.at(-1), LATE_NOTE);
+  stubMessages(["I close tomorrow and my underwriting fee jumped from $700 to $1,100. Should I sign?"]);
+  assert.equal(withSigningReason(refund).reasons.at(-1), SIGNING_NOTE);
+  assert.equal(withLateReason(refund), refund);
+  const none = { ...refund, owed_minor: 0 };
+  assert.equal(withLateReason(none), none);
+  const previous = globalThis.document;
+  delete globalThis.document;
+  try {
+    assert.equal(withLateReason(refund), refund);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("who chose the company includes a lender pick, no choice, and no shop, but not a question or a need to pay", () => {
+  const args = { lines: [{ name: "Title search", kind: "no_shop", estimate: "400", final: "600" }] };
+  for (const said of [
+    "Title search was lender's pick, no choice. It went from $400 to $600.",
+    "Title search was the lender's choice. It went from $400 to $600.",
+    "We had no choice on the title search. It went from $400 to $600.",
+    "I couldn't shop for the title search. It went from $400 to $600.",
+    "We were not allowed to shop for title search. It went from $400 to $600.",
+    "The title search was assigned by the lender. It went from $400 to $600.",
+    "Title search, $400 now $600, lender's pick.",
+  ]) {
+    stubMessages([said]);
+    askWhoChose(args);
+  }
+  for (const said of [
+    "Title search went from $400 to $600. I had no choice but to pay.",
+    "Title search went from $400 to $600. Is that my lender's choice?",
+    "Title search went from $400 to $600.",
+    "Is the title search the lender's pick? It went from $400 to $600.",
+  ]) {
+    stubMessages([said]);
+    assert.throws(() => askWhoChose(args), /who chose the company/, said);
+  }
+});
+
+test("nothing owed and no letter says there is no letter to send", () => {
+  const none = { owed_minor: 0, answer: "No fee limit is exceeded by the figures entered.", reasons: ["Checked."], letter: null };
+  assert.deepEqual(withNoLetterReason(none).reasons, ["Checked.", NO_LETTER]);
+  assert.deepEqual(withNoLetterReason({ ...none, letter: undefined }).reasons, ["Checked.", NO_LETTER]);
+  const missing = { owed_minor: 0, reasons: [] };
+  assert.deepEqual(withNoLetterReason(missing).reasons, [NO_LETTER]);
+  const withLetter = { ...none, letter: "Please refund $0.00." };
+  assert.equal(withNoLetterReason(withLetter), withLetter);
+  const owed = { owed_minor: 60000, reasons: ["Over."], letter: null };
+  assert.equal(withNoLetterReason(owed), owed);
+  const bare = { owed_minor: 0 };
+  assert.equal(withNoLetterReason(bare), bare);
+});
+
+test("an own-choice rise above 10% of the estimate names the what-if amounts for the first such line", () => {
+  const title = { name: "Title fee", kind: "own_choice", estimate: "1200", final: "1600" };
+  const what = "Only if they ask what if: had the title fee gone to an independent company from the lender's list, it would be in the 10% group; by itself it could rise $120.00, so $280.00 of the $400.00 rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of $400.00 would be over the limit.";
+  assert.equal(withWhatIf({ reasons: [] }, { lines: [title] }).what_if, what);
+  const second = { name: "Survey", kind: "own_choice", estimate: "400", final: "500" };
+  assert.equal(withWhatIf({ reasons: [] }, { lines: [title, second] }).what_if, what);
+  assert.match(withWhatIf({ reasons: [] }, { lines: [second] }).what_if, /had the survey gone to an independent company.*\$60\.00 of the \$100\.00 rise.*\$100\.00/);
+  for (const line of [
+    { ...title, final: "1320" },
+    { ...title, final: "1200" },
+    { ...title, kind: "listed" },
+    { ...title, kind: "no_shop" },
+    { name: "Appraisal", kind: "no_shop", estimate: "500", final: "900" },
+  ]) {
+    const same = { reasons: [] };
+    assert.equal(withWhatIf(same, { lines: [line] }), same, JSON.stringify(line));
+  }
+});
+
+test("the bill check treats a renamed fee as conditional and names the own-choice what-if", async () => {
+  const previousFetch = globalThis.fetch;
+  stubMessages(["My lender dropped the appraisal fee from $600 to $0 but added a $600 valuation fee. I found the title company myself; the title fee went from $1,200 to $1,600."]);
+  const lines = [
+    { name: "Appraisal fee", kind: "lender", estimate: "600", final: "0" },
+    { name: "Valuation fee", kind: "lender", estimate: "0", final: "600" },
+    { name: "Title fee", kind: "own_choice", estimate: "1200", final: "1600" },
+  ];
+  const body = {
+    answer: "Possible refund of $600.00.",
+    owed: "$600.00",
+    owed_minor: 60000,
+    reasons: ["Valuation fee was $0.00 and is now $600.00."],
+    letter: "Please refund $600.00.",
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    return Response.json(body);
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    const result = await registered[0].execute({ lines });
+    assert.equal(result.answer, "Possible refund of $600.00, unless the valuation fee is the appraisal fee under a new name.");
+    assert.equal(result.reasons.includes(RENAMED_WHY("$0.00")), true);
+    assert.match(result.reasons.join(" "), /Title fee rose \$400\.00\. It has no limit/);
+    assert.equal(result.what_if, "Only if they ask what if: had the title fee gone to an independent company from the lender's list, it would be in the 10% group; by itself it could rise $120.00, so $280.00 of the $400.00 rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of $400.00 would be over the limit.");
+    stubMessages(["My lender sent a revised Loan Estimate. The appraisal fee dropped from $600 to $0 and a $600 valuation fee was added."]);
+    const cited = await registered[0].execute({ lines: lines.slice(0, 2) });
+    assert.equal(cited.answer, "Possible refund of $600.00 if the lender's change was not allowed or not sent on time.");
+    assert.equal(cited.reasons.includes(RENAMED_WHY("$0.00")), true);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("closed long ago is judged against the calendar, and only for the visitor's own closing", () => {
+  const winter = new Date(2027, 0, 2);
+  const summer = new Date(2027, 6, 1);
+  for (const [said, now, late] of [
+    ["We closed last year.", winter, false], // it may have been two weeks ago
+    ["We closed last year.", summer, true],
+    ["We closed in November.", winter, false],
+    ["We closed in October.", winter, true],
+    ["I closed on March 3, 2026.", winter, true],
+    ["We closed in May.", summer, false],
+    ["I closed eight months ago.", winter, true],
+    ["We closed a year and a half ago.", winter, true],
+    ["It has been 3 months since closing.", winter, true],
+    ["We closed two months ago.", winter, false],
+    ["I closed 3 weeks ago on a 30 year loan.", winter, false],
+    ["We closed on a 30 year loan 2 weeks ago.", winter, false],
+    ["The lender closed my case 3 months ago.", winter, false],
+    ["I applied 8 months ago and closed last week.", winter, false],
+    ["We are closing in 3 months.", winter, false],
+    ["Closing is in March.", winter, false],
+    ["We haven't closed yet, we got pre-approved 4 months ago.", winter, false],
+    ["I closed on my last house 3 years ago, and we're closing tomorrow.", winter, false],
+    ["We closed on January 1.", new Date(2027, 2, 15), true],
+    ["We closed on January 20.", new Date(2027, 2, 15), false],
+  ]) {
+    stubMessages([said]);
+    assert.equal(closedLongAgo(now), late, `${said} ${now.toDateString()}`);
+  }
+});
+
+test("a visitor who asks about a company they named is not asked who chose it", () => {
+  for (const said of [
+    "Title went from $1,200 to $1,600 and I picked them myself, is that allowed?",
+    "Title went from $1,200 to $1,600, they were on the lender's list, is that ok?",
+  ]) {
+    stubMessages([said]);
+    assert.doesNotThrow(() => askWhoChose({ lines: [{ name: "Title", kind: "listed", estimate: "1200", final: "1600" }] }), said);
+  }
 });
