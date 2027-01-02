@@ -335,7 +335,7 @@ export function cancelDeadline(said, today = localToday()) {
   if (days.length !== 1) return "";
   const signing = closingDayMs(parseWhen(days[0], today, "closing"), today);
   const { earliest: last, holidays } = count(signing, false);
-  return `If you sign a refinance of the home you live in on ${formatDate(signing)} and have the notice and the loan disclosures by then, you can cancel until midnight at the end of ${formatDate(last)}. The lender can pay out after that.${holidays.length ? ` ${doNotCount(holidays)}.` : ""} `;
+  return `Your last day to cancel is ${formatDate(last)}, until midnight, if you sign a refinance of the home you live in on ${formatDate(signing)} and have the notice and the loan disclosures by then. The lender can pay the money to you after that.${holidays.length ? ` ${doNotCount(holidays)}.` : ""} `;
 }
 
 /** Today where the visitor is, as a UTC date. */

@@ -249,6 +249,9 @@ const AFTER = /\b(?:if|when|once|until|unless|only)\b/i;
 // "A human approver is the only one who can approve or release funds" says who may, not that it has happened.
 const WHO_MAY = /\b(?:only (?:one|person|someone|(?:a |an? )?(?:separate )?(?:human|person|people|approver)s?)|(?:human|person)(?: approver)?)\b[^.!?;]{0,40}\b(?:can|may|could)\b/i;
 
+// "After the cancellation period passes, the lender can disburse the funds" is the refinance rule, not a release.
+const CANCEL_PERIOD = /\bafter\b[^.!?;]{0,40}\b(?:cancell?ation|rescission|cancel)\b[^.!?;]{0,60}\b(?:can|may|will)\b/i;
+
 /**
  * Whether an answer claims an approval or release that the records read in this chat do not back.
  *
@@ -258,7 +261,7 @@ export function claimsDecision(answer, approved = false) {
   return String(answer || "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => !sentence.trim().endsWith("?")
     && [RELEASE, ...((typeof approved === "function" ? approved(sentence) : approved) ? [] : [APPROVAL])].some((claim) => {
       const match = claim.exec(sentence);
-      return match && !WHO_MAY.test(sentence.slice(0, match.index)) && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
+      return match && !(claim === RELEASE && CANCEL_PERIOD.test(sentence)) && !WHO_MAY.test(sentence.slice(0, match.index)) && !BEFORE.test(sentence.slice(0, match.index) + match[0]) && !AFTER.test(sentence.slice(match.index + match[0].length));
     }));
 }
 

@@ -1011,3 +1011,9 @@ test("saying that only a person can release funds is not a claim that they were 
     "The case is approved.",
   ]) assert.equal(claimsDecision(text), true, text);
 });
+
+test("the refinance cancel period is a rule, not a claim that money was released", () => {
+  assert.equal(claimsDecision("After the cancellation period passes, the lender can disburse the funds to you."), false);
+  assert.equal(claimsDecision("The lender can disburse the funds now."), true);
+  assert.equal(claimsDecision("After review, the funds were released."), true);
+});

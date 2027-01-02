@@ -190,10 +190,19 @@ const VARIABLE = "(?:adjustable|variable|ARM|interest[- ]only)";
 const PRODUCT_CHANGED = new RegExp(`\\bfixed\\b[^.?!]{0,25}\\b(?:to|into)\\b[^.?!]{0,15}\\b${VARIABLE}\\b|\\b${VARIABLE}\\b[^.?!]{0,25}\\b(?:to|into)\\b[^.?!]{0,15}\\bfixed\\b`
   + "|\\b(?:added|adds|now has) (?:an? )?(?:balloon|interest[- ]only)\\b", "i");
 
+/** A date without a year the visitor never typed. A model once put "January 8" in the year before. */
+function withoutMadeUpYear(day) {
+  const year = String(day ?? "").match(/\b(?:19|20)\d{2}\b/)?.[0];
+  if (!year || new RegExp(`\\b${year}\\b|/${year.slice(2)}\\b`).test(visitorMessages().join("\n"))) return day;
+  const iso = String(day).trim().match(/^\d{4}-(\d{1,2})-(\d{1,2})(?:T.*)?$/);
+  return iso ? `${iso[1]}/${iso[2]}` : String(day).replace(new RegExp(`(?:,|/)?\\s*\\b${year}\\b`), "").trim();
+}
+
 /** A model once called a first form corrected, and the day a form was sent the day it came: the visitor's words decide. */
 export function asVisitorSaid({ arrived, sent, closing, changed } = {}) {
   const said = visitorMessages().slice(-2).join("\n");
   if (!said) return { arrived, sent, closing, changed };
+  [arrived, sent, closing] = [arrived, sent, closing].map(withoutMadeUpYear);
   const onlySent = arrived && SENT.test(said) && !receiptSaid(said);
   const day = closing || said.match(/\bclos(?:e|es|ing)\b[^.?!]{0,20}\b(today|tomorrow)\b/i)?.[1];
   // The product alone starts a new wait, whatever else changed. A model once named only the APR.

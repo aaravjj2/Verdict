@@ -2416,11 +2416,20 @@ test("Antigravity's round 55 sentences: other waivers, cash to close, corrected 
   assert.doesNotMatch(await date("I got the first CD Monday and my wife got the corrected CD Wednesday. When can we close?", jan4), /earlier day counts/);
   assert.doesNotMatch(await date("My wife and I got our CD Monday and we had our closing set for Friday.", jan4), /earlier day counts/);
   assert.match(await date("I got the Closing Disclosure on Jan 4 and my wife got the Closing Disclosure on Jan 6. When can we close?", jan4), /earlier day counts/);
-  const paid = /^If you sign a refinance of the home you live in on Friday, January 15, 2027 .* midnight at the end of Wednesday, January 20, 2027\..*Martin Luther King Jr\. Day/;
+  const paid = /^Your last day to cancel is Wednesday, January 20, 2027, until midnight, if you sign a refinance of the home you live in on Friday, January 15, 2027 .*Martin Luther King Jr\. Day/;
   const asked = "My refinance closes Friday January 15, 2027. When do I get the money?";
   assert.match(await date(asked, { closing: "January 15" }), paid);
   assert.match((await tool("explain_closing_rule").execute({ topic: "cancel_after_signing" })).answer, paid);
   stubMessages(["I never got a closing disclosure and closing is tomorrow morning."]);
   assert.equal(asVisitorSaid({}).closing, "tomorrow");
   assert.match((await tool("check_closing_date").execute({ closing: "tomorrow morning" })).answer, /^No, .* too soon if you do not have/);
+});
+
+test("a year the visitor never typed is dropped, and one they typed is kept", () => {
+  stubMessages(["We close January 8. When is the latest day they can email the closing disclosure?"]);
+  for (const [day, want] of [["January 8, 2026", "January 8"], ["January 8 2026", "January 8"], ["2026-01-08", "01/08"], ["1/8/2026", "1/8"], ["Friday", "Friday"]]) {
+    assert.equal(asVisitorSaid({ closing: day }).closing, want);
+  }
+  stubMessages(["We closed January 8, 2026. I got the disclosure 1/5/26."]);
+  assert.equal(asVisitorSaid({ closing: "January 8, 2026" }).closing, "January 8, 2026");
 });
