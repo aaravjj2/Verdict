@@ -1901,6 +1901,10 @@ test("a lender credit or refund the visitor already got is refused when the call
   assert.throws(() => askForCredit({ ...bare, lender_credit_final: "300" }), /same figures and cure_in_credit 300/);
   askForCredit({ ...bare, lender_credit_final: "300", cure_in_credit: "300" });
   askForCredit({ ...bare, lender_credit_final: "800" });
+  assert.throws(() => askForCredit({ ...bare, lender_credit_estimate: "300", lender_credit_final: "300", cure_in_credit: "300" }), /lender_credit_estimate 0 and lender_credit_final 300 and cure_in_credit 300/);
+  askForCredit({ ...bare, lender_credit_estimate: "0", lender_credit_final: "300", cure_in_credit: "300" });
+  stubMessages(["My lender gave me a $300 credit on both forms. Underwriting went from $900 to $1,200."]);
+  askForCredit({ ...bare, lender_credit_estimate: "300", lender_credit_final: "300" });
   askForCredit({ ...bare, cure_in_credit: "300" });
   askForCredit({ ...bare, lender_credit_estimate: "300", lender_credit_final: "0" });
   askForCredit({ ...bare, lender_credit_final: "0" });

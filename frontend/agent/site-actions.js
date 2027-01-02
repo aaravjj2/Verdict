@@ -421,6 +421,11 @@ export function askForCredit(args) {
   if (credit && !typed) {
     throw new Error(`Nothing was checked: the visitor says the lender gave a credit of ${credit.shown}, and the call leaves it out. Call the tool again at once with lender_credit_final ${credit.plain}${credit.cure ? ` and cure_in_credit ${credit.plain}` : ""}.`);
   }
+  // A model once typed the new credit as the estimated one too. Less the repayment, it then looked short by the same $300.
+  if (credit && visitorAmount(args?.lender_credit_estimate) === Number(credit.plain)
+    && !said.some((message) => /\b(?:estimate[ds]?|LE|promis\w*|original\w*|first|same|both)\b/i.test(message))) {
+    throw new Error(`Nothing was checked: the visitor named no credit on the Loan Estimate. Call the tool again at once with lender_credit_estimate 0 and lender_credit_final ${credit.plain}${credit.cure ? ` and cure_in_credit ${credit.plain}` : ""}.`);
+  }
   // The visitor says what the credit was for, so it repays the fee: a model once still opened with "you are owed $300".
   if (credit?.cure && !holdsCredit(args?.cure_in_credit) && visitorAmount(args?.lender_credit_final) === Number(credit.plain)) {
     throw new Error(`Nothing was checked: the visitor says the ${credit.shown} credit was given for the increase. Call the tool again at once with the same figures and cure_in_credit ${credit.plain}.`);
