@@ -639,10 +639,18 @@ export function withRoomLeftReason(result) {
     `The fees that may rise 10% together (${fees}) total ${money(total)}, ${money(limit - total)} below the ${money(limit)} limit.`] };
 }
 
-const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:(?:loan )?estimate|LE\\b))";
+const CLASSIC_REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:(?:loan )?estimate|LE\\b))";
+// A later Loan Estimate from the same lender can reset the limit. Estimates from different lenders, or only one, cannot.
+const LATER_ESTIMATE = "(?:(?:two|2|both|three) (?:loan estimates|LEs\\b)|another loan estimate|corrected loan estimates?|reissued the loan estimate|(?:the )?latest loan estimate)";
+const REVISION = `(?:${CLASSIC_REVISION}|${LATER_ESTIMATE})`;
+const OTHER_ESTIMATES = /\b(?:different|other|another|second|two|three|both|several|2|3) (?:lenders?|banks?|credit unions?|brokers?)\b/i;
+const SECOND_ONE_SAID = /\bthe second one said\b/i;
+const NAMED_LES = /\b(?:loan estimates|LEs)\b/i;
 // A low value is new information: 12 CFR 1026.19(e)(3)(iv)(A) or (B). A low fee on the estimate is not that.
 const LOW_APPRAISAL = "(?:appraisal came (?:back|in)(?: too)? low|(?:house|home|property) appraised low|appraised for less|low appraisal|second appraisal|another appraisal|needed a new appraisal)";
-const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b${LOW_APPRAISAL}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
+const LENDER_TAIL = `\\b${LOW_APPRAISAL}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`;
+const CLASSIC_LENDER_REASON = new RegExp(`\\b${CLASSIC_REVISION}|${LENDER_TAIL}`, "i");
+const LENDER_REASON = new RegExp(`\\b${REVISION}|${LENDER_TAIL}`, "i");
 // Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
 const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: been)?(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
 const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent in time, usually within 3 business days of the lender learning of it or locking the rate, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
@@ -668,7 +676,14 @@ export function withLenderReason(result) {
   if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
   const said = visitorMessages();
   if (!said.length) return result;
-  const named = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => LENDER_REASON.test(sentence.replace(DENIED_REASON, ""))));
+  const named = said.some((message) => {
+    const skipLater = OTHER_ESTIMATES.test(message);
+    const reason = skipLater ? CLASSIC_LENDER_REASON : LENDER_REASON;
+    if (message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => reason.test(sentence.replace(DENIED_REASON, "")))) return true;
+    if (skipLater) return false;
+    const kept = message.replace(DENIED_REASON, "");
+    return SECOND_ONE_SAID.test(kept) && NAMED_LES.test(kept);
+  });
   const asked = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => BUYER_CHANGE.test(sentence)));
   if (!named && !asked) return result;
   const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");

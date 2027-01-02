@@ -1544,6 +1544,40 @@ test("an expired Loan Estimate leaves a possible refund conditional", () => {
   assert.equal(withLenderReason(refund), refund);
 });
 
+test("a later Loan Estimate from the same lender leaves a possible refund conditional", () => {
+  const refund = { answer: "Possible refund of $300.00.", owed_minor: 30000, reasons: ["Processing fee rose."] };
+  for (const text of [
+    "I got two loan estimates. The first said processing $500, the second said $800, and the final is $800.",
+    "I got 2 LEs. Processing was $500, then $800.",
+    "I have both loan estimates. The first processing fee was $500 and the later one was $800.",
+    "They sent three loan estimates, and processing moved from $500 to $800.",
+    "I got another loan estimate with processing at $800.",
+    "They sent a corrected loan estimate. Processing is now $800.",
+    "They reissued the loan estimate with processing at $800.",
+    "The latest loan estimate shows processing at $800.",
+    "I got two loan estimates. The second one said processing was $800.",
+    "I have 2 LEs. The second one said $800.",
+  ]) {
+    stubMessages([text]);
+    assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
+    assert.equal(withLenderReason(refund).reasons.at(-1), LENDER_NOTE, text);
+  }
+  for (const text of [
+    "I got two loan estimates from different lenders. The first said processing $500, the second said $800.",
+    "I have two loan estimates, one from each of the two lenders I asked.",
+    "I compared loan estimates from two banks. One said $500 and one said $800.",
+    "Another lender gave me a loan estimate with processing at $800.",
+    "I only got one loan estimate. Processing went from $500 to $800.",
+    "I never got another loan estimate. Processing went from $500 to $800.",
+    "I never got two loan estimates. Processing went from $500 to $800.",
+    "The second one said processing was $800.",
+    "My appraisal went from $500 to $800.",
+  ]) {
+    stubMessages([text]);
+    assert.equal(withLenderReason(refund), refund, text);
+  }
+});
+
 test("a finding's sentence reaches the model in dollars, with the amount over the cap", () => {
   for (const [cents, dollars] of [
     ["Zero-tolerance increases total 49500 minor units", "Zero-tolerance increases total $495.00"],

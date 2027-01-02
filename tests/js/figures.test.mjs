@@ -163,7 +163,7 @@ test("plain two-decimal numbers, bucks, and other ISO currency codes are caught"
 test("ordinary 10%, 100% and non-figures are ignored", () => {
   for (const text of ["10%", "10 percent", "10 per cent", "100%", "100 percent", "100 per cent", "100% sure"]) {
     assert.deepEqual(figuresIn(text), [], text);
-    assert.deepEqual(checkFigures(text, new Map(), text), { found: [], asked: [], missing: [] }, text);
+    assert.deepEqual(checkFigures(text, new Map(), text), { found: [], asked: [], worked: [], missing: [] }, text);
   }
   assert.deepEqual(figuresIn("2026-08-15 14:30 SYN-DEMO-0001 30 days 360 months v1.0.2"), []);
 });
@@ -854,4 +854,133 @@ test("a wrong refund warning follows this page's bill check, grows across checks
   origin = "https://partner.test";
   await read();
   assert.doesNotMatch(await answer("Possible refund of $650.00."), /fee itself/);
+});
+
+test("a difference or bill-check sum the visitor can work out is not missing", () => {
+  const empty = new Map();
+  const worked = (answer, question, bill) => checkFigures(answer, empty, question, bill);
+  for (const [question, answer, figure] of [
+    ["My cash to close went from $41,000 to $46,500.", "That is a $5,500 increase.", "usd:550000"],
+    ["The recording fee was $100 to $140.", "The recording fee rose $40.", "usd:4000"],
+    ["My cash to close went from $41,000 to $46,500.", "No refund is owed for the $5,500 increase.", "usd:550000"],
+    ["My title fee was $800 and is now $1,200.", "That is a $400 rise.", "usd:40000"],
+    ["The appraisal was $500 on the estimate and $650 on the final.", "The appraisal rose $150.", "usd:15000"],
+    ["The final is $1,050 instead of $1,000.", "Title insurance is $50 higher.", "usd:5000"],
+    ["The first one said $500 and the bill says $700.", "The appraisal rose $200.", "usd:20000"],
+    ["Recording went from $100 to $140 and title went from $1,000 to $1,050.", "Recording rose $40 and title rose $50.", "usd:4000"],
+    ["Recording went from $100 to $140 and title went from $1,000 to $1,050.", "Recording rose $40 and title rose $50.", "usd:5000"],
+  ]) {
+    const check = worked(answer, question);
+    assert.deepEqual(check.worked.includes(figure) ? check.missing : ["not worked"], [], `${question} / ${answer}`);
+    assert.equal(check.worked.includes(figure), true, `${question} / ${answer}`);
+  }
+  for (const [question, answer] of [
+    ["The appraisal is $500 and the survey is $300.", "The two fees differ by $200."],
+    ["My cash to close went from $41,000 to $46,500.", "The lender may owe a refund of $5,500."],
+    ["My cash to close went from $41,000 to $46,500.", "You are owed $5,500."],
+    ["My cash to close went from $41,000 to $46,500.", "The extra $5,500 must be refunded."],
+    ["My cash to close went from $41,000 to $46,500.", "You were overcharged by $5,500."],
+    ["My cash to close went from $41,000 to $46,500.", "That is a $5,400 increase."],
+    ["Recording went from $100 to $140 and title went from $1,000 to $1,050.", "That is a total increase of $90."],
+    ["Recording went from $100 to $140 and title went from $1,000 to $1,050.", "The fees differ by $900."],
+  ]) {
+    const check = worked(answer, question);
+    assert.equal(check.worked.length, 0, `${question} / ${answer}`);
+    assert.ok(check.missing.length, `${question} / ${answer}`);
+  }
+  const bill = { rises: [4000, 5000], estimates: [10000, 100000], finals: [14000, 105000] };
+  assert.deepEqual(worked("That is a total increase of $90.", "", bill).worked, ["usd:9000"]);
+  assert.deepEqual(worked("The estimates add up to $1,100.", "", bill).worked, ["usd:110000"]);
+  assert.deepEqual(worked("The finals add up to $1,190.", "", bill).worked, ["usd:119000"]);
+  assert.deepEqual(worked("Possible refund of $90.", "", bill).missing, ["usd:9000"]);
+  assert.deepEqual(worked("That is a total increase of $90.", "", null).missing, ["usd:9000"]);
+  assert.deepEqual(worked("That is a total increase of $80.", "", bill).missing, ["usd:8000"]);
+  const recorded = new Map();
+  rememberFigures(recorded, { owed_minor: 550000 });
+  assert.deepEqual(checkFigures("Possible refund of $5,500.", recorded, "My cash to close went from $41,000 to $46,500.").found.map(([figure]) => figure), ["usd:550000"]);
+});
+
+test("worked-out figures count as checked, and note still accepts a result without worked", () => {
+  const texts = (node) => [node.textContent, ...(node.children || []).flatMap(texts)].filter(Boolean).join(" ");
+  globalThis.document = {
+    createElement: () => ({
+      children: [], className: "", textContent: "",
+      append(...more) { this.children.push(...more); },
+      setAttribute(key, value) { this[key] = value; },
+    }),
+  };
+  const onlyWorked = note({ found: [], asked: [], missing: [], worked: ["usd:550000"] });
+  assert.equal(onlyWorked.className, "figure-check");
+  assert.equal(onlyWorked.role, "status");
+  assert.match(texts(onlyWorked), /\$5,500\.00: worked out from your amounts, not from a record/);
+  assert.match(texts(onlyWorked), /The figures here come from your question, not from a record/);
+  assert.doesNotMatch(texts(onlyWorked), /in Verdict's records/);
+  const askedAndWorked = note({ found: [], asked: ["usd:4100000"], missing: [], worked: ["usd:550000"] });
+  assert.equal(askedAndWorked.className, "figure-check");
+  assert.match(texts(askedAndWorked), /The figures here come from your question, not from a record/);
+  const askedOnly = note({ found: [], asked: ["usd:4100000"], missing: [] });
+  assert.match(texts(askedOnly), /The figures here come from your question, not from a record/);
+  const missingRefund = note({ found: [], asked: [], missing: ["usd:550000"] });
+  assert.equal(missingRefund.className, "figure-check figure-check--warn");
+  assert.match(texts(missingRefund), /Do not rely on \$5,500\.00/);
+});
+
+test("the page treats a worked-out increase as checked, and still warns about a refund of the same amount", async () => {
+  const made = [];
+  const node = () => ({
+    children: [], className: "", textContent: "",
+    append(...more) { this.children.push(...more); },
+    setAttribute(key, value) { this[key] = value; },
+  });
+  const texts = (item) => [item.textContent, ...(item.children || []).flatMap(texts)].filter(Boolean).join(" ");
+  let said = [];
+  globalThis.document = { createElement: node, querySelectorAll: () => [] };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+  let result = { owed_minor: 0 };
+  let args = { lines: [] };
+  const engine = {
+    actions: { execute: async () => [{ status: "succeeded", result }] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  const messages = {
+    querySelectorAll: () => said.map((textContent) => ({ textContent })),
+    scrollTop: 0,
+    scrollHeight: 40,
+  };
+  watchFigures(engine, "https://page.test", messages);
+  const answer = async (text) => {
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => {
+        made.push(line);
+        line.after = (next) => made.push(next);
+      },
+    }] }]);
+    return made.length > before ? texts(made.at(-1)) : "";
+  };
+  const read = () => engine.actions.execute([{ entry: { base: "https://page.test", name: "check_closing_bill" }, args }]);
+
+  said = ["My cash to close went from $41,000 to $46,500."];
+  const rise = await answer("That is a $5,500 increase from the estimate.");
+  assert.doesNotMatch(rise, /Do not rely on \$5,500\.00/);
+  assert.match(rise, /\$5,500\.00: worked out from your amounts, not from a record/);
+  const refund = await answer("There may be a refund of $5,500.");
+  assert.match(refund, /Do not rely on \$5,500\.00/);
+  assert.doesNotMatch(refund, /worked out from your amounts/);
+
+  said = ["My recording fee went from $100 to $140 and my title fee went from $1,000 to $1,050."];
+  result = { owed_minor: 0, reasons: ["Recording went from $100.00 to $140.00.", "Title went from $1,000.00 to $1,050.00."] };
+  args = { lines: [
+    { name: "Recording", kind: "recording", estimate: "100", final: "140" },
+    { name: "Title", kind: "no_shop", estimate: "1000", final: "1050" },
+  ] };
+  await read();
+  const total = await answer("That is a total increase of $90.");
+  assert.doesNotMatch(total, /Do not rely on \$90\.00/);
+  assert.match(total, /\$90\.00: worked out from your amounts, not from a record/);
 });

@@ -159,17 +159,67 @@ function withoutExamples(answer) {
   return String(answer || "").split(/\n+/).map((line) => line.replace(EXAMPLE, (example, at) => (!CLAIMS.test(example) && ASKS.test(line.slice(0, at).split(/[.!?]\s/).at(-1)) ? " " : example))).join("\n");
 }
 
+const CHANGE_MONEY = String.raw`(?:US\$|USD|\$)\s?\d[\d,]*(?:\.\d+)?`;
+const CHANGE_PAIR = [
+  new RegExp(String.raw`(${CHANGE_MONEY})\s+to\s+(${CHANGE_MONEY})`, "gi"),
+  new RegExp(String.raw`\bwas\s+(${CHANGE_MONEY})\s+and\s+is\s+now\s+(${CHANGE_MONEY})`, "gi"),
+  new RegExp(String.raw`(${CHANGE_MONEY})\s+on the estimate and\s+(${CHANGE_MONEY})\s+on the final`, "gi"),
+  new RegExp(String.raw`(${CHANGE_MONEY})\s+instead of\s+(${CHANGE_MONEY})`, "gi"),
+  new RegExp(String.raw`\bsaid\s+(${CHANGE_MONEY}).{0,80}?\bsays\s+(${CHANGE_MONEY})`, "gi"),
+];
+
+/** Differences of amounts the visitor gave as a change, each pair kept with its own two figures. */
+function changeDiffs(question) {
+  const diffs = new Set();
+  const money = (text) => Math.round(number(String(text).replace(/[^\d.,]/g, "")) * 100);
+  for (const sentence of String(question || "").split(/(?<=[.!?])\s+|\n+/)) {
+    for (const pattern of CHANGE_PAIR) {
+      for (const match of sentence.matchAll(pattern)) {
+        const gap = Math.abs(money(match[1]) - money(match[2]));
+        if (gap) diffs.add(cents(gap));
+      }
+    }
+  }
+  return diffs;
+}
+
+/** Sums from the newest bill check: the positive line rises, the estimates, and the finals. */
+function billWorked(bill) {
+  const sums = [];
+  const add = (list) => {
+    if (!Array.isArray(list) || !list.length) return;
+    const total = list.reduce((all, amount) => all + amount, 0);
+    if (total) sums.push(cents(total));
+  };
+  add(bill?.rises);
+  add(bill?.estimates);
+  add(bill?.finals);
+  return sums;
+}
+
+const MONEY_BACK = /\b(?:refund\w*|ow(?:e|es|ed)|overcharg\w*|(?:get|give|gives|pay|pays|paid)\b.{0,30}\bback|reimburs\w*)\b/i;
+
+/** Figures in sentences about money back, which a worked-out difference must not clear. "No refund is owed" is not one. */
+function refundFigures(answer) {
+  return new Set(String(answer || "").split(/(?<=[.!?;])\s+|\n+/)
+    .filter((sentence) => MONEY_BACK.test(sentence) && !/\bno (?:\w+ )?refund\b|\bnot (?:be )?owed\b|\bnothing is owed\b/i.test(sentence))
+    .flatMap((sentence) => [...figuresIn(sentence)]));
+}
+
 /**
  * Sort the figures of an answer by where they come from.
  *
  * :param answer: The text the visitor sees.
  * :param ledger: Figures of every record read in this chat.
  * :param question: Everything the visitor typed in this chat.
- * :return: {found: [[figure, where]], asked: [figure], missing: [figure]}
+ * :param bill: The newest check_closing_bill this page kept, if any.
+ * :return: {found: [[figure, where]], asked: [figure], worked: [figure], missing: [figure]}
  */
-export function checkFigures(answer, ledger, question = "") {
+export function checkFigures(answer, ledger, question = "", bill = null) {
   const typed = new Set([...figuresIn(question), ...bareAmounts(question)]);
-  const out = { found: [], asked: [], missing: [] };
+  const workedOut = new Set([...changeDiffs(question), ...billWorked(bill)]);
+  const refunded = refundFigures(answer);
+  const out = { found: [], asked: [], worked: [], missing: [] };
   for (const figure of figuresIn(withoutExamples(answer))) {
     if (!/^(?:usd|pct):/.test(figure)) {
       out.missing.push(figure);
@@ -177,7 +227,9 @@ export function checkFigures(answer, ledger, question = "") {
     }
     const exact = ledger.has(figure) ? figure : roundedFrom(figure, ledger);
     if (exact) out.found.push([figure, `${exact === figure ? "" : `rounded from ${figureText(exact)}, `}${placesOf(ledger.get(exact))}`]);
-    else out[typed.has(figure) ? "asked" : "missing"].push(figure);
+    else if (typed.has(figure)) out.asked.push(figure);
+    else if (figure.startsWith("usd:") && workedOut.has(figure) && !refunded.has(figure)) out.worked.push(figure);
+    else out.missing.push(figure);
   }
   return out;
 }
@@ -504,8 +556,8 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false, submit = false, wrongRefund = false) {
-  const total = found.length + asked.length + missing.length;
+export function note({ found, asked, missing, worked = [] }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false, submit = false, wrongRefund = false) {
+  const total = found.length + asked.length + missing.length + worked.length;
   if (!total && !decision && !deniedContact && !signing && !sent && !submit && !wrongRefund) return null;
   const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing || sent || submit || wrongRefund;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
@@ -547,11 +599,12 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   const heading = missing.length ? "Where the other figures come from"
     : !found.length ? "The figures here come from your question, not from a record"
       : total === 1 ? "1 figure checked: it is in Verdict's records" : `${total} figures checked against Verdict's records`;
-  if (found.length || asked.length) {
+  if (found.length || asked.length || worked.length) {
     const details = element("details");
     const items = element("ul");
     for (const [figure, where] of found) items.append(element("li", "", `${figureText(figure)}: ${where}`));
     for (const figure of asked) items.append(element("li", "", `${figureText(figure)}: from your question, not from a record`));
+    for (const figure of worked) items.append(element("li", "", `${figureText(figure)}: worked out from your amounts, not from a record`));
     details.append(element("summary", "", heading), items,
       element("p", "", "This page makes this check, not the AI model. It shows that a figure is in a record, not that the sentence around it is right."));
     box.append(details);
@@ -607,14 +660,26 @@ export function watchFigures(engine, pageOrigin, messages) {
     add(result.lender_credit_shortfall_minor);
     add(result.ten_percent_group?.over_minor);
     const lines = [];
+    const estimates = [];
+    const finals = [];
+    const rises = [];
     for (const line of Array.isArray(args?.lines) ? args.lines : []) {
       const estimate = lineMinor(line?.estimate);
       const final = lineMinor(line?.final);
-      if (estimate != null) lines.push(estimate);
-      if (final != null) lines.push(final);
-      if (estimate != null && final != null && final > estimate) add(final - estimate);
+      if (estimate != null) {
+        lines.push(estimate);
+        estimates.push(estimate);
+      }
+      if (final != null) {
+        lines.push(final);
+        finals.push(final);
+      }
+      if (estimate != null && final != null && final > estimate) {
+        add(final - estimate);
+        rises.push(final - estimate);
+      }
     }
-    bill = { owed_minor: result.owed_minor, lines, right };
+    bill = { owed_minor: result.owed_minor, lines, right, estimates, finals, rises };
   };
 
   if (typeof engine.onConsent === "function") {
@@ -680,7 +745,7 @@ export function watchFigures(engine, pageOrigin, messages) {
       // A sentence speaks of the cases it names, else of those the answer names, else of the case read last.
       const approved = (sentence) => (sentence.match(CASE_REF) || answer.match(CASE_REF) || [lastCase])
         .every((ref) => approvedCases.get(ref));
-      const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
+      const line = note(checkFigures(answer, ledger, question, bill), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
         deniesContact(answer, contacted), advisesSigning(answer), claimsSent(answer), claimsSubmit(answer),
         claimsWrongRefund(answer, bill) && bill);
