@@ -2055,18 +2055,10 @@ test("taxes, dues, premiums, reserves and accounts are not asked who chose the c
   assert.throws(() => askWhoChose(line("Settlement fee", "own_choice")), /who chose the company/);
 });
 
-const RENAMED_WHY = (amount) => `If it is the same service under a new name, only the part above the old estimate counts: here ${amount}. Ask the lender whether the new fee replaced the old one.`;
+const RENAMED_WHY = (extra, before = "$600.00") => `If it is the same service under a new name, ${extra === "$0.00" ? `nothing is owed for it, because it is not above the old estimate of ${before}` : `only ${extra} is owed for it, the part above the old estimate of ${before}`}. If it is a different service, the new fee counts in full. Ask the lender whether it replaced the old one.`;
 const LATE_NOTE = "The 60 days in which a lender can put an overcharge right by itself have passed. You can still ask for the money in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year from closing, so ask a lawyer soon if the amount matters to you.";
 const NO_LETTER = "There is no letter to send, because these figures show nothing still owed.";
 const SIGNING_NOTE = "Signing first does not stop a refund. The lender can still put an overcharge right within 60 days after closing, and after that you can still ask in writing. It is simplest to ask before closing.";
-
-function marchClearlyLate() {
-  const today = new Date();
-  const year = today.getMonth() > 2 ? today.getFullYear() : today.getFullYear() - (today.getMonth() < 2 ? 1 : 0);
-  const last = new Date(year, 3, 0);
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  return Math.round((start - last) / 86400000) > 60;
-}
 
 test("a dropped fee and a new fee of about the same amount may be the same service renamed", () => {
   const refund = {
@@ -2130,8 +2122,6 @@ test("closing more than 60 days ago adds the late-repair reason and not the sign
     "We closed a year ago. The credit report fee went from $30 to $80.",
     "Closing was 8 months ago and the appraisal is now $900, was $500.",
   ]) late(said);
-  if (marchClearlyLate()) late("We closed in March. The appraisal went from $500 to $900.");
-  else soon("We closed in March. The appraisal went from $500 to $900.");
   late("We closed in March 2024. The appraisal went from $500 to $900.");
   for (const said of [
     "We closed 3 weeks ago. The appraisal went from $500 to $900.",
@@ -2201,11 +2191,11 @@ test("nothing owed and no letter says there is no letter to send", () => {
 
 test("an own-choice rise above 10% of the estimate names the what-if amounts for the first such line", () => {
   const title = { name: "Title fee", kind: "own_choice", estimate: "1200", final: "1600" };
-  const what = "Only if they ask what if: had the title fee gone to an independent company from the lender's list, it would be in the 10% group; by itself, $280.00 of the rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of $400.00 would be over the limit.";
+  const what = "Only if they ask what if: had the title fee gone to an independent company from the lender's list, it would be in the 10% group; by itself it could rise $120.00, so $280.00 of the $400.00 rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of $400.00 would be over the limit.";
   assert.equal(withWhatIf({ reasons: [] }, { lines: [title] }).what_if, what);
   const second = { name: "Survey", kind: "own_choice", estimate: "400", final: "500" };
   assert.equal(withWhatIf({ reasons: [] }, { lines: [title, second] }).what_if, what);
-  assert.match(withWhatIf({ reasons: [] }, { lines: [second] }).what_if, /had the survey gone to an independent company.*\$60\.00 of the rise.*\$100\.00/);
+  assert.match(withWhatIf({ reasons: [] }, { lines: [second] }).what_if, /had the survey gone to an independent company.*\$60\.00 of the \$100\.00 rise.*\$100\.00/);
   for (const line of [
     { ...title, final: "1320" },
     { ...title, final: "1200" },
@@ -2246,7 +2236,7 @@ test("the bill check treats a renamed fee as conditional and names the own-choic
     assert.equal(result.answer, "Possible refund of $600.00, unless the valuation fee is the appraisal fee under a new name.");
     assert.equal(result.reasons.includes(RENAMED_WHY("$0.00")), true);
     assert.match(result.reasons.join(" "), /Title fee rose \$400\.00\. It has no limit/);
-    assert.equal(result.what_if, "Only if they ask what if: had the title fee gone to an independent company from the lender's list, it would be in the 10% group; by itself, $280.00 of the rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of $400.00 would be over the limit.");
+    assert.equal(result.what_if, "Only if they ask what if: had the title fee gone to an independent company from the lender's list, it would be in the 10% group; by itself it could rise $120.00, so $280.00 of the $400.00 rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of $400.00 would be over the limit.");
     stubMessages(["My lender sent a revised Loan Estimate. The appraisal fee dropped from $600 to $0 and a $600 valuation fee was added."]);
     const cited = await registered[0].execute({ lines: lines.slice(0, 2) });
     assert.equal(cited.answer, "Possible refund of $600.00 if the lender's change was not allowed or not sent on time.");
@@ -2276,6 +2266,10 @@ test("closed long ago is judged against the calendar, and only for the visitor's
     ["I applied 8 months ago and closed last week.", winter, false],
     ["We are closing in 3 months.", winter, false],
     ["Closing is in March.", winter, false],
+    ["We haven't closed yet, we got pre-approved 4 months ago.", winter, false],
+    ["I closed on my last house 3 years ago, and we're closing tomorrow.", winter, false],
+    ["We closed on January 1.", new Date(2027, 2, 15), true],
+    ["We closed on January 20.", new Date(2027, 2, 15), false],
   ]) {
     stubMessages([said]);
     assert.equal(closedLongAgo(now), late, `${said} ${now.toDateString()}`);
