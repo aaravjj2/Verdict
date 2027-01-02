@@ -113,6 +113,8 @@ export function rememberFigures(ledger, result) {
     for (const [key, item] of Object.entries(value)) {
       if (isBill && key === "reasons" && Array.isArray(item)) {
         for (const figure of figuresIn(item.join("\n"))) add(figure, "names", "the bill check's reasons");
+      } else if (isBill && key === "what_if") {
+        for (const figure of figuresIn(item)) add(figure, "names", "the bill check's what-if, not your own bill");
       } else if (item && typeof item === "object") walk(item);
       else if (/_minor$/.test(key) && Number.isSafeInteger(item)) {
         if (check) add(cents(item), "checks", check);

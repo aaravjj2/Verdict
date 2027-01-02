@@ -989,3 +989,11 @@ test("the page treats a worked-out increase as checked, and still warns about a 
   assert.doesNotMatch(total, /Do not rely on \$90\.00/);
   assert.match(total, /\$90\.00: worked out from your amounts, not from a record/);
 });
+
+test("the what-if amounts of a bill check are known, and named as a what-if", () => {
+  const ledger = new Map();
+  rememberFigures(ledger, { owed_minor: 0, reasons: [], what_if: "Only if they ask what if: $280.00 of the rise would be over that limit." });
+  const { found, missing } = checkFigures("On the list, $280 would be over the limit.", ledger);
+  assert.deepEqual(missing, []);
+  assert.match(found[0][1], /what-if, not your own bill/);
+});

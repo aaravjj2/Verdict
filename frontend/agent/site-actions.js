@@ -157,7 +157,7 @@ export function withoutGuessedDate(args) {
 }
 
 // A wrong guess is wrong by the whole rise: a company the visitor found has no limit, a listed one may rise 10%, a required one not at all.
-const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|(?:made|makes|forced) (?:me|us) (?:to )?(?:use|go with)|(?<!\b(?:never|not|no)\s)(?<!n['’]t\s)(?:told|tells) (?:me|us) (?:to )?(?:use|go with)|(?<!(?:\b(?:do|did|not|never|if)|n['’]t) (?:(?:I|we) )?)(?:had|have) to use (?:them|their|that|this|the)|(?:lender|bank|broker) insist(?:s|ed)|found (?:them|it|the|a|my|our|this))\b/i;
+const WHO_CHOSE = /\b(?:chose|chosen|choose|picked|selected|shopped|hired|myself|ourselves|list|listed|requires?|required|affiliated?|my own (?:title|settlement|escrow|company)|(?:made|makes|forced) (?:me|us) (?:to )?(?:use|go with)|(?<!\b(?:never|not|no)\s)(?<!n['’]t\s)(?:told|tells) (?:me|us) (?:to )?(?:use|go with)|(?<!(?:\b(?:do|did|not|never|if)|n['’]t) (?:(?:I|we) )?)(?:had|have) to use (?:them|their|that|this|the)|(?:lender|bank|broker) insist(?:s|ed)|found (?:them|it|the|a|my|our|this)|lender['’]?s (?:pick|choice)(?![^.?!]*\?)|no choice(?!\s+but\b)|couldn['’]?t shop|could not shop|not allowed to shop|assigned by the lender)\b/i;
 const AMOUNT = /\$\s*\d|\d,\d{3}|(?<!\d)(?!20[2-9]\d(?!\d))\d{3}/;
 // Money put into an escrow account is not an escrow company's fee. Taxes, dues, insurance premiums, reserves and accounts are not either, even when the word comes before escrow.
 const ACCOUNT_COST = /\b(?:tax(?:es)?|dues|premiums?|reserves?|accounts?)\b|\b(?:homeowners?|hazard|property|mortgage|flood)(?:['’]s)?\s+insurance\b|\binsurance\s+escrow\b|\bescrow\s+(?:deposit|account|reserve|cushion|payment|balance|impound|shortage|waiver)\b|\binitial\s+escrow\b/i;
@@ -880,11 +880,124 @@ export function withUnlockedReason(result, args) {
 
 const SIGNING = /\b(?:sign(?:ed|ing)?|clos(?:e|es|ed|ing) (?:today|tomorrow|tonight|on|this|next|in|soon|already|yesterday|last)|already closed)\b/i;
 const SIGNING_NOTE = "Signing first does not stop a refund. The lender can still put an overcharge right within 60 days after closing, and after that you can still ask in writing. It is simplest to ask before closing.";
+const LATE_NOTE = "The 60 days in which a lender can put an overcharge right by itself have passed. You can still ask for the money in writing and complain to the Consumer Financial Protection Bureau at consumerfinance.gov/complaint. Time limits for a legal claim can be as short as one year from closing, so ask a lawyer soon if the amount matters to you.";
+const NO_LETTER = "There is no letter to send, because these figures show nothing still owed.";
+const RENAMED_KINDS = new Set(["lender", "affiliate", "no_shop", "listed"]);
+/** A fee name in lower case, with "fee" once. */
+function feeLabel(name) {
+  const said = String(name || "this fee").trim().toLowerCase().replace(/\s+/g, " ");
+  return /\bfees?\b/.test(said) ? said : `${said} fee`;
+}
+
+/** Whether the visitor typed a zero, not a blank. */
+function typedZero(value) {
+  return String(value ?? "").trim() !== "" && visitorAmount(value) === 0;
+}
+
+/** Whether an estimate is zero or was left blank. */
+function blankOrZero(value) {
+  return !String(value ?? "").trim() || visitorAmount(value) === 0;
+}
+
+/** The dropped fee and the new fee whose amounts are closest, if both may not rise freely. */
+function renamedPair(lines) {
+  const dropped = lines.filter((line) => RENAMED_KINDS.has(line?.kind) && visitorAmount(line.estimate) > 0 && typedZero(line.final));
+  const added = lines.filter((line) => RENAMED_KINDS.has(line?.kind) && blankOrZero(line.estimate) && visitorAmount(line.final) > 0);
+  let best = null;
+  for (const old of dropped) {
+    for (const next of added) {
+      if (old === next) continue;
+      const gap = Math.abs(visitorAmount(old.estimate) - visitorAmount(next.final));
+      if (!best || gap < best.gap) best = { old, next, gap };
+    }
+  }
+  return best;
+}
+
+/**
+ * A fee dropped to zero and another added at about the same amount may be the same service renamed.
+ * A model once treated that as a flat refund of the new fee. If another helper already changed the lead, that lead stays.
+ */
+export function withRenamedReason(result, args) {
+  if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
+  const pair = renamedPair(Array.isArray(args?.lines) ? args.lines : []);
+  if (!pair) return result;
+  const extra = Math.max(0, Math.round((visitorAmount(pair.next.final) - visitorAmount(pair.old.estimate)) * 100));
+  const why = `If it is the same service under a new name, only the part above the old estimate counts: here ${money(extra)}. Ask the lender whether the new fee replaced the old one.`;
+  const reasons = result.reasons.includes(why) ? result.reasons : [...result.reasons, why];
+  const first = (result.answer.match(/^.*?[.?!](?:\s+|$)/) || [result.answer])[0].trim();
+  if (first !== `Possible refund of ${money(result.owed_minor)}.`) {
+    return reasons === result.reasons ? result : { ...result, reasons };
+  }
+  const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
+  const lead = `Possible refund of ${money(result.owed_minor)}, unless the ${feeLabel(pair.next.name)} is the ${feeLabel(pair.old.name)} under a new name.`;
+  return { ...result, answer: lead + (rest ? ` ${rest}` : ""), reasons };
+}
+
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const UNIT_DAYS = { day: 1, week: 7, month: 30, year: 365 };
+const DAY = 86400000;
+// The visitor's own closing: not a case the lender closed, a closing still to come, or the day they applied.
+const OWN_CLOSED = /\b(?:(?:I|we)(?:['’]ve| have)? (?:already )?closed|closed (?:on )?(?:the |our |my )?(?:house|home|loan|it)?|since (?:the |our |my )?closing|since (?:I|we) closed|closing was)\b/i;
+const NOT_CLOSED = /\bclosed (?:my|our|the) (?:case|file|application|account)\b|\bappl(?:ied|ication)\b|\bclos(?:e|ing) in\b/i;
+
+/** Whether the visitor says they closed clearly more than 60 days ago. "Two months ago" can still be within them. */
+export function closedLongAgo(now = new Date()) {
+  const late = (year, month, day) => (now - new Date(year, month, day)) / DAY > 61;
+  return visitorMessages().some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => {
+    if (!OWN_CLOSED.test(sentence) || NOT_CLOSED.test(sentence)) return false;
+    const said = sentence.toLowerCase().replace(/\b[a-z]+\b/g, (word) => (NUMBER_WORDS.includes(word) ? NUMBER_WORDS.indexOf(word) : word));
+    const ago = said.match(/\b(\d+|an?|over a|almost a) (day|week|month|year)s?(?: and a half)? (?:ago|since)\b/);
+    if (ago) return (Number(ago[1]) || 1) * UNIT_DAYS[ago[2]] > 61;
+    if (/\blast year\b/.test(said)) return late(now.getFullYear() - 1, 11, 31);
+    const named = said.match(new RegExp(`\\b(?:in|on|last) (${MONTHS.join("|")})[a-z]*\\.?(?: \\d{1,2}(?:st|nd|rd|th)?\\b)?,?(?: (20\\d\\d))?`));
+    if (!named) return false;
+    const month = MONTHS.indexOf(named[1]);
+    const year = Number(named[2]) || now.getFullYear() - (month > now.getMonth() ? 1 : 0);
+    return late(year, month + 1, 0);
+  }));
+}
 
 /** A model once told a visitor who closes tomorrow that they may lose the refund by closing first. */
 export function withSigningReason(result) {
-  if (!(result?.owed_minor > 0) || !Array.isArray(result?.reasons) || !visitorMessages().slice(-2).some((message) => SIGNING.test(message))) return result;
+  if (!(result?.owed_minor > 0) || !Array.isArray(result?.reasons) || closedLongAgo()
+    || !visitorMessages().slice(-2).some((message) => SIGNING.test(message))) return result;
   return { ...result, reasons: [...result.reasons, SIGNING_NOTE] };
+}
+
+/**
+ * When closing was more than 60 days ago, the lender's own 60-day repair window has passed.
+ * Does nothing with no document, like its neighbours.
+ */
+export function withLateReason(result) {
+  if (!(result?.owed_minor > 0) || !Array.isArray(result?.reasons) || !closedLongAgo()) return result;
+  const reasons = result.reasons.filter((reason) => reason !== SIGNING_NOTE);
+  return reasons.includes(LATE_NOTE) ? { ...result, reasons } : { ...result, reasons: [...reasons, LATE_NOTE] };
+}
+
+/** When nothing is owed, the check writes no letter. */
+export function withNoLetterReason(result) {
+  if (result?.owed_minor !== 0 || result?.letter != null || !Array.isArray(result?.reasons) || result.reasons.includes(NO_LETTER)) return result;
+  return { ...result, reasons: [...result.reasons, NO_LETTER] };
+}
+
+/**
+ * When a company the visitor found rose more than 10%, say what the rise would have been in the other groups.
+ * First such line only.
+ */
+export function withWhatIf(result, args) {
+  if (!result || typeof result !== "object") return result;
+  const line = (Array.isArray(args?.lines) ? args.lines : []).find((item) => {
+    if (item?.kind !== "own_choice") return false;
+    const estimate = visitorAmount(item.estimate);
+    const rise = visitorRise(item);
+    return Number.isFinite(estimate) && estimate >= 0 && rise > Math.round(estimate * 10);
+  });
+  if (!line) return result;
+  const rise = visitorRise(line);
+  const over = rise - Math.round(visitorAmount(line.estimate) * 10);
+  const name = String(line.name || "this fee").toLowerCase();
+  return { ...result, what_if: `Only if they ask what if: had the ${name} gone to an independent company from the lender's list, it would be in the 10% group; by itself, ${money(over)} of the rise would be over that limit. Had the lender required the company, or had it been the lender's affiliate, the whole rise of ${money(rise)} would be over the limit.` };
 }
 
 /**
@@ -1044,7 +1157,7 @@ export class SiteActions {
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          const done = withDollars(withSellerPromiseReason(withSigningReason(withUnlockedReason(withLenderReason(withCreditReason(noted, checked)), checked))));
+          const done = withDollars(withWhatIf(withNoLetterReason(withSellerPromiseReason(withLateReason(withSigningReason(withRenamedReason(withUnlockedReason(withLenderReason(withCreditReason(noted, checked)), checked), checked))))), checked));
           const kept = Array.isArray(sent?.lines) ? sent.lines : [];
           const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
             .filter((line) => !kept.includes(line))
