@@ -198,7 +198,7 @@ test("the closing desk instructions send too-late questions to the rule and trea
   assert.match(hocon, /a fee charged before the Loan Estimate,/);
   assert.match(hocon, /fee limits without amounts, a HELOC or reverse mortgage, a cash purchase, a rental or business property, a mobile home without land,/);
   assert.match(hocon, /except for those loans and deals/);
-  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that was not on the Loan Estimate has estimate 0, and the one amount given for it is the final: ask for neither amount and call the tool/);
+  assert.match(hocon, /If only the estimated credit is given, ask for the one on the Closing Disclosure, unless they say it is gone, missing or removed: then the final credit is 0\. A fee that is new, never seen before or not on the Loan Estimate has estimate 0, never the final amount, and the one amount given for it is the final: ask for neither amount and call the tool/);
   const partner = hocon.split("\n").find((line) => line.startsWith("- For what the insurance or title company must send"));
   assert.ok(partner);
   assert.doesNotMatch(partner, /"/);

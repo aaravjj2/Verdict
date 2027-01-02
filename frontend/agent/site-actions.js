@@ -422,6 +422,40 @@ export function notOwnBroker(args) {
   if (wrong) throw new Error(`Nothing was checked: "${wrong.name}" is the mortgage broker's fee. Call the tool again at once with kind affiliate for it.`);
 }
 
+const THE_ESTIMATE = "(?:the|my|our|any|either) (?:\\w+ ){0,2}(?:estimate|LE)\\b";
+const ON_ESTIMATE = `(?:on|in) ${THE_ESTIMATE}`;
+// "Did not change from the estimate" and "no increase on the estimate" are about a fee that was there.
+const GAP_WORDS = "(?:(?!chang|increas|differ|went|mov)[^.?!,;]){0,25}";
+const NEW_FEE = new RegExp(`(?:\\b(?:no|not|never|nowhere|missing|absent)|n['’]?t)\\b${GAP_WORDS}\\b${ON_ESTIMATE}`
+  + `|\\b(?:missing|absent) from ${THE_ESTIMATE}|\\bleft\\b[^.?!,;]{0,50}\\b(?:off|out of) ${THE_ESTIMATE}`
+  + "|\\b(?:never|not|(?:did|have|had)n['’]?t) (?:saw|seen?|heard? (?:of|about)|told (?:me|us) about|show(?:ed|n)? up|appear(?:ed)?)\\b[^.?!,;]{0,25}\\b(?:before|until (?:now|today|closing|the closing disclosure))\\b"
+  + "|\\bnever (?:saw|seen|heard of) (?:it|this|that)(?: (?:fee|charge))?\\s*(?:[.!,;]|$)|(?<!\\bnot an? |n['’]?t an? )\\b(?:brand[ -])?new (?:fee|charge)\\b|\\bout of nowhere\\b", "i");
+// Counts only in words that name the fee: "our house is brand new" is not about one.
+const IS_NEW = /(?<!\b(?:not|never) )\b(?:is|was) (?:brand[ -])?new\b(?! (?!and\b|but\b)\w)/i;
+const ON_BOTH = new RegExp(`\\b(?:on both|same (?:amount|on|as)|(?<!\\b(?:not|never)\\s)(?:was|is|it['’]s) (?:also )?${ON_ESTIMATE})`, "i");
+
+/**
+ * A fee the visitor never saw before has an estimate of 0. A model once sent its final amount as the estimate too, and
+ * told a buyer that nothing was owed on a new $350 fee. What the visitor said last about the fee counts.
+ */
+export function notSameAsNew(args) {
+  const lines = (Array.isArray(args?.lines) ? args.lines : []);
+  const isNew = new Map();
+  for (const message of visitorMessages()) {
+    let before = lines;
+    for (const sentence of message.split(/(?<=[.?!;])\s+|\n+|,?\s+(?:and|but|while)\s+(?=(?:the|my|our|an?)\b)/i)) {
+      const named = lines.filter((line) => namedIn(line, sentence.toLowerCase().replace(/\bloan estimate/g, "estimate")));
+      const about = named.length ? named : lines.length === 1 ? lines : before;
+      if (NEW_FEE.test(sentence) || (named.length && IS_NEW.test(sentence))) about.forEach((line) => isNew.set(line, true));
+      else if (ON_BOTH.test(sentence)) about.forEach((line) => isNew.set(line, false));
+      before = named.length ? named : before === lines ? [] : before;
+    }
+  }
+  const wrong = lines.find((line) => isNew.get(line) && visitorAmount(line.final) > 0
+    && (visitorAmount(line.estimate) === visitorAmount(line.final) || Number.isNaN(visitorAmount(line.estimate))));
+  if (wrong) throw new Error(`Nothing was checked: the visitor says "${wrong.name}" was not there before, so its estimate is 0. Call the tool again at once with estimate 0 for it.`);
+}
+
 /** Only property insurance has no limit. A model once filed upfront mortgage insurance with it, and missed a $500 refund. */
 export function notPrepaid(args) {
   const wrong = (Array.isArray(args?.lines) ? args.lines : []).find((line) => LOAN_INSURANCE.test(line?.name || "")
@@ -606,7 +640,9 @@ export function withRoomLeftReason(result) {
 }
 
 const REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:(?:loan )?estimate|LE\\b))";
-const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
+// A low value is new information: 12 CFR 1026.19(e)(3)(iv)(A) or (B). A low fee on the estimate is not that.
+const LOW_APPRAISAL = "(?:appraisal came (?:back|in)(?: too)? low|(?:house|home|property) appraised low|appraised for less|low appraisal|second appraisal|another appraisal|needed a new appraisal)";
+const LENDER_REASON = new RegExp(`\\b${REVISION}|\\b${LOW_APPRAISAL}|\\b(?:lender|bank|loan officer|broker)\\b[^.?!]{0,30}\\b(?:says?|said|told|claims?|claimed)\\b(?:(?!\\b(?:so|and|but) I\\b).)*\\b(?:because|due to)\\b`, "i");
 // Only the denied phrase is taken out: "never told me why, but sent a revised estimate" is still a revision, and so is one that came late.
 const DENIED_REASON = new RegExp(`\\b(?:no|without|not|never|\\w+n['’]t)(?: been)?(?: (?:sen[dt]|g[ai]ve|given|g[eo]t|gotten|receive[d]?|ha[dv]e?|s[ae]w|seen?|issued?|provided?))?(?: (?:me|us))?(?: (?:an?|any|the|my|our))? ${REVISION}(?! until\\b)`, "gi");
 const LENDER_REASON_NOTE = "The lender's reason and any revised Loan Estimate were not checked here, so this does not say whether the change was allowed. If it was, and the revised estimate was sent in time, usually within 3 business days of the lender learning of it or locking the rate, the limit counts from the revised amount and there may be no refund. Ask the lender what changed, when it learned of it, and for a copy of the revised estimate.";
@@ -657,6 +693,48 @@ export function withCreditReason(result, args) {
     ? `less any part of the added lender credit of ${money(grew)} that was given to repay it.`
     : `unless the added lender credit of ${money(grew)} was given to repay it.`}${rest ? ` ${rest}` : ""}`,
     reasons: [...result.reasons, `The lender credit grew by ${money(grew)}. Look beside Lender Credits in Section J, on page 2 of the Closing Disclosure, for words that say the credit is for costs above the legal limit. That part already repays an overcharge. If nothing says so, ask the lender what the credit is for.`] };
+}
+
+// 12 CFR 1026.19(e)(3)(iv)(D): when the rate was not locked when the Loan Estimate was given, points, lender credits
+// and other charges that depend on the rate may change once it is locked, if revised figures were sent in time.
+const NOT_LOCKED = "(?:\\b(?:never|not)|n['’]t|\\b(?:was|is|did|had|has|have)nt)(?: (?:yet|been|even|actually))*";
+const RATE_UNLOCKED = new RegExp(`\\brate\\b[^.?!,;]{0,12}${NOT_LOCKED} locked\\b(?! at\\b)`
+  + `|\\b(?:I|we|they|lender|bank|broker|loan officer)\\b[^.?!,;]{0,16}${NOT_LOCKED} lock(?:ed)?(?: in)?(?: yet)?(?: (?:the|my|our|a) (?:interest |mortgage )?rate\\b| it\\b| until\\b| when\\b|[.,;!]|$)`
+  + "|\\brate (?:was |is |got )?(?:still )?(?:floating|floated|unlocked)\\b"
+  + "|(?<!\\b(?:not|never)\\s)(?<!n['’]?t\\s)\\bfloat(?:ed|ing) (?:(?:the|my|our) )?(?:interest )?rate\\b|\\bunlocked (?:interest )?rate\\b"
+  + "|\\blocked(?: in)? (?:the|my|our) (?:interest |mortgage )?rate\\b[^.?!]{0,40}after\\b[^.?!]{0,25}\\b(?:(?:loan )?estimate|LE)\\b"
+  + "|\\blocked(?: it)?(?: in)? (?:(?:an?|\\w+) (?:day|week|month)s? )?after (?:(?:the|my|our|getting|we got|I got) ){0,2}(?:(?:loan )?estimate|LE)\\b"
+  + "|\\brate[ -]lock\\s*:\\s*no\\b|\\bno rate[ -]lock\\b(?! (?:extension|fee))"
+  + "|\\b(?:did not|didn['’]?t|never|had not|hadn['’]?t) have (?:a )?rate[ -]lock\\b", "i");
+const UNLOCKED_NOTE = "If your rate was not locked when you got the Loan Estimate, points and lender credits may change when it is locked. The lender must send the revised figures, on a revised Loan Estimate or, close to closing, on the Closing Disclosure, within 3 business days of the lock. Ask for the lock date and the revised figures. Fees that do not depend on the rate keep their old limit.";
+
+/**
+ * When the visitor says the rate was not locked, a rise in points or a short lender credit may be the lock itself.
+ * The check cannot see the lock date, so the answer says so. If a neighbour already changed the lead, that lead stays.
+ * Does nothing with no document, like its neighbours.
+ */
+export function withUnlockedReason(result, args) {
+  if (!(result?.owed_minor > 0) || typeof result?.answer !== "string" || !Array.isArray(result?.reasons)) return result;
+  const said = visitorMessages();
+  if (!said.length) return result;
+  const unlocked = said.some((message) => message.split(/(?<=[.?!])\s+|\n+/).some((sentence) => RATE_UNLOCKED.test(sentence)));
+  if (!unlocked) return result;
+  const lines = Array.isArray(args?.lines) ? args.lines : [];
+  const pointsRise = lines.reduce((sum, line) => /\bpoints?\b/i.test(line?.name || "") && visitorRise(line) > 0
+    ? sum + visitorRise(line) : sum, 0);
+  const shortfall = result.lender_credit_shortfall_minor > 0 ? result.lender_credit_shortfall_minor : 0;
+  if (!pointsRise && !shortfall) return result;
+  const reasons = result.reasons.includes(UNLOCKED_NOTE) ? result.reasons : [...result.reasons, UNLOCKED_NOTE];
+  const first = (result.answer.match(/^.*?[.?!](?:\s+|$)/) || [result.answer])[0].trim();
+  if (first !== `Possible refund of ${money(result.owed_minor)}.`) {
+    return reasons === result.reasons ? result : { ...result, reasons };
+  }
+  const rest = result.answer.replace(/^.*?[.?!](?:\s+|$)/, "");
+  const only = result.owed_minor === pointsRise + shortfall;
+  const lead = only
+    ? `Possible refund of ${money(result.owed_minor)}, unless your rate was locked after the Loan Estimate and the lender sent revised figures in time.`
+    : `Possible refund of ${money(result.owed_minor)}. The part for points or the lender credit may not be owed if your rate was locked after the Loan Estimate and the lender sent revised figures in time.`;
+  return { ...result, answer: lead + (rest ? ` ${rest}` : ""), reasons };
 }
 
 const SIGNING = /\b(?:sign(?:ed|ing)?|clos(?:e|es|ed|ing) (?:today|tomorrow|tonight|on|this|next|in|soon|already|yesterday|last)|already closed)\b/i;
@@ -810,6 +888,7 @@ export class SiteActions {
           if (other === "aside") args = { ...args, transaction_type: "closed_end" };
           const { args: withoutSeller, note: sellerNote } = withoutSellerCredit(args);
           askWhichFees(withoutSeller);
+          notSameAsNew(withoutSeller);
           askWhoChose(withoutSeller);
           const { args: checked, note } = withoutLenderPaid(withoutSeller);
           notPrepaid(withoutSeller);
@@ -823,7 +902,7 @@ export class SiteActions {
             await SiteActions.request("/v1/public/bill-check", sent), checked), checked), checked));
           const notes = [sellerNote, note].filter(Boolean);
           const noted = notes.length && Array.isArray(result?.reasons) ? { ...result, reasons: [...result.reasons, ...notes] } : result;
-          const done = withDollars(withSellerPromiseReason(withSigningReason(withLenderReason(withCreditReason(noted, checked)))));
+          const done = withDollars(withSellerPromiseReason(withSigningReason(withUnlockedReason(withLenderReason(withCreditReason(noted, checked)), checked))));
           const kept = Array.isArray(sent?.lines) ? sent.lines : [];
           const not_checked = (Array.isArray(args?.lines) ? args.lines : [])
             .filter((line) => !kept.includes(line))

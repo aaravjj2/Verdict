@@ -323,6 +323,52 @@ export function claimsWrongAmount(answer, ledger, question = "") {
     }));
 }
 
+/** A typed line amount in cents, or null when it is blank or junk. */
+function lineMinor(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return null;
+  const amount = Number(text.replace(/[$,\s]/g, ""));
+  if (!Number.isFinite(amount)) return null;
+  const minor = Math.round(amount * 100);
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
+const REFUND_SUM = "(?:(?:an?|the|this|that|possible|full|entire|about|around|approximately|roughly|up\\s+to|(?:a\\s+)?total\\s+of)\\s+)*"
+  + "(?:US)?\\$\\s?\\d[\\d,]*(?:\\.\\d+)?";
+const REFUND_CLAIM = [
+  `\\brefund(?:ed)?(?:\\s+(?:amount|of|you|is|was|will\\s+be|would\\s+be|should\\s+be|comes\\s+to))*:?\\s+${REFUND_SUM}`,
+  `${REFUND_SUM}\\s+refund\\b`,
+  `\\blender\\s+(?:(?:likely|probably|may|still)\\s+)*owes?\\s+you\\s+${REFUND_SUM}`,
+  `\\b(?:are|is|be)\\s+owed\\s+${REFUND_SUM}`,
+  `\\bget\\s+(?:${REFUND_SUM}\\s+back\\b|back\\s+${REFUND_SUM})`,
+].map((source) => new RegExp(source, "gi"));
+const REFUND_DENIED_BEFORE = /\b(?:not|no|never|nothing|cannot|instead of|rather than)\b|n['’]t\b/i;
+const REFUND_DENIED_AFTER = /^\s*(?:is|was|would be)\s+(?:wrong|incorrect|not|too (?:much|high))\b/i;
+
+/**
+ * Whether an answer calls a line's estimate or final the refund, when that amount is not what the check found owed.
+ *
+ * :param answer: The text the visitor sees.
+ * :param check: The bill kept by this page: newest owed_minor and line amounts, and the right amounts of the session.
+ */
+export function claimsWrongRefund(answer, check) {
+  if (!check || !Array.isArray(check.lines) || !check.lines.length) return false;
+  const fees = new Set(check.lines);
+  const right = check.right instanceof Set ? check.right : new Set(check.right || []);
+  return String(answer || "").replace(/\*\*/g, "").split(/(?<=[.!?;])\s+|\n+/).some((sentence) => {
+    if (/\?["'”’)]*$/.test(sentence.trim())) return false;
+    return REFUND_CLAIM.some((claim) => [...sentence.matchAll(claim)].some((match) => {
+      const before = sentence.slice(0, match.index);
+      if (REFUND_DENIED_BEFORE.test(before.split(/[,;:]/).at(-1)) || REFUND_DENIED_AFTER.test(sentence.slice(match.index + match[0].length))) return false;
+      return figuresIn(match[0]).some((figure) => {
+        if (!figure.startsWith("usd:")) return false;
+        const amount = Number(figure.slice(4));
+        return fees.has(amount) && !right.has(amount);
+      });
+    }));
+  });
+}
+
 const SELF = "(?:i|we|this\\s+(?:chat|agent|assistant|session)|the\\s+(?:agent|assistant|chat))";
 const NOT_YET = "(?:\\s+(?:did\\s+not|didn['’]t|have\\s+not|haven['’]t|has\\s+not|hasn['’]t|never)|['’]ve\\s+(?:not|never))(?:\\s+yet)?";
 const WAS = "(?:was|were|has\\s+been|have\\s+been)";
@@ -458,10 +504,10 @@ function element(name, className, text) {
 }
 
 /** The line under an answer, or null when the answer has no figures and no unbacked claim. */
-export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false, submit = false) {
+export function note({ found, asked, missing }, decision = false, wrongPayer = false, wrongUse = false, deniedContact = false, signing = false, sent = false, submit = false, wrongRefund = false) {
   const total = found.length + asked.length + missing.length;
-  if (!total && !decision && !deniedContact && !signing && !sent && !submit) return null;
-  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing || sent || submit;
+  if (!total && !decision && !deniedContact && !signing && !sent && !submit && !wrongRefund) return null;
+  const warn = missing.length > 0 || decision || wrongPayer || wrongUse || deniedContact || signing || sent || submit || wrongRefund;
   const box = element("div", `figure-check${warn ? " figure-check--warn" : ""}`);
   box.setAttribute("role", warn ? "alert" : "status");
   if (missing.length) {
@@ -480,6 +526,11 @@ export function note({ found, asked, missing }, decision = false, wrongPayer = f
   if (wrongUse) {
     box.append(element("p", "", "This answer may mix up two amounts. "
       + "In Verdict's records the finance charge gap is separate from the credit the lender owes the buyer."));
+  }
+  if (wrongRefund) {
+    box.append(element("p", "", wrongRefund.owed_minor
+      ? `The check found a possible refund of ${formatUsd(wrongRefund.owed_minor)} in all. An amount this answer calls a refund is the fee itself, not the refund.`
+      : "The check found no refund in the figures entered. An amount this answer calls a refund is the fee itself."));
   }
   if (signing) {
     box.append(element("p", "", "This chat cannot tell you whether to sign. That is your decision: ask your lender about the figures, or a lawyer, before you do."));
@@ -548,6 +599,23 @@ export function watchFigures(engine, pageOrigin, messages) {
   const contacted = new Set();
   let answered = null;
   let sorted = null;
+  let bill = null;
+  const keepBill = (result, args) => {
+    const right = new Set(bill?.right || []);
+    const add = (n) => { if (Number.isSafeInteger(n)) right.add(n); };
+    add(result.owed_minor);
+    add(result.lender_credit_shortfall_minor);
+    add(result.ten_percent_group?.over_minor);
+    const lines = [];
+    for (const line of Array.isArray(args?.lines) ? args.lines : []) {
+      const estimate = lineMinor(line?.estimate);
+      const final = lineMinor(line?.final);
+      if (estimate != null) lines.push(estimate);
+      if (final != null) lines.push(final);
+      if (estimate != null && final != null && final > estimate) add(final - estimate);
+    }
+    bill = { owed_minor: result.owed_minor, lines, right };
+  };
 
   if (typeof engine.onConsent === "function") {
     const ask = engine.onConsent.bind(engine);
@@ -563,6 +631,9 @@ export function watchFigures(engine, pageOrigin, messages) {
     receipts?.forEach((receipt, i) => {
       if (receipt.status === "succeeded" && new URL(plan[i].entry.base).origin === pageOrigin) {
         rememberFigures(ledger, receipt.result);
+        if (plan[i]?.entry?.name === "check_closing_bill" && Number.isSafeInteger(receipt.result?.owed_minor)) {
+          keepBill(receipt.result, plan[i]?.args);
+        }
         const caseRef = receipt.result?.case_ref;
         if (caseRef) {
           lastCase = caseRef;
@@ -589,6 +660,7 @@ export function watchFigures(engine, pageOrigin, messages) {
     lastCase = "";
     contacted.clear();
     sorted = null;
+    bill = null;
     return reset();
   };
   const runTurn = engine.runTurn.bind(engine);
@@ -610,7 +682,8 @@ export function watchFigures(engine, pageOrigin, messages) {
         .every((ref) => approvedCases.get(ref));
       const line = note(checkFigures(answer, ledger, question), claimsDecision(answer, approved),
         claimsBuyerOwes(answer, ledger), claimsWrongAmount(answer, ledger, question),
-        deniesContact(answer, contacted), advisesSigning(answer), claimsSent(answer), claimsSubmit(answer));
+        deniesContact(answer, contacted), advisesSigning(answer), claimsSent(answer), claimsSubmit(answer),
+        claimsWrongRefund(answer, bill) && bill);
       const fees = sorted;
       sorted = null;
       let placed = bubble;

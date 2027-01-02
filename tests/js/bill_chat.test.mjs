@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
+import { askWhoChose, askWhoRequired, askWhichFees, asVisitorSaid, explainRule, otherDeal, otherLoan, namesDate, notOptional, notOwnBroker, notSameAsNew, notPrepaid, notRecording, notSampleCase, sellerPromisedFee, SiteActions, withLenderReason, withNoLimitReason, withOwed, withRoomLeftReason, withSellerPromiseReason, withSigningReason, withTenPercentReason, withTransferTaxReason, withDollars, withCreditReason, withUnlockedReason, notUnlimitedTax, withWaiting, withoutGuessedDate, withoutLenderPaid, withoutSellerCredit } from "../../frontend/agent/site-actions.js";
 import { explainClosingRule } from "../../frontend/agent/closing-rules.js";
 import { checkFigures, sortNote, watchFigures } from "../../frontend/agent/figures.js";
 
@@ -806,9 +806,23 @@ test("a cited lender reason or revised estimate leaves a possible refund conditi
     "No change of circumstances, they just sent a revised Loan Estimate.", "No revised Loan Estimate, we just locked in my rate.",
     "They didn't send a revised Loan Estimate until the day before closing.", "They sent a revised estimate yesterday.",
     "My rate was locked and the fee went up.", "I locked in a 6.5% rate.",
-    "The lender's loan officer said it went up because my credit score dropped."]) {
+    "The lender's loan officer said it went up because my credit score dropped.",
+    "The appraisal came back low so they ordered a second one, another $550. It was not on my estimate.",
+    "The appraisal came in too low.",
+    "The house appraised for less than the price.",
+    "The house appraised low.",
+    "There was a low appraisal.",
+    "They ordered a second appraisal.",
+    "They needed another appraisal.",
+    "They needed a new appraisal."]) {
     stubMessages([text]);
     assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
+  }
+  for (const text of ["The appraisal fee was low on the estimate.",
+    "The appraisal went from $500 to $650.",
+    "I paid for the appraisal."]) {
+    stubMessages([text]);
+    assert.equal(withLenderReason(refund), refund, text);
   }
   const none = { answer: "No fee limit is exceeded by the figures entered.", owed_minor: 0, reasons: [] };
   stubMessages([revised]);
@@ -1570,4 +1584,221 @@ test("a lender credit that grew may already repay the overcharge", () => {
     { lender_credit_final: "300", cure_in_credit: "300" }]) assert.equal(withCreditReason(refund, args), refund);
   const none = { answer: "No fee limit is exceeded.", owed_minor: 0, reasons: [] };
   assert.equal(withCreditReason(none, { lender_credit_final: "300" }), none);
+});
+
+const UNLOCKED_NOTE = "If your rate was not locked when you got the Loan Estimate, points and lender credits may change when it is locked. The lender must send the revised figures, on a revised Loan Estimate or, close to closing, on the Closing Disclosure, within 3 business days of the lock. Ask for the lock date and the revised figures. Fees that do not depend on the rate keep their old limit.";
+const UNLOCKED_LEAD = "Possible refund of $1,400.00, unless your rate was locked after the Loan Estimate and the lender sent revised figures in time.";
+const UNLOCKED_PART = "Possible refund of $1,400.00. The part for points or the lender credit may not be owed if your rate was locked after the Loan Estimate and the lender sent revised figures in time.";
+const POINTS = { name: "Discount points", kind: "lender", estimate: "1000", final: "2400" };
+
+test("an unlocked rate leaves a possible refund conditional when points rose or a lender credit shrank", () => {
+  const refund = {
+    answer: "Possible refund of $1,400.00.",
+    owed: "$1,400.00",
+    owed_minor: 140000,
+    reasons: ["Discount points went from $1,000.00 to $2,400.00, $1,400.00 above the no-increase limit."],
+    lender_credit_shortfall_minor: 0,
+  };
+  const args = { lines: [POINTS] };
+  const told = (result = refund, lines = args) => withUnlockedReason(result, lines);
+  for (const [text, hit] of [
+    ["My rate was never locked. Now points went from $1,000 to $2,400.", true],
+    ["The rate wasn't locked yet. Points went from $1,000 to $2,400.", true],
+    ["We didn't lock the rate. Points went from $1,000 to $2,400.", true],
+    ["We hadn't locked. Points went from $1,000 to $2,400.", true],
+    ["We locked it a week after the estimate. Points went from $1,000 to $2,400.", true],
+    ["I locked after I got the LE. Points went from $1,000 to $2,400.", true],
+    ["The lender sent locked figures. Points went from $1,000 to $2,400.", false],
+    ["I locked my rate after the Loan Estimate. Points went from $1,000 to $2,400.", true],
+    ["The rate was floating. Points went from $1,000 to $2,400.", true],
+    ["We were floating the rate. Points went from $1,000 to $2,400.", true],
+    ["Unlocked rate. Points went from $1,000 to $2,400.", true],
+    ["The rate was not locked. Points went from $1,000 to $2,400.", true],
+    ["My rate is not locked in yet. Points went from $1,000 to $2,400.", true],
+    ["We never locked in our rate. Points went from $1,000 to $2,400.", true],
+    ["I haven't locked yet. Points went from $1,000 to $2,400.", true],
+    ["We had not locked the interest rate. Points went from $1,000 to $2,400.", true],
+    ["The lender didn't lock my rate until last week. Points went from $1,000 to $2,400.", true],
+    ["We locked in our rate two weeks after the estimate. Points went from $1,000 to $2,400.", true],
+    ["I floated the rate. Points went from $1,000 to $2,400.", true],
+    ["We didn't lock it until last week. Points went from $1,000 to $2,400.", true],
+    ["We locked after the LE. Points went from $1,000 to $2,400.", true],
+    ["Rate lock: No. Points went from $1,000 to $2,400.", true],
+    ["There was no rate lock. Points went from $1,000 to $2,400.", true],
+    ["I didn't have a rate lock. Points went from $1,000 to $2,400.", true],
+    ["The broker never locked my rate. Points went from $1,000 to $2,400.", true],
+    ["The bank hadn't locked my rate. Points went from $1,000 to $2,400.", true],
+    ["The loan officer didn't lock the rate. Points went from $1,000 to $2,400.", true],
+    ["My rate wasnt locked. Points went from $1,000 to $2,400.", true],
+    ["We didnt lock the rate. Points went from $1,000 to $2,400.", true],
+    ["My rate floated. Points went from $1,000 to $2,400.", true],
+    ["I did not lock the door. Points went from $1,000 to $2,400.", false],
+    ["My rate has been locked since June. Points went from $1,000 to $2,400.", false],
+    ["I did not get a rate sheet, it was locked. Points went from $1,000 to $2,400.", false],
+    ["My rate was locked. Points went from $1,000 to $2,400.", false],
+    ["I locked my rate before the estimate. Points went from $1,000 to $2,400.", false],
+    ["Rate lock extension fee. Points went from $1,000 to $2,400.", false],
+    ["Did they lock my rate? Points went from $1,000 to $2,400.", false],
+    ["My door was never locked. Points went from $1,000 to $2,400.", false],
+    ["I'm not floating the rate. Points went from $1,000 to $2,400.", false],
+    ["We locked in the closing date after the Loan Estimate. Points went from $1,000 to $2,400.", false],
+    ["We locked in the moving truck after the Loan Estimate. Points went from $1,000 to $2,400.", false],
+    ["My rate was not locked at 6.5%, it was locked at 6.75%. Points went from $1,000 to $2,400.", false],
+    ["No rate lock extension fee. Points went from $1,000 to $2,400.", false],
+    ["No rate lock fee on the estimate. Points went from $1,000 to $2,400.", false],
+  ]) {
+    stubMessages([text]);
+    if (hit) {
+      assert.deepEqual(told(), { ...refund, answer: UNLOCKED_LEAD, reasons: [...refund.reasons, UNLOCKED_NOTE] }, text);
+    } else {
+      assert.equal(told(), refund, text);
+    }
+  }
+  stubMessages(["My rate was never locked. Now points went from $1,000 to $2,400."]);
+  assert.equal(told(refund, { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] }), refund, "no points line");
+  assert.equal(told(refund, { lines: [{ ...POINTS, final: "1000" }] }), refund, "points that did not rise");
+  assert.equal(told(refund, { lines: [{ ...POINTS, final: "800" }] }), refund, "points that fell");
+  const short = { ...refund, lender_credit_shortfall_minor: 50000, reasons: ["Lender credit short."] };
+  assert.deepEqual(told(short, { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] }),
+    { ...short, answer: UNLOCKED_PART, reasons: [...short.reasons, UNLOCKED_NOTE] }, "a lender credit shortfall beside another rise");
+  const creditOnly = { ...refund, lender_credit_shortfall_minor: 140000, reasons: ["Lender credit short."] };
+  assert.deepEqual(told(creditOnly, { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "500" }] }),
+    { ...creditOnly, answer: UNLOCKED_LEAD, reasons: [...creditOnly.reasons, UNLOCKED_NOTE] }, "only the lender credit is over");
+  const mixed = {
+    ...refund,
+    answer: "Possible refund of $1,550.00.",
+    owed: "$1,550.00",
+    owed_minor: 155000,
+    reasons: [...refund.reasons, "Appraisal went from $500.00 to $650.00, $150.00 above the no-increase limit."],
+  };
+  assert.deepEqual(told(mixed, { lines: [POINTS, { name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] }),
+    { ...mixed, answer: "Possible refund of $1,550.00. The part for points or the lender credit may not be owed if your rate was locked after the Loan Estimate and the lender sent revised figures in time.",
+      reasons: [...mixed.reasons, UNLOCKED_NOTE] }, "points are not the only rise");
+  assert.deepEqual(told({ ...refund, answer: "Possible refund of $1,400.00. That is small enough to be rounding on the Loan Estimate: ask for the unrounded figures first." }),
+    { ...refund, answer: `${UNLOCKED_LEAD} That is small enough to be rounding on the Loan Estimate: ask for the unrounded figures first.`,
+      reasons: [...refund.reasons, UNLOCKED_NOTE] });
+  stubMessages(["I locked my rate after the Loan Estimate. Points went from $1,000 to $2,400."]);
+  const lender = withLenderReason(refund);
+  assert.equal(lender.answer, "Possible refund of $1,400.00 if the lender's change was not allowed or not sent on time.");
+  assert.deepEqual(withUnlockedReason(lender, args), { ...lender, reasons: [...lender.reasons, UNLOCKED_NOTE] }, "both notes at once");
+  const credit = withCreditReason(refund, { lender_credit_estimate: "0", lender_credit_final: "300" });
+  assert.match(credit.answer, /less any part of the added lender credit/);
+  assert.deepEqual(withUnlockedReason(credit, args), { ...credit, reasons: [...credit.reasons, UNLOCKED_NOTE] });
+  const once = told();
+  stubMessages(["My rate was never locked. Now points went from $1,000 to $2,400."]);
+  assert.equal(withUnlockedReason(once, args).answer, UNLOCKED_LEAD, "the lead is never stacked twice");
+  assert.equal(withUnlockedReason(once, args).reasons.filter((reason) => reason === UNLOCKED_NOTE).length, 1);
+  const none = { answer: "No fee limit is exceeded by the figures entered.", owed_minor: 0, reasons: [] };
+  assert.equal(told(none), none);
+  stubMessages([]);
+  assert.equal(told(), refund, "no visitor messages");
+  const previous = globalThis.document;
+  delete globalThis.document;
+  try {
+    assert.equal(told(), refund);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});
+
+test("REVISION and DENIED_REASON on the unlocked-rate sentences", () => {
+  const refund = { answer: "Possible refund of $1,400.00.", owed_minor: 140000, reasons: ["Points rose."] };
+  for (const [text, lender] of [
+    ["My rate was never locked.", false],
+    ["The rate wasn't locked yet.", false],
+    ["We didn't lock the rate.", false],
+    ["We hadn't locked.", false],
+    ["I locked my rate after the Loan Estimate.", true],
+    ["The rate was floating.", false],
+    ["We were floating the rate.", false],
+    ["Unlocked rate.", false],
+    ["My rate was locked.", true],
+    ["I locked my rate before the estimate.", true],
+    ["Rate lock extension fee.", true],
+    ["Did they lock my rate?", true],
+    ["My door was never locked.", false],
+  ]) {
+    stubMessages([text]);
+    if (lender) assert.match(withLenderReason(refund).answer, /if the lender's change was not allowed/, text);
+    else assert.equal(withLenderReason(refund), refund, text);
+  }
+});
+
+test("the bill check keeps a possible refund conditional when the rate was not locked", async () => {
+  const previousFetch = globalThis.fetch;
+  const lines = [POINTS];
+  const body = {
+    answer: "Possible refund of $1,400.00.",
+    owed: "$1,400.00",
+    owed_minor: 140000,
+    reasons: ["Discount points went from $1,000.00 to $2,400.00, $1,400.00 above the no-increase limit."],
+    lender_credit_shortfall_minor: 0,
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/capabilities")) {
+      return Response.json({ items: [{ name: "check_closing_bill", description: "Check.", method: "POST", effect: "read", input_schema: SCHEMA }] });
+    }
+    return Response.json(body);
+  };
+  try {
+    const registered = [];
+    await SiteActions.registerActions({ register: (d) => registered.push(d) });
+    stubMessages(["My rate was never locked. Now points went from $1,000 to $2,400."]);
+    const unlocked = await registered[0].execute({ lines });
+    assert.equal(unlocked.answer, UNLOCKED_LEAD);
+    assert.equal(unlocked.reasons.at(-1), UNLOCKED_NOTE);
+    stubMessages(["I locked my rate after the Loan Estimate. Points went from $1,000 to $2,400."]);
+    const both = await registered[0].execute({ lines });
+    assert.equal(both.answer, "Possible refund of $1,400.00 if the lender's change was not allowed or not sent on time.");
+    assert.equal(both.reasons.at(-2), LENDER_NOTE);
+    assert.equal(both.reasons.at(-1), UNLOCKED_NOTE);
+    stubMessages(["My rate was locked. Points went from $1,000 to $2,400."]);
+    const locked = await registered[0].execute({ lines });
+    assert.equal(locked.answer, "Possible refund of $1,400.00 if the lender's change was not allowed or not sent on time.");
+    assert.equal(locked.reasons.includes(UNLOCKED_NOTE), false);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a fee the visitor never saw before is not sent with its final amount as the estimate", () => {
+  const condo = { name: "Condo questionnaire fee", kind: "optional", estimate: "350", final: "$350.00" };
+  const told = (said, lines = [condo]) => { stubMessages([].concat(said)); return () => notSameAsNew({ lines }); };
+  for (const said of [
+    "I am buying a condo and the condo questionnaire fee is $350, never saw it before.",
+    "The condo questionnaire fee of $350 was not on my estimate.",
+    "There is a $350 condo questionnaire fee. It wasn't on the Loan Estimate.",
+    "$350 condo questionnaire, a new charge",
+    "They want $350 for a condo questionnaire. I had never seen this fee before.",
+    "The condo questionnaire fee, $350, is missing from my estimate",
+    ["The condo questionnaire fee is $350, never saw it before.", "It is the lender who asked for it."],
+    "There was no condo questionnaire fee on my Loan Estimate. Now it is $350.",
+    "The $350 condo questionnaire fee wasn't on my original Loan Estimate.",
+    "The $350 condo questionnaire fee didn't show up until closing.",
+    "They left the $350 condo questionnaire fee off my Loan Estimate.",
+  ]) assert.throws(told(said), /its estimate is 0\. Call the tool again at once with estimate 0/, String(said));
+  for (const said of [
+    "The condo questionnaire fee is $350 on both forms.",
+    "The $350 condo questionnaire fee didn't change from the Loan Estimate.",
+    "The $350 condo questionnaire fee isn't a new fee, it was on the LE.",
+    "Our house is brand new. Can you check my $350 condo questionnaire fee?",
+    "The condo questionnaire fee is $350. I have not seen the Loan Estimate in a while.",
+    "My condo questionnaire fee was $350 and stayed $350. Is that fine?",
+    "I am buying a new condo and the questionnaire fee is $350, the same as on the estimate.",
+    ["The condo questionnaire fee is $350, never saw it before.", "Sorry, it was on the estimate for $350."],
+  ]) assert.doesNotThrow(told(said), String(said));
+  assert.doesNotThrow(told("The condo questionnaire fee is $350, never saw it before.", [{ ...condo, estimate: "0" }]));
+  const appraisal = { name: "Appraisal", kind: "no_shop", estimate: "500", final: "500" };
+  const courier = { name: "Courier fee", kind: "lender", estimate: "80", final: "80" };
+  assert.throws(told("The appraisal is $500 on both. The courier fee of $80 is new.", [appraisal, courier]), /"Courier fee"/);
+  assert.throws(told("The appraisal is $500 on both. They also charge a courier fee of $80. Never saw it before.", [appraisal, courier]), /"Courier fee"/);
+  assert.doesNotThrow(told("The appraisal is $500 on both. The courier fee of $80 is new.", [appraisal, { ...courier, estimate: "0" }]));
+  const flood = { name: "Flood certification", kind: "no_shop", estimate: "25", final: "25" };
+  const loan = { name: "Loan origination fee", kind: "lender", estimate: "900", final: "900" };
+  assert.throws(told("The origination fee is $900 on both forms and the flood certification for $25 is new.", [loan, flood]), /"Flood certification"/);
+  assert.throws(told("Flood certification $25 is new and the origination fee is $900 on both forms.", [loan, flood]), /"Flood certification"/);
+  assert.throws(told("The flood certification, $25, wasn't on my Loan Estimate.", [loan, flood]), /"Flood certification"/);
+  delete globalThis.document;
+  assert.doesNotThrow(() => notSameAsNew({ lines: [condo] }));
 });

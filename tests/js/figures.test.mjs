@@ -9,6 +9,7 @@ import {
   claimsBuyerOwes,
   note,
   claimsWrongAmount,
+  claimsWrongRefund,
   claimsDecision,
   deniesContact,
   advisesSigning,
@@ -729,4 +730,128 @@ test("nothing was sent to them is a denial once a partner was asked", () => {
   const text = "This is just a description of what they return — nothing was sent to them.";
   assert.equal(deniesContact(text, new Set(["hazard_insurance_desk"])), true);
   assert.equal(deniesContact(text, new Set()), false);
+});
+
+const FEE_CHECK = {
+  owed_minor: 10000,
+  lines: [30000, 40000],
+  right: new Set([10000]),
+};
+
+test("claimsWrongRefund flags a fee called the refund, and stays quiet on the real refund", () => {
+  for (const sentence of [
+    "The system found a possible refund of $400.00 for this overcharge.",
+    "You may get a $400 refund.",
+    "The lender can refund you $400.",
+    "They should refund the $400.",
+    "The lender owes you $400.",
+    "You are owed $400.",
+    "You are owed **$400.00**.",
+    "The buyer is owed $400 for the overcharge.",
+    "You can get $400 back.",
+    "There is a possible refund of up to $400.",
+    "The lender owes you a total of $400.",
+    "A possible $400 refund is due.",
+    "Your refund is $400.",
+    "You will get back $400.",
+    "You are owed about $400.",
+    "There is no refund on the appraisal, so you are owed $400.",
+    "Possible refund: $400.00",
+    "The lender likely owes you $400.",
+  ]) {
+    assert.equal(claimsWrongRefund(sentence, FEE_CHECK), true, sentence);
+  }
+  for (const sentence of [
+    "Is there a refund of $400?",
+    "This is not a refund of $400.",
+    "You are not owed the $400.",
+    "There is no refund.",
+    "The $400 fee is on the Closing Disclosure.",
+    "You may get a refund of $100 on the $400 fee.",
+    "The fee is $400 and the refund is $100.",
+    "Because you owed $300 on the estimate and paid $400 at closing, your refund is $100.",
+    "You cannot get $400 back.",
+    "You get $100 back instead of a $400 refund.",
+    "A $400 refund is wrong; you get $100 back.",
+    "Possible refund of $100.00.",
+    "The application fee went from $300 to $400.",
+    "The lender owes you $100.",
+    "You are owed $100.00.",
+    "The check found a possible refund of $250, which is not a line on this bill.",
+  ]) {
+    assert.equal(claimsWrongRefund(sentence, FEE_CHECK), false, sentence);
+  }
+  assert.equal(claimsWrongRefund("Possible refund of $400.", null), false);
+  const added = { owed_minor: 40000, lines: [0, 40000], right: new Set([40000]) };
+  assert.equal(claimsWrongRefund("The system found a possible refund of $400.00.", added), false,
+    "a new fee's rise equals its final, so that amount is the refund");
+  const later = { owed_minor: 15000, lines: [50000, 65000], right: new Set([10000, 15000]) };
+  assert.equal(claimsWrongRefund("Possible refund of $400.00.", later), false, "an earlier fee is not this check's line");
+  assert.equal(claimsWrongRefund("Possible refund of $650.00.", later), true);
+  assert.equal(claimsWrongRefund("Possible refund of $150.00.", later), false);
+  assert.equal(claimsWrongRefund("Possible refund of $100.00.", later), false, "an earlier owed amount stays right");
+});
+
+test("note warns when a refund claim is the fee itself", () => {
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  const found = { found: [["usd:40000", "final in Verdict"]], asked: [], missing: [] };
+  const over = note(found, false, false, false, false, false, false, false, FEE_CHECK);
+  assert.equal(over.className, "figure-check figure-check--warn");
+  assert.match(over.children[0].textContent, /^The check found a possible refund of \$100\.00 in all\. An amount this answer calls a refund is the fee itself, not the refund\.$/);
+  const none = note(found, false, false, false, false, false, false, false, { owed_minor: 0 });
+  assert.equal(none.children[0].textContent, "The check found no refund in the figures entered. An amount this answer calls a refund is the fee itself.");
+});
+
+test("a wrong refund warning follows this page's bill check, grows across checks, and clears on reset", async () => {
+  const made = [];
+  const node = () => ({ children: [], append(...more) { this.children.push(...more); }, setAttribute() {} });
+  globalThis.document = { createElement: node };
+  let observe;
+  globalThis.MutationObserver = class { constructor(callback) { observe = callback; } observe() {} };
+
+  let origin = "https://page.test";
+  let result = {
+    owed_minor: 10000,
+    reasons: ["Application fee went from $300.00 to $400.00, $100.00 above the no-increase limit."],
+    lender_credit_shortfall_minor: 0,
+  };
+  let args = { lines: [{ name: "Application fee", kind: "lender", estimate: "300", final: "$400.00" }] };
+  const engine = {
+    actions: { execute: async () => [{ status: "succeeded", result }] },
+    resetHistory() {},
+    runTurn: async () => ({}),
+  };
+  watchFigures(engine, "https://page.test", { querySelectorAll: () => [] });
+  const answer = async (text) => {
+    await engine.runTurn();
+    const before = made.length;
+    observe([{ addedNodes: [{
+      isConnected: true, matches: () => true, nodeName: "DIV",
+      childNodes: [{ nodeType: 3, data: text }],
+      after: (line) => made.push(line),
+    }] }]);
+    return made.length > before ? made.at(-1).children.map((child) => child.textContent).join(" ") : "";
+  };
+  const read = () => engine.actions.execute([{ entry: { base: origin, name: "check_closing_bill" }, args }]);
+
+  await read();
+  assert.match(await answer("The system found a possible refund of $400.00 for this overcharge."),
+    /possible refund of \$100\.00 in all.*fee itself, not the refund/);
+  assert.doesNotMatch(await answer("Possible refund of $100.00."), /fee itself/);
+  result = {
+    owed_minor: 15000,
+    reasons: ["Appraisal went from $500.00 to $650.00, $150.00 above the no-increase limit."],
+    lender_credit_shortfall_minor: 0,
+  };
+  args = { lines: [{ name: "Appraisal", kind: "no_shop", estimate: "500", final: "650" }] };
+  await read();
+  assert.doesNotMatch(await answer("Possible refund of $400.00."), /fee itself/, "the newest check's lines decide");
+  assert.match(await answer("Possible refund of $650.00."), /possible refund of \$150\.00 in all/);
+  assert.doesNotMatch(await answer("Possible refund of $100.00."), /fee itself/, "an earlier owed amount stays right");
+  engine.resetHistory();
+  assert.doesNotMatch(await answer("Possible refund of $650.00."), /fee itself/);
+  origin = "https://partner.test";
+  await read();
+  assert.doesNotMatch(await answer("Possible refund of $650.00."), /fee itself/);
 });
