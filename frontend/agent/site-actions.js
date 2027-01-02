@@ -35,7 +35,7 @@ const DATE_CHECK_ACTION = Object.freeze({
   name: DATE_CHECK,
   description: "Say whether a Closing Disclosure came in time to close, or the earliest day they can close. "
     + "Pass arrived only for the day it came, was received or was handed over. Pass sent for the day the lender sent, mailed or emailed it, when no arrival day is given. "
-    + "Pass changed only if they mention a corrected form: unknown if they did not say what changed, other for fees, dates, names or cash to close. "
+    + "Pass changed only if they mention a corrected form or a changed loan: product if a fixed rate became adjustable or the reverse, unknown if they did not say what changed, other for fees, dates, names or cash to close. "
     + "Pass closing if they gave a closing day. Weekdays or dates. Read only.",
   effect: "read",
   inputSchema: {
@@ -47,7 +47,7 @@ const DATE_CHECK_ACTION = Object.freeze({
       changed: {
         type: "string",
         enum: ["apr", "product", "prepayment_penalty", "other", "unknown"],
-        description: "Only when a corrected form is mentioned. unknown if they did not say what changed. other for fees, dates, names or cash to close.",
+        description: "Only when a corrected form or a changed loan is mentioned. product for fixed to adjustable or the reverse, or an added balloon or interest-only part. unknown if they did not say what changed. other for fees, dates, names or cash to close.",
       },
     },
     additionalProperties: false,
@@ -131,13 +131,20 @@ const CORRECTED = /\b(?:correct|chang|new|revis|updat|amend|another|second|again
 const SENT = /\b(?:sent|send|mail|e-?mail|post)(?:ed|s)?\b/i;
 const CAME = /\b(?:got|gotten|get|received?|came|come|arrived?|handed|delivered|have|had|picked up|signed)\b/i;
 
+// The loan product of 12 CFR 1026.37(a)(10): fixed or adjustable, and a balloon or interest-only part. Not the loan's length, or FHA.
+const VARIABLE = "(?:adjustable|variable|ARM|interest[- ]only)";
+const PRODUCT_CHANGED = new RegExp(`\\bfixed\\b[^.?!]{0,25}\\b(?:to|into)\\b[^.?!]{0,15}\\b${VARIABLE}\\b|\\b${VARIABLE}\\b[^.?!]{0,25}\\b(?:to|into)\\b[^.?!]{0,15}\\bfixed\\b`
+  + "|\\b(?:added|adds|now has) (?:an? )?(?:balloon|interest[- ]only)\\b", "i");
+
 /** A model once called a first form corrected, and the day a form was sent the day it came: the visitor's words decide. */
 export function asVisitorSaid({ arrived, sent, closing, changed } = {}) {
   const said = visitorMessages().slice(-2).join("\n");
   if (!said) return { arrived, sent, closing, changed };
   const onlySent = arrived && !sent && SENT.test(said) && !CAME.test(said);
-  const told = changed === "unknown" && /\bAPR\b/i.test(said) ? "apr" : changed;
-  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? arrived : sent, closing, changed: CORRECTED.test(said) ? told : undefined };
+  // The product alone starts a new wait, whatever else changed. A model once named only the APR.
+  const product = PRODUCT_CHANGED.test(said);
+  const told = product ? "product" : changed === "unknown" && /\bAPR\b/i.test(said) ? "apr" : changed;
+  return { arrived: onlySent ? undefined : arrived, sent: onlySent ? arrived : sent, closing, changed: product || CORRECTED.test(said) ? told : undefined };
 }
 
 /** Drop a closing_date the visitor never gave. */
@@ -275,6 +282,9 @@ export function explainRule(args) {
   }
   if (args?.topic === "interest_rate" && /\bAPR\b/i.test(said) && /\bwait|\b(?:new|corrected|revised) closing disclosure\b/i.test(said)) {
     steer("Call website_check_closing_date instead, with changed apr: it says whether there is a new wait.");
+  }
+  if (args?.topic === "interest_rate" && PRODUCT_CHANGED.test(said) && /\bclos(?:e|es|ing)\b|\bwait|\bdelay/i.test(said)) {
+    steer("Call website_check_closing_date instead, with changed product: a changed loan product starts a new three-day wait.");
   }
   return explainClosingRule(args);
 }
@@ -641,9 +651,9 @@ export function withRoomLeftReason(result) {
 
 const CLASSIC_REVISION = "(?:chang(?:ed|es?) (?:of |in )?circumstances?|(?:revised|new|updated|second) (?:(?:loan )?estimates?|LE\\b)|rate[ -]lock|lock(?:ed|ing)?(?: in)? (?:\\S+ ){0,2}rate\\b|rate (?:is|was|got|has been) locked|(?:estimate|LE) (?:had |has |was |is )?expired|expired (?:(?:loan )?estimate|LE\\b))";
 // A later Loan Estimate from the same lender can reset the limit. Estimates from different lenders, or only one, cannot.
-const LATER_ESTIMATE = "(?:(?:two|2|both|three) (?:loan estimates|LEs\\b)|another loan estimate|corrected loan estimates?|reissued the loan estimate|(?:the )?latest loan estimate)";
+const LATER_ESTIMATE = "(?:(?:two|2|both|three) (?:loan estimates|LEs\\b)|(?:another|corrected|2nd|latest) (?:loan estimates?|LE\\b)|re-?issued (?:the|my|our|a) (?:loan estimate|LE\\b))";
 const REVISION = `(?:${CLASSIC_REVISION}|${LATER_ESTIMATE})`;
-const OTHER_ESTIMATES = /\b(?:different|other|another|second|two|three|both|several|2|3) (?:lenders?|banks?|credit unions?|brokers?)\b/i;
+const OTHER_ESTIMATES = /\b(?:different|separate|other|another|second|two|three|both|several|2|3) (?:lenders?|banks?|credit unions?|brokers?)\b/i;
 const SECOND_ONE_SAID = /\bthe second one said\b/i;
 const NAMED_LES = /\b(?:loan estimates|LEs)\b/i;
 // A low value is new information: 12 CFR 1026.19(e)(3)(iv)(A) or (B). A low fee on the estimate is not that.

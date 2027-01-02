@@ -163,7 +163,7 @@ const CHANGE_MONEY = String.raw`(?:US\$|USD|\$)\s?\d[\d,]*(?:\.\d+)?`;
 const CHANGE_PAIR = [
   new RegExp(String.raw`(${CHANGE_MONEY})\s+to\s+(${CHANGE_MONEY})`, "gi"),
   new RegExp(String.raw`\bwas\s+(${CHANGE_MONEY})\s+and\s+is\s+now\s+(${CHANGE_MONEY})`, "gi"),
-  new RegExp(String.raw`(${CHANGE_MONEY})\s+on the estimate and\s+(${CHANGE_MONEY})\s+on the final`, "gi"),
+  new RegExp(String.raw`(${CHANGE_MONEY})\s+on (?:the|my) (?:loan )?(?:estimate|LE),?\s+(?:and|but|then)\s+(${CHANGE_MONEY})\s+on (?:the|my) (?:final|closing disclosure|CD|bill)`, "gi"),
   new RegExp(String.raw`(${CHANGE_MONEY})\s+instead of\s+(${CHANGE_MONEY})`, "gi"),
   new RegExp(String.raw`\bsaid\s+(${CHANGE_MONEY}).{0,80}?\bsays\s+(${CHANGE_MONEY})`, "gi"),
 ];
@@ -197,13 +197,13 @@ function billWorked(bill) {
   return sums;
 }
 
-const MONEY_BACK = /\b(?:refund\w*|ow(?:e|es|ed)|overcharg\w*|(?:get|give|gives|pay|pays|paid)\b.{0,30}\bback|reimburs\w*)\b/i;
+const MONEY_BACK = /\b(?:refund\w*|ow(?:e|es|ed|ing)|overcharg\w*|return(?:s|ed)?|entitled|due(?! to\b)|credit(?:s|ed)?(?! reports?\b)|back|reimburs\w*)\b/i;
+const NO_MONEY_BACK = /\bno (?:\w+ )?refund(?: (?:is|was))?(?: (?:owed|due))?\b|\bnot (?:be )?(?:owed|due)\b|\bnothing is (?:owed|due)\b/gi;
 
-/** Figures in sentences about money back, which a worked-out difference must not clear. "No refund is owed" is not one. */
+/** Figures in sentences about money back, which a worked-out difference must not clear. "No refund is owed" is not about any. */
 function refundFigures(answer) {
-  return new Set(String(answer || "").split(/(?<=[.!?;])\s+|\n+/)
-    .filter((sentence) => MONEY_BACK.test(sentence) && !/\bno (?:\w+ )?refund\b|\bnot (?:be )?owed\b|\bnothing is owed\b/i.test(sentence))
-    .flatMap((sentence) => [...figuresIn(sentence)]));
+  return new Set(String(answer || "").split(/(?<=[.!?])\s+|\n+/)
+    .filter((sentence) => MONEY_BACK.test(sentence.replace(NO_MONEY_BACK, " "))).flatMap((sentence) => [...figuresIn(sentence)]));
 }
 
 /**
